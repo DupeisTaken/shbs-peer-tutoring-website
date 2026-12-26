@@ -318,6 +318,7 @@ export function useSignupCaptcha(action: CaptchaAction, email: string) {
           <p role="alert" className="text-sm text-red-700">
             <CaptchaError error={error} />
           </p>
+          <p className="muted text-xs">{t("retryHint")}</p>
           <button
             type="button"
             className="btn-secondary min-h-11"

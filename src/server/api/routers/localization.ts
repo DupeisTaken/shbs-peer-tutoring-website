@@ -51,6 +51,25 @@ export function overlayPendingStringDrafts(
 const isBuiltin = (code: string) =>
   (LOCALES as readonly string[]).includes(code);
 
+export type InterfaceStringSource = "override" | "bundled" | "untranslated";
+
+/**
+ * Classifies an interface string's provenance for the given resolved `locale`.
+ * Custom (non-built-in) languages have no bundled catalog — `interfaceMessageBases()`
+ * falls back to English as `local` for display — so keys without an active override
+ * are always `"untranslated"`.
+ */
+export function classifyInterfaceStringSource(
+  locale: string,
+  key: string,
+  localeFlat: Readonly<Record<string, string>>,
+  override: string | null,
+): InterfaceStringSource {
+  if (override !== null) return "override";
+  const hasBundled = isBuiltin(locale) && Object.hasOwn(localeFlat, key);
+  return hasBundled ? "bundled" : "untranslated";
+}
+
 /** Resolve to a known language (built-in or translator-added); unknown codes fall back to English. */
 async function resolveLocale(locale: string): Promise<string> {
   if (isBuiltin(locale)) return locale;
@@ -127,16 +146,25 @@ export const localizationRouter = createTRPCRouter({
 
       return Object.keys(enFlat)
         .sort()
-        .map((key) => ({
-          key,
-          en: enFlat[key]!,
-          base: localeFlat[key] ?? enFlat[key]!,
-          override: overrideMap.get(key) ?? null,
-          refs: refData.map((r) => ({
-            locale: r.locale,
-            value: r.map.get(key) ?? r.flat[key] ?? enFlat[key]!,
-          })),
-        }));
+        .map((key) => {
+          const override = overrideMap.get(key) ?? null;
+          return {
+            key,
+            en: enFlat[key]!,
+            base: localeFlat[key] ?? enFlat[key]!,
+            override,
+            source: classifyInterfaceStringSource(
+              locale,
+              key,
+              localeFlat,
+              override,
+            ),
+            refs: refData.map((r) => ({
+              locale: r.locale,
+              value: r.map.get(key) ?? r.flat[key] ?? enFlat[key]!,
+            })),
+          };
+        });
     }),
 
   /**
@@ -165,11 +193,13 @@ export const localizationRouter = createTRPCRouter({
       const catalogs: Record<string, Readonly<Record<string, string>>> = {
         en: enFlat,
       };
-      if (locale !== "en") {
+      if (locale !== "en" && isBuiltin(locale)) {
         catalogs[locale] = localeFlat;
       }
       for (const rl of refCodes) {
-        catalogs[rl] = interfaceMessageBases(rl).local;
+        if (isBuiltin(rl)) {
+          catalogs[rl] = interfaceMessageBases(rl).local;
+        }
       }
       return {
         locale,

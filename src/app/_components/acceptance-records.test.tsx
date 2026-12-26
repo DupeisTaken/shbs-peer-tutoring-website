@@ -62,7 +62,10 @@ it("shows readable current status and exact historical version/text, without raw
   expect(container.querySelector("pre")).toBeNull();
   expect(screen.queryByText("Current text")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Next" }));
-  expect(mocks.query).toHaveBeenLastCalledWith({ userId: "one", page: 1 });
+  expect(mocks.query).toHaveBeenLastCalledWith(
+    { userId: "one", page: 1 },
+    { enabled: true },
+  );
 });
 it("renders history failures with a retry", () => {
   mocks.query.mockReturnValue({

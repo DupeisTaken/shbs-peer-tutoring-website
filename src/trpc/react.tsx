@@ -28,6 +28,7 @@ import { createClientLoggerLink } from "./client-logger";
 import { IdentityCurtainContext } from "~/app/_components/identity-curtain";
 import { SessionViewProvider } from "~/app/_components/session-view-state";
 import { NotificationViewport } from "~/app/_components/ui/top-toast";
+import { suppressUnsavedChangesPrompts } from "~/app/_components/use-unsaved-changes-guard";
 
 const LazyApprovalNotice = dynamic(
   () =>
@@ -176,6 +177,15 @@ function IdentityQueryProvider(props: {
   const checkingIdentityRef = useRef(false);
   const wasCheckingIdentityRef = useRef(false);
   const savedFocusRef = useRef<SavedFocusState | null>(null);
+  const releaseUnsavedSuppressionRef = useRef<(() => void) | null>(null);
+
+  useEffect(
+    () => () => {
+      releaseUnsavedSuppressionRef.current?.();
+      releaseUnsavedSuppressionRef.current = null;
+    },
+    [],
+  );
 
   const postIdentityBroadcast = useCallback((msg: SessionIdentityBroadcast) => {
     const ch = identityChannelRef.current;
@@ -191,6 +201,9 @@ function IdentityQueryProvider(props: {
     (broadcast = true) => {
       if (invalidated.current) return;
       invalidated.current = true;
+      // Suppress beforeunload prompts synchronously before reload so an
+      // authoritative identity discard is never blocked by a stale dirty guard.
+      releaseUnsavedSuppressionRef.current ??= suppressUnsavedChangesPrompts();
       if (broadcast && props.identity !== "anonymous") {
         postIdentityBroadcast({ type: "invalidated", identity: props.identity });
       }
@@ -567,10 +580,10 @@ function IdentityQueryProvider(props: {
                 {props.children}
               </SessionViewProvider>
             </IdentityFocusContext.Provider>
+            <NotificationViewport>
+              {props.identity !== "anonymous" && <LazyApprovalNotice />}
+            </NotificationViewport>
           </IdentityCurtainContext.Provider>
-          <NotificationViewport>
-            {props.identity !== "anonymous" && <LazyApprovalNotice />}
-          </NotificationViewport>
         </div>
       </api.Provider>
     </QueryClientProvider>

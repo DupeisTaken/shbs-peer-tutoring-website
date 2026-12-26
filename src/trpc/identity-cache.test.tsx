@@ -24,6 +24,11 @@ import {
   useSessionViewVerified,
 } from "~/app/_components/session-view-state";
 import { Modal } from "~/app/_components/ui/modal";
+import { StatusToast } from "~/app/_components/ui/top-toast";
+import {
+  resetUnsavedChangesPromptSuppression,
+  useUnsavedChangesGuard,
+} from "~/app/_components/use-unsaved-changes-guard";
 import { viewStateKey, writeViewState } from "~/lib/session-view-state";
 
 const route = vi.hoisted(() => ({ pathname: "/admin/approvals" }));
@@ -57,6 +62,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  resetUnsavedChangesPromptSuppression();
   window.sessionStorage.clear();
   window.history.replaceState(null, "", "/");
   document.documentElement.scrollTop = 0;
@@ -755,4 +761,68 @@ it("verifies live identity before discarding on session-identity-invalidated", a
   await act(async () => mismatchCheck.resolve(response("anonymous")));
   expect(contentVisible()).toBe(false);
   expect(client.getQueryData(["background"])).toBeUndefined();
+});
+
+it("passes live checkingIdentity to NotificationViewport and suppresses unsaved-changes beforeunload prompts synchronously on discardIdentity (not same-identity verification)", async () => {
+  const sameCheck = deferred<Response>();
+  const mismatchCheck = deferred<Response>();
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockReturnValueOnce(sameCheck.promise)
+      .mockReturnValueOnce(mismatchCheck.promise),
+  );
+
+  function DirtyGuardedView() {
+    useUnsavedChangesGuard(true);
+    return (
+      <>
+        <input aria-label="Draft" defaultValue="Unsaved work" />
+        <StatusToast tone="warning" autoDismiss={false}>
+          Queued notice
+        </StatusToast>
+      </>
+    );
+  }
+
+  render(
+    <NextIntlClientProvider locale="en" messages={messages}>
+      <TRPCReactProvider identity={identity}>
+        <DirtyGuardedView />
+      </TRPCReactProvider>
+    </NextIntlClientProvider>,
+  );
+
+  const viewport = document.querySelector<HTMLElement>("[data-toast-viewport]")!;
+  expect(viewport).toBeTruthy();
+  expect(viewport.hasAttribute("inert")).toBe(false);
+
+  // Temporary same-identity focus check conceals NotificationViewport via live IdentityCurtainContext
+  // without treating verification as permanent identity discard.
+  fireEvent(window, new Event("focus"));
+  expect(viewport.hasAttribute("data-identity-checking")).toBe(true);
+  expect(viewport.hasAttribute("inert")).toBe(true);
+  expect(viewport.getAttribute("aria-hidden")).toBe("true");
+  expect(viewport.style.visibility).toBe("hidden");
+
+  const duringCheckUnload = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(duringCheckUnload);
+  expect(duringCheckUnload.defaultPrevented).toBe(true);
+
+  await act(async () => sameCheck.resolve(response()));
+  expect(viewport.hasAttribute("inert")).toBe(false);
+  expect(viewport.style.visibility).toBe("");
+
+  const afterSameCheckUnload = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(afterSameCheckUnload);
+  expect(afterSameCheckUnload.defaultPrevented).toBe(true);
+
+  // Authoritative identity mismatch triggers discardIdentity(): beforeunload must be suppressed synchronously!
+  fireEvent(window, new Event("focus"));
+  await act(async () => mismatchCheck.resolve(response("other-account")));
+  expect(viewport.hasAttribute("inert")).toBe(true);
+  const discardUnload = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(discardUnload);
+  expect(discardUnload.defaultPrevented).toBe(false);
 });

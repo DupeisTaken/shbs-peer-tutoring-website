@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -28,6 +29,8 @@ const mocks = vi.hoisted(() => {
     query: vi.fn(),
     mutate: vi.fn(),
     invalidate: vi.fn(),
+    invalidateMatchingContext: vi.fn(),
+    includeAdminUtils: true,
     refetch: vi.fn(),
     mutation,
     options,
@@ -42,6 +45,15 @@ vi.mock("~/trpc/react", () => ({
         options: { invalidate: mocks.invalidate },
       },
       tutorDetails: { invalidate: mocks.invalidate },
+      ...(mocks.includeAdminUtils
+        ? {
+            admin: {
+              assignmentMatchingContext: {
+                invalidate: mocks.invalidateMatchingContext,
+              },
+            },
+          }
+        : {}),
     }),
     subjectAvailability: {
       mySubjects: { useQuery: mocks.query },
@@ -57,6 +69,8 @@ vi.mock("~/trpc/react", () => ({
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.mutation = {};
+  mocks.includeAdminUtils = true;
+  mocks.invalidateMatchingContext.mockResolvedValue(undefined);
   HTMLDialogElement.prototype.showModal = function () {
     this.setAttribute("open", "");
   };
@@ -131,6 +145,7 @@ it("loads only on open, hides unqualified subjects and saves a self-scoped choic
   });
   await mocks.options.onSuccess?.();
   expect(mocks.invalidate).toHaveBeenCalledTimes(4);
+  expect(mocks.invalidateMatchingContext).toHaveBeenCalledTimes(1);
   expect(
     within(
       screen.getByRole("article", { name: "Archived Physics" }),
@@ -458,4 +473,17 @@ it("localizes query and mutation errors and raw tRPC codes in non-English locale
   };
   view.rerender(content("zh"));
   expect(screen.getByRole("alert").textContent).toBe(zh.errorRecovery.network);
+});
+
+it("still completes willingness invalidation cleanly when partial utils omit admin.assignmentMatchingContext", async () => {
+  mocks.includeAdminUtils = false;
+  show();
+  open();
+  const math = within(screen.getByRole("article", { name: "Math" }));
+  fireEvent.click(math.getByRole("button", { name: "Willing to Tutor" }));
+  await act(async () => {
+    await expect(mocks.options.onSuccess?.()).resolves.toBeUndefined();
+  });
+  expect(mocks.invalidate).toHaveBeenCalledTimes(4);
+  expect(mocks.invalidateMatchingContext).not.toHaveBeenCalled();
 });

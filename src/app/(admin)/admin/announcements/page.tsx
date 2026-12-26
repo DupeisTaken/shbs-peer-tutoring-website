@@ -3,6 +3,7 @@ import {
   useSessionAccessDenied,
   useSessionPageScroll,
 } from "~/app/_components/session-view-state";
+import { useUnsavedChangesGuard } from "~/app/_components/use-unsaved-changes-guard";
 import { QueuedApprovalNotice } from "~/app/_components/queued-approval-notice";
 import { ProfileDialog } from "~/app/_components/profile-dialog";
 
@@ -203,6 +204,7 @@ function AnnouncementCard({
 
   const incoming = snapshotAnnouncement(a);
   const dirty = title !== baseline.title || body !== baseline.body;
+  useUnsavedChangesGuard(dirty && !readOnly);
   const approvalId = queuedApprovalId(update.error);
   const errorCode = update.error?.data?.code;
   const isConflictError = errorCode === "CONFLICT";
@@ -691,13 +693,6 @@ export default function AnnouncementsPage() {
     candidatesHidden ? [] : (candidates.data ?? []),
     audience,
   ).length;
-  const invalidate = () =>
-    settleRefreshes([
-      () => utils.admin.announcements.invalidate(),
-      ...(utils.tutor?.myAnnouncements
-        ? [() => utils.tutor.myAnnouncements.invalidate()]
-        : []),
-    ]);
   const refreshAnnouncements = () =>
     settleRefreshes([
       () => invalidateAndReport(utils.admin.announcements),
@@ -718,12 +713,30 @@ export default function AnnouncementsPage() {
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const [pinned, setPinned] = useState(false);
+  const createSubmittingRef = useRef(false);
+  const createRefreshingRef = useRef(false);
+  const [createRefreshing, setCreateRefreshing] = useState(false);
+  const [createRefreshFailed, setCreateRefreshFailed] = useState(false);
   const {
     formRef: createFormRef,
     attempted: createAttempted,
     markAttempted: markCreateAttempted,
     resetValidation: resetCreateValidation,
   } = useFormValidation<HTMLFormElement>();
+  const recoverCreateRefresh = async () => {
+    if (createRefreshingRef.current) return;
+    createRefreshingRef.current = true;
+    setCreateRefreshing(true);
+    try {
+      await refreshAnnouncements();
+      setCreateRefreshFailed(false);
+    } catch {
+      setCreateRefreshFailed(true);
+    } finally {
+      createRefreshingRef.current = false;
+      setCreateRefreshing(false);
+    }
+  };
   const create = api.admin.createAnnouncement.useMutation({
     onSuccess: async () => {
       setCreateOpen(false);
@@ -732,18 +745,30 @@ export default function AnnouncementsPage() {
       setPinned(false);
       setAudience(defaultAnnouncementAudience());
       resetCreateValidation();
-      await invalidate();
+      try {
+        await recoverCreateRefresh();
+      } finally {
+        createSubmittingRef.current = false;
+      }
+    },
+    onError: () => {
+      createSubmittingRef.current = false;
+    },
+    onSettled: () => {
+      createSubmittingRef.current = false;
     },
   });
   const createApprovalId = queuedApprovalId(create.error);
   const openCreate = () => {
-    if (create.isPending) return;
+    if (create.isPending || createSubmittingRef.current || createRefreshing)
+      return;
     create.reset();
     resetCreateValidation();
     setCreateOpen(true);
   };
   const closeCreate = () => {
-    if (create.isPending) return;
+    if (create.isPending || createSubmittingRef.current || createRefreshing)
+      return;
     create.reset();
     resetCreateValidation();
     setCreateOpen(false);
@@ -788,7 +813,9 @@ export default function AnnouncementsPage() {
             onSubmit={(e) => {
               e.preventDefault();
               if (
+                createSubmittingRef.current ||
                 create.isPending ||
+                createRefreshing ||
                 candidates.isLoading ||
                 candidates.isError ||
                 candidatesHidden
@@ -799,6 +826,7 @@ export default function AnnouncementsPage() {
                 return;
               }
               resetCreateValidation();
+              createSubmittingRef.current = true;
               create.mutate({
                 title: title.trim(),
                 body: body.trim(),
@@ -959,6 +987,23 @@ export default function AnnouncementsPage() {
       )}
 
       <div className="space-y-3">
+        {createRefreshFailed && (
+          <InlineNotice
+            tone="warning"
+            announcement="status"
+            action={
+              <Button
+                size="compact"
+                disabled={createRefreshing}
+                onClick={() => void recoverCreateRefresh()}
+              >
+                {t("profileCompletion.retryRefresh")}
+              </Button>
+            }
+          >
+            {t("profileCompletion.refreshFailed")}
+          </InlineNotice>
+        )}
         {announcementsHidden ? (
           <StatePanel
             kind="denied"

@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -14,10 +15,14 @@ import { InvitationReceipt } from "./invitation-receipt";
 
 const state = vi.hoisted(() => ({
   remember: vi.fn(),
+  replace: vi.fn(),
   send: vi.fn(),
   pending: false,
   settled: undefined as (() => void) | undefined,
   error: null as null | { message: string },
+}));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ replace: state.replace }),
 }));
 vi.mock("./actions", () => ({ rememberInvitation: state.remember }));
 vi.mock("~/trpc/react", () => ({
@@ -50,6 +55,7 @@ const view = (locale: "en" | "zh" = "en", tuteeSignup = false) => (
 );
 beforeEach(() => {
   state.remember.mockReset().mockResolvedValue(undefined);
+  state.replace.mockReset();
   state.send.mockReset();
   state.pending = false;
   state.error = null;
@@ -147,7 +153,7 @@ it.each(["en", "zh"] as const)(
     expect(screen.getByRole("heading", { name: t.receiptTitle })).toBeTruthy();
     const link = await screen.findByRole("link", { name: t.continueSignup });
     expect(link.getAttribute("href")).toBe(
-      "/register?invitation=receipt123&code=AB3D7",
+      "/register-account?invitation=receipt123&code=AB3D7",
     );
     expect(link.getAttribute("href")).not.toContain(invitation.proof);
     expect(state.send).not.toHaveBeenCalled();
@@ -155,6 +161,9 @@ it.each(["en", "zh"] as const)(
       invitationId: invitation.invitationId,
       proof: invitation.proof,
     });
+    expect(state.replace).toHaveBeenCalledWith(
+      "/register-account?invitation=receipt123&code=AB3D7",
+    );
     const backupTrigger = screen.getByRole("button", {
       name: t.backupCodeHelp,
     });
@@ -164,6 +173,7 @@ it.each(["en", "zh"] as const)(
     expect(screen.getByText(invitation.code)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: t.copyCode }));
     await screen.findByRole("button", { name: t.copied });
+    expect(screen.getByRole("status").textContent).toBe(t.copied);
     fireEvent.click(screen.getByRole("button", { name: t.emailCode }));
     expect(state.send).toHaveBeenCalledWith({
       invitationId: invitation.invitationId,
@@ -173,7 +183,7 @@ it.each(["en", "zh"] as const)(
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(
       screen.getByRole("link", { name: t.continueSignup }).getAttribute("href"),
-    ).toBe("/register?invitation=receipt123&code=AB3D7");
+    ).toBe("/register-account?invitation=receipt123&code=AB3D7");
     await waitFor(() => expect(document.activeElement).toBe(backupTrigger));
     fireEvent.click(backupTrigger);
     expect(screen.getByText(invitation.code)).toBeTruthy();
@@ -181,13 +191,23 @@ it.each(["en", "zh"] as const)(
 );
 
 it("keeps the backup code modal after failed email and prevents closing or leaving during a pending write", async () => {
+  let resolveRemember!: () => void;
+  state.remember.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        resolveRemember = resolve;
+      }),
+  );
   const { rerender } = render(view());
-  await screen.findByRole("link", {
-    name: en.accountInvitation.continueSignup,
-  });
   fireEvent.click(
     screen.getByRole("button", { name: en.accountInvitation.backupCodeHelp }),
   );
+  await act(async () => {
+    resolveRemember();
+  });
+  await screen.findByRole("link", {
+    name: en.accountInvitation.continueSignup,
+  });
   state.pending = true;
   rerender(view());
   expect(
@@ -204,6 +224,7 @@ it("keeps the backup code modal after failed email and prevents closing or leavi
   expect(
     screen.getByRole("link", { name: en.accountInvitation.continueSignup }),
   ).toBeTruthy();
+  expect(state.replace).not.toHaveBeenCalled();
 });
 
 it("auto-opens the backup code modal with manual-verification recovery when the browser handoff fails", async () => {
@@ -221,4 +242,5 @@ it("auto-opens the backup code modal with manual-verification recovery when the 
   expect(
     screen.getByRole("link", { name: en.accountInvitation.continueSignup }),
   ).toBeTruthy();
+  expect(state.replace).not.toHaveBeenCalled();
 });

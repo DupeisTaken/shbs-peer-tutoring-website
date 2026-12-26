@@ -129,7 +129,11 @@ export default async function LocalizationLayout({
         />
 
         {/* Dedicated sidebar-free Translations workspace for every authorized editor and reviewer. */}
-        <main id="main-content" className="min-w-0">
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="focus-visible:outline-accent-500 min-w-0 focus-visible:outline-2 focus-visible:-outline-offset-2"
+        >
           {content}
         </main>
       </div>

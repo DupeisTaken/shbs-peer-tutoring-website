@@ -30,6 +30,7 @@ const state = vi.hoisted(() => ({
     }>
   >(),
   baseCatalogReads: vi.fn(),
+  pendingCountRefresh: vi.fn<() => Promise<void>>(),
   fail: undefined as undefined | (() => void),
   accept: undefined as undefined | (() => Promise<void>),
   languages: ["en", "zh"],
@@ -89,7 +90,6 @@ vi.mock("~/trpc/react", async () => {
                     ? {
                         zh: {
                           "common.title": "原标题",
-                          "other.subtitle": "Other text",
                         },
                       }
                     : {}),
@@ -197,7 +197,10 @@ vi.mock("~/trpc/react", async () => {
             fetch: state.fetchOverrides,
           },
         },
-        translationReview: { list: { invalidate: state.refresh } },
+        translationReview: {
+          list: { invalidate: state.refresh },
+          pendingCount: { invalidate: state.pendingCountRefresh },
+        },
       }),
     },
   };
@@ -232,6 +235,7 @@ beforeEach(() => {
     refOverrides: {},
   }));
   state.baseCatalogReads.mockReset();
+  state.pendingCountRefresh.mockReset().mockResolvedValue(undefined);
   state.fail = undefined;
   state.accept = undefined;
   sessionStorage.clear();
@@ -271,9 +275,10 @@ it("exposes namespace expansion and associates each editor with its save boundar
   render(<TranslationStrings />);
   const namespace = screen.getByRole("button", { name: /^Common/ });
   expect(namespace.getAttribute("aria-expanded")).toBe("false");
-  const panelId = namespace.getAttribute("aria-controls")!;
+  expect(namespace.getAttribute("aria-controls")).toBeNull();
   toggle();
   expect(namespace.getAttribute("aria-expanded")).toBe("true");
+  const panelId = namespace.getAttribute("aria-controls")!;
   expect(document.getElementById(panelId)?.contains(field())).toBe(true);
   const helpId = field().getAttribute("aria-describedby")!;
   expect(document.getElementById(helpId)?.textContent).toBe(
@@ -281,13 +286,22 @@ it("exposes namespace expansion and associates each editor with its save boundar
   );
   toggle();
   expect(namespace.getAttribute("aria-expanded")).toBe("false");
-  fireEvent.change(
-    screen.getByRole("textbox", { name: "localization.searchLabel" }),
-    { target: { value: "common" } },
-  );
+  expect(namespace.getAttribute("aria-controls")).toBeNull();
+  const searchbox = screen.getByRole("searchbox", {
+    name: "localization.searchLabel",
+  });
+  fireEvent.change(searchbox, { target: { value: "common" } });
   expect(namespace.getAttribute("aria-expanded")).toBe("true");
   expect(namespace.getAttribute("aria-controls")).toBe(panelId);
   expect(document.getElementById(panelId)?.contains(field())).toBe(true);
+  // Collapsing an accordion header works during search mode too.
+  toggle();
+  expect(namespace.getAttribute("aria-expanded")).toBe("false");
+  // Clear returns focus to searchbox.
+  fireEvent.click(
+    screen.getByRole("button", { name: "localization.clearSearch" }),
+  );
+  expect(document.activeElement).toBe(searchbox);
   expect(state.write).not.toHaveBeenCalled();
 });
 
@@ -315,12 +329,12 @@ it("retains a failed string draft across namespace, search and locale changes", 
   });
   await waitFor(() => expect(field().disabled).toBe(false));
   fireEvent.change(
-    screen.getByRole("textbox", { name: "localization.searchLabel" }),
+    screen.getByRole("searchbox", { name: "localization.searchLabel" }),
     { target: { value: "other" } },
   );
   expect(screen.queryByLabelText("common.title")).toBeNull();
   fireEvent.change(
-    screen.getByRole("textbox", { name: "localization.searchLabel" }),
+    screen.getByRole("searchbox", { name: "localization.searchLabel" }),
     { target: { value: "" } },
   );
   expect(field().value).toBe("Unsaved English");
@@ -390,8 +404,23 @@ it("recovers an accepted translation through reads without submitting it twice",
     fireEvent.click(screen.getByRole("button", { name: "uiPatterns.retry" }));
   });
   expect(field().disabled).toBe(false);
+  expect(state.pendingCountRefresh).toHaveBeenCalled();
   fireEvent.blur(field());
   expect(state.write).toHaveBeenCalledOnce();
   // Each refresh fetches dynamic overrides once (never re-fetching static baseCatalog).
   expect(state.fetchOverrides).toHaveBeenCalledTimes(2);
+});
+
+it("filters untranslated rows using base-catalog bundle provenance instead of English equality", () => {
+  render(<TranslationStrings />);
+  fireEvent.change(
+    screen.getByRole("combobox", { name: "localization.targetLanguage" }),
+    { target: { value: "zh" } },
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: "localization.filterUntranslated" }),
+  );
+  expect(screen.queryByLabelText("common.title")).toBeNull();
+  expect(screen.getByLabelText("other.subtitle")).toBeTruthy();
+  expect(screen.getByRole("status").textContent).toBe("localization.count");
 });

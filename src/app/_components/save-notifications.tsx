@@ -1,26 +1,61 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { TUTOR_ACCESS_REVOKED_PROMOTION_MESSAGE } from "~/lib/tutor-promotion";
 import { localizedLegacySignupDeclineError } from "~/lib/legacy-signup-decline-error";
 import { localizedPatrolCorrectionError } from "~/lib/patrol-correction-error";
 import { localizedStaleRecordError } from "~/lib/stale-record-error";
 import { errorRecoveryKey } from "~/lib/client-error-message";
+import {
+  localizeAccountError,
+  localizeClientError,
+} from "~/lib/account-error-message";
 import { ProfilePolicyError } from "./profile-policy-error";
 import { TranslationReviewError } from "./translation-review-error";
+import { useSafeLocale } from "./use-safe-locale";
 import { TRANSLATION_PAGE_MISSING } from "~/lib/translation-review-errors";
 import {
   DEFAULT_AUTO_DISMISS_MS,
   DEFAULT_ERROR_AUTO_DISMISS_MS,
   NotificationViewport,
   ToastCard,
+  hasMatchingSpecificErrorToast,
   hasRecentSpecificSuccessToast,
+  normalizeErrorToastIdentity,
+  specificErrorIdentitiesMatch,
+  subscribeSpecificErrorMount,
   subscribeSpecificSuccessMount,
+  type SpecificErrorIdentity,
 } from "./ui/top-toast";
 
 export { NotificationViewport };
 
-type Result = { kind: "success" | "error"; message?: string; id: number };
+type Result = {
+  kind: "success" | "error";
+  message?: string;
+  errorKey?: string;
+  id: number;
+};
+
+function globalErrorsCollapse(existing: Result, incoming: Result): boolean {
+  if (existing.kind !== "error" || incoming.kind !== "error") return false;
+  const existingKey = normalizeErrorToastIdentity(existing.errorKey);
+  const incomingKey = normalizeErrorToastIdentity(incoming.errorKey);
+  if (existingKey && incomingKey) {
+    return existingKey === incomingKey;
+  }
+  return existing.message === incoming.message;
+}
+
+const PROFILE_POLICY_ERROR_KEYS = {
+  PROFILE_LATIN_NAME_REQUIRED: "latinRequired",
+  PROFILE_NAME_FIELDS_REQUIRED: "nameFieldsRequired",
+  PROFILE_LATIN_LEGAL_NAME_REQUIRED: "latinLegalRequired",
+  PROFILE_GRADE_NOT_OFFERED: "gradeNotOffered",
+  PROFILE_POLICY_CHANGED: "conflict",
+  PROFILE_PROGRAM_YEAR_CHANGED: "yearChanged",
+  PROFILE_NO_CURRENT_YEAR: "noCurrentYear",
+} as const;
 
 /** Only settled mutation results enter this live region; both saved and error popups auto-fade when done (pausing on hover/focus). */
 export function SaveNotifications() {
@@ -41,9 +76,14 @@ export function SaveNotifications() {
   const signedInSignup = useTranslations("public.signedInSignup");
   const saveErrors = useTranslations("saveErrors");
   const errorRecovery = useTranslations("errorRecovery");
+  const translationEditor = useTranslations("translationEditor");
+  const profilePolicy = useTranslations("profilePolicy");
+  const locale = useSafeLocale();
   const [results, setResults] = useState<Result[]>([]);
 
-  const resolveErrorMessage = (message: string | undefined) => {
+  const resolveSpecificErrorText = (
+    message: string | undefined,
+  ): string | null => {
     if (!message) return null;
     const stale = localizedStaleRecordError(message, saveErrors);
     if (stale) return stale;
@@ -55,7 +95,9 @@ export function SaveNotifications() {
       return interview("tutoringAccessRevoked");
     }
     if (message === TRANSLATION_PAGE_MISSING) {
-      return <TranslationReviewError message={message} />;
+      return translationEditor.has("pageTarget.missingRecovery")
+        ? translationEditor("pageTarget.missingRecovery")
+        : null;
     }
     if (message === "ACADEMIC_CONFIRMATION_REQUIRED") {
       return academics("confirmationRequired");
@@ -134,28 +176,79 @@ export function SaveNotifications() {
     if (errorRecoveryKey({ message }) === "errorRecovery.network") {
       return errorRecovery("network");
     }
-    return <ProfilePolicyError message={message} />;
+    if (message.startsWith("PROFILE_")) {
+      if (Object.hasOwn(PROFILE_POLICY_ERROR_KEYS, message)) {
+        const key =
+          PROFILE_POLICY_ERROR_KEYS[
+            message as keyof typeof PROFILE_POLICY_ERROR_KEYS
+          ];
+        return profilePolicy.has(key) ? profilePolicy(key) : null;
+      }
+      return localizeAccountError(message, locale);
+    }
+    const genericFallback = errorRecovery("generic");
+    const localized = localizeClientError(message, locale, genericFallback);
+    return localized === genericFallback ? null : localized;
+  };
+
+  const resolveErrorIdentity = (
+    message: string | undefined,
+    errorKey?: string,
+  ): SpecificErrorIdentity => {
+    const messages: string[] = [];
+    if (message) messages.push(message);
+    const localized = resolveSpecificErrorText(message);
+    if (localized) messages.push(localized);
+    return { key: errorKey ?? null, messages };
+  };
+
+  const resolveErrorIdentityRef = useRef(resolveErrorIdentity);
+  useLayoutEffect(() => {
+    resolveErrorIdentityRef.current = resolveErrorIdentity;
+  });
+
+  const resolveErrorMessage = (message: string | undefined) => {
+    if (!message) return null;
+    if (message === TRANSLATION_PAGE_MISSING) {
+      return <TranslationReviewError message={message} />;
+    }
+    if (message.startsWith("PROFILE_")) {
+      return <ProfilePolicyError message={message} />;
+    }
+    return (
+      resolveSpecificErrorText(message) ??
+      localizeClientError(message, locale, errorRecovery("generic"))
+    );
   };
 
   useEffect(() => {
     let sequence = 0;
     const onResult = (event: Event) => {
       const detail = (event as CustomEvent<Omit<Result, "id">>).detail;
-      // Avoid stacking a generic "Changes saved" popup when a mounted form
-      // already presented its own specific saved popup inside the shared viewport.
+      // Avoid stacking a generic "Changes saved" or matching error popup when
+      // a mounted form already presented its own specific popup for the same
+      // failure inside the shared viewport.
       if (detail.kind === "success" && hasRecentSpecificSuccessToast()) {
+        return;
+      }
+      if (
+        detail.kind === "error" &&
+        hasMatchingSpecificErrorToast(
+          resolveErrorIdentityRef.current(detail.message, detail.errorKey),
+        )
+      ) {
         return;
       }
       const next = {
         ...detail,
         id: ++sequence,
       };
-      // Keep unresolved failures across later writes. Repeat errors collapse without losing their text.
+      // Keep unresolved failures across later writes. Repeat errors collapse
+      // only when they share the same explicit key (or unkeyed identical text).
       setResults((current) => [
         ...current.filter(
           (item) =>
-            item.kind === "error" &&
-            !(next.kind === "error" && item.message === next.message),
+            item.kind === "error" && !globalErrorsCollapse(item, next),
         ),
         next,
       ]);
@@ -165,13 +258,29 @@ export function SaveNotifications() {
         const next = current.filter((item) => item.kind === "error");
         return next.length === current.length ? current : next;
       });
+    const clearMatchingError = (mountedIdentity: SpecificErrorIdentity) =>
+      setResults((current) => {
+        const next = current.filter((item) => {
+          if (item.kind !== "error") return true;
+          const itemIdentity = resolveErrorIdentityRef.current(
+            item.message,
+            item.errorKey,
+          );
+          return !specificErrorIdentitiesMatch(itemIdentity, mountedIdentity);
+        });
+        return next.length === current.length ? current : next;
+      });
     window.addEventListener("admin-save-result", onResult);
     window.addEventListener("approval-queued", clearSuccess);
-    const unsubscribeSpecific = subscribeSpecificSuccessMount(clearSuccess);
+    const unsubscribeSpecificSuccess =
+      subscribeSpecificSuccessMount(clearSuccess);
+    const unsubscribeSpecificError =
+      subscribeSpecificErrorMount(clearMatchingError);
     return () => {
       window.removeEventListener("admin-save-result", onResult);
       window.removeEventListener("approval-queued", clearSuccess);
-      unsubscribeSpecific();
+      unsubscribeSpecificSuccess();
+      unsubscribeSpecificError();
     };
   }, []);
 

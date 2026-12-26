@@ -104,6 +104,57 @@ export function isAdminSaveMutation(key: readonly unknown[] | undefined) {
   );
 }
 
+/**
+ * Explicit mutation metadata for suppressing global admin error toasts when a
+ * component owns its own error toast / inline recovery surface.
+ */
+export const COMPONENT_OWNED_ERROR_META = {
+  errorToastOwner: "component",
+} as const;
+
+function hasComponentOwnedErrorToast(
+  meta: Record<string, unknown> | undefined,
+): boolean {
+  return (
+    meta?.errorToastOwner === "component" ||
+    meta?.suppressGlobalErrorToast === true
+  );
+}
+
+type AdminSaveResultDetail =
+  | { kind: "success" }
+  | { kind: "error"; message: string; errorKey?: string };
+
+function emitSaveResult(detail: AdminSaveResultDetail) {
+  window.dispatchEvent(new CustomEvent("admin-save-result", { detail }));
+}
+
+function resolveMutationErrorKey(mutation: {
+  mutationId?: number;
+  options: {
+    mutationKey?: readonly unknown[];
+    meta?: Record<string, unknown>;
+  };
+}): string | undefined {
+  const explicitKey = mutation.options.meta?.errorKey;
+  if (typeof explicitKey === "string" && explicitKey.trim().length > 0) {
+    return explicitKey.trim();
+  }
+  const path = mutation.options.mutationKey?.[0];
+  const operation =
+    Array.isArray(path) && path.every((part) => typeof part === "string")
+      ? path.join(".")
+      : null;
+  if (operation && typeof mutation.mutationId === "number") {
+    return `${operation}#${mutation.mutationId}`;
+  }
+  if (operation) return operation;
+  if (typeof mutation.mutationId === "number") {
+    return `mutation#${mutation.mutationId}`;
+  }
+  return undefined;
+}
+
 export const createQueryClient = () => {
   const client = new QueryClient({
     mutationCache: new MutationCache({
@@ -113,13 +164,9 @@ export const createQueryClient = () => {
           window.location.pathname.startsWith("/admin") &&
           isAdminSaveMutation(mutation.options.mutationKey)
         )
-          window.dispatchEvent(
-            new CustomEvent("admin-save-result", {
-              detail: { kind: "success" },
-            }),
-          );
+          emitSaveResult({ kind: "success" });
       },
-      onError(error) {
+      onError(error, _variables, _context, mutation) {
         if (typeof window !== "undefined" && error instanceof TRPCClientError) {
           const id = (error as TRPCClientError<AppRouter>).data?.approvalId;
           if (id) {
@@ -131,13 +178,15 @@ export const createQueryClient = () => {
         }
         if (
           typeof window !== "undefined" &&
-          window.location.pathname.startsWith("/admin")
+          window.location.pathname.startsWith("/admin") &&
+          isAdminSaveMutation(mutation.options.mutationKey) &&
+          !hasComponentOwnedErrorToast(mutation.options.meta)
         )
-          window.dispatchEvent(
-            new CustomEvent("admin-save-result", {
-              detail: { kind: "error", message: error.message },
-            }),
-          );
+          emitSaveResult({
+            kind: "error",
+            message: error.message,
+            errorKey: resolveMutationErrorKey(mutation),
+          });
       },
     }),
     defaultOptions: {

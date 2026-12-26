@@ -13,7 +13,12 @@ import {
 } from "react";
 
 import { ArrowRightIcon, ChevronDownIcon } from "~/app/_components/icons";
-import { shouldIgnorePopoverEscape } from "~/app/_components/popover-escape";
+import {
+  notifyPopoverOpened,
+  onPopoverFocusExit,
+  onSiblingPopoverOpen,
+  shouldIgnorePopoverEscape,
+} from "~/app/_components/popover-escape";
 import { useClampedPopover } from "~/app/_components/use-clamped-popover";
 
 export type HeaderMenuItem = {
@@ -128,42 +133,59 @@ export function HeaderMenu({
   const panelId = `${id}-panel`;
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const focusPanelOnOpenRef = useRef(false);
   const [localOpen, setLocalOpen] = useState(false);
   const open = group ? group.openId === id : localOpen;
   const panelRef = useClampedPopover<HTMLDivElement>(open);
   const close = useCallback(() => {
+    focusPanelOnOpenRef.current = false;
     if (group) group.setOpenId(null);
     else setLocalOpen(false);
   }, [group]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || !rootRef.current) return;
+    const root = rootRef.current;
+    notifyPopoverOpened(root);
+
+    if (focusPanelOnOpenRef.current) {
+      focusPanelOnOpenRef.current = false;
+      const firstFocusable = panelRef.current?.querySelector<HTMLElement>(
+        'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
+      );
+      (firstFocusable ?? panelRef.current)?.focus();
+    }
 
     const closeOnOutsidePointer = (event: PointerEvent) => {
-      if (!rootRef.current?.contains(event.target as Node)) close();
+      if (!root.contains(event.target as Node)) close();
     };
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (shouldIgnorePopoverEscape(rootRef.current, event)) return;
+      if (shouldIgnorePopoverEscape(root, event)) return;
       event.preventDefault();
       event.stopPropagation();
       close();
       triggerRef.current?.focus();
     };
+    const offSibling = onSiblingPopoverOpen(root, close);
+    const offFocusExit = onPopoverFocusExit(root, close);
 
     document.addEventListener("pointerdown", closeOnOutsidePointer);
     document.addEventListener("keydown", closeOnEscape);
     return () => {
+      offSibling();
+      offFocusExit();
       document.removeEventListener("pointerdown", closeOnOutsidePointer);
       document.removeEventListener("keydown", closeOnEscape);
     };
-  }, [close, open]);
+  }, [close, open, panelRef]);
 
   if (items.length === 0 && !children && !footerAction) return null;
 
   const sections = groupHeaderMenuItems(items);
 
-  const toggle = () => {
+  const toggle = (fromKeyboard: boolean) => {
     const next = !open;
+    focusPanelOnOpenRef.current = next && fromKeyboard;
     if (group) group.setOpenId(next ? id : null);
     else setLocalOpen(next);
   };
@@ -176,13 +198,19 @@ export function HeaderMenu({
       <button
         ref={triggerRef}
         type="button"
-        aria-controls={panelId}
+        aria-controls={open ? panelId : undefined}
         aria-expanded={open}
         aria-haspopup="dialog"
-        onClick={toggle}
+        onClick={(event) => toggle(event.detail === 0)}
+        onKeyDown={(event) => {
+          if (event.key === "ArrowDown" && !open) {
+            event.preventDefault();
+            toggle(true);
+          }
+        }}
         className={`flex max-w-full cursor-pointer items-center gap-1.5 whitespace-normal ${
           tone === "ghost"
-            ? `focus-visible:ring-accent-500 rounded-md px-2.5 text-[13px] font-medium text-slate-600 transition hover:bg-slate-100 hover:text-slate-950 focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden ${
+            ? `focus-visible:ring-focus-ring rounded-md px-2.5 text-[13px] font-medium text-slate-600 transition hover:bg-slate-100 hover:text-slate-950 focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden ${
                 compact ? "min-h-11 lg:min-h-8" : "min-h-11"
               }`
             : `btn-sm gap-2 ${
@@ -205,8 +233,9 @@ export function HeaderMenu({
           ref={panelRef}
           id={panelId}
           role="dialog"
+          tabIndex={-1}
           aria-label={label}
-          className={`popover-surface scrollbar-hidden absolute z-30 max-w-[calc(100vw-2rem)] min-w-56 overflow-y-auto p-1.5 ${
+          className={`popover-surface scrollbar-hidden absolute z-30 max-w-[calc(100vw-2rem)] min-w-[min(14rem,calc(100vw-2rem))] overflow-y-auto overscroll-contain p-1.5 focus:outline-hidden ${
             compact
               ? "mt-3 max-h-[calc(100dvh-8.75rem)] lg:mt-5 lg:max-h-[calc(100dvh-5.25rem)]"
               : "mt-2 max-h-[calc(100dvh-4.5rem)]"
@@ -244,7 +273,7 @@ export function HeaderMenu({
                           href={item.href}
                           lang={item.lang}
                           onClick={close}
-                          className={`focus-visible:ring-accent-500 flex min-h-11 flex-col justify-center rounded-lg px-3 py-2 text-sm leading-snug font-medium whitespace-normal text-slate-700 transition-colors hover:bg-slate-100/80 hover:text-slate-950 focus-visible:ring-2 focus-visible:outline-hidden lg:min-h-8 lg:py-1.5 ${
+                          className={`focus-visible:ring-focus-ring flex min-h-11 flex-col justify-center rounded-lg px-3 py-2 text-sm leading-snug font-medium whitespace-normal text-slate-700 transition-colors hover:bg-slate-100/80 hover:text-slate-950 focus-visible:ring-2 focus-visible:outline-hidden lg:min-h-8 lg:py-1.5 ${
                             item.group ? "mx-1.5" : ""
                           }`}
                         >
@@ -288,7 +317,7 @@ export function HeaderMenu({
                   href={footerAction.href}
                   lang={footerAction.lang}
                   onClick={close}
-                  className="group/footer focus-visible:ring-accent-500 text-accent-700 hover:bg-accent-50/70 hover:text-accent-800 flex min-h-11 w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-sm leading-snug font-semibold whitespace-normal transition-colors focus-visible:ring-2 focus-visible:outline-hidden lg:min-h-8 lg:py-1.5"
+                  className="group/footer focus-visible:ring-focus-ring text-accent-700 hover:bg-accent-50/70 hover:text-accent-800 flex min-h-11 w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-sm leading-snug font-semibold whitespace-normal transition-colors focus-visible:ring-2 focus-visible:outline-hidden lg:min-h-8 lg:py-1.5"
                 >
                   <span className="min-w-0 break-words">
                     {footerAction.label}

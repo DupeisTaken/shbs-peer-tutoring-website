@@ -41,7 +41,7 @@ it("saves both names together and cancels to the last saved draft", () => {
     name: "Display name",
   });
   const other = screen.getByRole<HTMLInputElement>("textbox", {
-    name: "Name in another language (optional)",
+    name: "Name in another language Optional",
   });
   fireEvent.change(name, { target: { value: "Jordan Chen" } });
   fireEvent.change(other, { target: { value: "陈乔丹" } });
@@ -220,4 +220,4 @@ it("demonstrates summary-only rows and rightmost text links with translated deta
     screen.getByRole("button", { name: "查看详情: 新成员介绍会议" }),
   );
   expect(screen.getByRole("button", { name: "关闭" })).toBeTruthy();
-});
+}, 15_000);

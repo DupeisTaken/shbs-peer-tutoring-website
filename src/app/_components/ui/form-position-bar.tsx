@@ -11,6 +11,10 @@ import {
 } from "react";
 import * as nextIntl from "next-intl";
 import { getStickyHeaderHeight } from "../page-contents-nav";
+import {
+  getTopLevelInvalidTargets,
+  resolveFocusableInvalidTarget,
+} from "./form-validation";
 
 export type FormPositionSection = {
   id: string;
@@ -132,40 +136,11 @@ function useFormPositionLabels(labelOverride?: string): FormPositionLabels {
   };
 }
 
-const INVALID_SELECTOR = '[aria-invalid="true"], [data-invalid="true"]';
-const FOCUSABLE_SELECTOR = [
-  "input:not(:disabled):not([type='hidden'])",
-  "select:not(:disabled)",
-  "textarea:not(:disabled)",
-  "button:not(:disabled)",
-  "[tabindex]:not([tabindex='-1'])",
-].join(", ");
-
 const SECTION_TOP_GAP = 24;
 const ACTIVE_THRESHOLD_GAP = 48;
 const MANUAL_SCROLL_DRIFT_PX = 8;
 const MAX_LABEL_GAP_PX = 96;
 const MAX_SECTION_HEADING_INCLUDE_PX = 120;
-
-/** Returns distinct top-level visible, interactive invalid elements within a section so
- * a group wrapper (`data-invalid="true"`) containing an invalid input counts once instead
- * of twice, and hidden/disabled preview fields never inflate counts or hijack focus. */
-function getTopLevelInvalidTargets(root: HTMLElement): HTMLElement[] {
-  const matched = Array.from(
-    root.querySelectorAll<HTMLElement>(INVALID_SELECTOR),
-  );
-  return matched.filter((el) => {
-    if (
-      el.closest("[hidden], [inert], fieldset:disabled") ||
-      el.matches(":disabled")
-    ) {
-      return false;
-    }
-    const ancestor = el.parentElement?.closest(INVALID_SELECTOR);
-    if (ancestor && root.contains(ancestor)) return false;
-    return true;
-  });
-}
 
 function getScrollPane(anchor: HTMLElement | null): HTMLElement | null {
   if (!anchor || typeof window === "undefined") return null;
@@ -325,11 +300,7 @@ function scrollTargetBelowHeader(
   const viewportHeight =
     pane && pane.clientHeight > 0 ? pane.clientHeight : window.innerHeight;
   const availableViewportHeight = Math.max(0, viewportHeight - clearance);
-  const focusable = focusControl
-    ? target.matches(FOCUSABLE_SELECTOR)
-      ? target
-      : target.querySelector<HTMLElement>(FOCUSABLE_SELECTOR)
-    : null;
+  const focusable = focusControl ? resolveFocusableInvalidTarget(target) : null;
   const targetTop = focusControl
     ? getInvalidScrollTop(target, focusable, section, availableViewportHeight)
     : target.getBoundingClientRect().top;
@@ -598,6 +569,9 @@ export function FormPositionBar({
         "hidden",
         "disabled",
         "inert",
+        "open",
+        "style",
+        "class",
       ],
     });
 
@@ -750,6 +724,14 @@ export function FormPositionBar({
     return navList;
   }
 
+  const invalidSections = sections.filter(
+    (section) => (invalidCounts[section.id] ?? 0) > 0,
+  );
+  const totalInvalidCount = invalidSections.reduce(
+    (sum, section) => sum + (invalidCounts[section.id] ?? 0),
+    0,
+  );
+
   return (
     <>
       {/* Subtle 2px top-edge scroll hairline for non-sticky public forms only
@@ -768,6 +750,43 @@ export function FormPositionBar({
           style={{ transform: "scaleX(0)" }}
         />
       </div>
+
+      {/* Compact post-attempt error summary on viewports below `xl` where the outer
+          margin rail is hidden. Deliberately takes no automatic focus so
+          `useFormValidation`'s `focusFirstInvalid` remains the sole focus owner. */}
+      {invalidSections.length > 0 && (
+        <div
+          data-form-error-summary=""
+          className="no-print mb-4 rounded-lg border border-red-200 bg-red-50/90 px-3.5 py-2.5 text-sm text-red-900 xl:hidden"
+        >
+          <p role="status" className="font-semibold text-red-800">
+            {copy.issuesInSection(totalInvalidCount)}
+          </p>
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {invalidSections.map((section) => {
+              const count = invalidCounts[section.id] ?? 0;
+              return (
+                <button
+                  key={section.id}
+                  type="button"
+                  data-form-summary-waypoint={section.id}
+                  aria-label={`${section.label} (${copy.issuesInSection(count)})`}
+                  onClick={() => handleSelectSection(section.id)}
+                  className="focus-visible:ring-accent-500 inline-flex min-h-11 items-center gap-1.5 rounded-md border border-red-300 bg-white px-2.5 py-1 text-xs font-medium text-red-800 transition hover:bg-red-50 focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:outline-hidden lg:min-h-8"
+                >
+                  <span>{section.label}</span>
+                  <span
+                    aria-hidden="true"
+                    className="rounded-full bg-red-100 px-1.5 py-0.5 text-[11px] font-semibold text-red-700"
+                  >
+                    {count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Quiet editorial margin rail on wide desktop (`xl+`): sits outside the centered
           form card with zero visual boxes and leaves the top floating zone untouched. */}

@@ -43,9 +43,18 @@ export default async function TutorDashboard() {
   if (!session?.user) redirect("/signin");
   if (!session.tutorId) redirect("/admin");
 
-  // Run all independent dashboard SSR reads in a single parallel wave instead of 4 sequential waits.
+  // Run all independent dashboard SSR reads in a single parallel wave instead of sequential waits.
   const isChairByRole = isInterviewChairRole(session.role);
-  const [me, t, total, features, interviewAssignmentCount] = await Promise.all([
+  const [
+    me,
+    t,
+    total,
+    features,
+    interviewAssignmentCount,
+    mySubjectsData,
+    selectedSlotCount,
+    workloadPref,
+  ] = await Promise.all([
     api.tutor.me(),
     getTranslations(),
     api.tutor.myMonthlyTotal(),
@@ -55,7 +64,40 @@ export default async function TutorDashboard() {
       : db.interviewAssignment.count({
           where: { tutorId: session.tutorId },
         }),
+    api.subjectAvailability?.mySubjects?.().catch(() => null) ??
+      Promise.resolve(null),
+    db.tutorAvailability?.count
+      ? db.tutorAvailability
+          .count({
+            where: { tutorId: session.tutorId, slot: { active: true } },
+          })
+          .catch(() => null)
+      : Promise.resolve(null),
+    api.tutor?.workloadPreference?.().catch(() => null) ??
+      Promise.resolve(null),
   ]);
+  const subjectSummary = mySubjectsData
+    ? (() => {
+        const qualifiedRows = mySubjectsData.rows.filter(
+          (row) => row.qualified,
+        );
+        return {
+          qualified: qualifiedRows.length,
+          willing: qualifiedRows.filter((row) => row.willing === true).length,
+          unwilling: qualifiedRows.filter((row) => row.willing === false)
+            .length,
+          unknown: qualifiedRows.filter((row) => row.willing === null).length,
+        };
+      })()
+    : null;
+  const availabilitySummary =
+    selectedSlotCount !== null
+      ? {
+          selectedSlots: selectedSlotCount,
+          preferredMaximum:
+            workloadPref !== null ? workloadPref.preferredMaximum : undefined,
+        }
+      : null;
 
   // Inactive tutors (pending / graduated / opted-out / archived) keep read-only access to their
   // own history — no tutoring actions. Mutations are additionally blocked server-side by
@@ -232,8 +274,15 @@ export default async function TutorDashboard() {
               tabIndex={-1}
               className="scroll-mt-6 space-y-4"
             >
-              <SubjectWillingness />
-              <TimeAvailability active={!inactive} />
+              <SubjectWillingness
+                {...(subjectSummary ? { summary: subjectSummary } : {})}
+              />
+              <TimeAvailability
+                active={!inactive}
+                {...(availabilitySummary
+                  ? { summary: availabilitySummary }
+                  : {})}
+              />
             </section>
           </div>
         }

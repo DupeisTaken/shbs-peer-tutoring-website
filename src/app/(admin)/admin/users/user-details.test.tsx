@@ -311,7 +311,7 @@ it("does not mount private details for a read-only observer", () => {
 it("keeps summary Tutor suppression and distinct badge families without lifecycle assumptions", () => {
   mount(<MembershipBadges membership={membership} />);
   expect(screen.queryByText("Tutee")).toBeNull();
-  expect(screen.getByText("Admin").className).toContain("indigo");
+  expect(screen.getByText("Admin").className).toContain("accent");
   expect(screen.getByText("Tutor").className).toContain("teal");
   expect(screen.getByText("Translator").className).toContain("amber");
   cleanup();

@@ -353,7 +353,7 @@ Open: `/history`
 
 2. **Browse the retained evidence** Use each session, meeting and amendment list's own page controls. Tutor session-hour summaries exclude separate manual hour amendments; inspect those separately when comparing totals.
 
-3. **Accept exact historical access when invited** An alumnus without a login can verify the exact invited mailbox, continue from the invitation popup through account review, then review the listed source record and choose Link My History. Existing accounts use normal sign-in/recovery.
+3. **Accept exact historical access when invited** An alumnus without a login can verify the exact invited mailbox, continue automatically (or via the backup invitation receipt or code) through account review, then review the listed source record and choose Link My History. Existing accounts use normal sign-in/recovery.
 
 ### What happens next
 

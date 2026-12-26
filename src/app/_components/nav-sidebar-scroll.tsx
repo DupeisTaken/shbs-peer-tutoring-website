@@ -349,8 +349,8 @@ export function NavSidebarScrollShell({
           data-sidebar-thumb=""
           className={`absolute top-0 left-1/2 w-[3px] -translate-x-1/2 rounded-full transition-colors duration-150 ease-out will-change-transform ${
             dragging
-              ? "bg-slate-900/35"
-              : "bg-slate-900/18 group-hover/rail:bg-slate-900/32"
+              ? "bg-slate-900/65"
+              : "bg-slate-900/50 group-hover/rail:bg-slate-900/60"
           }`}
         />
       </div>

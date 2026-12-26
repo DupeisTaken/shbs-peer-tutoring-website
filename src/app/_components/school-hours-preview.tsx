@@ -256,7 +256,6 @@ export function SchoolHoursIndividuals({
       {/* Both responsive views preserve the same reconciliation order. */}
       <ul
         aria-label={t("individualAmounts")}
-        role="list"
         className="space-y-3 sm:hidden print:hidden"
       >
         {rows.map((row) => (

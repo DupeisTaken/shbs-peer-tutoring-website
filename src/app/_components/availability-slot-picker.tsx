@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useId, useMemo } from "react";
 import { useLocale } from "next-intl";
 import { formatWeekday, minToHm } from "~/lib/time";
 
@@ -36,6 +36,7 @@ export function AvailabilitySlotPicker({
   className = "",
 }: AvailabilitySlotPickerProps) {
   const locale = useLocale();
+  const baseId = useId();
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
 
   const slotsByDay = useMemo(() => {
@@ -67,15 +68,21 @@ export function AvailabilitySlotPicker({
     >
       {slotsByDay.map(([day, daySlots]) => {
         const weekdayLabel = formatWeekday(day, locale);
+        const dayHeadingId = `${baseId}-day-${day}`;
         return (
           <div
             key={day}
+            role="group"
+            aria-labelledby={dayHeadingId}
             className="grid gap-2 py-3 first:pt-0 last:pb-0 sm:grid-cols-[minmax(3.25rem,auto)_minmax(0,1fr)] sm:items-center sm:gap-x-3"
           >
-            <p className="text-sm font-semibold whitespace-nowrap text-slate-800">
+            <p
+              id={dayHeadingId}
+              className="text-sm font-semibold whitespace-nowrap text-slate-800"
+            >
               {weekdayLabel}
             </p>
-            <div className="grid grid-cols-2 gap-2 md:grid-cols-3">
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,9.5rem),1fr))] gap-2">
               {daySlots.map((slot) => {
                 const checked = selectedSet.has(slot.id);
                 const disabled = isSlotDisabled?.(slot) ?? false;
@@ -83,7 +90,7 @@ export function AvailabilitySlotPicker({
                 return (
                   <label
                     key={slot.id}
-                    className={`has-[:focus-visible]:outline-accent-600 relative flex min-h-11 items-center gap-2 rounded-lg border px-2.5 py-2 text-sm leading-tight transition-colors has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 motion-reduce:transition-none sm:gap-2.5 sm:px-3 ${
+                    className={`has-[:focus-visible]:outline-focus-ring relative flex min-h-11 items-center gap-2 rounded-lg border px-2.5 py-2 text-sm leading-tight transition-colors has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 motion-reduce:transition-none sm:gap-2.5 sm:px-3 ${
                       disabled
                         ? "cursor-not-allowed border-slate-200 bg-slate-50 text-slate-500 opacity-70"
                         : checked
@@ -127,11 +134,12 @@ export function AvailabilitySlotPicker({
                     </span>
                     <span className="min-w-0 flex-1">
                       <span
-                        className={`block font-medium whitespace-nowrap tabular-nums ${
+                        className={`block font-medium whitespace-normal tabular-nums ${
                           disabled ? "text-slate-500" : "text-slate-900"
                         }`}
                       >
-                        {minToHm(slot.startMin)}–{minToHm(slot.endMin)}
+                        {minToHm(slot.startMin)}–<wbr />
+                        {minToHm(slot.endMin)}
                       </span>
                       {labelText && (
                         <span

@@ -708,7 +708,7 @@ export function AdmissionRecovery({
             </label>
             <input
               id="recovery-action"
-              className="input w-full font-mono text-xs"
+              className="input w-full font-mono text-base lg:text-xs"
               value={lookup}
               maxLength={200}
               aria-invalid={

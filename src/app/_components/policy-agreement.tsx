@@ -220,7 +220,7 @@ function PolicyModal({
         aria-label={title}
         lang={locale}
         dir={locale ? localeDirection(locale) : undefined}
-        className="focus-visible:ring-accent-500 max-h-[50dvh] overflow-y-auto py-2 text-sm leading-relaxed text-slate-700 focus-visible:ring-2 focus-visible:ring-inset focus-visible:outline-hidden forced-colors:focus-visible:-outline-offset-2"
+        className="focus-visible:ring-focus-ring max-h-[50dvh] overflow-y-auto overscroll-contain py-2 text-sm leading-relaxed text-slate-700 focus-visible:ring-2 focus-visible:ring-inset focus-visible:outline-hidden forced-colors:focus-visible:-outline-offset-2"
       >
         <Markdown>{body}</Markdown>
       </div>

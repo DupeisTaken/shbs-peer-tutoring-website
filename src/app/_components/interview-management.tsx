@@ -13,6 +13,7 @@ import { navigateNotificationFragment } from "~/lib/notification-navigation";
 import { useTranslations, useFormatter } from "next-intl";
 import { FilterToolbar, InlineNotice } from "./ui/patterns";
 import { Button, ChoiceButton } from "./ui/button";
+import { CardListSkeleton } from "./ui/skeleton";
 import {
   InterviewCompletionReview,
   InterviewWorkflowStatus,
@@ -409,20 +410,14 @@ export function InterviewManagement({
         </Button>
       </div>
     );
-  if (!data.data)
-    return data.error ? (
-      <p role="alert">
-        {data.error.message}{" "}
-        <Button onClick={() => void data.refetch()}>
-          {allT("interviewReview.refreshOnly")}
-        </Button>
-      </p>
-    ) : (
-      <p>{t("loading")}</p>
-    );
-  const { applications } = data.data;
-  const first = applications.total === 0 ? 0 : page * applications.pageSize + 1;
-  const last = Math.min(applications.total, (page + 1) * applications.pageSize);
+  const applications = data.data?.applications;
+  const first =
+    !applications || applications.total === 0
+      ? 0
+      : page * applications.pageSize + 1;
+  const last = applications
+    ? Math.min(applications.total, (page + 1) * applications.pageSize)
+    : 0;
   const date = (value: Date) =>
     format.dateTime(value, { dateStyle: "medium", timeStyle: "short" });
   return (
@@ -432,15 +427,15 @@ export function InterviewManagement({
       )}
       {data.error && (
         <InlineNotice
-          tone="warning"
-          announcement="status"
+          tone={data.data ? "warning" : "error"}
+          announcement={data.data ? "status" : "alert"}
           action={
             <Button onClick={() => void data.refetch()}>
               {allT("interviewReview.refreshOnly")}
             </Button>
           }
         >
-          {allT("uiPatterns.loadFailed")}
+          {data.data ? allT("uiPatterns.loadFailed") : data.error.message}
         </InlineNotice>
       )}
       <section className="space-y-3" aria-labelledby="interview-heading">
@@ -512,13 +507,15 @@ export function InterviewManagement({
             <FilterToolbar
               label={t("interviewFilters")}
               summary={
-                <p role="status">
-                  {t("interviewCount", {
-                    first,
-                    last,
-                    total: applications.total,
-                  })}
-                </p>
+                applications ? (
+                  <p role="status">
+                    {t("interviewCount", {
+                      first,
+                      last,
+                      total: applications.total,
+                    })}
+                  </p>
+                ) : undefined
               }
               actions={
                 <Button
@@ -623,7 +620,10 @@ export function InterviewManagement({
             </FilterToolbar>
           </form>
         </div>
-        {applications.rows.map((a) => {
+        {!applications && !data.error && (
+          <CardListSkeleton label={t("loading")} count={3} />
+        )}
+        {(applications?.rows ?? []).map((a) => {
           // Application identity keeps unrelated people with matching names separate.
           const id = `interview-${a.id}`;
           // Pending workflow labels need readable names; completed interview evidence stays raw.
@@ -766,20 +766,20 @@ export function InterviewManagement({
             </InterviewDisclosure>
           );
         })}
-        {applications.rows.length === 0 && (
+        {applications?.rows.length === 0 && (
           <p className="muted card p-6 text-center">{t("interviewEmpty")}</p>
         )}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <Button
             size="compact"
-            disabled={page === 0}
+            disabled={!applications || page === 0}
             onClick={() => setPage((p) => Math.max(0, p - 1))}
           >
             {t("previous")}
           </Button>
           <Button
             size="compact"
-            disabled={last >= applications.total}
+            disabled={!applications || last >= applications.total}
             onClick={() => setPage((p) => p + 1)}
           >
             {t("next")}

@@ -48,7 +48,7 @@ function ChairWorkspaceLink({
         strokeWidth="1.75"
         strokeLinecap="round"
         strokeLinejoin="round"
-        className="h-3.5 w-3.5 shrink-0"
+        className="h-3.5 w-3.5 shrink-0 rtl:scale-x-[-1]"
       >
         <path d="M3.5 8h9" />
         <path d="M8.75 4.25 12.5 8l-3.75 3.75" />
@@ -413,7 +413,7 @@ export function TutorSchedule({
   ];
 
   function renderOverview(overview: SessionOverview) {
-    const previewItems = upcomingPreview([
+    const allItems = [
       ...overview.items,
       ...(interviewRows?.appointments ?? []).map((row) => ({
         id: `interview:${row.id}`,
@@ -507,7 +507,19 @@ export function TutorSchedule({
           </Button>
         ),
       })),
-    ]);
+    ];
+    const previewItems = upcomingPreview(allItems);
+    // Un-truncated action items for compact triage so overdue/pending actions are never hidden by slice(0, 3).
+    const actionItems = [
+      ...new Map(
+        allItems
+          .filter((item) => item.needsAction)
+          .map((item) => [item.id, item]),
+      ).values(),
+    ].sort(
+      (a, b) =>
+        b.sortAt.getTime() - a.sortAt.getTime() || a.id.localeCompare(b.id),
+    );
     if (compact)
       return (
         // SessionAgenda renders this overview beside the agenda in every read state.
@@ -536,7 +548,7 @@ export function TutorSchedule({
           {overview.extraSourceUnavailable && (
             <p className="muted text-sm">
               {overview.extraClosedAfterEndDate
-                ? t("noExtraAfterQuarterEnd", {
+                ? t("noExtraAfterPeriodEnd", {
                     date: overview.extraClosedAfterEndDate,
                   })
                 : t("noExtraSource")}
@@ -568,22 +580,20 @@ export function TutorSchedule({
             retryLabel={t("retry")}
             onRetry={() => void meetings.refetch()}
           />
-          {previewItems.some((item) => item.needsAction) && (
+          {actionItems.length > 0 && (
             <ul className="divide-y divide-slate-200 rounded-lg border border-slate-200 px-3">
-              {previewItems
-                .filter((item) => item.needsAction)
-                .map((item) => (
-                  <li
-                    key={item.id}
-                    className="flex flex-wrap items-center justify-between gap-2 py-2"
-                  >
-                    <div>
-                      <p className="font-medium">{item.title}</p>
-                      <p className="muted text-sm">{item.detail}</p>
-                    </div>
-                    {item.action}
-                  </li>
-                ))}
+              {actionItems.map((item) => (
+                <li
+                  key={item.id}
+                  className="flex flex-wrap items-center justify-between gap-2 py-2"
+                >
+                  <div>
+                    <p className="font-medium">{item.title}</p>
+                    <p className="muted text-sm">{item.detail}</p>
+                  </div>
+                  {item.action}
+                </li>
+              ))}
             </ul>
           )}
         </div>
@@ -717,7 +727,7 @@ export function TutorSchedule({
           {overview.extraSourceUnavailable && (
             <p className="muted text-sm">
               {overview.extraClosedAfterEndDate
-                ? t("noExtraAfterQuarterEnd", {
+                ? t("noExtraAfterPeriodEnd", {
                     date: overview.extraClosedAfterEndDate,
                   })
                 : t("noExtraSource")}

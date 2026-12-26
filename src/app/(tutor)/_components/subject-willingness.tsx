@@ -9,6 +9,7 @@ import {
   type ClientErrorLike,
 } from "~/lib/client-error-message";
 import { trpcQueryKey } from "~/lib/trpc-query-key";
+import { invalidateAssignmentMatchingContext } from "~/lib/invalidate-matching-context";
 import { useSafeLocale } from "~/app/_components/use-safe-locale";
 import { ProfileDialog } from "~/app/_components/profile-dialog";
 import { useDialogPending } from "~/app/_components/ui/modal";
@@ -22,8 +23,19 @@ import {
 } from "~/app/_components/session-view-state";
 import { viewSearch } from "~/lib/session-view-state";
 
+export type SubjectWillingnessSummary = {
+  qualified: number;
+  willing: number;
+  unwilling: number;
+  unknown: number;
+};
+
 /** Keep subject intent discoverable beside qualifications, independent of timetable slots. */
-export function SubjectWillingness() {
+export function SubjectWillingness({
+  summary = null,
+}: {
+  summary?: SubjectWillingnessSummary | null;
+} = {}) {
   const t = useTranslations("subjectAvailability");
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -46,6 +58,16 @@ export function SubjectWillingness() {
         <p className="muted mt-1 max-w-xl text-sm leading-relaxed">
           {t("myHelp")}
         </p>
+        {summary && (
+          <p className="mt-2 text-xs font-medium text-slate-700 tabular-nums">
+            {t("summaryLine", {
+              qualified: summary.qualified,
+              willing: summary.willing,
+              unwilling: summary.unwilling,
+              unknown: summary.unknown,
+            })}
+          </p>
+        )}
       </div>
       <button
         ref={trigger}
@@ -102,6 +124,13 @@ function WillingnessEditor() {
   });
   // A click owns one write until settlement, including the render before isPending updates.
   const submitting = useRef(false);
+  const buttonRefs = useRef(new Map<string, HTMLButtonElement>());
+  const lastClickedChoiceRef = useRef<{
+    subjectId: string;
+    willing: boolean;
+  } | null>(null);
+  const focusMovedAwayRef = useRef(false);
+  const wasBusyRef = useRef(false);
   const [savedSeq, setSavedSeq] = useState(0);
   const save = api.subjectAvailability.setMine.useMutation({
     onSettled: () => {
@@ -114,12 +143,57 @@ function WillingnessEditor() {
         utils.subjectAvailability.mine.invalidate(),
         utils.subjectAvailability.options.invalidate(),
         utils.tutorDetails.invalidate(),
+        invalidateAssignmentMatchingContext(utils),
       ]);
     },
   });
   // Register only this mutation, even through query loading/error returns. Inherited
   // dialog work disables controls but must never be registered back as our own write.
   const busy = useDialogPending(save.isPending);
+  useEffect(() => {
+    if (!busy) return;
+    const onFocusIn = (event: FocusEvent) => {
+      const target = event.target;
+      if (
+        target instanceof HTMLElement &&
+        target !== document.body &&
+        !target.matches("dialog")
+      ) {
+        const clicked = lastClickedChoiceRef.current;
+        const clickedButton = clicked
+          ? buttonRefs.current.get(`${clicked.subjectId}:${clicked.willing}`)
+          : null;
+        if (target !== clickedButton) {
+          focusMovedAwayRef.current = true;
+        }
+      }
+    };
+    document.addEventListener("focusin", onFocusIn);
+    return () => document.removeEventListener("focusin", onFocusIn);
+  }, [busy]);
+  useEffect(() => {
+    const previouslyBusy = wasBusyRef.current;
+    wasBusyRef.current = busy;
+    if (previouslyBusy && !busy) {
+      const clicked = lastClickedChoiceRef.current;
+      const movedAway = focusMovedAwayRef.current;
+      lastClickedChoiceRef.current = null;
+      focusMovedAwayRef.current = false;
+      if (clicked && !movedAway) {
+        const active = document.activeElement;
+        const focusLostToBackdrop =
+          !active ||
+          active === document.body ||
+          active.tagName === "DIALOG";
+        const btn = buttonRefs.current.get(
+          `${clicked.subjectId}:${clicked.willing}`,
+        );
+        if (focusLostToBackdrop && btn && btn.isConnected && !btn.disabled) {
+          btn.focus();
+        }
+      }
+    }
+  }, [busy]);
   if (denied)
     return (
       <StatePanel
@@ -238,6 +312,11 @@ function WillingnessEditor() {
               {[true, false].map((willing) => (
                 <button
                   key={String(willing)}
+                  ref={(node) => {
+                    const key = `${row.id}:${willing}`;
+                    if (node) buttonRefs.current.set(key, node);
+                    else buttonRefs.current.delete(key);
+                  }}
                   type="button"
                   aria-pressed={row.willing === willing}
                   className={styles.choice}
@@ -254,6 +333,11 @@ function WillingnessEditor() {
                     )
                       return;
                     submitting.current = true;
+                    lastClickedChoiceRef.current = {
+                      subjectId: row.id,
+                      willing,
+                    };
+                    focusMovedAwayRef.current = false;
                     save.mutate({ subjectId: row.id, willing });
                   }}
                 >

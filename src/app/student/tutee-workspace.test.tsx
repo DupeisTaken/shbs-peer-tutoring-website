@@ -171,6 +171,31 @@ it("keeps unavailable data distinct from a genuine empty overview", () => {
     "Connection interrupted",
   );
   expect(screen.getByText("—")).toBeTruthy();
+  expect(screen.queryByText("whatHappensNext.title")).toBeNull();
+});
+
+it("shows requested subjects, status preview, and conditional What Happens Next on Open Requests", () => {
+  mocks.requests.mockReturnValue({
+    data: [
+      {
+        id: "req-1",
+        state: "OPEN",
+        confirmedAt: new Date("2026-09-01T00:00:00Z"),
+        subjects: [
+          { id: "s1", name: "Calculus" },
+          { id: "s2", name: "Physics" },
+        ],
+        pairings: [{ id: "p1", subject: "Calculus" }],
+        droppedSubjects: [],
+      },
+    ],
+  });
+  render(<TuteeOverview />);
+  expect(screen.getByText("Calculus · Physics")).toBeTruthy();
+  expect(screen.getByText("requestStatus.partialAssignment")).toBeTruthy();
+  expect(screen.getByText("whatHappensNext.title")).toBeTruthy();
+  expect(screen.getByText("whatHappensNext.partialAssignment")).toBeTruthy();
+  expect(screen.queryByRole("link", { name: "requestTutor" })).toBeNull();
 });
 it("shows schedules without unrelated attendance, disciplinary records or paging controls", () => {
   mocks.personal.mockReturnValue({

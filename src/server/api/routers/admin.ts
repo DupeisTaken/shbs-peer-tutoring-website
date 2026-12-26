@@ -659,6 +659,55 @@ export const adminRouter = createTRPCRouter({
   assignmentWorkloads: adminProcedure.query(({ ctx }) =>
     tutorWorkloads(ctx.db),
   ),
+  /** Scoped tutor subject willingness and active weekly slot IDs for authorized staff matching. */
+  assignmentMatchingContext: adminProcedure.query(async ({ ctx }) => {
+    // Match `isAssignableTutor` so the projection stays bounded to active,
+    // assignable tutors instead of scanning historical/inactive tutor rows.
+    const assignableTutorWhere = {
+      status: "ACTIVE" as const,
+      OR: [
+        { user: { is: null } },
+        {
+          user: {
+            is: {
+              tutorAccessRevoked: false,
+              role: { not: "VIEWER" as const },
+              suspendedAt: null,
+              mergedIntoId: null,
+              recoveryVoidedAt: null,
+              OR: [
+                { schoolDeparture: { is: null } },
+                { schoolDeparture: { is: { reason: null } } },
+                { schoolDeparture: { is: { reason: "" } } },
+              ],
+            },
+          },
+        },
+      ],
+    };
+    const [willingness, availabilities] = await Promise.all([
+      ctx.db.tutorSubjectWillingness.findMany({
+        where: {
+          tutor: assignableTutorWhere,
+          subject: { active: true },
+        },
+        select: { tutorId: true, subjectId: true, willing: true },
+      }),
+      ctx.db.tutorAvailability.findMany({
+        where: {
+          tutor: assignableTutorWhere,
+          slot: { active: true },
+        },
+        select: { tutorId: true, slotId: true },
+      }),
+    ]);
+    const slotIdsByTutor: Record<string, string[]> = {};
+    for (const row of availabilities) {
+      const list = (slotIdsByTutor[row.tutorId] ??= []);
+      if (!list.includes(row.slotId)) list.push(row.slotId);
+    }
+    return { willingness, slotIdsByTutor };
+  }),
   tutors: viewerProcedure.query(async ({ ctx }) => {
     const [term, tutors] = await Promise.all([
       ctx.db.term.findFirst({
@@ -6474,11 +6523,11 @@ export const adminRouter = createTRPCRouter({
               [tutor.user.id],
               {
                 ...notificationInAppEvent("tutee_optout_cancelled", undefined, {
-                  en: `Management cancelled the opt-out request for tutee ${req.tutee.englishName}.`,
+                  en: `Management cancelled the withdrawal request for tutee ${req.tutee.englishName}.`,
                   zh: `管理人员已取消学习伙伴 ${req.tutee.englishName} 的退出申请。`,
                 }),
-                title: "Tutee opt-out cancelled",
-                body: `An admin cancelled the opt-out for ${req.tutee.englishName}.`,
+                title: "Tutee withdrawal cancelled",
+                body: `An admin cancelled the withdrawal for ${req.tutee.englishName}.`,
                 link: "/dashboard",
               },
               tx,

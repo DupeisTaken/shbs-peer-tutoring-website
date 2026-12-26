@@ -153,13 +153,13 @@ export function SignupOpeningNotice({
         </div>
         {!hasReachedOpening && (
           <div
-            className="grid grid-cols-4 gap-4 rounded-lg bg-slate-50 px-3 py-2 text-center"
+            className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,4.75rem),1fr))] gap-2 rounded-lg bg-slate-50 px-3 py-2 text-center sm:gap-4"
             role="timer"
             aria-label={banner("countdownLabel")}
             aria-live="off"
           >
             {units.map(([value, label]) => (
-              <div key={label}>
+              <div key={label} className="min-w-0">
                 <span className="block text-xl font-semibold text-slate-900 tabular-nums">
                   {format.number(value, {
                     minimumIntegerDigits: 2,

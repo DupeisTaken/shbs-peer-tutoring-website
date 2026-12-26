@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useFormatter, useTranslations } from "next-intl";
 import { useQueryClient } from "@tanstack/react-query";
 import { getQueryKey } from "@trpc/react-query";
@@ -40,6 +40,15 @@ export default function CrewReviewPage() {
   const nameFor = (name: string | null | undefined, username?: string | null) =>
     participantNameLabel(name, username, t("participantNames.unnamed"));
   const readOnly = useReadOnly();
+  const appsSectionRef = useRef<HTMLElement>(null);
+  const reqsSectionRef = useRef<HTMLElement>(null);
+  const focusInSection = useCallback(
+    (ref: React.RefObject<HTMLElement | null>) => () =>
+      ref.current?.querySelector<HTMLElement>("button:not(:disabled)") ??
+      ref.current?.querySelector<HTMLElement>("h2") ??
+      null,
+    [],
+  );
   const review = useActionReview();
   const utils = api.useUtils();
   const queryClient = useQueryClient();
@@ -277,8 +286,10 @@ export default function CrewReviewPage() {
       </div>
 
       {/* Crew applications */}
-      <section className="card p-5">
-        <h2 className="section-title">{t("admin.crew.applicationsHeading")}</h2>
+      <section ref={appsSectionRef} className="card p-5">
+        <h2 tabIndex={-1} className="section-title">
+          {t("admin.crew.applicationsHeading")}
+        </h2>
         <div className="mt-3 empty:hidden">{feedback("applications")}</div>
         {applications.data !== undefined &&
         !applications.error &&
@@ -370,6 +381,8 @@ export default function CrewReviewPage() {
                                 }),
                               refresh: refreshReviewed,
                               approvalId: queuedApprovalId,
+                              returnFocusFallback:
+                                focusInSection(appsSectionRef),
                               renderError: (message) => (
                                 <AcademicError message={message} />
                               ),
@@ -413,6 +426,8 @@ export default function CrewReviewPage() {
                                 }),
                               refresh: refreshReviewed,
                               approvalId: queuedApprovalId,
+                              returnFocusFallback:
+                                focusInSection(appsSectionRef),
                               renderError: (message) => (
                                 <AcademicError message={message} />
                               ),
@@ -473,8 +488,10 @@ export default function CrewReviewPage() {
       )}
 
       {/* Opt-out / reentry requests */}
-      <section className="card p-5">
-        <h2 className="section-title">{t("admin.crew.requestsHeading")}</h2>
+      <section ref={reqsSectionRef} className="card p-5">
+        <h2 tabIndex={-1} className="section-title">
+          {t("admin.crew.requestsHeading")}
+        </h2>
         <div className="mt-3 empty:hidden">{feedback("requests")}</div>
         {requests.data !== undefined &&
         !requests.error &&
@@ -575,6 +592,8 @@ export default function CrewReviewPage() {
                                 }),
                               refresh: refreshReviewed,
                               approvalId: queuedApprovalId,
+                              returnFocusFallback:
+                                focusInSection(reqsSectionRef),
                               renderError: (message) => (
                                 <AcademicError message={message} />
                               ),
@@ -622,6 +641,8 @@ export default function CrewReviewPage() {
                                 }),
                               refresh: refreshReviewed,
                               approvalId: queuedApprovalId,
+                              returnFocusFallback:
+                                focusInSection(reqsSectionRef),
                               renderError: (message) => (
                                 <AcademicError message={message} />
                               ),

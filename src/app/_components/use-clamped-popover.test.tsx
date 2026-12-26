@@ -70,13 +70,54 @@ describe("useClampedPopover", () => {
     });
     expect(panel.style.transform).toBe("");
 
-    // Closing clears any inline transform.
+    // Closing clears any inline transform and maxHeight.
     currentRect = new DOMRect(350, 50, 200, 120);
     act(() => {
       window.dispatchEvent(new Event("resize"));
     });
     expect(panel.style.transform).toBe("translateX(-66px)");
+    expect(panel.style.maxHeight).not.toBe("");
     rerender(<PopoverFixture open={false} />);
     expect(panel.style.transform).toBe("");
+    expect(panel.style.maxHeight).toBe("");
+  });
+
+  it("sets viewport-bounded maxHeight from visualViewport height and re-clamps on ancestor scroll", () => {
+    vi.stubGlobal("innerHeight", 800);
+    const listeners = new Map<string, Set<EventListener>>();
+    const visualViewport = {
+      width: 400,
+      height: 420,
+      addEventListener: (type: string, fn: EventListener) => {
+        const set = listeners.get(type) ?? new Set();
+        set.add(fn);
+        listeners.set(type, set);
+      },
+      removeEventListener: (type: string, fn: EventListener) => {
+        listeners.get(type)?.delete(fn);
+      },
+    };
+    vi.stubGlobal("visualViewport", visualViewport);
+
+    // rect.top = 100 -> available = 420 - 100 - 16 = 304px
+    currentRect = new DOMRect(50, 100, 200, 260);
+    render(<PopoverFixture open />);
+    const panel = screen.getByTestId("popover");
+    expect(panel.style.maxHeight).toBe("304px");
+
+    // Ancestor scroll moves rect.top down to 220 -> available = 420 - 220 - 16 = 184px
+    currentRect = new DOMRect(50, 220, 200, 260);
+    act(() => {
+      window.dispatchEvent(new Event("scroll"));
+    });
+    expect(panel.style.maxHeight).toBe("184px");
+
+    // Very small remaining height floors cleanly at 120px
+    visualViewport.height = 260;
+    currentRect = new DOMRect(50, 200, 200, 260);
+    act(() => {
+      listeners.get("resize")?.forEach((fn) => fn(new Event("resize")));
+    });
+    expect(panel.style.maxHeight).toBe("120px");
   });
 });

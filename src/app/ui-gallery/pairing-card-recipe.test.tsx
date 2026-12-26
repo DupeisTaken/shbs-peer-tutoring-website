@@ -88,9 +88,9 @@ it.each(["en", "zh"] as const)(
     fireEvent.click(combinedCheck);
     expect(combinedCheck.checked).toBe(true);
     expect(chemSamCheck.disabled).toBe(true);
-    expect(
-      chemSamCheck.closest("[data-combine-unavailable]")?.className,
-    ).toContain("opacity-55");
+    const unavailableCard = chemSamCheck.closest("[data-combine-unavailable]");
+    expect(unavailableCard?.className).toContain("bg-slate-50/90");
+    expect(unavailableCard?.className).not.toContain("opacity-55");
 
     // Selecting Mathematics (Mina Li) auto-selects companion Physics (Mina Li).
     fireEvent.click(mathMinaCheck);

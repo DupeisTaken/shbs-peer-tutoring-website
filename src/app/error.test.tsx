@@ -71,13 +71,16 @@ describe("RouteError", () => {
     const banner = screen.getByRole("banner");
     expect(banner).toBeTruthy();
     expect(banner.classList.contains("no-print")).toBe(true);
+    const main = screen.getByRole("main");
+    expect(main.id).toBe("main-content");
+    expect(main.tabIndex).toBe(-1);
 
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(reset).toHaveBeenCalledTimes(1);
+    const homeLinks = screen.getAllByRole("link", { name: "Home" });
     expect(
-      screen
-        .getAllByRole("link", { name: "Home" })
-        .every((link) => link.getAttribute("href") === "/"),
+      homeLinks.every((link) => link.getAttribute("href") === "/"),
     ).toBe(true);
+    expect(homeLinks[0]!.className).toContain("min-h-11");
   });
 });

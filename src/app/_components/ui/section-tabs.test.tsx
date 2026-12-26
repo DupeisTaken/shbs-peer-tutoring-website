@@ -143,8 +143,19 @@ describe("SectionTabs", () => {
       )!;
       expect(tablist).toBeTruthy();
       expect(tablist.className).toContain("scrollbar-hidden");
+      expect(tablist.className).toContain("overscroll-x-contain");
       expect(tablist.className).not.toContain("[scrollbar-width:none]");
       expect(tablist.className).not.toContain("[&::-webkit-scrollbar]:hidden");
+      expect(
+        screen
+          .getByTestId("slot-list")
+          .querySelector('[data-scroll-fade="start"]')?.className,
+      ).toContain("forced-colors:hidden");
+      expect(
+        screen
+          .getByTestId("slot-list")
+          .querySelector('[data-scroll-fade="end"]')?.className,
+      ).toContain("forced-colors:hidden");
       expect(screen.getByTestId("slot-panel").textContent).toContain("Flush content");
       expect(scrollIntoView).toHaveBeenCalledWith({
         inline: "nearest",
@@ -161,5 +172,32 @@ describe("SectionTabs", () => {
         Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
       }
     }
+  });
+
+  it("ignores modified, composing, and defaultPrevented arrow key events", () => {
+    render(
+      <SectionTabs
+        label="Workspace sections"
+        items={ITEMS}
+        value="schedule"
+        onChange={vi.fn()}
+      >
+        <p>Schedule panel</p>
+      </SectionTabs>,
+    );
+
+    const schedule = screen.getByRole("tab", { name: "Schedule" });
+    act(() => {
+      schedule.focus();
+    });
+
+    fireEvent.keyDown(schedule, { key: "ArrowRight", altKey: true });
+    expect(document.activeElement).toBe(schedule);
+    fireEvent.keyDown(schedule, { key: "ArrowRight", ctrlKey: true });
+    expect(document.activeElement).toBe(schedule);
+    fireEvent.keyDown(schedule, { key: "ArrowRight", metaKey: true });
+    expect(document.activeElement).toBe(schedule);
+    fireEvent.keyDown(schedule, { key: "ArrowRight", isComposing: true });
+    expect(document.activeElement).toBe(schedule);
   });
 });

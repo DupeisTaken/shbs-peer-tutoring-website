@@ -27,7 +27,7 @@ import {
 
 import { FieldRequirement } from "~/app/_components/field-requirement";
 
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   useProfilePolicy,
   OfferedGradeSelect,
@@ -472,10 +472,51 @@ export function SignupForm({
     setGradeTouched(true);
   }
   const [email, setEmail] = useState("");
+  const emailInputRef = useRef<HTMLInputElement>(null);
+  const focusEmailOnReturnRef = useRef(false);
   const captcha = useSignupCaptcha("tutee.submit", email);
   // A cancelled/rejected initial challenge never dispatched a feature write, so
   // its draft can reopen immediately. Ambiguous writes require receipt recovery.
   const holdDraft = held && (dispatched || working || captcha.pending);
+
+  /** Escape hatch when the applicant notices an email typo on the OTP step while
+   * SignupForm still owns the draft. Resets submission state without calling
+   * returnToEditing(); deliberate resubmission generates a fresh UUID clientKey
+   * and fresh single-use CAPTCHA grant. */
+  const editEmailAfterSubmission = useCallback(() => {
+    if (
+      admitted.current ||
+      working ||
+      captcha.pending ||
+      submit.isPending ||
+      submitSignedIn.isPending
+    ) {
+      return;
+    }
+    attempt.current = null;
+    setAcknowledgement(null);
+    setHeld(false);
+    setDispatched(false);
+    submit.reset?.();
+    submitSignedIn.reset?.();
+    recoverReceipt.reset?.();
+    recoverSignedInReceipt.reset?.();
+    focusEmailOnReturnRef.current = true;
+  }, [
+    working,
+    captcha.pending,
+    submit,
+    submitSignedIn,
+    recoverReceipt,
+    recoverSignedInReceipt,
+  ]);
+
+  useEffect(() => {
+    if (!acknowledgement && focusEmailOnReturnRef.current) {
+      focusEmailOnReturnRef.current = false;
+      emailInputRef.current?.focus();
+    }
+  }, [acknowledgement]);
   const [phone, setPhone] = useState(recoveryDraft?.answers.phone ?? "");
   const [phoneTouched, setPhoneTouched] = useState(
     Boolean(recoveryDraft?.answers.phone),
@@ -862,6 +903,7 @@ export function SignupForm({
             intentId={acknowledgement.intentId}
             emailSent={acknowledgement.emailSent}
             focusOnMount
+            onEditEmail={editEmailAfterSubmission}
           />
         )}
       </div>
@@ -1254,6 +1296,7 @@ export function SignupForm({
                   onChange={setEmail}
                   disabled={readOnly}
                   readOnly={isSignedInReady}
+                  inputRef={emailInputRef}
                   invalid={!isSignedInReady && attempted && emailInvalid}
                   errorMessage={
                     !isSignedInReady && attempted && emailInvalid

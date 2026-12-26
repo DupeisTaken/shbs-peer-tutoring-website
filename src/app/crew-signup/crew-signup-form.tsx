@@ -870,6 +870,7 @@ function PublicCrewSignupForm({ signedIn = false }: { signedIn?: boolean }) {
                     id="crew-email"
                     type="email"
                     autoComplete="email"
+                    spellCheck={false}
                     required
                     maxLength={254}
                     aria-invalid={
@@ -1078,7 +1079,7 @@ function PublicCrewSignupForm({ signedIn = false }: { signedIn?: boolean }) {
           )}
           {acceptedState === "USED" && !signedIn && (
             <Link
-              className="text-link inline-flex min-h-11 items-center"
+              className="link inline-flex min-h-11 items-center"
               href="/signin"
             >
               {t("signIn")}

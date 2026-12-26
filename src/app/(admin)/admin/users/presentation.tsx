@@ -26,7 +26,7 @@ export function MembershipBadges({
             key={badge}
             className={`badge ${
               ["HEAD", "ADMIN", "COORDINATOR"].includes(badge)
-                ? "bg-indigo-100 text-indigo-900"
+                ? "bg-accent-100 text-accent-900"
                 : ["TUTOR", "STUDENT", "CREW"].includes(badge)
                   ? "bg-teal-100 text-teal-900"
                   : badge === "TRANSLATOR"

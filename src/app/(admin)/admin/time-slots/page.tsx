@@ -34,6 +34,7 @@ import {
   invalidateAndReport,
   type InvalidationTarget,
 } from "~/lib/invalidate-refresh";
+import { invalidateAssignmentMatchingContext } from "~/lib/invalidate-matching-context";
 import { settleRefreshes } from "~/lib/settle-refreshes";
 import { queuedApprovalId } from "~/lib/approval-outcome";
 import { InlineNotice } from "~/app/_components/ui/patterns";
@@ -203,6 +204,7 @@ export default function TimeSlotsPage() {
       () => invalidateAndReport(utils.pairingGroups.mine),
       () => invalidateIfPresent(utils.sessionPlanning?.agenda),
       () => invalidateWorkloads(utils, true),
+      () => invalidateAssignmentMatchingContext(utils, true),
     ]);
   // Catalogue edits can allocate several rooms. An accepted write must never
   // be retried merely because one of its authorized schedule readers failed.
@@ -573,7 +575,11 @@ export default function TimeSlotsPage() {
                   <input
                     type="text"
                     required
-                    placeholder="HH:MM"
+                    placeholder={
+                      t.has("admin.rooms.timePlaceholder")
+                        ? t("admin.rooms.timePlaceholder")
+                        : "HH:MM"
+                    }
                     aria-invalid={
                       createAttempted && createEndInvalid ? true : undefined
                     }
@@ -597,7 +603,11 @@ export default function TimeSlotsPage() {
                     : null}
                 </FieldError>
               </div>
-              <button className="btn-primary mt-6" disabled={blocked}>
+              <button
+                type="submit"
+                className="btn-primary mt-6"
+                disabled={blocked}
+              >
                 {t("admin.timeslots.addSlot")}
               </button>
             </fieldset>
@@ -717,7 +727,7 @@ export default function TimeSlotsPage() {
             ))}
             {!slots.error && slots.data?.length === 0 && (
               <tr>
-                <td colSpan={5} className="text-slate-500">
+                <td colSpan={readOnly ? 4 : 5} className="text-slate-500">
                   {t("admin.timeslots.empty")}
                 </td>
               </tr>
@@ -878,7 +888,11 @@ export default function TimeSlotsPage() {
                   className="input"
                   type="text"
                   required
-                  placeholder="HH:MM"
+                  placeholder={
+                    t.has("admin.rooms.timePlaceholder")
+                      ? t("admin.rooms.timePlaceholder")
+                      : "HH:MM"
+                  }
                   aria-invalid={
                     editAttempted && editEndInvalid ? true : undefined
                   }

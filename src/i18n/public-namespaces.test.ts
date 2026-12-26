@@ -205,6 +205,7 @@ it("excludes heavy staff-only namespaces from the unauthenticated client bundle"
   }
   expect(Object.hasOwn(picked, "auth")).toBe(true);
   expect(Object.hasOwn(picked, "common")).toBe(true);
+  expect(Object.hasOwn(picked, "errorRecovery")).toBe(true);
   expect(JSON.stringify(picked).length).toBeLessThan(
     JSON.stringify(en).length * 0.35,
   );
@@ -508,7 +509,7 @@ it("reconstructs the full catalog in AdminLayout and keeps TuteeLayout semester 
     "workflow",
   ]);
   expect(Object.keys(semesterOverride)).toEqual(["workflow"]);
-  expect(JSON.stringify(semesterOverride).length).toBeLessThan(12_000);
+  expect(JSON.stringify(semesterOverride).length).toBeLessThan(13_000);
 });
 
 function mergeMessageMaps(

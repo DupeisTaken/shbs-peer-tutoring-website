@@ -31,6 +31,9 @@ import { SectionTabs } from "./ui/section-tabs";
 import { QueryFeedback } from "./ui/query-feedback";
 import { MembershipEditor } from "./membership-editor";
 import { TutorMembershipSection } from "./tutor-membership-section";
+import { CrewMembershipSection } from "./crew-membership-section";
+import { useSafeLocale } from "./use-safe-locale";
+import { localizeAccountError } from "~/lib/account-error-message";
 import { useSessionPageScroll } from "./session-view-state";
 import { SchoolDepartureAction } from "~/app/_components/school-departure";
 import { AcademicPanel } from "./academic-profile";
@@ -76,6 +79,7 @@ function sectionForAccountHash(hash: string): AccountSection | null {
     case "account-access":
     case "account-roles":
     case "tutor-membership":
+    case "crew-membership":
       return "access";
     case "academic-details":
       return "profile";
@@ -92,6 +96,7 @@ function sectionForAccountHash(hash: string): AccountSection | null {
  */
 export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
   const t = useTranslations();
+  const locale = useSafeLocale();
   const router = useRouter();
   const queryClient = useQueryClient();
   const recovery = useTranslations("participantRecovery");
@@ -210,6 +215,15 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
       const hash = window.location.hash;
       const target = sectionForAccountHash(hash);
       if (!target) {
+        const tabParam = new URLSearchParams(window.location.search).get("tab");
+        if (
+          tabParam === "profile" ||
+          tabParam === "security" ||
+          tabParam === "notifications" ||
+          tabParam === "access"
+        ) {
+          setSection(tabParam);
+        }
         cancelPendingHashScroll();
         return;
       }
@@ -503,6 +517,11 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
     !me.data.tutorAccessRevoked &&
     (!["HEAD", "ADMIN", "COORDINATOR", "VIEWER"].includes(me.data.role) ||
       me.data.tutor.status !== "ARCHIVED");
+  const hasEligibleCrew = Boolean(
+    features.data?.CREW &&
+      me.data?.crewStatus !== null &&
+      me.data?.crewStatus !== undefined,
+  );
 
   useEffect(() => {
     const pending = pendingHashRef.current;
@@ -522,14 +541,26 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
       cancelPendingHashScroll();
       return;
     }
+    if (
+      pending.id === "crew-membership" &&
+      (identityDenied ||
+        (me.data !== undefined &&
+          features.data !== undefined &&
+          !hasEligibleCrew))
+    ) {
+      cancelPendingHashScroll();
+      return;
+    }
     if (section === pending.section) {
       schedulePendingHashScroll();
     }
   }, [
     section,
     me.data,
+    features.data,
     identityDenied,
     hasEligibleTutor,
+    hasEligibleCrew,
     cancelPendingHashScroll,
     schedulePendingHashScroll,
   ]);
@@ -621,7 +652,10 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
                     )}
                   </div>
                   <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm">
-                    <span className="text-accent-700 font-mono font-medium">
+                    <span
+                      translate="no"
+                      className="text-accent-700 font-mono font-medium"
+                    >
                       {me.data?.username
                         ? `@${me.data.username}`
                         : t("academics.usernameMissing")}
@@ -637,6 +671,15 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
                       </>
                     )}
                   </p>
+                  {me.data?.username && (
+                    <p className="muted mt-1 text-xs">
+                      {t("account.usernameManagedByStaff")} (
+                      <span translate="no" className="font-mono">
+                        @{me.data.username}
+                      </span>
+                      )
+                    </p>
+                  )}
                 </div>
               </div>
             </div>
@@ -1027,11 +1070,15 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
               requestCode.reset?.();
             }}
           >
-            {pwError ??
-              changePassword.error?.message ??
-              (requestCode.error?.data?.emailDeliveryFailed
-                ? t("account.password.deliveryFailed")
-                : requestCode.error?.message)}
+            {pwError
+              ? localizeAccountError(pwError, locale)
+              : changePassword.error?.message
+                ? localizeAccountError(changePassword.error.message, locale)
+                : requestCode.error?.data?.emailDeliveryFailed
+                  ? t("account.password.deliveryFailed")
+                  : requestCode.error?.message
+                    ? localizeAccountError(requestCode.error.message, locale)
+                    : null}
           </StatusToast>
         )}
       </section>
@@ -1064,6 +1111,9 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
           {hasEligibleTutor && !identityDenied && (
             <TutorMembershipSection hidden={section !== "access"} />
           )}
+          {hasEligibleCrew && !identityDenied && (
+            <CrewMembershipSection hidden={section !== "access"} />
+          )}
           <section
             hidden={section !== "access"}
             className="card p-4 sm:p-5"
@@ -1079,9 +1129,9 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
               </div>
               <Link
                 className="btn-secondary control-standard shrink-0"
-                href="/register"
+                href="/register?returnTo=%2Fmy-account"
               >
-                {t("accountInvitation.code")}
+                {t("accountInvitation.redeemCode")}
               </Link>
             </div>
           </section>

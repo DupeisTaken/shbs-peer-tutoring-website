@@ -8,7 +8,7 @@ import {
   useSessionPageScroll,
   useSessionViewState,
 } from "~/app/_components/session-view-state";
-import { viewEnum } from "~/lib/session-view-state";
+import { viewEnum, viewSearch } from "~/lib/session-view-state";
 import { participantNameLabel } from "~/app/_components/participant-name";
 import {
   pairingScheduleText,
@@ -44,7 +44,7 @@ import { PairingRoomSummary } from "./room-summary";
 import { RoomAllocationStatus } from "~/app/_components/room-allocation-status";
 import { FilterToolbar, InlineNotice } from "~/app/_components/ui/patterns";
 
-import { useEffect, useRef, useState, type SetStateAction } from "react";
+import { useEffect, useId, useRef, useState, type SetStateAction } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { getQueryKey } from "@trpc/react-query";
 
@@ -63,6 +63,8 @@ import {
   TableDetails,
 } from "~/app/_components/ui/summary-table";
 import { ProfileDialog } from "~/app/_components/profile-dialog";
+import { DisclosureSection } from "~/app/_components/ui/disclosure-section";
+import { FieldError, useFormValidation } from "~/app/_components/ui/form-validation";
 import { ChoiceButton, Button } from "~/app/_components/ui/button";
 import { CreationRiskDialog } from "~/app/_components/creation-risk-dialog";
 import { matchesPersonSearch } from "~/lib/person-search";
@@ -224,9 +226,16 @@ export default function PairingsPage() {
       parse: viewEnum(PAIRING_FILTERS),
       enabled: !denied && !authorizationDenied,
     });
+  const [pairingSearch, setPairingSearch, reconcilePairingSearch] =
+    useSessionViewState({
+      id: "pairings.search.v1",
+      initialState: "",
+      parse: viewSearch,
+      enabled: !denied && !authorizationDenied,
+    });
   useSessionPageScroll({
     id: "pairings-v1",
-    scope: pairingFilter,
+    scope: JSON.stringify([pairingFilter, pairingSearch]),
     ready: hasData,
     enabled: !denied && !authorizationDenied,
   });
@@ -283,6 +292,13 @@ export default function PairingsPage() {
   const [createReason, setCreateReason] = useState("");
   const [creationRiskOpen, setCreationRiskOpen] = useState(false);
   const [tuteeSearch, setTuteeSearch] = useState("");
+  const editorFieldIds = useId();
+  const {
+    containerRef: editorValidationRef,
+    attempted: editorAttempted,
+    markAttempted: markEditorAttempted,
+    resetValidation: resetEditorValidation,
+  } = useFormValidation<HTMLFieldSetElement>();
   const form = editDraft ?? createDraft;
   const setForm = (next: SetStateAction<PairingForm>) => {
     if (editDraft)
@@ -328,6 +344,7 @@ export default function PairingsPage() {
   ) {
     // Consume an arrival once; later reads must not undo deliberate filtering.
     reconcilePairingFilter("all");
+    reconcilePairingSearch("");
     setArrival({ ...arrival, selected: true });
   }
   useNotificationRecordReveal(
@@ -337,7 +354,8 @@ export default function PairingsPage() {
       !denied &&
       !authorizationDenied &&
       arrivalKnown &&
-      pairingFilter === "all",
+      pairingFilter === "all" &&
+      pairingSearch === "",
     (cancelled) =>
       setArrival((current) =>
         current?.sequence === cancelled.sequence ? null : current,
@@ -465,6 +483,7 @@ export default function PairingsPage() {
   };
   const resetEditor = () => {
     setConfirming(false);
+    resetEditorValidation();
     if (editDraft) setEditDraft(null);
     else {
       setCreateDraft(EMPTY);
@@ -679,6 +698,21 @@ export default function PairingsPage() {
         default:
           return true;
       }
+    })
+    .filter((entry) => {
+      const needle = pairingSearch.trim();
+      if (!needle) return true;
+      // Match any member (tutor, tutee, subject, or room) while keeping complete saved groups intact.
+      return entry.pairings.some(
+        (member) =>
+          matchesPersonSearch(member.tutor, needle, [
+            member.subject,
+            member.room?.name,
+          ]) ||
+          member.tutees.some((student) =>
+            matchesPersonSearch(student.tutee, needle, []),
+          ),
+      );
     });
   const entrySortValue = (entry: (typeof entries)[number]): string | number => {
     const p = entry.primary;
@@ -725,9 +759,39 @@ export default function PairingsPage() {
           })
           .map(({ entry }) => entry);
 
+  const subjectMissing = !retainsAssignment && !form.subject;
+  const subjectInactive =
+    !retainsAssignment &&
+    form.subject !== "" &&
+    (!selectedSubject?.active || selectedSubject.level?.active === false);
+  const tutorMissing = !form.tutorId;
+  const timeSlotMissing =
+    (!roomOnly || form.roomMode === "LEGACY") && !form.timeSlotId;
+  const fixedRoomMissing = form.roomMode === "FIXED" && !form.roomId;
+  const createReasonMissing = !editing && !createReason.trim();
+  const hasOrdinaryValidationErrors =
+    subjectMissing ||
+    tutorMissing ||
+    timeSlotMissing ||
+    fixedRoomMissing ||
+    createReasonMissing;
+  const safetyGateDisabled =
+    readBlocked ||
+    locked ||
+    subjectInactive ||
+    (form.originalRoomMode === "FIXED" &&
+      form.roomMode === "AUTO" &&
+      !form.releaseRoomToAuto);
+  const subjectErrorId = `${editorFieldIds}-subject-err`;
+  const tutorErrorId = `${editorFieldIds}-tutor-err`;
+  const roomErrorId = `${editorFieldIds}-room-err`;
+  const slotErrorId = `${editorFieldIds}-slot-err`;
+  const reasonErrorId = `${editorFieldIds}-reason-err`;
+
   // Creation and row editing share the same fields, validation and confirmation ticket flow.
   const editor = (
     <fieldset
+      ref={editorValidationRef}
       disabled={locked}
       className={editing ? "min-w-0 space-y-3" : "card min-w-0 p-5"}
     >
@@ -742,35 +806,53 @@ export default function PairingsPage() {
         </InlineNotice>
       )}
       <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <Select
-          label={t("admin.pairings.subject")}
-          value={form.subject}
-          onChange={(value) => set("subject", value)}
-          options={[
-            { value: "", label: "—" },
-            ...(!selectedSubject && form.subject
-              ? [{ value: form.subject, label: form.subject }]
-              : []),
-            ...(subjects.data ?? [])
-              .filter(
-                (subject) =>
-                  (subject.active && subject.level?.active !== false) ||
-                  subject.name === form.subject,
-              )
-              .map((subject) => ({
-                value: subject.name,
-                label: subject.name,
-              })),
-          ]}
-        />
-        <QualifiedTutorSelect
-          label={t("admin.pairings.tutor")}
-          value={form.tutorId}
-          subjectId={selectedSubject?.id ?? ""}
-          onChange={(value) => set("tutorId", value)}
-          tutors={(tutors.data ?? []).filter(isAssignableTutor)}
-          retainedTutor={originalPairing?.tutor}
-        />
+        <div>
+          <Select
+            label={t("admin.pairings.subject")}
+            value={form.subject}
+            invalid={editorAttempted && subjectMissing}
+            errorId={editorAttempted && subjectMissing ? subjectErrorId : undefined}
+            onChange={(value) => set("subject", value)}
+            options={[
+              { value: "", label: "—" },
+              ...(!selectedSubject && form.subject
+                ? [{ value: form.subject, label: form.subject }]
+                : []),
+              ...(subjects.data ?? [])
+                .filter(
+                  (subject) =>
+                    (subject.active && subject.level?.active !== false) ||
+                    subject.name === form.subject,
+                )
+                .map((subject) => ({
+                  value: subject.name,
+                  label: subject.name,
+                })),
+            ]}
+          />
+          <FieldError id={subjectErrorId}>
+            {editorAttempted && subjectMissing
+              ? t("formValidation.selectOption")
+              : null}
+          </FieldError>
+        </div>
+        <div>
+          <QualifiedTutorSelect
+            label={t("admin.pairings.tutor")}
+            value={form.tutorId}
+            subjectId={selectedSubject?.id ?? ""}
+            invalid={editorAttempted && tutorMissing}
+            errorId={editorAttempted && tutorMissing ? tutorErrorId : undefined}
+            onChange={(value) => set("tutorId", value)}
+            tutors={(tutors.data ?? []).filter(isAssignableTutor)}
+            retainedTutor={originalPairing?.tutor}
+          />
+          <FieldError id={tutorErrorId}>
+            {editorAttempted && tutorMissing
+              ? t("formValidation.selectOption")
+              : null}
+          </FieldError>
+        </div>
         <Select
           label={a("modeLabel")}
           value={form.roomMode}
@@ -789,36 +871,58 @@ export default function PairingsPage() {
           ]}
         />
         {form.roomMode === "FIXED" && (
+          <div>
+            <Select
+              label={a("room")}
+              value={form.roomId}
+              invalid={editorAttempted && fixedRoomMissing}
+              errorId={
+                editorAttempted && fixedRoomMissing ? roomErrorId : undefined
+              }
+              onChange={(v) => set("roomId", v)}
+              options={[
+                { value: "", label: "—" },
+                ...(rooms.data ?? []).map((r) => ({
+                  value: r.id,
+                  label: r.name,
+                })),
+              ]}
+            />
+            <FieldError id={roomErrorId}>
+              {editorAttempted && fixedRoomMissing
+                ? t("formValidation.selectOption")
+                : null}
+            </FieldError>
+          </div>
+        )}
+        <div>
           <Select
-            label={a("room")}
-            value={form.roomId}
-            onChange={(v) => set("roomId", v)}
+            label={t("admin.pairings.timeSlot")}
+            value={form.timeSlotId}
+            invalid={editorAttempted && timeSlotMissing}
+            errorId={
+              editorAttempted && timeSlotMissing ? slotErrorId : undefined
+            }
+            onChange={(v) => set("timeSlotId", v)}
             options={[
-              { value: "", label: "—" },
-              ...(rooms.data ?? []).map((r) => ({
-                value: r.id,
-                label: r.name,
+              {
+                value: "",
+                label: editing
+                  ? t("scheduling.noLinkedSlot")
+                  : t("admin.pairings.selectSlot"),
+              },
+              ...activeSlots.map((s) => ({
+                value: s.id,
+                label: `${s.label} · ${formatWeekday(s.dayOfWeek, locale)} ${minToHm(s.startMin)}–${minToHm(s.endMin)}`,
               })),
             ]}
           />
-        )}
-        <Select
-          label={t("admin.pairings.timeSlot")}
-          value={form.timeSlotId}
-          onChange={(v) => set("timeSlotId", v)}
-          options={[
-            {
-              value: "",
-              label: editing
-                ? t("scheduling.noLinkedSlot")
-                : t("admin.pairings.selectSlot"),
-            },
-            ...activeSlots.map((s) => ({
-              value: s.id,
-              label: `${s.label} · ${formatWeekday(s.dayOfWeek, locale)} ${minToHm(s.startMin)}–${minToHm(s.endMin)}`,
-            })),
-          ]}
-        />
+          <FieldError id={slotErrorId}>
+            {editorAttempted && timeSlotMissing
+              ? t("formValidation.selectOption")
+              : null}
+          </FieldError>
+        </div>
       </div>
 
       <p className="muted mt-3">{a("modeHelp")}</p>
@@ -901,45 +1005,52 @@ export default function PairingsPage() {
       </fieldset>
 
       {!editing && (
-        <label className="mt-3 block space-y-1">
-          <span className="label">
-            {t("actionReview.reasonLabel")}
-            <FieldRequirement state="required" />
-          </span>
-          <textarea
-            name="reason"
-            required
-            maxLength={1000}
-            rows={3}
-            placeholder={t("actionReview.reasonPlaceholder")}
-            value={createReason}
-            onChange={(event) => setCreateReason(event.target.value)}
-            className="input min-h-24 w-full"
-          />
-        </label>
+        <div className="mt-3">
+          <label className="block space-y-1">
+            <span className="label">
+              {t("actionReview.reasonLabel")}
+              <FieldRequirement state="required" />
+            </span>
+            <textarea
+              name="reason"
+              required
+              maxLength={1000}
+              rows={3}
+              placeholder={t("actionReview.reasonPlaceholder")}
+              value={createReason}
+              aria-invalid={editorAttempted && createReasonMissing ? true : undefined}
+              aria-describedby={
+                editorAttempted && createReasonMissing
+                  ? reasonErrorId
+                  : undefined
+              }
+              onChange={(event) => setCreateReason(event.target.value)}
+              className="input min-h-24 w-full"
+            />
+          </label>
+          <FieldError id={reasonErrorId}>
+            {editorAttempted && createReasonMissing
+              ? t("formValidation.enterReason")
+              : null}
+          </FieldError>
+        </div>
       )}
 
       <div className="mt-4 flex items-center gap-3">
         <button
+          type="button"
           onClick={() => {
+            if (safetyGateDisabled) return;
+            if (hasOrdinaryValidationErrors) {
+              markEditorAttempted();
+              return;
+            }
+            resetEditorValidation();
             if (roomOnly && form.roomMode !== "LEGACY")
               void submit().catch(() => undefined);
             else setConfirming(true);
           }}
-          disabled={
-            readBlocked ||
-            !form.tutorId ||
-            (!editing && !createReason.trim()) ||
-            (!retainsAssignment &&
-              (!selectedSubject?.active ||
-                selectedSubject.level?.active === false)) ||
-            ((!roomOnly || form.roomMode === "LEGACY") && !form.timeSlotId) ||
-            (form.roomMode === "FIXED" && !form.roomId) ||
-            (form.originalRoomMode === "FIXED" &&
-              form.roomMode === "AUTO" &&
-              !form.releaseRoomToAuto) ||
-            locked
-          }
+          disabled={safetyGateDisabled}
           className="btn-primary min-h-11 lg:min-h-10"
         >
           {editing
@@ -1128,6 +1239,7 @@ export default function PairingsPage() {
             disabled={locked}
             onClick={() => {
               setConfirming(false);
+              resetEditorValidation();
               setEditDraft(loadForm(p));
             }}
           >
@@ -1284,10 +1396,10 @@ export default function PairingsPage() {
       )}
 
       {/* Slot × room schedule grid */}
-      <section>
-        <h2 className="section-title mb-2">
-          {t("admin.pairings.roomSchedule")}
-        </h2>
+      <DisclosureSection
+        title={t("admin.pairings.roomSchedule")}
+        lifetime="retained"
+      >
         {rooms.data !== undefined &&
           timeSlots.data !== undefined &&
           pairings.data !== undefined && (
@@ -1312,7 +1424,7 @@ export default function PairingsPage() {
               blocks={(rooms.data ?? []).flatMap((r) => r.unavailabilities)}
             />
           )}
-      </section>
+      </DisclosureSection>
 
       {!readOnly && hasData && (editing || createOpen) && (
         <ProfileDialog
@@ -1550,12 +1662,48 @@ export default function PairingsPage() {
               : a(filter)}
           </ChoiceButton>
         ))}
+        <label className="min-w-0 flex-1 basis-52">
+          <span className="sr-only">{t("admin.pairings.searchPairings")}</span>
+          <input
+            type="search"
+            className="input control-compact w-full"
+            aria-label={t("admin.pairings.searchPairings")}
+            placeholder={t("admin.pairings.searchPlaceholder")}
+            value={pairingSearch}
+            onChange={(event) => {
+              setArrival(null);
+              setPairingSearch(event.target.value);
+            }}
+          />
+        </label>
       </FilterToolbar>
       {!readOnly && unassignedRooms.length > 500 && (
         <InlineNotice tone="warning">{a("autoAssignLimit")}</InlineNotice>
       )}
       {pairings.data && entries.length === 0 && (
-        <StatePanel kind="empty" title={a("empty")} />
+        <StatePanel
+          kind="empty"
+          title={
+            pairings.data.length > 0 &&
+            (pairingFilter !== "all" || pairingSearch.trim() !== "")
+              ? a("noMatches")
+              : a("empty")
+          }
+          action={
+            pairings.data.length > 0 &&
+            (pairingFilter !== "all" || pairingSearch.trim() !== "") ? (
+              <Button
+                size="compact"
+                onClick={() => {
+                  setPairingFilter("all");
+                  setPairingSearch("");
+                }}
+              >
+                {t("admin.summary.resetFilters")}
+              </Button>
+            ) : undefined
+          }
+        />
       )}
       {/* Pairing-level facts stay in the summary. Allocation intent belongs in
           details; tutor-wide workload advice stays beside assignment decisions. */}
@@ -1658,17 +1806,23 @@ function Select({
   value,
   onChange,
   options,
+  invalid = false,
+  errorId,
 }: {
   label: string;
   value: string;
   onChange: (v: string) => void;
   options: { value: string; label: string }[];
+  invalid?: boolean;
+  errorId?: string;
 }) {
   return (
     <label className="space-y-1 text-sm">
       <span className="label">{label}</span>
       <select
         aria-label={label}
+        aria-invalid={invalid ? true : undefined}
+        aria-describedby={errorId}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         className="select min-h-11 lg:min-h-10"

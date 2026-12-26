@@ -11,6 +11,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { ChevronDownIcon } from "./icons";
+import { shouldIgnorePopoverEscape } from "./popover-escape";
 
 export type PageContentsItem = {
   id: string;
@@ -175,8 +176,17 @@ export function PageContentsNav({
       }
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setMobileOpen(false);
+      if (shouldIgnorePopoverEscape(navRef.current, event)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const active = document.activeElement;
+      const shouldRestoreFocus =
+        !active ||
+        active === document.body ||
+        active === document.documentElement ||
+        Boolean(navRef.current?.contains(active));
+      setMobileOpen(false);
+      if (shouldRestoreFocus) {
         toggleRef.current?.focus();
       }
     };
@@ -302,7 +312,7 @@ export function PageContentsNav({
           aria-controls={item.id}
           aria-current={active ? "location" : undefined}
           onClick={() => handleSelect(item.id)}
-          className={`focus-visible:ring-accent-500 flex min-h-11 w-full cursor-pointer items-center rounded-lg px-3 py-2 text-start text-sm leading-snug transition-colors focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden lg:-ms-px lg:min-h-8 lg:rounded-none lg:border-s-2 lg:bg-transparent lg:py-1.5 lg:ps-3.5 lg:pe-2 lg:text-[13.5px] lg:leading-5 ${
+          className={`focus-visible:ring-focus-ring flex min-h-11 w-full cursor-pointer items-center rounded-lg px-3 py-2 text-start text-sm leading-snug transition-colors focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden lg:-ms-px lg:min-h-8 lg:rounded-none lg:border-s-2 lg:bg-transparent lg:py-1.5 lg:ps-3.5 lg:pe-2 lg:text-[13.5px] lg:leading-5 ${
             active
               ? "bg-accent-50/80 text-accent-800 font-semibold forced-colors:bg-[Highlight] forced-colors:text-[HighlightText] lg:border-[color:var(--action-background)] lg:bg-transparent lg:text-slate-900 lg:forced-colors:border-[Highlight] lg:forced-colors:bg-transparent lg:forced-colors:text-[CanvasText]"
               : "font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900 lg:border-transparent lg:font-normal lg:hover:border-slate-400 lg:hover:bg-transparent lg:hover:text-slate-900"
@@ -326,7 +336,7 @@ export function PageContentsNav({
         aria-expanded={mobileOpen}
         aria-controls={listId}
         onClick={() => setMobileOpen((open) => !open)}
-        className="focus-visible:ring-accent-500 flex min-h-11 w-full cursor-pointer items-center justify-between gap-3 rounded-xl px-3.5 py-2 text-start transition-colors hover:bg-slate-50/80 focus-visible:ring-2 focus-visible:ring-inset focus-visible:outline-hidden lg:hidden"
+        className="focus-visible:ring-focus-ring flex min-h-11 w-full cursor-pointer items-center justify-between gap-3 rounded-xl px-3.5 py-2 text-start transition-colors hover:bg-slate-50/80 focus-visible:ring-2 focus-visible:ring-inset focus-visible:outline-hidden lg:hidden"
       >
         <span className="flex min-w-0 items-center gap-2">
           <svg

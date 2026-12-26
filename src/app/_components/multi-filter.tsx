@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { DetailsAutoClose } from "~/app/_components/details-auto-close";
 import { ChevronDownIcon } from "~/app/_components/icons";
@@ -124,7 +124,7 @@ export function MultiFilter({
         onClick={(event) => {
           if (disabled) event.preventDefault();
         }}
-        className={`focus-visible:ring-accent-500 inline-flex min-h-11 max-w-full cursor-pointer list-none items-center gap-2 rounded-lg border px-3 py-1.5 text-sm font-medium tracking-[-0.01em] shadow-2xs transition-all duration-150 focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden lg:min-h-8 [&::-webkit-details-marker]:hidden ${
+        className={`focus-visible:ring-focus-ring inline-flex min-h-11 max-w-full cursor-pointer list-none items-center gap-2 rounded-lg border px-3 py-1.5 text-sm font-medium tracking-[-0.01em] shadow-2xs transition-[border-color,background-color,color,box-shadow] duration-150 focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden lg:min-h-8 [&::-webkit-details-marker]:hidden ${
           disabled ? "pointer-events-none opacity-50" : ""
         } ${
           activeCount === 0
@@ -160,9 +160,9 @@ export function MultiFilter({
 
       <div
         ref={panelRef}
-        className="popover-surface absolute inset-x-0 z-30 mt-2 overflow-hidden sm:inset-x-auto sm:start-0 sm:w-72"
+        className="popover-surface absolute inset-x-0 z-30 mt-2 flex flex-col overflow-hidden sm:inset-x-auto sm:start-0 sm:w-72"
       >
-        <div className="border-b border-slate-100 p-2">
+        <div className="shrink-0 border-b border-slate-100 p-2">
           <div
             role="group"
             aria-label={label}
@@ -178,7 +178,7 @@ export function MultiFilter({
                   disabled={disabled}
                   aria-pressed={active}
                   onClick={() => switchMode(tab)}
-                  className={`focus-visible:ring-accent-500 inline-flex min-h-11 items-center justify-center gap-1.5 rounded-md border border-transparent px-2.5 py-1 tracking-[-0.01em] transition-all duration-150 focus-visible:ring-2 focus-visible:outline-hidden lg:min-h-9 ${
+                  className={`focus-visible:ring-focus-ring inline-flex min-h-11 items-center justify-center gap-1.5 rounded-md border border-transparent px-2.5 py-1 tracking-[-0.01em] transition-[background-color,color,box-shadow] duration-150 focus-visible:ring-2 focus-visible:outline-hidden lg:min-h-9 ${
                     active
                       ? isExcludeTab
                         ? "bg-white font-semibold text-red-700 shadow-xs ring-1 ring-slate-900/5 forced-colors:border-[Highlight] forced-colors:bg-[Highlight] forced-colors:text-[HighlightText] forced-colors:focus-visible:outline-[CanvasText]"
@@ -219,11 +219,12 @@ export function MultiFilter({
           </div>
         </div>
 
-        <fieldset disabled={disabled} className="min-w-0">
+        <fieldset disabled={disabled} className="flex min-h-0 min-w-0 flex-1 flex-col">
           <legend className="sr-only">{label}</legend>
           <ScrollCueContainer
             fadeSize="sm"
             railEndClassName="end-0.5"
+            className="min-h-0 flex-1"
             syncKey={`${open}:${options.length}`}
             scrollClassName="max-h-[min(18rem,calc(100dvh-14rem))] space-y-0.5 scroll-pt-6 scroll-pb-7 p-1.5"
           >
@@ -251,14 +252,14 @@ export function MultiFilter({
                   />
                   <span
                     aria-hidden="true"
-                    className={`inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[5px] border transition-all duration-150 peer-focus-visible:ring-2 peer-focus-visible:ring-offset-2 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-transparent peer-disabled:opacity-50 ${
+                    className={`inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[5px] border transition-[border-color,background-color,color,box-shadow] duration-150 peer-focus-visible:ring-2 peer-focus-visible:ring-offset-2 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-transparent peer-disabled:opacity-50 ${
                       isExcludeMode
                         ? checked
                           ? "border-red-600 bg-red-600 text-white shadow-xs peer-focus-visible:ring-red-500 forced-colors:border-[Highlight] forced-colors:bg-[Highlight] forced-colors:text-[HighlightText] forced-colors:peer-focus-visible:outline-[CanvasText]"
                           : "border-slate-300/90 bg-white text-transparent shadow-[0_1px_1px_rgba(15,23,42,0.04)] peer-focus-visible:ring-red-500 group-hover/toggle:peer-enabled:border-red-300 group-hover/toggle:peer-enabled:bg-red-50/70 group-hover/toggle:peer-enabled:text-red-500/60"
                         : checked
-                          ? "peer-focus-visible:ring-accent-500 border-[var(--action-background)] bg-[var(--action-background)] text-white shadow-xs forced-colors:border-[Highlight] forced-colors:bg-[Highlight] forced-colors:text-[HighlightText] forced-colors:peer-focus-visible:outline-[CanvasText]"
-                          : "group-hover/toggle:peer-enabled:border-accent-400 group-hover/toggle:peer-enabled:bg-accent-50/70 group-hover/toggle:peer-enabled:text-accent-600/60 peer-focus-visible:ring-accent-500 border-slate-300/90 bg-white text-transparent shadow-[0_1px_1px_rgba(15,23,42,0.04)]"
+                          ? "peer-focus-visible:ring-focus-ring border-[var(--action-background)] bg-[var(--action-background)] text-white shadow-xs forced-colors:border-[Highlight] forced-colors:bg-[Highlight] forced-colors:text-[HighlightText] forced-colors:peer-focus-visible:outline-[CanvasText]"
+                          : "group-hover/toggle:peer-enabled:border-accent-400 group-hover/toggle:peer-enabled:bg-accent-50/70 group-hover/toggle:peer-enabled:text-accent-600/60 peer-focus-visible:ring-focus-ring border-slate-300/90 bg-white text-transparent shadow-[0_1px_1px_rgba(15,23,42,0.04)]"
                     }`}
                   >
                     {isExcludeMode ? (
@@ -296,7 +297,7 @@ export function MultiFilter({
         </fieldset>
 
         {activeCount > 0 && (
-          <div className="flex items-center justify-between gap-2 border-t border-slate-100 bg-slate-50/70 px-3 py-1.5 text-xs">
+          <div className="flex shrink-0 items-center justify-between gap-2 border-t border-slate-100 bg-slate-50/70 px-3 py-1.5 text-xs">
             <span className="font-medium text-slate-500 tabular-nums">
               {t("selectedCount", { count: activeCount })}
             </span>
@@ -327,6 +328,13 @@ export function ActiveFilterChips({
   disabled?: boolean;
 }) {
   const t = useTranslations("userMultiFilters");
+  const containerRef = useRef<HTMLDivElement>(null);
+  const chipRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const pendingFocusRef = useRef<{
+    nextKey: string | null;
+    prevKey: string | null;
+    fallbackEl: HTMLElement | null;
+  } | null>(null);
 
   const chips = groups.flatMap((group) => {
     const labelByValue = new Map(
@@ -349,11 +357,26 @@ export function ActiveFilterChips({
     ];
   });
 
+  const chipKeysSignature = chips.map((chip) => chip.key).join("\u0000");
+
+  useLayoutEffect(() => {
+    const pending = pendingFocusRef.current;
+    if (!pending) return;
+    pendingFocusRef.current = null;
+    const nextEl =
+      (pending.nextKey ? chipRefs.current.get(pending.nextKey) : undefined) ??
+      (pending.prevKey ? chipRefs.current.get(pending.prevKey) : undefined) ??
+      pending.fallbackEl;
+    if (nextEl?.isConnected && !(nextEl as HTMLButtonElement).disabled) {
+      nextEl.focus();
+    }
+  }, [chipKeysSignature]);
+
   if (chips.length === 0) return null;
 
   return (
-    <div className="flex flex-wrap items-center gap-1.5">
-      {chips.map((chip) => {
+    <div ref={containerRef} className="flex flex-wrap items-center gap-1.5">
+      {chips.map((chip, index) => {
         const isExclude = chip.mode === "exclude";
         const chipSummary = isExclude
           ? `${t("exclude")} · ${chip.groupLabel}: ${chip.optionLabel}`
@@ -361,11 +384,34 @@ export function ActiveFilterChips({
         return (
           <button
             key={chip.key}
+            ref={(node) => {
+              if (node) chipRefs.current.set(chip.key, node);
+              else chipRefs.current.delete(chip.key);
+            }}
             type="button"
             disabled={disabled}
             aria-label={t("removeFilter", { label: chipSummary })}
-            onClick={chip.remove}
-            className={`group/chip focus-visible:ring-accent-500 inline-flex min-h-11 max-w-full items-center gap-1.5 rounded-full border py-1 ps-2.5 pe-1.5 text-xs tracking-[-0.01em] transition-colors focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:outline-hidden disabled:cursor-not-allowed disabled:opacity-50 lg:min-h-7 lg:py-0.5 ${
+            onClick={(event) => {
+              if (document.activeElement === event.currentTarget) {
+                const container = containerRef.current;
+                const fallbackScope = container?.closest(
+                  'section, [role="region"], form, .card',
+                );
+                const fallbackEl =
+                  Array.from(
+                    fallbackScope?.querySelectorAll<HTMLElement>(
+                      'summary:not([aria-disabled="true"]), button:not(:disabled), input:not(:disabled), select:not(:disabled)',
+                    ) ?? [],
+                  ).find((el) => !container?.contains(el)) ?? null;
+                pendingFocusRef.current = {
+                  nextKey: chips[index + 1]?.key ?? null,
+                  prevKey: chips[index - 1]?.key ?? null,
+                  fallbackEl,
+                };
+              }
+              chip.remove();
+            }}
+            className={`group/chip focus-visible:ring-focus-ring inline-flex min-h-11 max-w-full items-center gap-1.5 rounded-full border py-1 ps-2.5 pe-1.5 text-xs tracking-[-0.01em] transition-colors focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:outline-hidden disabled:cursor-not-allowed disabled:opacity-50 lg:min-h-7 lg:py-0.5 ${
               isExclude
                 ? "border-red-200/90 bg-red-50/75 text-red-950 hover:border-red-300 hover:bg-red-50 focus-visible:ring-red-500"
                 : "border-accent-200/90 bg-accent-50/75 text-accent-950 hover:border-accent-300 hover:bg-accent-50"

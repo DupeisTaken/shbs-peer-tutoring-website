@@ -15,7 +15,12 @@ import {
 } from "~/app/_components/use-notification-record-reveal";
 import { InlineNotice, StatePanel } from "~/app/_components/ui/patterns";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
-import { useActionReview } from "~/app/_components/ui/action-review";
+import {
+  useActionReview,
+  type ReviewedAction,
+} from "~/app/_components/ui/action-review";
+import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
+import { useSafeLocale } from "~/app/_components/use-safe-locale";
 import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 import { queuedApprovalId } from "~/lib/approval-outcome";
 import {
@@ -129,11 +134,18 @@ function ApplicationCard({
   tutors,
   onChanged,
   onInterviewApprovalActive,
+  review,
+  returnFocusFallback,
 }: {
   app: Application;
   tutors: PanelTutor[];
   onChanged: (reportErrors?: boolean) => Promise<unknown> | void;
   onInterviewApprovalActive: (id: string, active: boolean) => void;
+  review: {
+    open: (next: ReviewedAction) => void;
+    blocked: (key: string) => boolean;
+  };
+  returnFocusFallback: () => HTMLElement | null;
 }) {
   const programFormat = useFormatter();
   const t = useTranslations();
@@ -160,7 +172,6 @@ function ApplicationCard({
         ["ADMIN", "HEAD"].includes(account.role) &&
         account.tutorId !== app.requestedTutorId &&
         ["PENDING", "INTERVIEW"].includes(app.status)));
-  const review = useActionReview();
   // Mount details lazily, then retain the editor while collapsed so panel drafts
   // survive reopening without fetching qualifications for every unopened card.
   const [disclosure, setDisclosure] = useState<"new" | "open" | "closed">(
@@ -308,6 +319,7 @@ function ApplicationCard({
                     required: true,
                   },
                   details: <p>{displayName}</p>,
+                  returnFocusFallback,
                   approvalId: queuedApprovalId,
                   commit: (reason) =>
                     setStatus.mutateAsync({
@@ -345,6 +357,7 @@ function ApplicationCard({
                     required: true,
                   },
                   details: <p>{displayName}</p>,
+                  returnFocusFallback,
                   approvalId: queuedApprovalId,
                   commit: (reason) =>
                     setStatus.mutateAsync({
@@ -390,6 +403,7 @@ function ApplicationCard({
                     placeholder: t("actionReview.reasonPlaceholder"),
                     required: true,
                   },
+                  returnFocusFallback,
                   approvalId: queuedApprovalId,
                   commit: (reason) => del.mutateAsync({ id: app.id, reason }),
                   refresh: async () => {
@@ -745,7 +759,6 @@ function ApplicationCard({
           )}
         </div>
       )}
-      {review.dialog}
     </div>
   );
 }
@@ -753,6 +766,16 @@ function ApplicationCard({
 export default function ApplicationsPage() {
   const t = useTranslations();
   const locale = useLocale();
+  const errorLocale = useSafeLocale();
+  const queueListRef = useRef<HTMLDivElement>(null);
+  const review = useActionReview();
+  const returnFocusFallback = useCallback(
+    () =>
+      queueListRef.current?.querySelector<HTMLElement>(
+        "button:not(:disabled), a[href]",
+      ) ?? null,
+    [],
+  );
   const [activeInterviewApprovals, setActiveInterviewApprovals] = useState<
     Set<string>
   >(() => new Set());
@@ -805,6 +828,10 @@ export default function ApplicationsPage() {
     );
 
   const denied = useSessionAccessDenied(apps, tutors, features);
+  const revokeReview = review.revoke;
+  useEffect(() => {
+    if (denied) revokeReview();
+  }, [denied, revokeReview]);
   const verified = useSessionViewVerified();
   const [filters, setFilters, reconcileFilters] = useSessionViewState({
     id: "applications.filters.v1",
@@ -992,20 +1019,20 @@ export default function ApplicationsPage() {
             total={list.length}
           />
         )}
-        <div className="space-y-3">
+        <div ref={queueListRef} className="space-y-3">
           <QueryFeedback
             hasData={apps.data !== undefined}
             loading={apps.isLoading}
             error={!!apps.error || !!tutors.error}
             retrying={apps.isFetching || tutors.isFetching}
             loadingTitle={t("workflows.loading")}
-            errorTitle={
-              apps.error?.message ??
-              tutors.error?.message ??
+            errorTitle={localizeAccountErrorOrFallback(
+              apps.error?.message ?? tutors.error?.message,
+              errorLocale,
               t("managementRecovery.loadFailed", {
                 section: t("admin.applications.title"),
-              })
-            }
+              }),
+            )}
             retryLabel={t("uiPatterns.retry")}
             onRetry={() => {
               if (apps.error || apps.data === undefined) void apps.refetch();
@@ -1020,20 +1047,38 @@ export default function ApplicationsPage() {
               tutors={tutors.data ?? []}
               onChanged={invalidate}
               onInterviewApprovalActive={retainInterviewApproval}
+              review={review}
+              returnFocusFallback={returnFocusFallback}
             />
           ))}
           {!apps.isLoading &&
             !apps.error &&
+            !tutors.error &&
             list.length > 0 &&
             visible.length === 0 && (
-              <p className="muted card p-6 text-center">
-                {t("admin.applications.filters.noMatches")}
-              </p>
+              <StatePanel
+                kind="empty"
+                title={t("admin.applications.filters.noMatches")}
+                action={
+                  <Button
+                    size="compact"
+                    onClick={() => {
+                      setArrival(null);
+                      setNoticeTargetMissing(false);
+                      setFilters(emptyApplicationFilters);
+                      setInvalidity("valid");
+                    }}
+                  >
+                    {t("admin.applications.filters.reset")}
+                  </Button>
+                }
+              />
             )}
-          {!apps.isLoading && !apps.error && list.length === 0 && (
+          {!apps.isLoading && !apps.error && !tutors.error && list.length === 0 && (
             <p className="muted">{t("admin.applications.empty")}</p>
           )}
         </div>
+        {!readOnly && review.dialog}
         {/* Completion stays staff-only; the server retains the same permission checks. */}
         {!readOnly && features.data && (
           <div

@@ -19,6 +19,7 @@ import {
 } from "~/app/_components/ui/form-validation";
 import { NativeDialog } from "~/app/_components/ui/modal";
 import { InlineNotice } from "~/app/_components/ui/patterns";
+import { ScrollCueContainer } from "~/app/_components/ui/scroll-cue-container";
 import { StatusToast } from "~/app/_components/ui/top-toast";
 import { WorkloadPreferenceChoices } from "~/app/_components/workload-preference-choices";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
@@ -266,6 +267,8 @@ export function ProfileCompletionDialog({
   const academicStatusId = useId();
   const academicGradeId = useId();
   const academicGradeErrorId = useId();
+  const availabilityHelpId = useId();
+  const availabilityErrorId = useId();
   const { containerRef, attempted, markAttempted, resetValidation } =
     useFormValidation<HTMLDivElement>();
 
@@ -586,6 +589,7 @@ export function ProfileCompletionDialog({
               required
               maxLength={64}
               pattern="[A-Za-z0-9]+"
+              autoComplete="username"
               autoCapitalize="none"
               autoCorrect="off"
               aria-invalid={usernameErrorMessage ? true : undefined}
@@ -751,11 +755,18 @@ export function ProfileCompletionDialog({
               </h3>
               {badge}
             </div>
-            <p className="muted mb-3 text-sm">
+            <p id={availabilityHelpId} className="muted mb-3 text-sm">
               {t("availabilityHelp")}
               <FieldRequirement state="required" />
             </p>
             <div
+              role="group"
+              aria-label={t("sections.availability")}
+              aria-describedby={
+                sectionInvalid
+                  ? `${availabilityHelpId} ${availabilityErrorId}`
+                  : availabilityHelpId
+              }
               data-invalid={sectionInvalid ? "true" : undefined}
               className={`space-y-3 ${sectionInvalid ? "field-group-invalid" : "field-group-surface"}`}
             >
@@ -776,6 +787,9 @@ export function ProfileCompletionDialog({
                           key={slot.id}
                           selected={selected}
                           disabled={controlsLocked}
+                          aria-describedby={
+                            sectionInvalid ? availabilityErrorId : undefined
+                          }
                           onClick={() => toggleSlot(slot.id)}
                         >
                           {slot.label}{" "}
@@ -795,7 +809,7 @@ export function ProfileCompletionDialog({
                 </div>
               ))}
               {sectionInvalid ? (
-                <FieldError className="mt-0">
+                <FieldError id={availabilityErrorId} className="mt-0">
                   {t("selectAtLeastOneSlot")}
                 </FieldError>
               ) : (
@@ -843,11 +857,11 @@ export function ProfileCompletionDialog({
       onClose={() => {
         // Mandatory dialog stays open until all required fields are saved and refreshed.
       }}
-      className="card fixed inset-0 m-auto flex max-h-[90dvh] w-[calc(100%_-_2rem)] max-w-2xl flex-col overflow-hidden p-0 shadow-xl backdrop:bg-slate-900/50 focus:outline-hidden"
+      className="card fixed inset-0 m-auto max-h-[90dvh] w-[calc(100%_-_2rem)] max-w-2xl overflow-hidden p-0 shadow-xl backdrop:bg-slate-900/50 focus:outline-hidden open:flex open:flex-col"
     >
       {(effectiveBusy) => (
         <>
-          <div className="shrink-0 border-b border-slate-200 bg-white px-5 pt-5 pb-4">
+          <div className="max-h-[38dvh] shrink-0 overflow-y-auto overscroll-contain border-b border-slate-200 bg-white px-5 pt-4 pb-3 sm:pt-5 sm:pb-4">
             <h2 id={titleId} className="section-title">
               {t("title")}
             </h2>
@@ -866,11 +880,14 @@ export function ProfileCompletionDialog({
             </div>
           </div>
 
-          <div
-            ref={containerRef}
-            className="min-h-0 flex-1 space-y-4 overflow-y-auto bg-slate-50/70 px-5 py-4"
+          <ScrollCueContainer
+            fadeSize="md"
+            railEndClassName="end-1"
+            className="min-h-0 flex-1 bg-slate-50/70"
+            scrollClassName="space-y-4 px-5 py-4"
+            syncKey={`${snapshot.userId}:${snapshot.missing.length}:${attempted}`}
           >
-            <div className="space-y-4">
+            <div ref={containerRef} className="space-y-4">
               {snapshot.missing.map((field) => renderSection(field))}
             </div>
 
@@ -926,11 +943,11 @@ export function ProfileCompletionDialog({
                 {t("refreshFailed")}
               </InlineNotice>
             )}
-          </div>
+          </ScrollCueContainer>
 
           <fieldset
             disabled={effectiveBusy}
-            className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-white px-5 py-4"
+            className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-white px-5 py-3 sm:py-4"
           >
             <Button
               type="button"

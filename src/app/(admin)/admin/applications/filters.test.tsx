@@ -5,6 +5,7 @@ import {
   fireEvent,
   render,
   screen,
+  within,
 } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -380,7 +381,13 @@ it("combines search, status, type and subjects and resets the full list", () => 
     screen.getByText(en.admin.applications.filters.noMatches),
   ).toBeTruthy();
   expect(screen.getByText("Interview history")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Reset filters" }));
+  fireEvent.click(
+    within(
+      screen.getByRole("region", {
+        name: en.admin.applications.filters.heading,
+      }),
+    ).getByRole("button", { name: "Reset filters" }),
+  );
   expect(screen.getByText("3 of 3 applications")).toBeTruthy();
   expect(screen.getByRole("button", { name: /Cai Wu/ })).toBeTruthy();
 });
@@ -396,10 +403,13 @@ it("filters name readiness using server results and updates the visible count", 
   expect(screen.getByText("1 of 3 applications")).toBeTruthy();
   expect(screen.getByRole("button", { name: /Alex Chen/ })).toBeTruthy();
   change("Name readiness", "READY");
-  expect(
-    screen.getByText(en.admin.applications.filters.noMatches),
-  ).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Reset filters" }));
+  const noMatches = screen.getByText(en.admin.applications.filters.noMatches);
+  expect(noMatches).toBeTruthy();
+  fireEvent.click(
+    within(noMatches.closest("section")!).getByRole("button", {
+      name: "Reset filters",
+    }),
+  );
   expect(
     screen.getByRole<HTMLSelectElement>("combobox", { name: "Name readiness" })
       .value,

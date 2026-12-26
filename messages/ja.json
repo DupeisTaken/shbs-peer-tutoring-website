@@ -1,7 +1,8 @@
 {
   "helpNav": {
     "title": "ヘルプセンター",
-    "downloads": "PDF マニュアル"
+    "downloads": "PDF マニュアル",
+    "guideCount": "{count} 件のガイド"
   },
   "recoveryWorkflow": {
     "adoptionPending": "申請は保存されました。メールの確認を完了してください。以前の下書きとの紐付けが必要な場合はスタッフにお知らせください。",
@@ -189,7 +190,7 @@
     "warningPopupHoldNote": "提出すると、管理者の確認が完了するまでこのセッションの奉仕時間は 0 に設定され、あなたと管理者の双方に通知されます。",
     "warningPopupQuestion": "本当に提出しますか？",
     "warningPopupEdit": "編集",
-    "warningPopupSubmit": "提出",
+    "warningPopupSubmit": "このまま送信",
     "warningReason": {
       "stale_cohort_version": "出席を記録している間にこのセッションの日程予定が変更されました。",
       "source_changed": "元のペアリング名簿または週間スケジュールが変更されました。",
@@ -262,8 +263,14 @@
     "excuseAfterMoreWillAwardRed": "今回の公欠後、あと {count} 回の公欠でレッドカードが発行されます。可能であれば日程変更をご相談ください。",
     "excuseAfterMoreWillAwardRedIfApproved": "この直前申請が承認されると、その後あと {count} 回の公欠でレッドカードが発行されます。可能であれば日程変更をご相談ください。",
     "excuseAfterMoreWillAwardRedAfterStart": "この直前申請が承認されると、その後あと {count} 回の公欠でレッドカードが発行されます。",
-    "dateAfterQuarterEnd": "学期の終了日（{date}）以前の日付を選択してください。",
-    "extraQuarterEndHelp": "学期は {date} に終了します。追加セッションはこの日以前に設定してください。"
+    "dateAfterQuarterEnd": "期間の終了日（{date}）以前の日付を選択してください。",
+    "extraQuarterEndHelp": "現在の期間は {date} に終了します。追加セッションはこの日以前に設定してください。",
+    "durationMinutes": "{minutes} 分",
+    "dateAfterPeriodEnd": "{date}（現在の輔導期間終了日）以前の日付を選択してください。",
+    "extraPeriodEndHelp": "今期の追加セッションは {date} 以前に設定する必要があります。",
+    "emptyFiltered": "このフィルターに一致するセッションはありません。",
+    "showAllSessions": "すべてのセッションを表示",
+    "historicalRequests": "過去の日程調整リクエスト"
   },
   "nextRecruitment": {
     "savedForTarget": "{name} の開始時刻を保存しました。",
@@ -522,7 +529,8 @@
     "savesAutomatically": "変更は自動保存されます",
     "edit": "詳細を編集",
     "editTitle": "{tutor} · {subject}",
-    "refreshFailed": "変更を保存しました。次の変更を行う前に科目の記録を更新してください。"
+    "refreshFailed": "変更を保存しました。次の変更を行う前に科目の記録を更新してください。",
+    "summaryLine": "資格あり {qualified} · 担当可 {willing} · 担当不可 {unwilling} · 未設定 {unknown}"
   },
   "messaging": {
     "privacyTitle": "プライベートメッセージ",
@@ -607,7 +615,14 @@
     "cancelReply": "返信をキャンセル",
     "replyDraftHelp": "以前の下書きは保持されます。キャンセルしても、この返信の下書きはこのページに保持されます。",
     "permissionsDestination": "プログラム設定のメッセージ権限",
-    "privacyDetails": "過去のメッセージについて"
+    "privacyDetails": "過去のメッセージについて",
+    "newMessageJump": "新しいメッセージ",
+    "filterAll": "すべて",
+    "filterUnread": "未読",
+    "filterLabel": "メッセージを絞り込む",
+    "emptyUnread": "未読メッセージはありません。",
+    "replyExcerptLabel": "返信先：",
+    "reviewOpened": "監督確認のためにメッセージを開きました。"
   },
   "common": {
     "cancel": "キャンセル",
@@ -855,7 +870,9 @@
     "availability": {
       "title": "指導可能な時間",
       "help": "指導可能なタイムスロットをマークしてください。コーディネーターがスケジュール調整に使用します。",
-      "edit": "指導可能な時間を編集"
+      "edit": "指導可能な時間を編集",
+      "summarySlots": "{count} 件の時間帯を選択済み",
+      "summaryWorkloadLabel": "希望上限"
     },
     "attendance": {
       "title": "出席を提出",
@@ -942,7 +959,9 @@
       "delete": "削除",
       "searchTutees": "生徒を検索",
       "selectedTutees": "{count}人を選択中",
-      "removeSelected": "{name}を選択から外す"
+      "removeSelected": "{name}を選択から外す",
+      "searchPairings": "ペアリングを検索",
+      "searchPlaceholder": "チューター・生徒・科目・教室"
     },
     "tutors": {
       "title": "チューター名簿",
@@ -1701,7 +1720,13 @@
       "exemptInactive": "非アクティブ",
       "markAllPresent": "未記録をすべて出席にする",
       "periodCurrentBadge": "現在：{period}",
-      "countStatus": "{status}：{count}"
+      "countStatus": "{status}：{count}",
+      "codes": {
+        "present": "出",
+        "excusedAbsent": "公",
+        "unexcusedAbsent": "欠",
+        "exempt": "免"
+      }
     },
     "timeslots": {
       "title": "タイムスロット",
@@ -1844,7 +1869,8 @@
       "editSharedRule": "編集",
       "editSharedPeriods": "時間帯を編集（{count}）",
       "manageTimeSlots": "時間枠を編集",
-      "toggleSlotAvailability": "各時間枠をクリックすると、この教室で利用可能な時間枠を個別に設定できます。"
+      "toggleSlotAvailability": "各時間枠をクリックすると、この教室で利用可能な時間枠を個別に設定できます。",
+      "timePlaceholder": "HH:MM"
     },
     "courses": {
       "title": "科目とレベル",
@@ -1975,7 +2001,7 @@
         "bodyPlaceholder": "Markdownでポリシーを記述…",
         "notTranslated": "まだ翻訳されていません",
         "notTranslatedShort": "未翻訳",
-        "slugLabel": "スラッグ",
+        "slugLabel": "ポリシー識別子",
         "lastEdited": "· Markdown · 最終編集 {date}",
         "editedBy": "{who}による編集",
         "saving": "保存中…",
@@ -2761,7 +2787,9 @@
       "compactHelp": "ここで未完了の作業を確認できます。各申請は個別に確認・保存されます。",
       "confirmScheduleEffective": "{subject}を「{slot}」に変更しますか？{date}より前の予定セッションはそのまま維持され、新しい時間帯は{date}から適用されます。対象の予定セッションはスケジュールから移動できます。",
       "awaitingVoteCount": "あなたの投票待ち（{count}）",
-      "readyForDecisionCount": "議長決定待ち（{count}）"
+      "readyForDecisionCount": "議長決定待ち（{count}）",
+      "overdueAttendance": "出席未登録のセッション {count} 件",
+      "pendingReschedules": "未対応の日程調整リクエスト {count} 件"
     },
     "activate": {
       "title": "参加状況の確認",
@@ -2863,7 +2891,10 @@
       "rejectLateExcuseOption": "無断欠席（締切後の連絡を却下）",
       "lateExcusePendingSummary": "受講者から締切後の欠席連絡あり（判断待ち）",
       "selfExcusedSummary": "受講者から事前欠席連絡済み",
-      "selfExcuseHelp": "公欠は受講者自身がスケジュールから提出します。提出がない場合は出席または無断欠席のみ選択できます。"
+      "selfExcuseHelp": "公欠は受講者自身がスケジュールから提出します。提出がない場合は出席または無断欠席のみ選択できます。",
+      "setStartNow": "開始時刻を現在時刻に設定",
+      "setEndNow": "終了時刻を現在時刻に設定",
+      "recordNextOverdue": "次の未登録セッションを記録"
     },
     "pairings": {
       "loading": "読み込み中…",
@@ -3325,7 +3356,8 @@
       "title": "通知",
       "markAllRead": "すべて既読にする",
       "empty": "まだ通知はありません。",
-      "unreadLabel": "{title}（未読 {count} 件）"
+      "unreadLabel": "{title}（未読 {count} 件）",
+      "unread": "未読"
     },
     "signOut": {
       "label": "サインアウト"
@@ -3408,7 +3440,15 @@
     "addLanguageName": "名前（例：Français）",
     "addLanguageBtn": "言語を追加",
     "newLanguageHint": "新しい言語は非表示で追加され、翻訳の準備ができたら有効にできます。",
-    "back": "戻る"
+    "back": "戻る",
+    "filterLabel": "文字列を絞り込む",
+    "filterAll": "すべて",
+    "filterUntranslated": "未翻訳",
+    "filterEdited": "編集済み",
+    "clearSearch": "クリア",
+    "resetKey": "{key} をリセット",
+    "tooManyMatches": "一致した {total} 件中 {shown} 件を表示しています。検索またはフィルターを絞り込んでください。",
+    "languageSaved": "言語設定を保存しました。"
   },
   "account": {
     "title": "アカウント",
@@ -3433,7 +3473,8 @@
       "notifications": "通知",
       "access": "アクセスとメンバーシップ",
       "membership": "メンバーシップとアクセス"
-    }
+    },
+    "usernameManagedByStaff": "ユーザー名 — スタッフ管理"
   },
   "crew": {
     "brand": "{team} · 巡回班",
@@ -3475,7 +3516,16 @@
         "reasonLabel": "退出理由"
       },
       "statusLabel": "巡回班の状態",
-      "noteLabel": "巡回メモ"
+      "noteLabel": "巡回メモ",
+      "recordedAt": "{time} に記録",
+      "creditHint": "前回のクレジット対象巡回から 20 分未満です。次の対象枠は {time} ごろに開きますが、観察記録はいつでも送信できます。",
+      "manageInAccount": "アカウント設定で巡回メンバー状態を管理",
+      "membership": {
+        "title": "巡回メンバー状態",
+        "statusActive": "活動中の巡回メンバー",
+        "statusOptedOut": "巡回隊を退出済み",
+        "statusInactive": "非アクティブな巡回メンバー"
+      }
     }
   },
   "suspended": {
@@ -3618,7 +3668,15 @@
     "retryRead": "更新を再試行",
     "identityReadFailed": "アカウントの権限を読み込めませんでした。翻訳を編集する前に再試行してください。",
     "rejectConfirmTitle": "翻訳の下書きを却下しますか？",
-    "rejectConfirmHelp": "この下書きを公開せずに却下しますか？下書きは履歴に残り、公開中の文言は変更されません。"
+    "rejectConfirmHelp": "この下書きを公開せずに却下しますか？下書きは履歴に残り、公開中の文言は変更されません。",
+    "englishSource": "英語原文",
+    "currentLive": "現在の公開内容",
+    "proposedDraft": "提案された下書き",
+    "notSet": "未設定",
+    "previewMarkdown": "Markdown プレビュー",
+    "hidePreview": "プレビューを隠す",
+    "editText": "編集",
+    "draftApproved": "下書きを公開しました。"
   },
   "workflows": {
     "interviewsDisabledHistory": "面接機能は無効です。既存の記録は引き続き閲覧できます。完了を記録するには面接を有効にしてください。",
@@ -3824,7 +3882,9 @@
     "requestIncomplete": "登録未完了",
     "requestConfirmed": "申請確認済み",
     "incompleteHelp": "メール確認または最終的なアカウント確認が必要です。",
-    "phoneReview": "電話：{phone}"
+    "phoneReview": "電話：{phone}",
+    "wrongEmailAction": "メールアドレスが間違っていますか？戻って修正",
+    "wrongEmailNotice": "戻っても入力内容は保持されるため、メールアドレスを修正して再送信できます。以前の未確認申請は期限切れまで有効です。"
   },
   "workflow": {
     "actionFailed": "この操作を確認できませんでした。下書きは保持されています。",
@@ -3930,7 +3990,7 @@
     "approve": "申請を承認",
     "deny": "申請を却下",
     "denyConsequences": "現在の申請やチューター割り当てを変更せずにこの申請を閉じます。生徒および関係するチューターに通知されます。",
-    "approveAbortConsequences": "承認すると、この生徒の今クォーター全体の参加が終了し、すべてのチューター割り当てが解除され、申請が完全に閉じられます。同じクォーター内の再申請はブロックされます。この操作は取り消せません。",
+    "approveAbortConsequences": "承認すると、この生徒の現在の期間における参加を終了し、すべてのチューター割り当てを解除して申請を完全に閉じます。同一期間内の再申請はブロックされます。この操作は取り消せません。",
     "approveScheduleConsequences": "このペアリングのみを解除し、科目を元の優先順位でマッチング待ちに戻します。他のペアリングは継続します。",
     "legacyRequests": "スタッフ入力・過去の申請",
     "policySetupTitle": "参加ポリシーが準備できていません",
@@ -3952,7 +4012,8 @@
       "applyAbort": "今学期の辞退を申請",
       "abortConsequences": "今学期の残りの期間についてチュータリングからの辞退を申請します。スタッフが承認するまで現在のセッションは継続します。承認されるとペアリングは終了し、チューターに通知され、今学期は再申請できなくなります。",
       "approveAbortConsequences": "承認すると、この生徒の今学期全体の参加が終了し、すべてのチューター割り当てが解除され、申請が完全に閉じられます。同じ学期内の再申請はブロックされます。この操作は取り消せません。",
-      "legacyWithdrawalHelp": "今学期のすべてのチュータリングからの辞退をスタッフに申請できます。承認されるまで参加状況は変わりません。承認後は同じ学期内に再申し込みできません。"
+      "legacyWithdrawalHelp": "今学期のすべてのチュータリングからの辞退をスタッフに申請できます。承認されるまで参加状況は変わりません。承認後は同じ学期内に再申し込みできません。",
+      "stateAborted": "今学期を辞退済み"
     },
     "selfServiceSource": "セルフサービス",
     "unknownSource": "過去の登録",
@@ -4517,7 +4578,7 @@
         "admin_batchUpdateRoomUnavailabilities": "複数教室の利用不可時間帯を一括編集",
         "program_setSignupContactOptions": "申込みの連絡方法と入力例を変更",
         "program_setTimingSettings": "プログラムの締切・時間間隔を変更",
-        "program_setPeriodEndDate": "現在の学期の終了日を設定または解除"
+        "program_setPeriodEndDate": "現在の期間の終了日を設定または解除する"
       },
       "decisionRequestHelp": "「承認して適用」は、元の申請を却下する操作も含め、提案された操作を実行します。「フィードバックを付けて却下」は、この提案を却下し、変更を行いません。どちらの場合も判断の理由を備考に記入してください。",
       "confirmPassword": "アカウントのパスワードを確認",
@@ -5632,6 +5693,19 @@
       "refreshFailed": "空き時間は保存されましたが、画面の更新に失敗しました。再試行して最新の状態を確認してください。",
       "multiSubjectHelp": "申請に有効な科目が{count}つ含まれているため、少なくとも{count}つの時間帯を選択してください。",
       "selectAtLeastForSubjects": "有効な{count}科目のため、少なくとも{count}つの有効な時間帯を選択してください。"
+    },
+    "requestStatus": {
+      "pendingVerification": "メール確認待ち",
+      "awaitingAssignment": "チューター割り当て待ち",
+      "partialAssignment": "{total} 科目中 {assigned} 科目を割り当て済み",
+      "assigned": "チューター割り当て済み"
+    },
+    "whatHappensNext": {
+      "title": "次のステップ",
+      "pendingVerification": "メールアドレスを確認して申請を確定し、マッチング待ち順を保持してください。",
+      "awaitingAssignment": "スタッフが受付順に申請を確認し、科目と空き時間に合うチューターを割り当てます。決定次第お知らせします。",
+      "partialAssignment": "割り当て済みの科目はスケジュールに表示されます。残りの希望科目は引き続きマッチング待ちとなります。",
+      "assigned": "チューターが毎週の時間と教室を確定します。今後の予定はスケジュールに表示されます。"
     }
   },
   "accountProfile": {
@@ -5713,7 +5787,9 @@
     "verifiedNotice": "確認が完了しました。ログイン、アカウント復旧、メインアドレスへの設定に利用できます。",
     "saved": "メール設定を保存しました。",
     "optional": "予備メールアドレスの登録は任意です。メインアドレスだけでアカウントの設定と利用ができます。",
-    "bindingDisabled": "管理者が予備メールアドレスの登録を無効にしています。既存のアドレスはログイン、復旧、メインへの変更、削除に使用できますが、ここで新しいアドレスを追加・確認することはできません。"
+    "bindingDisabled": "管理者が予備メールアドレスの登録を無効にしています。既存のアドレスはログイン、復旧、メインへの変更、削除に使用できますが、ここで新しいアドレスを追加・確認することはできません。",
+    "passwordRequiredToResend": "確認コードを再送信するには、上の現在のパスワードをもう一度入力してください。",
+    "focusPassword": "現在のパスワードへ移動"
   },
   "emailPreferences": {
     "language": "メールの言語",
@@ -5816,7 +5892,7 @@
     "loadError": "資格を読み込めませんでした。更新して再試行してください。",
     "warningTitle": "この資格がないチューターを割り当てますか？",
     "warningHelp": "以下の不一致を確認してください。2秒待ってから明示的に確定またはキャンセルしてください。通常の割り当て・スケジュール規則は引き続き適用されます。",
-    "checking": "割り当てを確認中",
+    "checking": "割り当てを確認しています…",
     "checkingHelp": "このチューターの記録済み科目資格を確認しています。",
     "mismatch": "{tutor} さんは {subject} の承認済み資格を持っていません。",
     "cancel": "キャンセル",
@@ -5824,7 +5900,13 @@
     "wait": "{seconds}秒後に確定可能",
     "working": "割り当て中…",
     "retry": "再確認",
-    "confirmationExpired": "この確認は期限切れです。確定前にもう一度確認してください。"
+    "confirmationExpired": "この確認は期限切れです。確定前にもう一度確認してください。",
+    "checkingTitle": "割り当ての確認",
+    "willing": "希望あり",
+    "unwilling": "希望なし",
+    "willingnessUnknown": "希望 ?",
+    "mutualSlots": "共通空き枠 {count} 件",
+    "matchingUnknown": "一致 ?"
   },
   "qualificationRequests": {
     "completedCount": "（{count}件完了）",
@@ -6077,7 +6159,11 @@
     "scrollTable": "すべての列を比較するには横にスクロールしてください。",
     "deleteMeeting": "会議を削除しますか？",
     "deleteMeetingHelp": "「{title}」とその出席記録を削除しますか？この操作は取り消せません。",
-    "attendanceFor": "{name}の出席状況"
+    "attendanceFor": "{name}の出席状況",
+    "discardChangesTitle": "未保存の変更を破棄しますか？",
+    "discardChangesBody": "今閉じると、未保存の編集内容は破棄されます。",
+    "keepEditing": "編集を続ける",
+    "discardChanges": "変更を破棄"
   },
   "tablePatterns": {
     "actions": "操作",
@@ -6240,7 +6326,8 @@
     "changed": "この設定は別のセッションで変更されました。再試行する前に状態を再読み込みしてください。",
     "billingBoundary": "これをオフにするとここでのチェックは停止しますが、Aliyun の課金プランは変更されません。",
     "privacy": "認証には中国本土のAliyunを使用し、端末および操作シグナルを処理します。",
-    "privacyLink": "プライバシー通知"
+    "privacyLink": "プライバシー通知",
+    "retryHint": "このエラーをクリアし、新しい確認チェックのために再送信できるようにします。"
   },
   "pastTutors": {
     "show": "過去のチューターを表示",
@@ -6542,7 +6629,7 @@
     "revision": "リビジョン {revision}",
     "title": "学籍修正",
     "intro": "アカウントを持たない人を含め、参加者記録の過去の学籍証拠を修正します。元の記録と現在のアカウント学籍は別々に保持されます。",
-    "atomicHelp": "各バッチはすべての記録をまとめて保存します。古い記録、所有権競合、または保存失敗があるとバッチ全体が変更されずに残ります。",
+    "atomicHelp": "各バッチはすべての記録を一括保存します。いずれかの記録が他所で変更されていたり、所有権の競合や保存エラーがある場合は、バッチ全体が変更されません。",
     "coordinatorHelp": "管理者と代表は変更を直接適用できます。コーディネーターは管理者の承認を申請します。",
     "csvTitle": "CSVで修正",
     "csvHelp": "選択した記録（またはこのページ）をダウンロードし、recordId と expectedFingerprint を変更せずに値を編集して証拠と理由を追記してください。最大50行 / 256 KiB。不明な学年・年度には \\N を使用します。氏名での照合は行いません。",
@@ -6564,7 +6651,7 @@
     "next": "次へ",
     "page": "{page}ページ",
     "selected": "選択中の記録（{count}件）",
-    "draftHelp": "学年・年度が空欄の場合は不明を意味します。現在ではなく証拠が示す期間を入力してください。他校制度の学年表記も入力できます。更新しても下書きとバージョンは置き換わりません。",
+    "draftHelp": "学年や年度が空欄の場合は不明を意味します。今年度ではなく記録が示す時期を入力してください。他校の学年表記もそのまま入力できます。更新しても未保存の編集は保持されます。",
     "rawGrade": "当時の学年（原文）",
     "schoolYear": "参照年度",
     "evidence": "修正の根拠",
@@ -6821,7 +6908,8 @@
     "verifyEmailHelp": "この招待をアカウントに紐付けるため、メールアドレスを確認してください。",
     "sendVerification": "確認コードを送信",
     "addAccess": "招待コードでアクセス権を追加",
-    "addAccessHelp": "招待コードを入力して、既存アカウントにチューター・巡回班・管理権限を追加します。"
+    "addAccessHelp": "招待コードを入力して、既存アカウントにチューター・巡回班・管理権限を追加します。",
+    "redeemCode": "招待コードを使用"
   },
   "unsubscribe": {
     "title": "メール設定",
@@ -7115,7 +7203,8 @@
     "droppedEditPriorityWarning": "辞退した科目の変更を保存すると、この枠のロックが解除され、マッチング優先順位が現在時刻にリセットされます。",
     "managedNotice": "最後の手段によるスタッフ上書き：可能な限り、生徒本人に生徒ワークスペースで自分の情報、空き時間、未割り当て科目を編集してもらってください。通常のワークフローで解決できない場合にのみこのエディターを使用してください。",
     "managedReasonLabel": "スタッフによる上書きの理由",
-    "managedReasonPlaceholder": "生徒の自己編集や通常の審査で解決できなかった理由を説明してください"
+    "managedReasonPlaceholder": "生徒の自己編集や通常の審査で解決できなかった理由を説明してください",
+    "viewSavedPolicy": "保存済みのポリシー全文を表示"
   },
   "signupAppeal": {
     "title": "確認対象の申込を再審査",
@@ -7806,7 +7895,7 @@
     "reloadFailed": "希望を再読み込みできませんでした。下書きと元の版は保持されています。",
     "countHeading": "担当枠数",
     "preferenceHeading": "希望上限",
-    "staffHelp": "今期の概算担当数です。日程調整待ちを含め有効な保存済みグループは1件として数え、その他の割り当ては個別に数えます。",
+    "staffHelp": "現在の期間のおおよその担当数です。有効な保存済みグループは日程未確定のものを含め 1 件として数えます。その他の割り当ては個別に数えます。",
     "confirmTitle": "希望セッション数を超えて割り当てますか？",
     "continue": "続行",
     "reviewAssignment": "セッション割り当てを試行",
@@ -7863,7 +7952,8 @@
     "room": "教室",
     "versionConflict": "保存済みの教室割り当てが変更されました。再度保存する前にペアリングを再読み込みしてください。",
     "groupScope": "教室のみの変更は統合グループに適用されます：{subjects}。",
-    "needsRoomReservations": "教室が必要（{count}件の予約）"
+    "needsRoomReservations": "教室が必要（{count}件の予約）",
+    "noMatches": "現在のフィルターまたは検索に一致するペアリングはありません。"
   },
   "tutorUpcoming": {
     "interviewsTitle": "今後の面接",
@@ -8551,7 +8641,7 @@
     "help": "{source}から{target}へ継続するペアを選んでください。",
     "deadline": "{time}（{zone}）までに参加してください。",
     "remaining": "残り {minutes} 分",
-    "loading": "以前のペアを読み込み中",
+    "loading": "以前のペアリングを読み込んでいます…",
     "loadFailed": "以前のペアを読み込めませんでした。",
     "refreshReadFailed": "最新の情報を確認できませんでした。選択内容は保持されています。",
     "retry": "再試行",
@@ -8681,7 +8771,7 @@
     "addExtra": "追加授業を設定",
     "sessionsHelp": "有効なペアリングまたは今後の授業を選び、45分間の追加授業を設定します。",
     "openPairings": "ペアリングを見る",
-    "noExtraSource": "追加授業を設定するには、今学期の有効なペアリングが必要です。",
+    "noExtraSource": "追加セッションを作成するには、現在の期間の有効なペアリングが必要です。",
     "upcoming": "今後の予定",
     "upcomingHelp": "項目を3件表示します。対応が必要なものを優先し、その後に開始が近い予定を表示します。出欠が未記録の終了したセッションと、決定待ちの面接は引き続き表示されます。",
     "nothingUpcoming": "未完了の項目はありません。",
@@ -8709,7 +8799,8 @@
       "reviewMeeting": "今後のミーティング"
     },
     "moreAttendance": "未処理の授業がほかにもあります。読み込み済みの授業の出欠を記録すると、より古い授業が今後の予定に表示されます。履歴から閲覧することもできます。",
-    "noExtraAfterQuarterEnd": "この学期は {date} に終了しました。追加セッションは学期終了日以前のみ利用できます。"
+    "noExtraAfterQuarterEnd": "現在の期間は {date} に終了しました。追加セッションは期間の終了日までのみ利用できます。",
+    "noExtraAfterPeriodEnd": "{date}（期間終了日）以降の追加セッションは受付終了しています。"
   },
   "notificationPreferences": {
     "title": "通知の設定",
@@ -9684,11 +9775,11 @@
   "programEndDate": {
     "title": "学期の終了日",
     "semesterTitle": "セメスター終了日",
-    "help": "定期リフレッシュとは独立して {period} の最終日を設定します。追加セッションや新規予約はこの日以前のみ利用でき、変更してもリフレッシュは実行・キャンセルされません。",
-    "loading": "終了日を読み込み中…",
+    "help": "プログラム更新とは独立して {period} の最終日を設定します。追加セッションや新規スケジュール作成はこの日まで可能で、変更しても更新は実行・中止されません。",
+    "loading": "期間の終了日を読み込んでいます…",
     "dateLabel": "学期の最終日（当日を含む）",
     "semesterDateLabel": "セメスターの最終日（当日を含む）",
-    "extraCutoffHint": "この日以前であれば、学期途中の長期休暇中でも追加セッションを作成できます。",
+    "extraCutoffHint": "現在の期間が続く限り、長期休暇中も含めてこの日までセッションおよび追加セッションを利用できます。",
     "currentBadge": "{date} 終了",
     "unsetBadge": "終了日未設定",
     "independentRefreshNote": "{refreshAt} にプログラム更新が予約されています。更新予定とこの終了日は独立して機能し、新規セッションには早い方の期限が適用されます。",
@@ -9696,9 +9787,14 @@
     "save": "終了日を保存",
     "savedDate": "終了日 {date} を保存しました。",
     "savedWithClosedRequests": "終了日 {date} を保存し、その後の保留中リクエスト {count} 件を終了しました。",
-    "clearedDate": "終了日を解除しました。",
+    "clearedDate": "期間の終了日を解除しました。",
     "futureScheduledNotice": "{date} より後に公開済みのセッションが {count} 件残っています。既存の記録は保持され、{date} 以降の新規・追加セッションは作成できません。",
     "invalidDate": "有効な日付を選択してください。",
-    "beforeStartDate": "終了日は期間の開始日（{startDate}）以降にしてください。"
+    "beforeStartDate": "終了日は期間の開始日（{startDate}）以降にしてください。",
+    "periodTitle": "期間終了日",
+    "periodLoading": "期間終了日を読み込んでいます…",
+    "semesterHelp": "学期の更新とは独立して {period} の最終日を設定します。追加セッションの登録や新規予定は当日以前のみ可能で、変更しても更新は実行・中止されません。",
+    "semesterClearedDate": "学期終了日をクリアしました。",
+    "semesterExtraCutoffHint": "この日付までは、学期中の複数週にわたる休暇期間を含めてセッションと追加セッションの登録が利用できます。"
   }
 }

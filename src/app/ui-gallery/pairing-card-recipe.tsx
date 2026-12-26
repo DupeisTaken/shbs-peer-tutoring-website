@@ -363,11 +363,11 @@ export function PairingCardRecipe({ locale }: { locale: "en" | "zh" }) {
             <li key={card.id}>
               <div
                 data-combine-unavailable={isUnavailable ? "true" : undefined}
-                className={`min-w-0 rounded-xl border transition-opacity ${
+                className={`min-w-0 rounded-xl border transition-colors ${
                   isSelected
                     ? "border-accent-500 ring-accent-500/20 ring-2"
                     : isUnavailable
-                      ? "border-slate-200/80 bg-slate-50/70 opacity-55"
+                      ? "border-slate-200 bg-slate-50/90"
                       : "border-slate-200"
                 }`}
               >
@@ -378,7 +378,7 @@ export function PairingCardRecipe({ locale }: { locale: "en" | "zh" }) {
                         className={`inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center lg:min-h-8 lg:min-w-8 ${
                           checkboxEnabled
                             ? "cursor-pointer"
-                            : "cursor-not-allowed opacity-50"
+                            : "cursor-not-allowed text-slate-500"
                         }`}
                       >
                         <input

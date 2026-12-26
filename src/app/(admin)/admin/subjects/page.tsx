@@ -11,14 +11,21 @@ import Link from "next/link";
 import { QueryClientContext } from "@tanstack/react-query";
 import { trpcProcedureKey, trpcQueryKey } from "~/lib/trpc-query-key";
 import { useSessionAccessDenied } from "~/app/_components/session-view-state";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { api, type RouterOutputs } from "~/trpc/react";
+import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
+import { formatClientError } from "~/lib/client-error-message";
+import {
+  FieldError,
+  useFormValidation,
+} from "~/app/_components/ui/form-validation";
 import { courseName } from "~/lib/course-catalogue";
 import { MAX_IMPORT_BYTES, parseCourseImport } from "~/lib/course-import";
 import { CourseCatalogueTable } from "~/app/_components/course-catalogue-table";
 import { useReadOnly } from "~/app/_components/read-only";
 import { useActionReview } from "~/app/_components/ui/action-review";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
+import { invalidateAssignmentMatchingContext } from "~/lib/invalidate-matching-context";
 import { settleRefreshes } from "~/lib/settle-refreshes";
 import { queuedApprovalId } from "~/lib/approval-outcome";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
@@ -252,7 +259,12 @@ function GroupEditor({
   isQueued: (procedure: string, input: unknown) => boolean;
 }) {
   const t = useTranslations("courseGroups");
+  const allT = useTranslations();
+  const locale = useLocale();
+  const validationText = useTranslations("formValidation");
   const saveText = useTranslations("saveBoundary");
+  const { formRef, attempted, markAttempted, resetValidation } =
+    useFormValidation<HTMLFormElement>();
   const [name, setName] = useState(group?.name ?? "");
   const [accepted, setAccepted] = useState(false);
   const [queued, setQueued] = useState(false);
@@ -289,25 +301,32 @@ function GroupEditor({
       ? [{ id: "", name: t("noLevel"), prefix: "" }]
       : []),
   ];
+  const offerEntries = Object.entries(offers);
+  const nameInvalid = attempted && !name.trim();
+  const offersEmptyInvalid = attempted && offerEntries.length === 0;
+  const hasEmptyBaseName = offerEntries.some(([, v]) => !v.baseName.trim());
   const input = {
     id: group?.id,
     name,
-    offerings: Object.entries(offers).map(([levelId, value]) => ({
+    offerings: offerEntries.map(([levelId, value]) => ({
       ...value,
       levelId: levelId || null,
     })),
   };
   return (
     <form
+      ref={formRef}
+      noValidate
       className="space-y-4"
       onSubmit={(event) => {
         event.preventDefault();
-        if (
-          accepted ||
-          !Object.keys(offers).length ||
-          !admit("saveCourseGroup", input)
-        )
+        if (accepted || save.isPending) return;
+        if (!name.trim() || !offerEntries.length || hasEmptyBaseName) {
+          markAttempted();
           return;
+        }
+        if (!admit("saveCourseGroup", input)) return;
+        resetValidation();
         save.mutate(input);
       }}
     >
@@ -315,18 +334,32 @@ function GroupEditor({
         disabled={blocked || accepted || save.isPending}
         className="space-y-4"
       >
-        <label className="block">
-          <span className="label">{t("groupName")}</span>
-          <input
-            className="input min-h-11 w-full lg:min-h-9"
-            required
-            maxLength={120}
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-          />
-        </label>
-        <fieldset className="space-y-3">
-          <legend className="label">{t("offeredLevels")}</legend>
+        <div>
+          <label className="block">
+            <span className="label">{t("groupName")}</span>
+            <input
+              className="input min-h-11 w-full lg:min-h-9"
+              required
+              maxLength={120}
+              aria-invalid={nameInvalid || undefined}
+              aria-describedby={nameInvalid ? "group-name-error" : undefined}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
+          </label>
+          <FieldError id="group-name-error">
+            {nameInvalid ? validationText("enterName") : null}
+          </FieldError>
+        </div>
+        <div>
+          <fieldset
+            className={`space-y-3 ${offersEmptyInvalid ? "field-group-invalid p-3" : ""}`}
+            data-invalid={offersEmptyInvalid ? "true" : undefined}
+            aria-describedby={
+              offersEmptyInvalid ? "group-offers-error" : undefined
+            }
+          >
+            <legend className="label">{t("offeredLevels")}</legend>
           {choices.map((level) => (
             <div
               key={level.id}
@@ -356,26 +389,43 @@ function GroupEditor({
               </label>
               {offers[level.id] && (
                 <div className="mt-2 grid gap-3 sm:grid-cols-2">
-                  <label>
-                    <span className="label">
-                      {t("baseName", { level: level.name })}
-                    </span>
-                    <input
-                      className="input min-h-11 w-full lg:min-h-9"
-                      required
-                      maxLength={160}
-                      value={offers[level.id]!.baseName}
-                      onChange={(e) =>
-                        setOffers({
-                          ...offers,
-                          [level.id]: {
-                            ...offers[level.id]!,
-                            baseName: e.target.value,
-                          },
-                        })
-                      }
-                    />
-                  </label>
+                  <div>
+                    <label className="block">
+                      <span className="label">
+                        {t("baseName", { level: level.name })}
+                      </span>
+                      <input
+                        className="input min-h-11 w-full lg:min-h-9"
+                        required
+                        maxLength={160}
+                        aria-invalid={
+                          attempted && !offers[level.id]!.baseName.trim()
+                            ? true
+                            : undefined
+                        }
+                        aria-describedby={
+                          attempted && !offers[level.id]!.baseName.trim()
+                            ? `group-level-${level.id}-error`
+                            : undefined
+                        }
+                        value={offers[level.id]!.baseName}
+                        onChange={(e) =>
+                          setOffers({
+                            ...offers,
+                            [level.id]: {
+                              ...offers[level.id]!,
+                              baseName: e.target.value,
+                            },
+                          })
+                        }
+                      />
+                    </label>
+                    <FieldError id={`group-level-${level.id}-error`}>
+                      {attempted && !offers[level.id]!.baseName.trim()
+                        ? validationText("enterName")
+                        : null}
+                    </FieldError>
+                  </div>
                   <label>
                     <span className="label">{t("existingVariant")}</span>
                     <select
@@ -416,12 +466,20 @@ function GroupEditor({
               )}
             </div>
           ))}
-        </fieldset>
+          </fieldset>
+          <FieldError id="group-offers-error">
+            {offersEmptyInvalid ? validationText("selectOption") : null}
+          </FieldError>
+        </div>
       </fieldset>
       <p className="muted text-sm">{t("archiveHelp")}</p>
       {save.error && !queuedApprovalId(save.error) && (
         <p role="alert" className="text-sm text-red-600">
-          {save.error.message}
+          {localizeAccountErrorOrFallback(
+            save.error.message,
+            locale,
+            formatClientError(save.error, (key) => allT(key)),
+          )}
         </p>
       )}
       {accepted && (
@@ -432,13 +490,13 @@ function GroupEditor({
       <p className="muted text-sm">{saveText("form")}</p>
       <div className="flex flex-wrap gap-2">
         <button
+          type="submit"
           className="btn-primary min-h-11 lg:min-h-9"
           disabled={
             blocked ||
             accepted ||
             isQueued("saveCourseGroup", input) ||
-            save.isPending ||
-            !Object.keys(offers).length
+            save.isPending
           }
         >
           {t("save")}
@@ -458,6 +516,15 @@ function GroupEditor({
 
 export default function SubjectsPage() {
   const t = useTranslations("courseGroups");
+  const allT = useTranslations();
+  const locale = useLocale();
+  const validationText = useTranslations("formValidation");
+  const {
+    formRef: newLevelFormRef,
+    attempted: newLevelAttempted,
+    markAttempted: markNewLevelAttempted,
+    resetValidation: resetNewLevelValidation,
+  } = useFormValidation<HTMLFormElement>();
   const saveText = useTranslations("saveBoundary");
   const errorRecovery = useTranslations("errorRecovery");
   const academics = useTranslations("academics");
@@ -550,6 +617,7 @@ export default function SubjectsPage() {
     null,
   );
   const refreshLease = useRef<Promise<boolean> | null>(null);
+  const pendingMatchingRefresh = useRef(false);
   const completions = useRef<(() => void)[]>([]);
   const pendingLevelIdRef = useRef<string | null>(null);
   const [conflictLevelIds, setConflictLevelIds] = useState<
@@ -649,15 +717,24 @@ export default function SubjectsPage() {
     setRefreshing(true);
     const refresh = async (): Promise<boolean> => {
       try {
+        const invalidateMatching = pendingMatchingRefresh.current;
         // Inspect actual refetch results: default invalidation suppresses GET errors.
         // allSettled keeps ownership until every prerequisite read has finished.
-        const results = await Promise.allSettled(
-          [
-            () => groups.refetch({ throwOnError: true }),
-            () => levels.refetch({ throwOnError: true }),
-            () => variants.refetch({ throwOnError: true }),
-          ].map(async (read) => read()),
-        );
+        const [results, matchingResult] = await Promise.all([
+          Promise.allSettled(
+            [
+              () => groups.refetch({ throwOnError: true }),
+              () => levels.refetch({ throwOnError: true }),
+              () => variants.refetch({ throwOnError: true }),
+            ].map(async (read) => read()),
+          ),
+          invalidateMatching
+            ? invalidateAssignmentMatchingContext(utils, true).then(
+                () => ({ status: "fulfilled" as const }),
+                (reason: unknown) => ({ status: "rejected" as const, reason }),
+              )
+            : Promise.resolve({ status: "fulfilled" as const }),
+        ]);
         for (const result of results) {
           if (result.status === "rejected") {
             const cause: unknown = result.reason;
@@ -675,6 +752,13 @@ export default function SubjectsPage() {
           }
           if (result.value.data == null) throw new Error(t("loadFailed"));
         }
+        if (matchingResult.status === "rejected") {
+          const cause: unknown = matchingResult.reason;
+          throw cause instanceof Error
+            ? cause
+            : new Error(t("loadFailed"), { cause });
+        }
+        pendingMatchingRefresh.current = false;
         setRefreshFailure(null);
         setReloadFailedVersion(null);
         setAcceptedSave(false);
@@ -697,6 +781,7 @@ export default function SubjectsPage() {
   };
   const invalidate = async (onReady?: () => void) => {
     setAcceptedSave(true);
+    pendingMatchingRefresh.current = true;
     if (onReady) completions.current.push(onReady);
     await refreshCatalogue();
   };
@@ -912,7 +997,11 @@ export default function SubjectsPage() {
           )}
           {errors.map((error, index) => (
             <p key={index} role="alert" className="card p-4 text-red-600">
-              {error!.message}
+              {localizeAccountErrorOrFallback(
+                error!.message,
+                locale,
+                formatClientError(error, (key) => allT(key)),
+              )}
             </p>
           ))}
           <section
@@ -979,6 +1068,8 @@ export default function SubjectsPage() {
                           () => invalidateAndReport(utils.admin.courseGroups),
                           () => invalidateAndReport(utils.admin.subjectLevels),
                           () => invalidateAndReport(utils.admin.subjects),
+                          () =>
+                            invalidateAssignmentMatchingContext(utils, true),
                         ]),
                       approvalId: queuedApprovalId,
                     });
@@ -988,36 +1079,57 @@ export default function SubjectsPage() {
             </ol>
             {!readOnly && (
               <form
-                className="flex flex-wrap items-end gap-2"
+                ref={newLevelFormRef}
+                noValidate
+                className="flex flex-wrap items-start gap-2"
                 onSubmit={(e) => {
                   e.preventDefault();
+                  if (writesBlocked || createLevel.isPending) return;
+                  if (!newLevel.trim()) {
+                    markNewLevelAttempted();
+                    return;
+                  }
                   const input = {
                     name: newLevel,
                     rank:
                       Math.max(-1, ...(levels.data ?? []).map((l) => l.rank)) +
                       1,
                   };
-                  if (!newLevel.trim() || !admit("createSubjectLevel", input))
-                    return;
+                  if (!admit("createSubjectLevel", input)) return;
+                  resetNewLevelValidation();
                   createLevel.mutate(input);
                 }}
               >
-                <label className="min-w-28 flex-1">
-                  <span className="label">{t("newLevel")}</span>
-                  <input
-                    className="input min-h-11 w-full lg:min-h-9"
-                    required
-                    maxLength={60}
-                    value={newLevel}
-                    disabled={writesBlocked}
-                    onChange={(e) => setNewLevel(e.target.value)}
-                  />
-                </label>
+                <div className="min-w-28 flex-1">
+                  <label className="block">
+                    <span className="label">{t("newLevel")}</span>
+                    <input
+                      className="input min-h-11 w-full lg:min-h-9"
+                      required
+                      maxLength={60}
+                      aria-invalid={
+                        newLevelAttempted && !newLevel.trim() ? true : undefined
+                      }
+                      aria-describedby={
+                        newLevelAttempted && !newLevel.trim()
+                          ? "new-level-name-error"
+                          : undefined
+                      }
+                      value={newLevel}
+                      disabled={writesBlocked}
+                      onChange={(e) => setNewLevel(e.target.value)}
+                    />
+                  </label>
+                  <FieldError id="new-level-name-error">
+                    {newLevelAttempted && !newLevel.trim()
+                      ? validationText("enterName")
+                      : null}
+                  </FieldError>
+                </div>
                 <button
-                  className="btn-secondary min-h-11 lg:min-h-9"
-                  disabled={
-                    writesBlocked || !newLevel.trim() || createLevel.isPending
-                  }
+                  type="submit"
+                  className="btn-secondary mt-6 min-h-11 lg:min-h-9"
+                  disabled={writesBlocked || createLevel.isPending}
                 >
                   {t("addLevel")}
                 </button>

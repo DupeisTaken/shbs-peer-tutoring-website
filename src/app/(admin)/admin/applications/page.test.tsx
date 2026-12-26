@@ -45,6 +45,7 @@ const mocks = vi.hoisted(() => {
     interviewVotes: [true, true, true],
     role: "HEAD",
     decide: vi.fn(),
+    assignInterviewers: vi.fn(),
     setStatus: vi.fn(),
     deleteApp: vi.fn(),
     minimized: false,
@@ -53,7 +54,6 @@ const mocks = vi.hoisted(() => {
     setupRead: vi.fn(),
     setupState: "active",
     changeInvalidity: vi.fn(),
-    assignInterviewers: vi.fn(),
     fetchApplications: vi.fn(),
     fetchMe: vi.fn(),
     fetchFeatures: vi.fn(),
@@ -908,13 +908,18 @@ it.each(["ADMIN", "HEAD"])(
     mocks.role = role;
     show();
     fireEvent.click(screen.getByRole("button", { name: /Candidate One/ }));
-    expect(
-      screen.getByRole("textbox", { name: "Reason for panel repair" }),
-    ).toBeTruthy();
-    expect(
-      screen.getByRole<HTMLButtonElement>("button", { name: "Repair panel" })
-        .disabled,
-    ).toBe(true);
+    const reason = screen.getByRole("textbox", {
+      name: "Reason for panel repair",
+    });
+    expect(reason).toBeTruthy();
+    const repair = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Repair panel",
+    });
+    expect(repair.disabled).toBe(false);
+    fireEvent.click(repair);
+    expect(reason.getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByText(en.formValidation.enterReason)).toBeTruthy();
+    expect(mocks.assignInterviewers).not.toHaveBeenCalled();
     expect(
       screen.getByText(/Every replacement panelist must vote again/),
     ).toBeTruthy();

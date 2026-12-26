@@ -88,11 +88,11 @@ it.each([true, false])(
 
     // Mobile Row 2 pushes Language + Bell + Account to the right without CSS order overrides.
     expect(themeBtn.parentElement!.parentElement!.className).not.toContain("order-");
-    expect(languageSelect.parentElement!.className).toContain("ml-auto");
-    expect(languageSelect.parentElement!.className).toContain("lg:ml-2");
-    expect(bellBtn.parentElement!.className).toContain("lg:ml-2");
+    expect(languageSelect.parentElement!.className).toContain("ms-auto");
+    expect(languageSelect.parentElement!.className).toContain("lg:ms-2");
+    expect(bellBtn.parentElement!.className).toContain("lg:ms-2");
     expect(bellBtn.parentElement!.className).not.toContain("order-");
-    expect(accountBtn.parentElement!.parentElement!.className).toContain("lg:-mr-2");
+    expect(accountBtn.parentElement!.parentElement!.className).toContain("lg:-me-2");
 
     expect(themeBtn.dataset.compact).toBe("true");
     expect(languageSelect.getAttribute("data-compact")).toBe("true");
@@ -107,8 +107,8 @@ it.each([true, false])(
     const brandRow = switcherWrap.parentElement!;
     // Optical left offset must live on <details>, not <summary>, so shrink-to-fit sizing
     // never clips the workspace title text by 4px on desktop.
-    expect(switcher.className).toContain("lg:-ml-1");
-    expect(summary.className).not.toMatch(/\b-ml-|\blg:-ml-/);
+    expect(switcher.className).toContain("lg:-ms-1");
+    expect(summary.className).not.toMatch(/\b-m[ls]-|\blg:-m[ls]-/);
     expect(switcherWrap.className).toContain("justify-center");
     expect(switcherWrap.className).toContain("lg:contents");
     if (withNavigation) {
@@ -125,7 +125,8 @@ it.each([true, false])(
     const popover = container.querySelector("details > nav")!;
     expect(popover.className).toContain("left-1/2");
     expect(popover.className).toContain("-translate-x-1/2");
-    expect(popover.className).toContain("lg:left-0");
+    expect(popover.className).toContain("lg:left-auto");
+    expect(popover.className).toContain("lg:start-0");
     expect(popover.className).toContain("lg:translate-x-0");
   },
 );
@@ -224,8 +225,11 @@ it("compiles responsive flex, mobile centering, supervising Tier-1 chrome, and d
   expect(declarationsFor(output, ".-translate-x-1\\/2")).toMatchObject({
     "--tw-translate-x": "calc(calc(1 / 2 * 100%) * -1)",
   });
-  expect(declarationsFor(output, ".lg\\:left-0")).toMatchObject({
-    left: "0",
+  expect(declarationsFor(output, ".lg\\:left-auto")).toMatchObject({
+    left: "auto",
+  });
+  expect(declarationsFor(output, ".lg\\:start-0")).toMatchObject({
+    "inset-inline-start": "calc(var(--spacing) * 0)",
   });
   expect(declarationsFor(output, ".lg\\:translate-x-0")).toMatchObject({
     "--tw-translate-x": "0",
@@ -242,23 +246,23 @@ it("compiles responsive flex, mobile centering, supervising Tier-1 chrome, and d
   expect(declarationsFor(output, ".lg\\:gap-2")).toMatchObject({
     gap: "calc(var(--spacing) * 2)",
   });
-  expect(declarationsFor(output, ".lg\\:ml-2")).toMatchObject({
-    "margin-left": "calc(var(--spacing) * 2)",
+  expect(declarationsFor(output, ".lg\\:ms-2")).toMatchObject({
+    "margin-inline-start": "calc(var(--spacing) * 2)",
   });
-  expect(declarationsFor(output, ".lg\\:ml-3\\.5")).toMatchObject({
-    "margin-left": "calc(var(--spacing) * 3.5)",
+  expect(declarationsFor(output, ".lg\\:ms-3\\.5")).toMatchObject({
+    "margin-inline-start": "calc(var(--spacing) * 3.5)",
   });
-  expect(declarationsFor(output, ".lg\\:mr-1\\.5")).toMatchObject({
-    "margin-right": "calc(var(--spacing) * 1.5)",
+  expect(declarationsFor(output, ".lg\\:me-1\\.5")).toMatchObject({
+    "margin-inline-end": "calc(var(--spacing) * 1.5)",
   });
-  expect(declarationsFor(output, ".lg\\:-ml-1")).toMatchObject({
-    "margin-left": "calc(var(--spacing) * -1)",
+  expect(declarationsFor(output, ".lg\\:-ms-1")).toMatchObject({
+    "margin-inline-start": "calc(var(--spacing) * -1)",
   });
-  expect(declarationsFor(output, ".lg\\:-mr-2")).toMatchObject({
-    "margin-right": "calc(var(--spacing) * -2)",
+  expect(declarationsFor(output, ".lg\\:-me-2")).toMatchObject({
+    "margin-inline-end": "calc(var(--spacing) * -2)",
   });
-  expect(declarationsFor(output, ".ml-auto")).toMatchObject({
-    "margin-left": "auto",
+  expect(declarationsFor(output, ".ms-auto")).toMatchObject({
+    "margin-inline-start": "auto",
   });
 
   // Avoid reserving a root scrollbar gutter on <html>: on Windows/classic-scrollbar browsers

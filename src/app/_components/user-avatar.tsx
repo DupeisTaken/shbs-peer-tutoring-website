@@ -62,12 +62,6 @@ export async function UserAvatar({
       : role
     : undefined;
   const triggerRole = roleLabel ?? translatedRole;
-  const triggerSubtitle = [
-    username ? `@${username}` : null,
-    triggerRole ?? null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
   const deduped = [
     ...items,
     {
@@ -91,18 +85,24 @@ export async function UserAvatar({
       <DetailsAutoClose />
       <summary
         title={t("account.title")}
-        className="focus-visible:ring-accent-500 lg:group-open:bg-accent-50 lg:group-open:ring-accent-200/80 flex min-h-11 min-w-11 cursor-pointer list-none items-center justify-center rounded-md transition focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden lg:min-h-8 lg:min-w-0 lg:gap-1.5 lg:rounded-lg lg:px-2 lg:py-0.5 lg:leading-tight lg:hover:bg-slate-100/90 lg:group-open:ring-1 [&::-webkit-details-marker]:hidden"
+        className="focus-visible:ring-focus-ring lg:group-open:bg-accent-50 lg:group-open:ring-accent-200/80 flex min-h-11 min-w-11 cursor-pointer list-none items-center justify-center rounded-md transition focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden lg:min-h-8 lg:min-w-0 lg:gap-1.5 lg:rounded-lg lg:px-2 lg:py-0.5 lg:leading-tight lg:hover:bg-slate-100/90 lg:group-open:ring-1 [&::-webkit-details-marker]:hidden"
       >
-        <span className="group-open:ring-accent-200 flex h-9 w-9 items-center justify-center rounded-full bg-[var(--action-background)] text-sm font-semibold text-white ring-2 ring-white transition lg:hidden">
+        <span
+          aria-hidden="true"
+          className="group-open:ring-accent-200 flex h-9 w-9 items-center justify-center rounded-full bg-[var(--action-background)] text-sm font-semibold text-white ring-2 ring-white transition lg:hidden"
+        >
           {initials(name)}
         </span>
-        <span className="hidden min-w-0 text-right lg:block">
+        <span className="sr-only lg:hidden">{name}</span>
+        <span className="hidden min-w-0 text-end lg:block">
           <span className="block max-w-44 truncate text-[13px] font-medium text-slate-900">
             {name}
           </span>
-          {triggerSubtitle && (
+          {(Boolean(username) || Boolean(triggerRole)) && (
             <span className="muted block max-w-44 truncate text-[11px]">
-              {triggerSubtitle}
+              {username ? <span translate="no">@{username}</span> : null}
+              {username && triggerRole ? " · " : null}
+              {triggerRole ?? null}
             </span>
           )}
         </span>
@@ -110,12 +110,16 @@ export async function UserAvatar({
         <ChevronDownIcon className="group-open:text-accent-600 hidden h-3.5 w-3.5 shrink-0 text-slate-500 transition-transform duration-150 group-open:rotate-180 lg:block" />
       </summary>
 
-      <div className="popover-surface scrollbar-hidden absolute end-0 z-30 mt-3 max-h-[calc(100dvh-8.75rem)] w-[min(15.5rem,calc(100vw-2rem))] overflow-y-auto p-1.5 lg:mt-4.5 lg:max-h-[calc(100dvh-5.25rem)]">
+      <div className="popover-surface scrollbar-hidden absolute end-0 z-30 mt-3 max-h-[calc(100dvh-8.75rem)] w-[min(15.5rem,calc(100vw-2rem))] overflow-y-auto overscroll-contain p-1.5 lg:mt-4.5 lg:max-h-[calc(100dvh-5.25rem)]">
         <div className="border-b border-slate-100 px-2.5 pt-2 pb-2.5">
           <p className="truncate text-sm font-semibold text-slate-900">
             {name}
           </p>
-          {username && <p className="muted truncate text-xs">@{username}</p>}
+          {username && (
+            <p className="muted truncate text-xs" translate="no">
+              @{username}
+            </p>
+          )}
           {email && <p className="muted truncate text-xs">{email}</p>}
           {translatedRole && (
             <span className="badge-slate mt-2 inline-block text-[10px]">

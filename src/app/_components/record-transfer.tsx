@@ -9,6 +9,8 @@ import {
   type TransferFile,
 } from "~/lib/record-transfer";
 import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
+import { invalidateAndReport } from "~/lib/invalidate-refresh";
+import { Button } from "./ui/button";
 import { InlineNotice, ScrollTable } from "./ui/patterns";
 import { StatusToast } from "./ui/top-toast";
 import { useActionReview } from "./ui/action-review";
@@ -26,6 +28,7 @@ export function RecordTransfer() {
   const ui = useTranslations("uiPatterns");
   const interventions = useTranslations("admin.interventions");
   const actionReview = useTranslations("actionReview");
+  const profileCompletion = useTranslations("profileCompletion");
   const utils = api.useUtils();
   const [files, setFiles] = useState<TransferFile[]>([]);
   const [fileError, setFileError] = useState<string | null>(null);
@@ -33,18 +36,85 @@ export function RecordTransfer() {
   const [confirmed, setConfirmed] = useState(false);
   const [importReason, setImportReason] = useState("");
   const [dismissedImport, setDismissedImport] = useState<unknown>(null);
+  const [importing, setImporting] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshFailed, setRefreshFailed] = useState(false);
+  const importingRef = useRef(false);
+  const refreshingRef = useRef(false);
   const selection = useRef(0);
   const exportReview = useActionReview();
   const preview = api.recordTransfer.preview.useMutation();
+  async function refreshRecords() {
+    if (refreshingRef.current) return;
+    refreshingRef.current = true;
+    setRefreshing(true);
+    try {
+      await invalidateAndReport(utils);
+      setRefreshFailed(false);
+    } catch {
+      setRefreshFailed(true);
+    } finally {
+      refreshingRef.current = false;
+      setRefreshing(false);
+    }
+  }
   const importer = api.recordTransfer.import.useMutation({
     onSuccess: async () => {
-      setDismissedImport(null);
-      await utils.invalidate();
+      try {
+        setDismissedImport(null);
+        await refreshRecords();
+      } finally {
+        importingRef.current = false;
+        setImporting(false);
+      }
+    },
+    onError: () => {
+      importingRef.current = false;
+      setImporting(false);
+    },
+    onSettled: () => {
+      importingRef.current = false;
+      setImporting(false);
     },
   });
   const exporter = api.recordTransfer.export.useMutation();
   const busy =
-    reading || preview.isPending || importer.isPending || exporter.isPending;
+    reading ||
+    preview.isPending ||
+    importer.isPending ||
+    importing ||
+    refreshing ||
+    exporter.isPending;
+  function handleImport(reason: string) {
+    if (
+      !preview.data ||
+      importingRef.current ||
+      refreshingRef.current ||
+      busy
+    ) {
+      return;
+    }
+    importingRef.current = true;
+    setImporting(true);
+    const input = {
+      files,
+      ticket: preview.data.ticket,
+      reason,
+    };
+    if (typeof importer.mutateAsync === "function") {
+      void importer
+        .mutateAsync(input)
+        .catch(() => {
+          /* The feature displays the import error via StatusToast. */
+        })
+        .finally(() => {
+          importingRef.current = false;
+          setImporting(false);
+        });
+      return;
+    }
+    importer.mutate(input);
+  }
   const summary = importer.data?.summary ?? preview.data?.summary;
   const error =
     fileError ??
@@ -93,6 +163,9 @@ export function RecordTransfer() {
     setConfirmed(false);
     setImportReason("");
     setDismissedImport(null);
+    setRefreshFailed(false);
+    importingRef.current = false;
+    setImporting(false);
     preview.reset();
     importer.reset();
     exporter.reset();
@@ -270,15 +343,26 @@ export function RecordTransfer() {
             reason={importReason}
             onReasonChange={setImportReason}
             busy={busy}
-            working={importer.isPending}
-            onImport={(reason) =>
-              importer.mutate({
-                files,
-                ticket: preview.data.ticket,
-                reason,
-              })
-            }
+            working={importer.isPending || importing}
+            onImport={handleImport}
           />
+        )}
+        {refreshFailed && (
+          <InlineNotice
+            tone="warning"
+            announcement="alert"
+            action={
+              <Button
+                size="compact"
+                disabled={refreshing}
+                onClick={() => void refreshRecords()}
+              >
+                {profileCompletion("retryRefresh")}
+              </Button>
+            }
+          >
+            {profileCompletion("refreshFailed")}
+          </InlineNotice>
         )}
         {importer.data && dismissedImport !== importer.data && (
           <StatusToast

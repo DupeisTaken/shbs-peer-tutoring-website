@@ -103,10 +103,10 @@ export function AttendanceCorrection({ id }: { id: string }) {
           setCloseRequested(false);
         }
       }}
-      className="text-left"
+      className="text-start"
     >
       <summary
-        className="cursor-pointer text-sm font-medium text-slate-700 hover:text-slate-900"
+        className="focus-visible:ring-focus-ring inline-flex min-h-11 cursor-pointer items-center rounded-md px-1 py-2 text-sm font-medium text-slate-700 hover:text-slate-900 focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden lg:min-h-8 lg:py-1"
         aria-disabled={busy}
         onClick={(event) => {
           if (busy) event.preventDefault();

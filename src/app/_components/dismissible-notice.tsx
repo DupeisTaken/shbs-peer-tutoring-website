@@ -3,6 +3,8 @@
 import {
   createContext,
   useContext,
+  useEffect,
+  useRef,
   useState,
   useSyncExternalStore,
 } from "react";
@@ -51,7 +53,21 @@ export function DismissibleNotice({
     () => false,
   );
   const dismissed = fallback?.key === key ? fallback.hidden : stored;
+  const reopenRef = useRef<HTMLButtonElement>(null);
+  const dismissRef = useRef<HTMLButtonElement>(null);
+  const pendingFocusRef = useRef<"reopen" | "dismiss" | null>(null);
+  useEffect(() => {
+    const target = pendingFocusRef.current;
+    if (!target) return;
+    pendingFocusRef.current = null;
+    if (target === "reopen" && dismissed) {
+      reopenRef.current?.focus();
+    } else if (target === "dismiss" && !dismissed) {
+      dismissRef.current?.focus();
+    }
+  }, [dismissed]);
   const update = (hide: boolean) => {
+    pendingFocusRef.current = hide ? "reopen" : "dismiss";
     try {
       if (key) {
         if (hide) localStorage.setItem(key, "dismissed");
@@ -68,6 +84,7 @@ export function DismissibleNotice({
   };
   return dismissed ? (
     <button
+      ref={reopenRef}
       type="button"
       className="link text-sm"
       onClick={() => update(false)}
@@ -79,6 +96,7 @@ export function DismissibleNotice({
       <div className="flex items-center justify-between gap-4">
         <p className="font-semibold">{title}</p>
         <button
+          ref={dismissRef}
           type="button"
           className="btn-ghost btn-sm"
           aria-label={dismissLabel}

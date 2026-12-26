@@ -75,6 +75,51 @@ export function TuteeOverview({ viewScope = "" }: { viewScope?: string }) {
       </StatePanel>
     );
   const open = requests.data?.filter((row) => row.state === "OPEN");
+  const openSummaries =
+    !requests.error && open
+      ? open.map((row) => {
+          const droppedIds = new Set(
+            (row.droppedSubjects ?? []).map((drop) => drop.subjectId),
+          );
+          const activeSubjects = row.subjects.filter(
+            (subject) => !droppedIds.has(subject.id),
+          );
+          const subjectsToShow =
+            activeSubjects.length > 0 ? activeSubjects : row.subjects;
+          const assignedNames = new Set(
+            (row.pairings ?? []).map((pairing) => pairing.subject),
+          );
+          const assignedCount = subjectsToShow.filter((subject) =>
+            assignedNames.has(subject.name),
+          ).length;
+          const totalSubjects = subjectsToShow.length;
+          const status = !row.confirmedAt
+            ? ("pendingVerification" as const)
+            : assignedCount > 0 && assignedCount < totalSubjects
+              ? ("partialAssignment" as const)
+              : assignedCount > 0 || (row.pairings?.length ?? 0) > 0
+                ? ("assigned" as const)
+                : ("awaitingAssignment" as const);
+          return {
+            id: row.id,
+            subjectList: subjectsToShow.map((subject) => subject.name).join(" · "),
+            assignedCount,
+            totalSubjects,
+            status,
+          };
+        })
+      : [];
+  // Conditional guidance reflects real loaded request state; hidden on unavailable/denied reads.
+  const nextStepKey =
+    !requests.error && !personal.error && requests.data && personal.data && openSummaries.length > 0
+      ? openSummaries.some((item) => item.status === "pendingVerification")
+        ? "pendingVerification"
+        : openSummaries.some((item) => item.status === "partialAssignment")
+          ? "partialAssignment"
+          : openSummaries.every((item) => item.status === "awaitingAssignment")
+            ? "awaitingAssignment"
+            : "assigned"
+      : null;
   return (
     <div className="space-y-6">
       {/* The route header owns intake; these summaries describe only known records. */}
@@ -176,8 +221,41 @@ export function TuteeOverview({ viewScope = "" }: { viewScope?: string }) {
             {!requests.data || requests.error ? "—" : open?.length}
           </p>
           <p className="muted mt-1 text-sm">{t("openRequests")}</p>
+          {openSummaries.length > 0 && (
+            <ul className="mt-4 space-y-2 border-t border-slate-100 pt-3 text-sm">
+              {openSummaries.slice(0, 3).map((summary) => (
+                <li key={summary.id} className="[overflow-wrap:anywhere]">
+                  <span className="font-medium">{summary.subjectList}</span>
+                  <span className="muted block">
+                    {summary.status === "partialAssignment"
+                      ? t("requestStatus.partialAssignment", {
+                          assigned: summary.assignedCount,
+                          total: summary.totalSubjects,
+                        })
+                      : t(`requestStatus.${summary.status}`)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
         </Link>
       </div>
+      {nextStepKey && (
+        <section
+          aria-labelledby="tutee-what-happens-next"
+          className="card space-y-1.5 p-4 sm:p-5"
+        >
+          <h2
+            id="tutee-what-happens-next"
+            className="text-base font-semibold text-slate-900"
+          >
+            {t("whatHappensNext.title")}
+          </h2>
+          <p className="muted text-sm">
+            {t(`whatHappensNext.${nextStepKey}`)}
+          </p>
+        </section>
+      )}
       <div className="grid gap-4 sm:grid-cols-3">
         {(["attendance", "support", "account"] as const).map((view) => (
           <Link

@@ -435,11 +435,15 @@ it("explains the missing student subject when snapshot coverage is incomplete an
   expect(
     screen.getByText("Second Student is missing: Mathematics."),
   ).toBeTruthy();
+  const reviewButton = screen.getByRole<HTMLButtonElement>("button", {
+    name: messages.pairingGroups.review,
+  });
+  expect(reviewButton.disabled).toBe(false);
+  fireEvent.click(reviewButton);
   expect(
-    screen.getByRole<HTMLButtonElement>("button", {
-      name: messages.pairingGroups.review,
-    }).disabled,
-  ).toBe(true);
+    screen.queryByRole("region", { name: messages.pairingGroups.review }),
+  ).toBeNull();
+  expect(document.querySelector('[data-invalid="true"]')).toBeTruthy();
   expect(state.writes).toHaveLength(0);
 });
 
@@ -468,17 +472,22 @@ it("blocks an overlapping independent copied interval while allowing adjacency a
     select.querySelector<HTMLOptionElement>('option[value="adjacent"]')!
       .disabled,
   ).toBe(false);
+  const reviewButton = screen.getByRole<HTMLButtonElement>("button", {
+    name: messages.pairingGroups.review,
+  });
+  expect(reviewButton.disabled).toBe(false);
+  fireEvent.click(reviewButton);
   expect(
-    screen.getByRole<HTMLButtonElement>("button", {
-      name: messages.pairingGroups.review,
-    }).disabled,
-  ).toBe(true);
+    screen.queryByRole("region", { name: messages.pairingGroups.review }),
+  ).toBeNull();
+  expect(select.getAttribute("aria-invalid")).toBe("true");
+  expect(state.writes).toHaveLength(0);
   pickSlot("adjacent");
+  expect(select.getAttribute("aria-invalid")).toBeNull();
+  fireEvent.click(reviewButton);
   expect(
-    screen.getByRole<HTMLButtonElement>("button", {
-      name: messages.pairingGroups.review,
-    }).disabled,
-  ).toBe(false);
+    screen.getByRole("region", { name: messages.pairingGroups.review }),
+  ).toBeTruthy();
 });
 
 it.each([null, "unpublished"])(
@@ -524,15 +533,21 @@ it.each([null, "unpublished"])(
     expect(
       screen.getByText(messages.pairingGroups.scheduleAfterMembershipChange),
     ).toBeTruthy();
+    const reviewButton = screen.getByRole<HTMLButtonElement>("button", {
+      name: messages.pairingGroups.review,
+    });
+    expect(reviewButton.disabled).toBe(false);
+    fireEvent.click(reviewButton);
     expect(
-      screen.getByRole<HTMLButtonElement>("button", {
-        name: messages.pairingGroups.review,
-      }).disabled,
-    ).toBe(true);
+      screen.queryByRole("region", { name: messages.pairingGroups.review }),
+    ).toBeNull();
+    expect(select.getAttribute("aria-invalid")).toBe("true");
+    expect(
+      screen.getByText(messages.pairingGroups.scheduleAfterMembershipChange),
+    ).toBeTruthy();
+    expect(state.writes).toHaveLength(0);
     pickSlot("");
-    fireEvent.click(
-      screen.getByRole("button", { name: messages.pairingGroups.review }),
-    );
+    fireEvent.click(reviewButton);
     expect(screen.getByText(messages.pairingGroups.clearSchedule)).toBeTruthy();
     fireEvent.click(
       screen.getByRole("button", { name: messages.pairingGroups.confirmSplit }),

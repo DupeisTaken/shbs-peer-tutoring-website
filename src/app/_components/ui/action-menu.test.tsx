@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { ActionMenu } from "./action-menu";
 import { Modal } from "./modal";
+import { IdentityCurtainContext } from "../identity-curtain";
 
 beforeEach(() => {
   Object.defineProperty(HTMLDialogElement.prototype, "showModal", {
@@ -490,5 +491,99 @@ describe("ActionMenu", () => {
     fireEvent.pointerDown(outsideBtn);
     expect(screen.queryByRole("menu")).toBeNull();
     expect(document.activeElement).toBe(outsideBtn);
+  });
+
+  it("conceals and blocks body-portaled menu interaction during IdentityCurtain verification and bounds narrow min-width", () => {
+    const onSelect = vi.fn();
+    const tree = (checking: boolean) => (
+      <IdentityCurtainContext.Provider value={checking}>
+        <ActionMenu
+          label="Actions"
+          items={[
+            { id: "a", label: "First", onSelect },
+            { id: "b", label: "Second", onSelect },
+          ]}
+        />
+      </IdentityCurtainContext.Provider>
+    );
+
+    const view = render(tree(false));
+    const trigger = screen.getByRole("button", { name: "Actions" });
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: "ArrowDown" });
+    const menu = screen.getByRole("menu", { name: "Actions" });
+    expect(menu.className).toContain("min-w-[min(13.5rem,calc(100vw-1.5rem))]");
+    expect(menu.hasAttribute("inert")).toBe(false);
+
+    // Identity curtain activates: body-portaled menu becomes inert/hidden and blocks selection & keys.
+    view.rerender(tree(true));
+    expect(menu.hasAttribute("data-identity-checking")).toBe(true);
+    expect(menu.hasAttribute("inert")).toBe(true);
+    expect(menu.getAttribute("aria-hidden")).toBe("true");
+    expect(menu.style.visibility).toBe("hidden");
+
+    const firstItem = menu.querySelector<HTMLButtonElement>(
+      'button[role="menuitem"]',
+    )!;
+    fireEvent.click(firstItem);
+    fireEvent.keyDown(menu, { key: "Escape" });
+    fireEvent.pointerDown(document.body);
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(menu.isConnected).toBe(true);
+
+    // Curtain lifts: menu becomes interactive again.
+    view.rerender(tree(false));
+    expect(menu.hasAttribute("inert")).toBe(false);
+    expect(menu.style.visibility).toBe("");
+    fireEvent.click(screen.getByRole("menuitem", { name: "First" }));
+    expect(onSelect).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores modified, composing, and defaultPrevented navigation key events while preserving Shift+Tab trigger restoration", () => {
+    render(
+      <ActionMenu
+        label="Actions"
+        items={[
+          { id: "first", label: "First", onSelect: vi.fn() },
+          { id: "second", label: "Second", onSelect: vi.fn() },
+        ]}
+      />,
+    );
+
+    const trigger = screen.getByRole("button", { name: "Actions" });
+    trigger.focus();
+
+    // Modified or composing ArrowDown on trigger does not open the menu.
+    fireEvent.keyDown(trigger, { key: "ArrowDown", ctrlKey: true });
+    fireEvent.keyDown(trigger, { key: "ArrowDown", altKey: true });
+    fireEvent.keyDown(trigger, { key: "ArrowDown", metaKey: true });
+    fireEvent.keyDown(trigger, { key: "ArrowDown", isComposing: true });
+    expect(screen.queryByRole("menu")).toBeNull();
+
+    // Plain ArrowDown opens and focuses First.
+    fireEvent.keyDown(trigger, { key: "ArrowDown" });
+    const first = screen.getByRole("menuitem", { name: "First" });
+    expect(document.activeElement).toBe(first);
+
+    // Modified / composing navigation keys inside menu are ignored.
+    fireEvent.keyDown(first, { key: "ArrowDown", ctrlKey: true });
+    fireEvent.keyDown(first, { key: "ArrowDown", altKey: true });
+    fireEvent.keyDown(first, { key: "ArrowDown", metaKey: true });
+    fireEvent.keyDown(first, { key: "ArrowDown", isComposing: true });
+    fireEvent.keyDown(first, { key: "Escape", metaKey: true });
+    expect(document.activeElement).toBe(first);
+    expect(screen.getByRole("menu")).toBeTruthy();
+
+    // Shift+Tab still restores trigger focus synchronously and closes menu.
+    const shiftTab = new KeyboardEvent("keydown", {
+      key: "Tab",
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    fireEvent(first, shiftTab);
+    expect(shiftTab.defaultPrevented).toBe(false);
+    expect(document.activeElement).toBe(trigger);
+    expect(screen.queryByRole("menu")).toBeNull();
   });
 });

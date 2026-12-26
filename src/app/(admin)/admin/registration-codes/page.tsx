@@ -478,11 +478,13 @@ export default function RegistrationCodesPage() {
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 type="email"
+                spellCheck={false}
                 placeholder={t("admin.registrationCodes.emailPlaceholder")}
                 className="input field-auto-bounded min-h-11 [--field-min-width:13rem] lg:min-h-10"
               />
             </div>
             <button
+              type="submit"
               className="btn-secondary min-h-11 lg:min-h-10"
               disabled={
                 readBlocked ||

@@ -324,7 +324,12 @@ it.each(["sort", "status"] as const)(
     );
     expect(switched).toBe(true);
     expect(screen.getByText(en.workflows.loading)).toBeTruthy();
-    expect(screen.queryByRole("searchbox")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Candidate One/ })).toBeNull();
+    expect(
+      screen.getByRole<HTMLInputElement>("searchbox", {
+        name: en.workflows.interviewSearch,
+      }).value,
+    ).toBe(" Unsubmitted ");
     state = "error";
     page.rerender(tree());
     expect(screen.getByRole("alert").textContent).toContain(

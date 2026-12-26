@@ -55,8 +55,10 @@ export default async function HelpPage() {
   return (
     <main
       id="main-content"
+      tabIndex={-1}
       lang={locale}
-      className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:py-10 lg:px-6"
+      dir="ltr"
+      className="focus-visible:outline-accent-500 mx-auto max-w-6xl space-y-6 px-4 py-6 focus-visible:outline-2 focus-visible:-outline-offset-2 sm:py-10 lg:px-6"
     >
       <section className="card border-accent-200 p-5 sm:p-7">
         <p className="text-accent-700 text-sm font-semibold">{copy.subtitle}</p>

@@ -4494,7 +4494,7 @@ it("enforces the quarter end date max bound inside the Add Extra Session editor"
   expect(dateInput.max).toBe("2027-01-10");
   expect(
     within(dialog).getByText(
-      "Quarter ends 2027-01-10 — extra sessions must be scheduled on or before this date.",
+      messages.extraPeriodEndHelp.replace("{date}", "2027-01-10"),
     ),
   ).toBeTruthy();
 
@@ -4507,7 +4507,7 @@ it("enforces the quarter end date max bound inside the Add Extra Session editor"
   expect(state.previewLocation).not.toHaveBeenCalled();
   expect(
     within(dialog).getByText(
-      "Choose a date on or before the quarter end date (2027-01-10).",
+      "Choose a date on or before 2027-01-10 (the end of this tutoring period).",
     ),
   ).toBeTruthy();
 });
@@ -4889,4 +4889,100 @@ it("closes a non-paused propose modal on Reload when tutor write access is revok
     );
   });
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("exposes #session-requests-title for suggestions-only state and focuses it cleanly via hash navigation", () => {
+  const cohort = state.data!.cohorts[0]!;
+  cohort.startsAt = new Date("2099-01-01T07:00:00Z");
+  cohort.endsAt = new Date("2099-01-01T07:45:00Z");
+  cohort.date = "2099-01-01";
+  const historicalRequest: Agenda["requests"][number] = {
+    ...cancellationRequest(),
+    id: "historical-accepted-request",
+    status: "ACCEPTED",
+  };
+  state.data!.requests = [historicalRequest];
+  state.data!.suggestions = [
+    {
+      id: "suggestion-only-1",
+      version: 1,
+      sourceVersion: cohort.version,
+      planId: cohort.planId,
+      cohortId: cohort.id,
+      tuteeId: cohort.tutees[0]!.id,
+      tuteeName: cohort.tutees[0]!.name,
+      date: "2099-01-02",
+      startMin: 900,
+      roomId: null,
+      online: true,
+    },
+  ];
+
+  const previousUrl = window.location.href;
+  const frames: FrameRequestCallback[] = [];
+  const requestFrame = vi
+    .spyOn(window, "requestAnimationFrame")
+    .mockImplementation((callback) => {
+      frames.push(callback);
+      return frames.length;
+    });
+  const cancelFrame = vi
+    .spyOn(window, "cancelAnimationFrame")
+    .mockImplementation(() => undefined);
+  const scroll = vi
+    .spyOn(window, "scrollBy")
+    .mockImplementation(() => undefined);
+  let view: ReturnType<typeof render> | undefined;
+  try {
+    window.history.replaceState(null, "", "#session-requests-title");
+    view = render(
+      <NextIntlClientProvider locale="en" timeZone="Asia/Shanghai" messages={en}>
+        <SessionAgenda role="tutor" />
+      </NextIntlClientProvider>,
+    );
+    act(() => {
+      for (const frame of frames.splice(0)) frame(0);
+    });
+
+    // Suggestions-only state owns #session-requests-title uniquely (even with historical requests present).
+    const matches = document.querySelectorAll("#session-requests-title");
+    expect(matches).toHaveLength(1);
+    const heading = matches[0] as HTMLElement;
+    expect(heading.textContent).toBe(messages.suggestions);
+    expect(document.activeElement).toBe(heading);
+    expect(document.getElementById("session-historical-requests-title")).toBeTruthy();
+
+    // Subsequent hashchange to #session-requests-title re-focuses it cleanly.
+    heading.blur();
+    expect(document.activeElement).not.toBe(heading);
+    act(() => {
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+    act(() => {
+      for (const frame of frames.splice(0)) frame(0);
+    });
+    expect(document.activeElement).toBe(heading);
+
+    // When an active request is also present, #session-requests-title stays on the active requests heading
+    // and suggestions use #session-suggestions-title without duplicate IDs.
+    state.data!.requests = [cancellationRequest(), historicalRequest];
+    view.rerender(
+      <NextIntlClientProvider locale="en" timeZone="Asia/Shanghai" messages={en}>
+        <SessionAgenda role="tutor" />
+      </NextIntlClientProvider>,
+    );
+    expect(document.querySelectorAll("#session-requests-title")).toHaveLength(1);
+    expect(
+      document.getElementById("session-requests-title")?.textContent,
+    ).toBe(messages.requests);
+    expect(
+      document.getElementById("session-suggestions-title")?.textContent,
+    ).toBe(messages.suggestions);
+  } finally {
+    view?.unmount();
+    window.history.replaceState(null, "", previousUrl);
+    requestFrame.mockRestore();
+    cancelFrame.mockRestore();
+    scroll.mockRestore();
+  }
 });

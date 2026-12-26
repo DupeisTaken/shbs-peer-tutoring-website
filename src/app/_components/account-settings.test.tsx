@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => ({
         isTutee: boolean;
         isTranslator: boolean;
         isCrew: boolean;
+        crewStatus?: string | null;
         isViewer: boolean;
         tutorAccessRevoked: boolean;
         tutor: { id: string; status: string } | null;
@@ -99,7 +100,7 @@ vi.mock("~/trpc/react", () => ({
     program: {
       features: {
         useQuery: () => ({
-          data: { EMAIL_2FA: true },
+          data: { EMAIL_2FA: true, CREW: true },
           isSuccess: true,
         }),
       },
@@ -135,6 +136,13 @@ vi.mock("./tutor-membership-section", () => ({
   TutorMembershipSection: ({ hidden }: { hidden?: boolean }) => (
     <section id="tutor-membership" hidden={hidden}>
       Tutor Membership
+    </section>
+  ),
+}));
+vi.mock("./crew-membership-section", () => ({
+  CrewMembershipSection: ({ hidden }: { hidden?: boolean }) => (
+    <section id="crew-membership" hidden={hidden}>
+      Crew Membership
     </section>
   ),
 }));
@@ -309,5 +317,34 @@ describe("AccountSettings hash deep-link navigation (#1086)", () => {
     view.rerender(renderTree());
     flushFrames();
     expect(scrollSpy).not.toHaveBeenCalled();
+  });
+
+  it("deep-links #crew-membership to Access tab, marks @username translate=no, and preserves return context on Redeem Invitation Code", () => {
+    const queryClient = createTestQueryClient();
+    mocks.meData = participantMe({ isCrew: true, crewStatus: "ACTIVE" });
+    window.history.replaceState(null, "", "#crew-membership");
+    const view = render(
+      <QueryClientProvider client={queryClient}>
+        <NextIntlClientProvider locale="en" timeZone="UTC" messages={en}>
+          <AccountSettings />
+        </NextIntlClientProvider>
+      </QueryClientProvider>,
+    );
+    flushFrames();
+    expect(
+      screen.getByRole("tab", { name: en.account.sections.access }).getAttribute("aria-selected"),
+    ).toBe("true");
+    const crewSection = document.getElementById("crew-membership");
+    expect(crewSection).toBeTruthy();
+    expect(crewSection?.hidden).toBe(false);
+    expect(scrollSpy).toHaveBeenCalled();
+    const redeemLink = screen.getByRole("link", {
+      name: /redeemCode|Redeem Invitation Code/i,
+    });
+    expect(redeemLink.getAttribute("href")).toBe(
+      "/register?returnTo=%2Fmy-account",
+    );
+    const handleSpans = view.container.querySelectorAll('[translate="no"]');
+    expect(handleSpans.length).toBeGreaterThan(0);
   });
 });

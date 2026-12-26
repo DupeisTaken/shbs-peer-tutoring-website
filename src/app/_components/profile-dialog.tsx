@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef, type ReactNode } from "react";
 import { useTranslations } from "next-intl";
-import { NativeDialog } from "./ui/modal";
+import { NativeDialog, type DirtyCloseConfirmConfig } from "./ui/modal";
 import { ScrollCueContainer } from "./ui/scroll-cue-container";
 
 const OVERFLOW_THRESHOLD_PX = 2;
@@ -154,6 +154,8 @@ export function DialogHeaderProgress() {
 export function ProfileDialog({
   title,
   onClose,
+  onRequestClose,
+  confirmDirtyClose,
   children,
   size = "default",
   pending = false,
@@ -162,6 +164,10 @@ export function ProfileDialog({
 }: {
   title: string;
   onClose: () => void;
+  /** Optional single close-request path shared by Escape, backdrop, and the visible Close button. */
+  onRequestClose?: () => void;
+  /** Optional destructive-exit dirty confirmation; omit when closing retains drafts. */
+  confirmDirtyClose?: DirtyCloseConfirmConfig;
   children: ReactNode;
   size?: "compact" | "default" | "wide";
   /** This owner's write; children register independent writes with useDialogPending. */
@@ -181,10 +187,12 @@ export function ProfileDialog({
       busy={pending}
       tone={tone}
       onClose={onClose}
+      onRequestClose={onRequestClose}
+      confirmDirtyClose={confirmDirtyClose}
       returnFocusFallback={returnFocusFallback}
       className={`m-auto max-h-[min(88dvh,850px)] w-[calc(100%-2rem)] ${size === "wide" ? "max-w-4xl" : size === "compact" ? "max-w-lg" : "max-w-2xl"} overflow-hidden rounded-2xl border bg-white p-0 text-slate-900 backdrop:bg-slate-950/40 open:flex open:flex-col ${warning ? "warning-surface" : "border-slate-200 shadow-2xl"}`}
     >
-      {(busy) => (
+      {(busy, requestClose) => (
         <ScrollCueContainer
           showTopFade={false}
           fadeSize="md"
@@ -208,7 +216,7 @@ export function ProfileDialog({
               type="button"
               data-dialog-autofocus
               className="btn-secondary btn-sm ml-auto min-h-11 shrink-0 lg:min-h-8"
-              onClick={onClose}
+              onClick={requestClose}
               disabled={busy}
             >
               {t("close")}

@@ -149,7 +149,10 @@ it("keeps canonical and legacy tutee confirmation on the same invitation workflo
   );
   expect(screen.queryByRole("link", { name: en.survey.back })).toBeNull();
   const brandLink = screen.getByRole("link", {
-    name: en.components.workspaceTitles.signupForms,
+    name: (accessibleName) =>
+      accessibleName === en.components.workspaceTitles.signupForms ||
+      accessibleName.endsWith(`:${en.components.workspaceTitles.signupForms}`) ||
+      accessibleName.endsWith(`: ${en.components.workspaceTitles.signupForms}`),
   });
   expect(brandLink.getAttribute("href")).toBe("/tutee");
   expect(brandLink.getAttribute("title")).toBe(en.survey.back);

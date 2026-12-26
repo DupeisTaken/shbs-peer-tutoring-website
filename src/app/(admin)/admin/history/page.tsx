@@ -41,10 +41,11 @@ type Scope = "year" | "S1" | "S2" | "Q1" | "Q2" | "Q3" | "Q4";
 type Depth = "summary" | "detailed" | "full";
 /** Trigger a client-side CSV download (UTF-8 BOM so Excel reads accents correctly). */
 function downloadCsv(filename: string, rows: Cell[][]) {
+  const urlApi = URL;
   const blob = new Blob(["\uFEFF" + toCsv(rows)], {
     type: "text/csv;charset=utf-8",
   });
-  const url = URL.createObjectURL(blob);
+  const url = urlApi.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
   a.download = filename;
@@ -55,7 +56,7 @@ function downloadCsv(filename: string, rows: Cell[][]) {
   } finally {
     a.remove();
     // Defer revocation so Safari/WebKit and Firefox can start reading the Blob URL.
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setTimeout(() => urlApi.revokeObjectURL(url), 1000);
   }
 }
 
@@ -1326,7 +1327,7 @@ function ReportTable({
   const canExport = ["ADMIN", "HEAD"].includes(api.account.me.useQuery().data?.role ?? "");
   return (
     <section className="space-y-2">
-      <div className="report-section-head flex items-center justify-between">
+      <div className="report-section-head flex flex-wrap items-center justify-between gap-2">
         <h3 className="section-title">{title}</h3>
         {canExport && (
           <button className="no-print link text-sm" onClick={onCsv}>

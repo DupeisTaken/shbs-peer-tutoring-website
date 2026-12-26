@@ -5494,7 +5494,7 @@ describe("pairing group transitions and tutor scheduling refresh", () => {
         { id: headUser.id, name: headUser.name },
         dec25,
       ),
-    ).rejects.toThrow(/on or after the quarter start date/i);
+    ).rejects.toThrow(/on or after the period start date/i);
 
     // Define quarter end date = 2027-01-05 (apart from the Jan 25 scheduled refresh).
     const saved = await savePeriodEndDate(

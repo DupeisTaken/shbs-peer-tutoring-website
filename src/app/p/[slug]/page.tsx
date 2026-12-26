@@ -140,7 +140,11 @@ async function Shell({
         />
       )}
 
-      <main id="main-content" className="flex-1">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="focus-visible:outline-accent-500 flex-1 focus-visible:outline-2 focus-visible:-outline-offset-2"
+      >
         <div className="mx-auto max-w-3xl px-4 pt-12">
           {editorView && (
             <div className="mb-6 rounded-lg border border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-800">

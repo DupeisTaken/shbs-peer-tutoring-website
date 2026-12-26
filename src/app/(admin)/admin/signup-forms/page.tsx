@@ -13,6 +13,9 @@ import { SignupContactSettings } from "~/app/_components/signup-contact-settings
 import { ProgramNameSettings } from "~/app/_components/program-name-settings";
 import { DEFAULT_TUTEE_CONTACT_CONFIG } from "~/lib/signup-contact-config";
 import { api } from "~/trpc/react";
+import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
+import { formatClientError } from "~/lib/client-error-message";
+import { useSafeLocale } from "~/app/_components/use-safe-locale";
 import { InlineNotice } from "~/app/_components/ui/patterns";
 import { StatusToast } from "~/app/_components/ui/top-toast";
 import { SectionTabs } from "~/app/_components/ui/section-tabs";
@@ -25,6 +28,8 @@ import {
 
 export default function SignupFormsPage() {
   const t = useTranslations("signupFields");
+  const allText = useTranslations();
+  const locale = useSafeLocale();
   const approvals = useTranslations("approvals");
   const query = api.program.signupFieldSettings.useQuery();
   const names = api.program.nameFieldSettings.useQuery();
@@ -61,11 +66,22 @@ export default function SignupFormsPage() {
       setSaved(true);
     },
   });
+  const localizeError = (
+    err: { message?: string | null; data?: { code?: string | null } | null } | null | undefined,
+    fallback = t("loadFailed"),
+  ) =>
+    localizeAccountErrorOrFallback(
+      err?.message,
+      locale,
+      err?.data?.code ? formatClientError(err, allText) : fallback,
+    );
   if (query.isLoading) return <p role="status">{t("loading")}</p>;
   if (denied || !query.data)
     return (
       <div className="card space-y-3 p-5">
-        <p role="alert">{query.error?.message ?? t("loadFailed")}</p>
+        <p role="alert">
+          {query.error ? localizeError(query.error) : t("loadFailed")}
+        </p>
         <button
           className="btn-secondary min-h-11 lg:min-h-10"
           onClick={() => void query.refetch()}
@@ -99,7 +115,7 @@ export default function SignupFormsPage() {
             </button>
           }
         >
-          {query.error.message}
+          {localizeError(query.error)}
         </InlineNotice>
       )}
       <DisclosureSection title={t("requirementsHelp")} lifetime="lazy">
@@ -206,7 +222,11 @@ export default function SignupFormsPage() {
           pending={save.isPending || reloading}
           error={
             reloadError ??
-            (save.error?.data?.approvalId ? undefined : save.error?.message)
+            (save.error?.data?.approvalId
+              ? undefined
+              : save.error
+                ? localizeError(save.error, allText("errorRecovery.generic"))
+                : undefined)
           }
           approvalId={save.error?.data?.approvalId ?? undefined}
           canApply={query.data.canApply}

@@ -8,24 +8,30 @@ import {
 // Hoisting static element renderers avoids re-checking 14 inline JSX callbacks
 // against react-markdown's `Components` union on every render/typecheck pass.
 const STATIC_MARKDOWN_COMPONENTS: Components = {
-  h1: ({ node: _n, ...p }) => (
+  h1: ({ node: _n, children: headingChildren, ...p }) => (
     <h2
       className="mt-4 mb-2 text-lg font-semibold text-slate-900 first:mt-0"
       {...p}
-    />
+    >
+      {headingChildren}
+    </h2>
   ),
-  h2: ({ node: _n, ...p }) => (
-    <h2 className="mt-4 mb-1 text-base font-semibold text-slate-900" {...p} />
+  h2: ({ node: _n, children: headingChildren, ...p }) => (
+    <h2 className="mt-4 mb-1 text-base font-semibold text-slate-900" {...p}>
+      {headingChildren}
+    </h2>
   ),
-  h3: ({ node: _n, ...p }) => (
-    <h3 className="mt-4 mb-1 text-sm font-semibold text-slate-900" {...p} />
+  h3: ({ node: _n, children: headingChildren, ...p }) => (
+    <h3 className="mt-4 mb-1 text-sm font-semibold text-slate-900" {...p}>
+      {headingChildren}
+    </h3>
   ),
   p: ({ node: _n, ...p }) => <p className="my-2" {...p} />,
   ul: ({ node: _n, ...p }) => (
-    <ul className="my-2 list-disc space-y-1 pl-5" {...p} />
+    <ul className="my-2 list-disc space-y-1 ps-5" {...p} />
   ),
   ol: ({ node: _n, ...p }) => (
-    <ol className="my-2 list-decimal space-y-1 pl-5" {...p} />
+    <ol className="my-2 list-decimal space-y-1 ps-5" {...p} />
   ),
   li: ({ node: _n, ...p }) => <li className="leading-relaxed" {...p} />,
   strong: ({ node: _n, ...p }) => (
@@ -50,7 +56,7 @@ const STATIC_MARKDOWN_COMPONENTS: Components = {
   ),
   blockquote: ({ node: _n, ...p }) => (
     <blockquote
-      className="my-2 border-l-2 border-slate-200 pl-3 text-slate-600"
+      className="my-2 border-s-2 border-slate-200 ps-3 text-slate-600"
       {...p}
     />
   ),
@@ -77,14 +83,18 @@ export function ServerMarkdown({
     const replacement = href ? resolveSignedInLink(href, signedInLinks) : null;
     if (replacement) {
       return (
-        <a className="link" {...p} href={replacement.href}>
+        <a
+          className="link underline decoration-accent-700/60 underline-offset-2"
+          {...p}
+          href={replacement.href}
+        >
           {replacement.label}
         </a>
       );
     }
     return (
       <a
-        className="link"
+        className="link underline decoration-accent-700/60 underline-offset-2"
         target="_blank"
         rel="noopener noreferrer"
         {...p}

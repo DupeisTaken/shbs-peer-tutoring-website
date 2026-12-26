@@ -415,6 +415,7 @@ function MonthlyHoursSettings() {
                         <input
                           id={`${fieldId}-day`}
                           type="number"
+                          inputMode="numeric"
                           min={1}
                           max={28}
                           required

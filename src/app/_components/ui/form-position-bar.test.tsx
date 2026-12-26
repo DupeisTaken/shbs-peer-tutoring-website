@@ -984,3 +984,68 @@ it("tracks #admin-content pane scroll, pane invalid-label clearance, and ResizeO
   expect(paneScrollTo).toHaveBeenCalledWith({ top: 490, behavior: "instant" });
   expect(document.activeElement).toBe(document.getElementById("admin-input"));
 });
+
+it("renders a compact <xl error summary bar post-attempt without stealing focus and jumps on click", () => {
+  const { container, rerender } = render(
+    <Harness identityInvalid={false} agreementInvalid={false} />,
+  );
+
+  expect(container.querySelector("[data-form-error-summary]")).toBeNull();
+
+  const subjectsInput = screen.getByLabelText("First Choice");
+  subjectsInput.focus();
+  expect(document.activeElement).toBe(subjectsInput);
+
+  rerender(<Harness identityInvalid agreementInvalid />);
+  fireEvent.scroll(window);
+  flushFrames();
+
+  const summary = container.querySelector<HTMLElement>(
+    "[data-form-error-summary]",
+  );
+  expect(summary).toBeTruthy();
+  expect(summary!.className).toContain("xl:hidden");
+  expect(summary!.textContent).toContain("2 items need attention");
+  // Summary bar must not steal focus away from the active control.
+  expect(document.activeElement).toBe(subjectsInput);
+
+  const agreementJump = container.querySelector<HTMLButtonElement>(
+    '[data-form-summary-waypoint="sec-agreement"]',
+  )!;
+  fireEvent.click(agreementJump);
+  expect(document.activeElement).toBe(screen.getByLabelText("Agree to Policy"));
+});
+
+it("ignores invalid fields inside closed details or display:none containers", () => {
+  const { container } = render(
+    <form className="relative">
+      <FormPositionBar
+        sections={[
+          { id: "sec-hidden", label: "Hidden" },
+          { id: "sec-visible", label: "Visible" },
+        ]}
+      />
+      <fieldset id="sec-hidden">
+        <details>
+          <summary>Collapsed</summary>
+          <input aria-label="Collapsed invalid" aria-invalid={true} />
+        </details>
+        <div style={{ display: "none" }}>
+          <input aria-label="Hidden invalid" aria-invalid={true} />
+        </div>
+      </fieldset>
+      <fieldset id="sec-visible">
+        <input aria-label="Ok" />
+      </fieldset>
+    </form>,
+  );
+
+  fireEvent.scroll(window);
+  flushFrames();
+
+  expect(
+    container.querySelector<HTMLElement>('[data-form-waypoint="sec-hidden"]')
+      ?.dataset.invalidCount,
+  ).toBe("0");
+  expect(container.querySelector("[data-form-error-summary]")).toBeNull();
+});

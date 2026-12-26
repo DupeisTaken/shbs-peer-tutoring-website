@@ -169,6 +169,7 @@ function mockDb(activeTerm: {
       count: vi.fn().mockResolvedValue(1),
     },
     patrol: {
+      findFirst: vi.fn().mockResolvedValue(null),
       aggregate: patrolAggregate,
       groupBy: patrolGroupBy,
     },
@@ -256,6 +257,7 @@ describe("crew semester service-hour scoping", () => {
       semester: "S1",
       myPatrols: 3,
       myHours: 1.5,
+      earliestNextCreditAt: null,
     });
     expect(patrolAggregate).toHaveBeenLastCalledWith({
       where: {
@@ -313,6 +315,7 @@ describe("crew semester service-hour scoping", () => {
       semester: null,
       myPatrols: 0,
       myHours: 0,
+      earliestNextCreditAt: null,
     });
     expect(await crew.tutor.myCrew()).toEqual({
       isCrew: true,

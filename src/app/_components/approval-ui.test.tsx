@@ -13,6 +13,7 @@ import { ApprovalNotice } from "./approval-notice";
 import { AuditFilters } from "./audit-filters";
 
 vi.mock("~/trpc/react", () => ({
+  useTRPCProviderIdentity: () => null,
   api: {
     admin: {
       auditFilterOptions: {
@@ -52,7 +53,7 @@ const wrapper = ({ children }: { children: React.ReactNode }) => (
 afterEach(cleanup);
 
 it("announces a queued proposal with a working request link and dismiss control", () => {
-  render(<ApprovalNotice />, { wrapper });
+  render(<ApprovalNotice canReadManagement />, { wrapper });
   act(() => {
     window.dispatchEvent(
       new CustomEvent("approval-queued", { detail: "request-1" }),

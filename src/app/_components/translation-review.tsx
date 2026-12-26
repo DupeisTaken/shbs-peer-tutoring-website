@@ -1,7 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { QueryClientContext } from "@tanstack/react-query";
 import { useFormatter, useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
@@ -24,6 +31,8 @@ import {
 import { useActionReview } from "./ui/action-review";
 import { ChoiceButton } from "./ui/button";
 import { FilterToolbar } from "./ui/patterns";
+import { StatusToast } from "./ui/top-toast";
+import { Markdown } from "./markdown";
 import { TranslationReviewError } from "./translation-review-error";
 
 const REVIEW_FILTERS = ["PENDING", "APPROVED", "REJECTED", "ALL"] as const;
@@ -66,6 +75,21 @@ export function TranslationReview({
   });
   const [requested, setRequested] = useState<Record<string, string>>({});
   const [missingPages, setMissingPages] = useState<Record<string, boolean>>({});
+  const [previewDrafts, setPreviewDrafts] = useState<Record<string, boolean>>(
+    {},
+  );
+  const [approvedToastKey, setApprovedToastKey] = useState(0);
+  const listContainerRef = useRef<HTMLDivElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const queueFocusFallback = useCallback(
+    () =>
+      listContainerRef.current?.querySelector<HTMLElement>(
+        "article button:not(:disabled)",
+      ) ??
+      headingRef.current ??
+      null,
+    [],
+  );
   const acceptedIds = useRef(new Set<string>());
   const [accepted, setAccepted] = useState<ReadonlySet<string>>(new Set());
   const admission = useRef(false);
@@ -132,6 +156,9 @@ export function TranslationReview({
           utils.translationReview.list,
           submitted ? { excludeKey: submitted.excludeKey } : undefined,
         ),
+        ...(utils.translationReview.pendingCount
+          ? [invalidateAndReport(utils.translationReview.pendingCount)]
+          : []),
         invalidateAndReport(utils.localization.strings),
         ...(utils.localization?.overrides
           ? [invalidateAndReport(utils.localization.overrides)]
@@ -181,7 +208,14 @@ export function TranslationReview({
       if (input.approve === false) return;
       acceptedIds.current.add(input.id);
       setAccepted((previous) => new Set(previous).add(input.id));
+      setApprovedToastKey((value) => value + 1);
       await refresh();
+      if (
+        typeof document !== "undefined" &&
+        (!document.activeElement || document.activeElement === document.body)
+      ) {
+        queueFocusFallback()?.focus();
+      }
     },
     onError: async (error, input) => {
       if (error.message === TRANSLATION_PAGE_MISSING)
@@ -370,6 +404,7 @@ export function TranslationReview({
       },
       refresh: () => refresh(true),
       approvalId: queuedApprovalId,
+      returnFocusFallback: queueFocusFallback,
       renderError: (message) => <TranslationReviewError message={message} />,
     });
   };
@@ -397,10 +432,22 @@ export function TranslationReview({
       ? null
       : decide.error;
   return (
-    <div className="space-y-4">
+    <div ref={listContainerRef} className="space-y-4">
+      {approvedToastKey > 0 && !refreshError && (
+        <StatusToast
+          key={approvedToastKey}
+          tone="success"
+          announcement="status"
+          onDismiss={() => setApprovedToastKey(0)}
+        >
+          {t("draftApproved")}
+        </StatusToast>
+      )}
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h2 className="section-title">{t("review")}</h2>
+          <h2 ref={headingRef} tabIndex={-1} className="section-title">
+            {t("review")}
+          </h2>
           <p className="muted mt-1 text-sm">
             {t(access.request ? "coordinatorHelp" : "reviewHelp")}
           </p>
@@ -429,6 +476,25 @@ export function TranslationReview({
         // cached list still carries its former title, or another draft is reviewed.
         const pageMissing =
           draft.pageTarget?.state === "missing" || !!missingPages[draft.id];
+        const payload = draft.payload as Record<string, unknown>;
+        const targetSummary = [
+          typeof payload.locale === "string" ? payload.locale : null,
+          typeof payload.key === "string"
+            ? payload.key
+            : typeof payload.title === "string"
+              ? payload.title
+              : (draft.pageTarget?.address ??
+                draft.pageTarget?.id ??
+                t(operationLabels[draft.operation] ?? "website")),
+        ]
+          .filter((part): part is string => Boolean(part))
+          .join(" · ");
+        const comparison =
+          "comparison" in draft ? draft.comparison : undefined;
+        const isRichText =
+          draft.operation === "home.setNewsTranslation" ||
+          draft.operation === "home.setSectionTranslation";
+        const previewing = !!previewDrafts[draft.id];
         return (
           <article key={draft.id} className="card space-y-4 p-4 sm:p-6">
             <div className="flex flex-wrap items-start justify-between gap-3">
@@ -443,14 +509,116 @@ export function TranslationReview({
                   })}
                 </p>
               </div>
-              <span
-                className={
-                  draft.state === "PENDING" ? "badge-amber" : "badge-slate"
-                }
-              >
-                {t(draft.state)}
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                {isRichText && (
+                  <button
+                    type="button"
+                    className="btn-secondary control-compact text-xs"
+                    aria-pressed={previewing}
+                    onClick={() =>
+                      setPreviewDrafts((prev) => ({
+                        ...prev,
+                        [draft.id]: !prev[draft.id],
+                      }))
+                    }
+                  >
+                    {t(previewing ? "hidePreview" : "previewMarkdown")}
+                  </button>
+                )}
+                <span
+                  className={
+                    draft.state === "PENDING" ? "badge-amber" : "badge-slate"
+                  }
+                >
+                  {t(draft.state)}
+                </span>
+              </div>
             </div>
+            {comparison && (
+              <div className="grid min-w-0 gap-3 rounded-lg border border-slate-200 bg-slate-50/70 p-4 md:grid-cols-3">
+                <div className="min-w-0 space-y-1">
+                  <p className="text-xs font-semibold text-slate-500">
+                    {t("englishSource")}
+                  </p>
+                  {comparison.englishSource ? (
+                    <div lang="en" className="space-y-1 text-sm text-slate-700">
+                      {comparison.englishSource.title != null && (
+                        <p className="font-medium [overflow-wrap:anywhere]">
+                          {comparison.englishSource.title}
+                        </p>
+                      )}
+                      {isRichText && previewing ? (
+                        <div className="rounded bg-white p-2.5 text-sm">
+                          <Markdown>
+                            {comparison.englishSource.value ?? ""}
+                          </Markdown>
+                        </div>
+                      ) : (
+                        <p className="[overflow-wrap:anywhere] whitespace-pre-wrap">
+                          {comparison.englishSource.value ?? t("notSet")}
+                        </p>
+                      )}
+                    </div>
+                  ) : (
+                    <p className="muted text-sm">{t("notSet")}</p>
+                  )}
+                </div>
+                <div className="min-w-0 space-y-1">
+                  <p className="text-xs font-semibold text-slate-500">
+                    {t("currentLive")}
+                  </p>
+                  {comparison.currentLive ? (
+                    <div
+                      lang={comparison.locale}
+                      className="space-y-1 text-sm text-slate-700"
+                    >
+                      {comparison.currentLive.title != null && (
+                        <p className="font-medium [overflow-wrap:anywhere]">
+                          {comparison.currentLive.title}
+                        </p>
+                      )}
+                      {isRichText && previewing ? (
+                        <div className="rounded bg-white p-2.5 text-sm">
+                          <Markdown>
+                            {comparison.currentLive.value ?? ""}
+                          </Markdown>
+                        </div>
+                      ) : (
+                        <p className="[overflow-wrap:anywhere] whitespace-pre-wrap">
+                          {comparison.currentLive.value ?? t("notSet")}
+                        </p>
+                      )}
+                    </div>
+                  ) : (
+                    <p className="muted text-sm">{t("notSet")}</p>
+                  )}
+                </div>
+                <div className="min-w-0 space-y-1">
+                  <p className="text-xs font-semibold text-slate-700">
+                    {t("proposedDraft")}
+                  </p>
+                  <div
+                    lang={comparison.locale}
+                    className="space-y-1 text-sm text-slate-900"
+                  >
+                    {comparison.proposed.title != null && (
+                      <p className="font-medium [overflow-wrap:anywhere]">
+                        {comparison.proposed.title}
+                      </p>
+                    )}
+                    {isRichText && previewing ? (
+                      <div className="rounded border border-slate-200 bg-white p-2.5 text-sm">
+                        <Markdown>{comparison.proposed.value ?? ""}</Markdown>
+                      </div>
+                    ) : (
+                      <p className="[overflow-wrap:anywhere] whitespace-pre-wrap">
+                        {comparison.proposed.value ?? ""}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
             <dl className="grid min-w-0 gap-3 rounded-lg bg-slate-50 p-4">
               {draft.pageTarget && (
                 <>
@@ -550,6 +718,7 @@ export function TranslationReview({
                 <button
                   type="button"
                   className="btn-primary"
+                  aria-label={`${workflow("approve")}: ${targetSummary}`}
                   disabled={
                     blocked ||
                     accepted.has(draft.id) ||
@@ -564,6 +733,7 @@ export function TranslationReview({
                 <button
                   type="button"
                   className="btn-danger"
+                  aria-label={`${workflow("rejectDraft")}: ${targetSummary}`}
                   disabled={
                     blocked ||
                     accepted.has(draft.id) ||
@@ -577,7 +747,9 @@ export function TranslationReview({
             )}
             {draft.state === "PENDING" && access.request && (
               <button
+                type="button"
                 className="btn-secondary"
+                aria-label={`${t("requestApproval")}: ${targetSummary}`}
                 disabled={
                   blocked ||
                   accepted.has(draft.id) ||

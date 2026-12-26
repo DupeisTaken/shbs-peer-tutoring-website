@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { ZodError } from "zod";
 import { useFormatter, useTranslations } from "next-intl";
 import { api, type RouterOutputs } from "~/trpc/react";
@@ -24,6 +24,7 @@ import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
 import { InlineNotice } from "./ui/patterns";
 import { Button } from "./ui/button";
+import { useUnsavedChangesGuard } from "./use-unsaved-changes-guard";
 import { useSessionAccessDenied, useSessionPageScroll, useSessionViewState } from "./session-view-state";
 import { viewEnum, viewPage, viewSearch } from "~/lib/session-view-state";
 
@@ -97,12 +98,7 @@ export function HistoricalAcademicCorrections({
   const selected = Object.values(drafts);
   const dirty = selected.length > 0 || csv !== null;
 
-  useEffect(() => {
-    if (!dirty) return;
-    const preventLoss = (event: BeforeUnloadEvent) => event.preventDefault();
-    window.addEventListener("beforeunload", preventLoss);
-    return () => window.removeEventListener("beforeunload", preventLoss);
-  }, [dirty]);
+  useUnsavedChangesGuard(dirty);
 
   function freshRow(record: AcademicRow): HistoricalCorrectionRow {
     return {

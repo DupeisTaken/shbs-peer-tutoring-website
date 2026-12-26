@@ -88,7 +88,7 @@ export async function WorkflowShell({
           tabIndex={-1}
           className={`mx-auto ${width === "narrow" ? "max-w-3xl" : "max-w-5xl"} space-y-6 px-4 py-6 lg:px-6`}
         >
-          <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-slate-200/80 pb-3">
             <h1 className="page-title">{title}</h1>
             <SectionLinks label={title} items={taskItems} />
           </div>

@@ -1,8 +1,15 @@
 "use client";
-import { useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { useFormatter, useLocale, useTranslations } from "next-intl";
+import { QueryClientContext } from "@tanstack/react-query";
 import { api } from "~/trpc/react";
 import { localizedSnapshot } from "~/lib/policy-evidence";
+import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
+import { formatClientError } from "~/lib/client-error-message";
+import { trpcProcedureKey, trpcQueryKey } from "~/lib/trpc-query-key";
+import { useSessionAccessDenied } from "./session-view-state";
+import { Button } from "./ui/button";
+import { StatePanel } from "./ui/patterns";
 import { Markdown } from "./markdown";
 
 /** Mounted only inside the selected user's dialog. The user key resets pagination
@@ -11,16 +18,71 @@ export function AcceptanceRecords({ userId }: { userId: string }) {
   const format = useFormatter();
   const locale = useLocale();
   const t = useTranslations("policyHistory");
+  const allT = useTranslations();
+  const queryClient = useContext(QueryClientContext);
   const [page, setPage] = useState(0);
-  const query = api.student.acceptanceRecords.useQuery({ userId, page });
+  const [deniedState, setDeniedState] = useState(false);
+  const input = { userId, page };
+  const query = api.student.acceptanceRecords.useQuery(input, {
+    enabled: !deniedState,
+  });
+  const denied = useSessionAccessDenied({
+    ...query,
+    denialKey: `acceptance-records:${userId}`,
+    queryKey: trpcQueryKey(
+      api.student.acceptanceRecords,
+      ["student", "acceptanceRecords"],
+      input,
+    ),
+  });
+  if (deniedState !== denied) setDeniedState(denied);
+  useEffect(() => {
+    if (!denied || !queryClient) return;
+    queryClient.removeQueries({
+      queryKey: trpcProcedureKey(api.student.acceptanceRecords, [
+        "student",
+        "acceptanceRecords",
+      ]),
+      exact: false,
+    });
+  }, [denied, queryClient]);
+
+  if (denied) {
+    return (
+      <section className="space-y-4 border-t border-slate-200 pt-5">
+        <h3 className="font-semibold">{t("title")}</h3>
+        <StatePanel
+          kind="denied"
+          title={allT("managementRecovery.denied", { section: t("title") })}
+          action={
+            <Button
+              size="compact"
+              disabled={query.isFetching}
+              onClick={() => void query.refetch()}
+            >
+              {t("retry")}
+            </Button>
+          }
+        />
+      </section>
+    );
+  }
+
   return (
     <section className="space-y-4 border-t border-slate-200 pt-5">
       <h3 className="font-semibold">{t("title")}</h3>
       {query.isLoading && <p role="status">{t("loading")}</p>}
       {query.error && (
         <div role="alert">
-          <p>{query.error.message}</p>
+          <p>
+            {localizeAccountErrorOrFallback(
+              query.error.message,
+              locale,
+              formatClientError(query.error, (key) => allT(key)),
+            )}
+          </p>
           <button
+            type="button"
             className="btn-secondary mt-2"
             onClick={() => void query.refetch()}
           >
@@ -110,7 +172,9 @@ export function AcceptanceRecords({ userId }: { userId: string }) {
                     {document.version ? ` · ${document.version}` : ""}
                   </summary>
                   <div
-                    className="mt-3 max-h-80 overflow-y-auto rounded-lg bg-slate-50 p-3 [overflow-wrap:anywhere]"
+                    role="region"
+                    aria-label={`${document.title} · ${document.locale}`}
+                    className="focus-visible:ring-accent-500 mt-3 max-h-80 overflow-y-auto rounded-lg bg-slate-50 p-3 [overflow-wrap:anywhere] focus-visible:ring-2 focus-visible:ring-inset focus-visible:outline-hidden forced-colors:focus-visible:-outline-offset-2"
                     tabIndex={0}
                   >
                     <Markdown>{document.body}</Markdown>
@@ -124,6 +188,7 @@ export function AcceptanceRecords({ userId }: { userId: string }) {
       {query.data && (page > 0 || query.data.more) && (
         <div className="flex justify-between gap-3">
           <button
+            type="button"
             className="btn-secondary btn-sm"
             disabled={page === 0}
             onClick={() => setPage((p) => p - 1)}
@@ -131,6 +196,7 @@ export function AcceptanceRecords({ userId }: { userId: string }) {
             {t("previous")}
           </button>
           <button
+            type="button"
             className="btn-secondary btn-sm"
             disabled={!query.data.more}
             onClick={() => setPage((p) => p + 1)}

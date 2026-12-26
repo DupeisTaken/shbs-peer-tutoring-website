@@ -18,6 +18,7 @@ import { useProgramWriteAdmission } from "./program-write-admission";
 import { useActionReview } from "./ui/action-review";
 import { useDialogPending } from "./ui/modal";
 import { Button } from "./ui/button";
+import { FieldError, useFormValidation } from "./ui/form-validation";
 import { FormActions, InlineNotice, StatePanel } from "./ui/patterns";
 import { QueryFeedback } from "./ui/query-feedback";
 import {
@@ -682,8 +683,11 @@ export function SchoolHolidayEditor({
   acceptedVersions: Readonly<{ has(key: string): boolean }>;
 }) {
   const t = useTranslations("schoolCalendar");
+  const validationText = useTranslations("formValidation");
   const approvals = useTranslations("approvals");
   const locale = useLocale();
+  const { formRef, attempted, markAttempted, resetValidation } =
+    useFormValidation<HTMLFormElement>();
   const saveHoliday = api.student.setCalendarHoliday.useMutation();
   const updateHoliday = api.student.updateCalendarHoliday.useMutation();
   const [date, setDate] = useState(initial?.from ?? "");
@@ -742,8 +746,12 @@ export function SchoolHolidayEditor({
       setWorking(false);
     }
   }
+  const fromInvalid = attempted && !date;
+  const toInvalid = attempted && (!endDate || invalidRange);
   return (
     <form
+      ref={formRef}
+      noValidate
       className="space-y-4"
       onSubmit={async (event) => {
         event.preventDefault();
@@ -754,10 +762,14 @@ export function SchoolHolidayEditor({
           committed.current ||
           alreadyAccepted ||
           conflict ||
-          removedExternally ||
-          rangeDates.length === 0
+          removedExternally
         )
           return;
+        if (!date || !endDate || rangeDates.length === 0) {
+          markAttempted();
+          return;
+        }
+        resetValidation();
         admitted.current = true;
         setWorking(true);
         setError(null);
@@ -822,34 +834,58 @@ export function SchoolHolidayEditor({
           {t("holidayHelp")}
         </p>
         <div className="grid gap-4 sm:grid-cols-2">
-          <label className="block min-w-0">
-            <span className="label">{t("from")}</span>
-            <input
-              className="input w-full"
-              type="date"
-              required
-              aria-describedby="school-calendar-range-help"
-              value={date}
-              onChange={(event) => {
-                // For a new holiday, mirror Start date into End date until extended.
-                if (!initial && (!endDate || endDate === date))
-                  setEndDate(event.target.value);
-                setDate(event.target.value);
-              }}
-            />
-          </label>
-          <label className="block min-w-0">
-            <span className="label">{t("to")}</span>
-            <input
-              className="input w-full"
-              type="date"
-              required
-              min={date || undefined}
-              aria-describedby="school-calendar-range-help"
-              value={endDate}
-              onChange={(event) => setEndDate(event.target.value)}
-            />
-          </label>
+          <div className="min-w-0">
+            <label className="block min-w-0">
+              <span className="label">{t("from")}</span>
+              <input
+                className="input w-full"
+                type="date"
+                required
+                aria-invalid={fromInvalid || undefined}
+                aria-describedby={
+                  fromInvalid
+                    ? "school-calendar-range-help school-calendar-from-error"
+                    : "school-calendar-range-help"
+                }
+                value={date}
+                onChange={(event) => {
+                  // For a new holiday, mirror Start date into End date until extended.
+                  if (!initial && (!endDate || endDate === date))
+                    setEndDate(event.target.value);
+                  setDate(event.target.value);
+                }}
+              />
+            </label>
+            <FieldError id="school-calendar-from-error">
+              {fromInvalid ? validationText("selectDate") : null}
+            </FieldError>
+          </div>
+          <div className="min-w-0">
+            <label className="block min-w-0">
+              <span className="label">{t("to")}</span>
+              <input
+                className="input w-full"
+                type="date"
+                required
+                min={date || undefined}
+                aria-invalid={toInvalid || undefined}
+                aria-describedby={
+                  toInvalid
+                    ? "school-calendar-range-help school-calendar-to-error"
+                    : "school-calendar-range-help"
+                }
+                value={endDate}
+                onChange={(event) => setEndDate(event.target.value)}
+              />
+            </label>
+            <FieldError id="school-calendar-to-error">
+              {toInvalid
+                ? invalidRange
+                  ? t("invalidRange")
+                  : validationText("selectDate")
+                : null}
+            </FieldError>
+          </div>
         </div>
         {rangeDates.length > 0 && (
           <p className="text-sm" role="status">
@@ -909,12 +945,7 @@ export function SchoolHolidayEditor({
           <Button
             type="submit"
             variant="primary"
-            disabled={
-              conflict ||
-              removedExternally ||
-              alreadyAccepted ||
-              rangeDates.length === 0
-            }
+            disabled={conflict || removedExternally || alreadyAccepted}
           >
             {pending
               ? t("saving")

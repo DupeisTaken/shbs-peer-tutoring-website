@@ -580,6 +580,7 @@ function ApprovalFields({
             <input
               required
               type="number"
+              inputMode="numeric"
               min={1}
               max={480}
               step={1}

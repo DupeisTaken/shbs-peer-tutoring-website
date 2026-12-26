@@ -207,7 +207,7 @@ it.each(["ADMIN", "HEAD"])(
     mocks.me = { role, canTranslate: false };
     render(<TranslationReview />);
     fireEvent.click(
-      screen.getByRole<HTMLButtonElement>("button", { name: "approve" }),
+      screen.getByRole<HTMLButtonElement>("button", { name: /^approve/ }),
     );
     expect(mocks.mutate).toHaveBeenCalledWith({
       id: "draft",
@@ -215,7 +215,7 @@ it.each(["ADMIN", "HEAD"])(
       expectedUpdatedAt: mocks.draft.updatedAt,
     });
     expect(
-      screen.getByRole<HTMLButtonElement>("button", { name: "rejectDraft" }),
+      screen.getByRole<HTMLButtonElement>("button", { name: /^rejectDraft/ }),
     ).toBeTruthy();
   },
 );
@@ -225,10 +225,12 @@ it("offers Coordinators a request, never a publish/reject control, and links the
     mocks.onError?.({ data: { approvalId: "request-1" } }, input),
   );
   render(<TranslationReview />);
-  expect(screen.queryByRole("button", { name: "approve" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "rejectDraft" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^approve/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^rejectDraft/ })).toBeNull();
   fireEvent.click(
-    screen.getByRole<HTMLButtonElement>("button", { name: "requestApproval" }),
+    screen.getByRole<HTMLButtonElement>("button", {
+      name: /^requestApproval/,
+    }),
   );
   expect(screen.getByRole("status").textContent).toContain("requested");
   expect(
@@ -236,15 +238,15 @@ it("offers Coordinators a request, never a publish/reject control, and links the
   ).toBe("/admin/approvals?request=request-1");
   expect(
     screen.getByRole<HTMLButtonElement>("button", {
-      name: "requestApproval",
+      name: /^requestApproval/,
     }).disabled,
   ).toBe(true);
 });
 it("shows assigned translators their draft without management actions", () => {
   render(<TranslationReview />);
   expect(screen.getByText("Synthetic translation")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "approve" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "requestApproval" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^approve/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^requestApproval/ })).toBeNull();
 });
 it("keeps legacy evidence visible and blocks publication until resubmission", () => {
   mocks.me = { role: "ADMIN", canTranslate: false };
@@ -252,10 +254,11 @@ it("keeps legacy evidence visible and blocks publication until resubmission", ()
   render(<TranslationReview />);
   expect(screen.getByText("resubmit")).toBeTruthy();
   expect(
-    screen.getByRole<HTMLButtonElement>("button", { name: "approve" }).disabled,
+    screen.getByRole<HTMLButtonElement>("button", { name: /^approve/ })
+      .disabled,
   ).toBe(true);
   expect(
-    screen.getByRole<HTMLButtonElement>("button", { name: "rejectDraft" })
+    screen.getByRole<HTMLButtonElement>("button", { name: /^rejectDraft/ })
       .disabled,
   ).toBe(false);
 });
@@ -312,7 +315,7 @@ it.each(["en", "zh"] as const)(
     expect(screen.queryByRole("link")).toBeNull();
     fireEvent.click(
       screen.getByRole("button", {
-        name: (locale === "zh" ? zh : en).workflows.approve,
+        name: new RegExp(`^${(locale === "zh" ? zh : en).workflows.approve}`),
       }),
     );
     expect(mocks.mutate).toHaveBeenCalledWith({
@@ -351,10 +354,14 @@ it.each(["APPROVED", "REJECTED"])(
       screen.queryByText(en.translationEditor.pageTarget.address),
     ).toBeNull();
     expect(
-      screen.queryByRole("button", { name: en.workflows.approve }),
+      screen.queryByRole("button", {
+        name: new RegExp(`^${en.workflows.approve}`),
+      }),
     ).toBeNull();
     expect(
-      screen.queryByRole("button", { name: en.workflows.rejectDraft }),
+      screen.queryByRole("button", {
+        name: new RegExp(`^${en.workflows.rejectDraft}`),
+      }),
     ).toBeNull();
   },
 );
@@ -382,11 +389,13 @@ it("keeps untitled current pages identifiable and legacy proposals blocked", () 
   expect(screen.getByText("/p/untitled-page")).toBeTruthy();
   expect(
     screen.getByRole<HTMLButtonElement>("button", {
-      name: zh.translationEditor.requestApproval,
+      name: new RegExp(`^${zh.translationEditor.requestApproval}`),
     }).disabled,
   ).toBe(true);
   expect(
-    screen.queryByRole("button", { name: zh.workflows.approve }),
+    screen.queryByRole("button", {
+      name: new RegExp(`^${zh.workflows.approve}`),
+    }),
   ).toBeNull();
 });
 
@@ -420,10 +429,13 @@ it.each([
       screen.getByText(catalog.translationEditor.pageTarget.missingRecovery),
     ).toBeTruthy();
     const publish = screen.getByRole<HTMLButtonElement>("button", {
-      name:
-        role === "COORDINATOR"
-          ? catalog.translationEditor.requestApproval
-          : catalog.workflows.approve,
+      name: new RegExp(
+        `^${
+          role === "COORDINATOR"
+            ? catalog.translationEditor.requestApproval
+            : catalog.workflows.approve
+        }`,
+      ),
     });
     expect(publish.disabled).toBe(true);
     fireEvent.click(publish);
@@ -433,11 +445,13 @@ it.each([
     expect(screen.queryByRole("link")).toBeNull();
     if (role === "COORDINATOR") {
       expect(
-        screen.queryByRole("button", { name: catalog.workflows.rejectDraft }),
+        screen.queryByRole("button", {
+          name: new RegExp(`^${catalog.workflows.rejectDraft}`),
+        }),
       ).toBeNull();
     } else {
       const reject = screen.getByRole<HTMLButtonElement>("button", {
-        name: catalog.workflows.rejectDraft,
+        name: new RegExp(`^${catalog.workflows.rejectDraft}`),
       });
       expect(reject.disabled).toBe(false);
       expect(reject.className).toContain("btn-danger");
@@ -484,10 +498,13 @@ it.each([
       void mocks.onError?.(mocks.decisionError, input);
     });
     const mounted = render(<TranslationReview />);
-    const action =
-      role === "COORDINATOR"
-        ? catalog.translationEditor.requestApproval
-        : catalog.workflows.approve;
+    const action = new RegExp(
+      `^${
+        role === "COORDINATOR"
+          ? catalog.translationEditor.requestApproval
+          : catalog.workflows.approve
+      }`,
+    );
     fireEvent.click(screen.getByRole("button", { name: action }));
     expect(mocks.mutate).toHaveBeenCalledOnce();
     expect(screen.getByRole("alert").textContent).toBe(
@@ -504,12 +521,14 @@ it.each([
     if (role === "ADMIN")
       expect(
         screen.getByRole<HTMLButtonElement>("button", {
-          name: catalog.workflows.rejectDraft,
+          name: new RegExp(`^${catalog.workflows.rejectDraft}`),
         }).disabled,
       ).toBe(false);
     else
       expect(
-        screen.queryByRole("button", { name: catalog.workflows.rejectDraft }),
+        screen.queryByRole("button", {
+          name: new RegExp(`^${catalog.workflows.rejectDraft}`),
+        }),
       ).toBeNull();
     // Another decision can clear the mutation error without forgetting this deletion.
     mocks.decisionError = null;
@@ -534,7 +553,7 @@ it("keeps current pages with no saved title eligible for a Coordinator request",
   render(<TranslationReview />);
   expect(screen.getByText("pageTarget.untitled")).toBeTruthy();
   const request = screen.getByRole<HTMLButtonElement>("button", {
-    name: "requestApproval",
+    name: /^requestApproval/,
   });
   expect(request.disabled).toBe(false);
   fireEvent.click(request);
@@ -551,14 +570,15 @@ it("keeps an accepted decision blocked and recovers failed synchronization with 
     new Error("Synthetic accepted review refresh failed"),
   );
   render(<TranslationReview />);
-  fireEvent.click(screen.getByRole("button", { name: "approve" }));
+  fireEvent.click(screen.getByRole("button", { name: /^approve/ }));
   await act(async () => {
     await mocks.onSuccess!({ ok: true }, { id: "draft" });
     mocks.onSettled!();
   });
   expect(screen.getByText("acceptedRefreshFailed")).toBeTruthy();
   expect(
-    screen.getByRole<HTMLButtonElement>("button", { name: "approve" }).disabled,
+    screen.getByRole<HTMLButtonElement>("button", { name: /^approve/ })
+      .disabled,
   ).toBe(true);
   expect(mocks.originFetch).toHaveBeenCalledWith(
     { page: 0, state: "PENDING" },
@@ -573,7 +593,8 @@ it("keeps an accepted decision blocked and recovers failed synchronization with 
     { staleTime: 0 },
   );
   expect(
-    screen.getByRole<HTMLButtonElement>("button", { name: "approve" }).disabled,
+    screen.getByRole<HTMLButtonElement>("button", { name: /^approve/ })
+      .disabled,
   ).toBe(true);
   expect(mocks.mutate).toHaveBeenCalledTimes(1);
 });
@@ -631,4 +652,38 @@ it("uses server hasMore flag for Pager (avoiding exact-30 false Next) and invali
   });
   expect(mocks.invalidateNavCounts).toHaveBeenCalledTimes(1);
   expect(mocks.invalidateActivity).toHaveBeenCalledTimes(1);
+});
+
+it("renders structured English Source, Current Live, Proposed Draft comparison and Markdown preview only for rich-text news/sections", () => {
+  mocks.me = { role: "ADMIN", canTranslate: false };
+  mocks.drafts = [
+    {
+      ...mocks.draft,
+      id: "news-draft",
+      operation: "home.setNewsTranslation",
+      payload: {
+        postId: "p1",
+        locale: "zh",
+        title: "新标题",
+        body: "**重点内容**",
+      },
+      comparison: {
+        locale: "zh",
+        englishSource: { title: "English Title", value: "English **body**" },
+        currentLive: { title: "旧标题", value: "旧正文" },
+        proposed: { title: "新标题", value: "**重点内容**" },
+        isRichText: true,
+      },
+    },
+  ];
+  render(<TranslationReview />);
+  expect(screen.getByText("englishSource")).toBeTruthy();
+  expect(screen.getByText("currentLive")).toBeTruthy();
+  expect(screen.getByText("proposedDraft")).toBeTruthy();
+  expect(screen.getByText("English Title")).toBeTruthy();
+  expect(screen.getByText("旧标题")).toBeTruthy();
+
+  const previewBtn = screen.getByRole("button", { name: "previewMarkdown" });
+  fireEvent.click(previewBtn);
+  expect(screen.getByText("重点内容").tagName).toBe("STRONG");
 });

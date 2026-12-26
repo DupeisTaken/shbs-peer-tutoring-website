@@ -27,6 +27,7 @@ import { Button } from "~/app/_components/ui/button";
 import { FilterToolbar, StatePanel } from "~/app/_components/ui/patterns";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
 import { SectionTabs } from "~/app/_components/ui/section-tabs";
+import { TableSkeleton } from "~/app/_components/ui/skeleton";
 import {
   SummaryTable,
   TableActions,
@@ -273,7 +274,7 @@ export default function SubmissionsPage() {
       ) : (
         <QueryFeedback
           hasData={sessions.data !== undefined}
-          loading={sessions.data === undefined}
+          loading={false}
           error={!!sessions.error}
           retrying={sessions.isFetching}
           loadingTitle={t("managementRecovery.loading", {
@@ -289,6 +290,16 @@ export default function SubmissionsPage() {
             section: t("admin.submissions.title"),
           })}
           onRetry={() => void sessions.refetch()}
+        />
+      )}
+
+      {!sessionsHidden && sessions.data === undefined && !sessions.error && (
+        <TableSkeleton
+          label={t("managementRecovery.loading", {
+            section: t("admin.submissions.title"),
+          })}
+          rows={5}
+          columns={7}
         />
       )}
 
@@ -348,8 +359,27 @@ export default function SubmissionsPage() {
               ))}
               {sessions.data.length === 0 && !sessions.error && (
                 <tr>
-                  <td colSpan={7} className="text-slate-500">
-                    {t("admin.submissions.empty")}
+                  <td colSpan={7}>
+                    <StatePanel
+                      kind="empty"
+                      title={t("admin.submissions.empty")}
+                      action={
+                        month !== currentMonth() || Boolean(tutorId) || showPast ? (
+                          <Button
+                            size="compact"
+                            onClick={() =>
+                              setView({
+                                month: currentMonth(),
+                                tutorId: "",
+                                showPast: false,
+                              })
+                            }
+                          >
+                            {t("userMultiFilters.clear")}
+                          </Button>
+                        ) : undefined
+                      }
+                    />
                   </td>
                 </tr>
               )}

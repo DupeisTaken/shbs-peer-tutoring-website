@@ -18,6 +18,7 @@ import { Button } from "./ui/button";
 import { FieldError, useFormValidation } from "./ui/form-validation";
 import { Modal } from "./ui/modal";
 import { InlineNotice } from "./ui/patterns";
+import { StatusToast } from "./ui/top-toast";
 import { ParticipantName } from "./participant-name";
 import {
   InterviewApprovalDialog,
@@ -109,6 +110,7 @@ export function QualificationReview({
   } | null>(null);
   const submitted = useRef(false);
   const [decided, setDecided] = useState(false);
+  const [savedToast, setSavedToast] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [reloading, setReloading] = useState(false);
   const [recoveryError, setRecoveryError] = useState<string | null>(null);
@@ -152,6 +154,7 @@ export function QualificationReview({
   const mutation = api.qualificationApplication.decide.useMutation({
     onSuccess: async () => {
       setDecided(true);
+      setSavedToast(true);
       await refreshDecision();
     },
     onError: () => {
@@ -422,19 +425,28 @@ export function QualificationReview({
       {open && !canReview && (
         <p className="muted text-sm">{t("reviewerOnly")}</p>
       )}
-      {decided && (
+      {savedToast && !recoveryError && !refreshing && (
+        <StatusToast
+          tone="success"
+          announcement="status"
+          onDismiss={() => setSavedToast(false)}
+        >
+          {t("decisionSaved")}
+        </StatusToast>
+      )}
+      {decided && recoveryError && (
         <InlineNotice
-          tone={recoveryError ? "warning" : "success"}
+          tone="warning"
           announcement="status"
           action={
-            recoveryError && !reviewOpen ? (
+            !reviewOpen ? (
               <Button disabled={busy} onClick={() => void refreshDecision()}>
                 {ui("retry")}
               </Button>
             ) : undefined
           }
         >
-          {t(recoveryError ? "decisionRefreshFailed" : "decisionSaved")}
+          {t("decisionRefreshFailed")}
         </InlineNotice>
       )}
       {open && canReview && !hasPanel && !decided && (

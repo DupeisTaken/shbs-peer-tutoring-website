@@ -15,6 +15,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useFormatter, useLocale, useTranslations } from "next-intl";
 import { api, type RouterOutputs } from "~/trpc/react";
 import { trpcQueryKey } from "~/lib/trpc-query-key";
+import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
 import { TimedActionDialog } from "~/app/_components/timed-action-dialog";
 import { formatWeekday, minToHm } from "~/lib/time";
 import { Button } from "~/app/_components/ui/button";
@@ -344,6 +345,7 @@ function useCurrentRequests({
   focusFallback: (id: string) => HTMLElement | null;
 }) {
   const format = useFormatter();
+  const locale = useLocale();
   const t = useTranslations("workflow");
   const workflows = useTranslations("workflows");
   const [editing, setEditing] = useState<Request | null>(null);
@@ -713,7 +715,15 @@ function useCurrentRequests({
         );
         setAction(null);
       } else
-        setFailure(error instanceof Error ? error.message : t("actionFailed"));
+        setFailure(
+          error instanceof Error
+            ? localizeAccountErrorOrFallback(
+                error.message,
+                locale,
+                t("actionFailed"),
+              )
+            : t("actionFailed"),
+        );
     } finally {
       if (focus) focus.ready = true;
       admitted.current = false;
@@ -759,7 +769,15 @@ function useCurrentRequests({
         setSubjectRefreshFailed(true);
       }
     } catch (error) {
-      setFailure(error instanceof Error ? error.message : t("actionFailed"));
+      setFailure(
+        error instanceof Error
+          ? localizeAccountErrorOrFallback(
+              error.message,
+              locale,
+              t("actionFailed"),
+            )
+          : t("actionFailed"),
+      );
     } finally {
       admitted.current = false;
       setWorking(false);

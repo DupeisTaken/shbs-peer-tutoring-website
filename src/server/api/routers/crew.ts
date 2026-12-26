@@ -30,6 +30,7 @@ import {
   eligiblePatrolCredit,
   lockPatrolCreditOwner,
   reservePatrolEvidence,
+  PATROL_CREDIT_INTERVAL_MS,
   PATROL_HOURS,
 } from "~/server/crew/patrol-credit";
 import { captchaGrantInput } from "~/lib/captcha";
@@ -70,13 +71,33 @@ async function crewMail<T>(work: () => Promise<T>) {
 export const crewRouter = createTRPCRouter({
   /** Rooms in patrol order + the caller's current-semester crew-hour total, for the patrol portal. */
   patrolConfig: crewProcedure.query(async ({ ctx }) => {
-    const [rooms, scope] = await Promise.all([
+    const [rooms, scope, historyIds] = await Promise.all([
       ctx.db.room.findMany({
         orderBy: [{ patrolOrder: "asc" }, { name: "asc" }],
         select: { id: true, name: true },
       }),
       getActiveSemesterPatrolScope(ctx.db),
+      accountHistoryIds(ctx.db, ctx.session.user.id),
     ]);
+    // Strictly caller-owned elapsed-time hint; never exposes other crew observations or promises credit.
+    const latestCredited = await ctx.db.patrol.findFirst({
+      where: {
+        crewUserId: { in: historyIds },
+        creditAwardedAt: { not: null },
+      },
+      orderBy: { creditAwardedAt: "desc" },
+      select: { creditAwardedAt: true },
+    });
+    const nowMs = Date.now();
+    const earliestNextCreditAt =
+      latestCredited?.creditAwardedAt &&
+      latestCredited.creditAwardedAt.getTime() + PATROL_CREDIT_INTERVAL_MS >
+        nowMs
+        ? new Date(
+            latestCredited.creditAwardedAt.getTime() +
+              PATROL_CREDIT_INTERVAL_MS,
+          )
+        : null;
     if (!scope) {
       return {
         rooms,
@@ -85,11 +106,12 @@ export const crewRouter = createTRPCRouter({
         semester: null,
         myPatrols: 0,
         myHours: 0,
+        earliestNextCreditAt,
       };
     }
     const agg = await ctx.db.patrol.aggregate({
       where: {
-        crewUserId: { in: await accountHistoryIds(ctx.db, ctx.session.user.id) },
+        crewUserId: { in: historyIds },
         termId: { in: scope.termIds },
       },
       _sum: { hours: true },
@@ -102,6 +124,7 @@ export const crewRouter = createTRPCRouter({
       semester: scope.semester,
       myPatrols: agg._count._all,
       myHours: agg._sum.hours ?? 0,
+      earliestNextCreditAt,
     };
   }),
 

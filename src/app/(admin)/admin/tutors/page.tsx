@@ -7,9 +7,14 @@ import {
 import { useRosterSort } from "~/app/_components/roster-view-state";
 import { viewSearch } from "~/lib/session-view-state";
 import { Button } from "~/app/_components/ui/button";
-import { FilterToolbar, StatePanel } from "~/app/_components/ui/patterns";
+import {
+  FilterToolbar,
+  InlineNotice,
+  StatePanel,
+} from "~/app/_components/ui/patterns";
 import { StatusToast } from "~/app/_components/ui/top-toast";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
+import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { QueuedApprovalNotice } from "~/app/_components/queued-approval-notice";
 import { queuedApprovalId } from "~/lib/approval-outcome";
 import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
@@ -25,6 +30,7 @@ import { isValidEmailAddress } from "~/lib/email-validation";
 import { matchesPersonSearch } from "~/lib/person-search";
 import { nameDraft } from "~/lib/person-name";
 
+import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 
@@ -107,7 +113,12 @@ export default function TutorsPage() {
   const [creationRiskOpen, setCreationRiskOpen] = useState(false);
   const [created, setCreated] = useState(false);
   const addTrigger = useRef<HTMLButtonElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const restoreCreateFocus = useRef(false);
+  const createSubmittingRef = useRef(false);
+  const createRefreshingRef = useRef(false);
+  const [createRefreshing, setCreateRefreshing] = useState(false);
+  const [createRefreshFailed, setCreateRefreshFailed] = useState(false);
 
   const sort = useRosterSort(
     "tutors-sort-v1",
@@ -122,7 +133,20 @@ export default function TutorsPage() {
     enabled: !denied,
   });
 
-  const invalidate = () => utils.admin.tutors.invalidate();
+  const recoverCreateRefresh = async () => {
+    if (createRefreshingRef.current) return;
+    createRefreshingRef.current = true;
+    setCreateRefreshing(true);
+    try {
+      await invalidateAndReport(utils.admin.tutors);
+      setCreateRefreshFailed(false);
+    } catch {
+      setCreateRefreshFailed(true);
+    } finally {
+      createRefreshingRef.current = false;
+      setCreateRefreshing(false);
+    }
+  };
   const create = api.admin.createTutor.useMutation({
     onSuccess: async () => {
       setNames(nameDraft());
@@ -133,7 +157,17 @@ export default function TutorsPage() {
       setCreateOpen(false);
       setCreated(true);
       restoreCreateFocus.current = true;
-      await invalidate();
+      try {
+        await recoverCreateRefresh();
+      } finally {
+        createSubmittingRef.current = false;
+      }
+    },
+    onError: () => {
+      createSubmittingRef.current = false;
+    },
+    onSettled: () => {
+      createSubmittingRef.current = false;
     },
   });
   const createApprovalId = queuedApprovalId(create.error);
@@ -268,7 +302,13 @@ export default function TutorsPage() {
             noValidate
             onSubmit={(e) => {
               e.preventDefault();
-              if (create.isPending || !nameFields.ready) return;
+              if (
+                createSubmittingRef.current ||
+                create.isPending ||
+                createRefreshing ||
+                !nameFields.ready
+              )
+                return;
               const emailTrimmed = email.trim();
               const emailInvalid =
                 Boolean(emailTrimmed) && !isValidEmailAddress(emailTrimmed);
@@ -284,6 +324,7 @@ export default function TutorsPage() {
                 return;
               }
               resetCreateValidation();
+              createSubmittingRef.current = true;
               create.mutate({
                 ...names,
                 email: emailTrimmed || undefined,
@@ -423,17 +464,39 @@ export default function TutorsPage() {
         </ProfileDialog>
       )}
       <p className="muted text-xs">{t("admin.tutors.accountMovedNote")}</p>
+      {createRefreshFailed && (
+        <InlineNotice
+          tone="warning"
+          announcement="status"
+          action={
+            <Button
+              size="compact"
+              disabled={createRefreshing}
+              onClick={() => void recoverCreateRefresh()}
+            >
+              {t("profileCompletion.retryRefresh")}
+            </Button>
+          }
+        >
+          {t("profileCompletion.refreshFailed")}
+        </InlineNotice>
+      )}
       {/* Search refines the authorized roster scope; it never broadens historical visibility. */}
       <FilterToolbar
         label={t("rosterSearch.label")}
-        summary={t("rosterSearch.results", {
-          count: rows.length,
-          total: visibleTutors(tutors.data ?? [], showPast).length,
-        })}
+        summary={
+          <span role="status">
+            {t("rosterSearch.results", {
+              count: rows.length,
+              total: visibleTutors(tutors.data ?? [], showPast).length,
+            })}
+          </span>
+        }
       >
         <label className="min-w-0 flex-1">
           <span className="label">{t("rosterSearch.label")}</span>
           <input
+            ref={searchInputRef}
             type="search"
             className="input control-compact min-h-11 w-full lg:min-h-8 lg:py-1"
             value={search}
@@ -442,17 +505,18 @@ export default function TutorsPage() {
           />
         </label>
         {search && (
-          <Button size="compact" onClick={() => setSearch("")}>
+          <Button
+            size="compact"
+            onClick={() => {
+              setSearch("");
+              searchInputRef.current?.focus();
+            }}
+          >
             {t("rosterSearch.clear")}
           </Button>
         )}
         <PastTutorsToggle showPast={showPast} onChange={setShowPast} />
       </FilterToolbar>
-      {search.trim() && rows.length === 0 && tutors.data && !tutors.error && (
-        <p role="status" className="muted">
-          {t("rosterSearch.noMatches")}
-        </p>
-      )}
 
       {editing && canEditProfiles && (
         <TutorProfileEditor
@@ -503,7 +567,38 @@ export default function TutorsPage() {
                 <td colSpan={4}>
                   <StatePanel
                     kind="empty"
-                    title={t("tablePatterns.records", { count: 0 })}
+                    title={
+                      search.trim()
+                        ? t("rosterSearch.noMatches")
+                        : t("tablePatterns.records", { count: 0 })
+                    }
+                    action={
+                      search.trim() ? (
+                        <Button
+                          size="compact"
+                          onClick={() => {
+                            setSearch("");
+                            searchInputRef.current?.focus();
+                          }}
+                        >
+                          {t("userMultiFilters.clear")}
+                        </Button>
+                      ) : !showPast && (tutors.data ?? []).length > 0 ? (
+                        <Button
+                          size="compact"
+                          onClick={() => setShowPast(true)}
+                        >
+                          {t("tuteeHistory.showHistorical")}
+                        </Button>
+                      ) : !readOnly ? (
+                        <Link
+                          href="/admin/applications"
+                          className="btn-secondary btn-sm"
+                        >
+                          {t("admin.nav.links.tutorApplications")}
+                        </Link>
+                      ) : undefined
+                    }
                   />
                 </td>
               </tr>
@@ -515,7 +610,9 @@ export default function TutorsPage() {
                     {row.englishName}
                   </p>
                   {row.username && (
-                    <p className="muted mt-1 text-xs">@{row.username}</p>
+                    <p className="muted mt-1 text-xs" translate="no">
+                      @{row.username}
+                    </p>
                   )}
                   {!row.user && (
                     <p className="muted mt-1 text-xs">

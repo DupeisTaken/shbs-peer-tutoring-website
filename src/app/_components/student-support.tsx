@@ -3,6 +3,7 @@ import { FilterToolbar, InlineNotice, SettingRow } from "./ui/patterns";
 import { StatusToast } from "./ui/top-toast";
 import { Button, ChoiceButton } from "./ui/button";
 import { SectionTabs } from "./ui/section-tabs";
+import { CardListSkeleton } from "./ui/skeleton";
 import Link from "next/link";
 import {
   useContext,
@@ -396,6 +397,9 @@ export function StudentSupport({ viewScope = "" }: { viewScope?: string }) {
             ) : !staff && !setting.data ? (
               <p className="muted">{t("privateFeedback")}</p>
             ) : null}
+            {canReadFeedback && !feedback.data && !feedback.error && (
+              <CardListSkeleton label={t("loading")} count={3} />
+            )}
             {canReadFeedback && feedback.data?.rows.length === 0 && (
               <p className="muted">{t("empty")}</p>
             )}
@@ -449,6 +453,9 @@ export function StudentSupport({ viewScope = "" }: { viewScope?: string }) {
                   ))}
                 </FilterToolbar>
               </div>
+              {!nextAppealsDenied && !appeals.data && !appeals.error && (
+                <CardListSkeleton label={t("loading")} count={3} />
+              )}
               {!nextAppealsDenied && appeals.data?.rows.length === 0 && (
                 <p className="muted">{t("empty")}</p>
               )}

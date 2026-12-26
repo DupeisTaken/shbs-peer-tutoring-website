@@ -237,7 +237,7 @@ export function PairingTuteeDetails(props: Props) {
                             {t("tutor.pairings.removalHelp")}
                           </p>
                           <textarea
-                            className="textarea w-full text-sm"
+                            className="textarea w-full text-base lg:text-sm"
                             rows={2}
                             maxLength={1000}
                             aria-label={t(

@@ -963,7 +963,14 @@ function SignupEditorForm({
             </div>
           </FormSection>
           {fields.availability !== "hidden" && (
-            <fieldset className="min-w-0 space-y-3">
+            <fieldset
+              className="min-w-0 space-y-3"
+              aria-describedby={
+                availabilityTooFew
+                  ? "student-signup-availability-error"
+                  : undefined
+              }
+            >
               <legend className="section-title">
                 {labels("signupFields.labels.availability")}
                 <FieldRequirement state={fields.availability} />
@@ -995,7 +1002,11 @@ function SignupEditorForm({
                 }
               />
               {availabilityTooFew && (
-                <p role="alert" className="text-sm text-red-700">
+                <p
+                  id="student-signup-availability-error"
+                  role="alert"
+                  className="text-sm text-red-700"
+                >
                   {requiredSlotCount > 1
                     ? validationText("selectAtLeastSlotsForSubjects", {
                         count: requiredSlotCount,

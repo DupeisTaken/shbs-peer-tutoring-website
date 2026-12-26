@@ -39,7 +39,15 @@ const mocks = vi.hoisted(() => ({
   invalidateRooms: vi.fn(),
   invalidatePairings: vi.fn(),
   invalidateMyPairings: vi.fn(),
+  invalidateMatchingContext: vi.fn(),
+  invalidateTimeSlots: vi.fn(),
+  invalidateTutors: vi.fn(),
   invalidateStudentMe: vi.fn(),
+  lastAssignmentConfirmBlocked: undefined as boolean | undefined,
+  lastAssignmentOnConfirmResult: undefined as
+    | boolean
+    | Promise<unknown>
+    | undefined,
   invalidateSessions: vi.fn(),
   invalidateCorrections: vi.fn(),
   invalidateSessionFlags: vi.fn(),
@@ -94,15 +102,33 @@ vi.mock("./timed-action-dialog", () => ({
 vi.mock("./assignment-confirmation", () => ({
   AssignmentConfirmation: ({
     onConfirm,
+    onCancel,
+    confirmBlocked,
   }: {
-    onConfirm: (ticket: string) => void;
-  }) => (
-    <div role="dialog" aria-label="Qualification confirmation">
-      <button onClick={() => onConfirm("fresh-qualification-ticket")}>
-        Confirm qualifications
-      </button>
-    </div>
-  ),
+    onConfirm: (ticket: string) => unknown;
+    onCancel: () => void;
+    confirmBlocked?: boolean;
+  }) => {
+    mocks.lastAssignmentConfirmBlocked = confirmBlocked;
+    return (
+      <div
+        role="dialog"
+        aria-label="Qualification confirmation"
+        data-confirm-blocked={confirmBlocked ? "true" : "false"}
+      >
+        <button
+          onClick={() => {
+            mocks.lastAssignmentOnConfirmResult = onConfirm(
+              "fresh-qualification-ticket",
+            ) as boolean | Promise<unknown> | undefined;
+          }}
+        >
+          Confirm qualifications
+        </button>
+        <button onClick={onCancel}>Cancel qualifications</button>
+      </div>
+    );
+  },
 }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: mocks.replace }),
@@ -144,6 +170,11 @@ vi.mock("~/trpc/react", () => ({
         auditLogPage: { invalidate: mocks.invalidateAuditLogPage },
         rooms: { invalidate: mocks.invalidateRooms },
         pairings: { invalidate: mocks.invalidatePairings },
+        assignmentMatchingContext: {
+          invalidate: mocks.invalidateMatchingContext,
+        },
+        timeSlots: { invalidate: mocks.invalidateTimeSlots },
+        tutors: { invalidate: mocks.invalidateTutors },
         sessions: { invalidate: mocks.invalidateSessions },
         sessionFlags: { invalidate: mocks.invalidateSessionFlags },
         refreshSchedule: { invalidate: mocks.invalidateRefreshSchedule },
@@ -155,23 +186,79 @@ vi.mock("~/trpc/react", () => ({
       list: { useQuery: (input: unknown): unknown => mocks.list(input) },
       requesters: { useQuery: mocks.requesters },
       decide: {
-        useMutation: (options: { onSuccess: (result?: unknown) => void }) => ({
+        useMutation: (options: {
+          onSuccess: (result?: unknown) => Promise<void> | void;
+          onError?: (error: Error) => void;
+          onSettled?: () => void;
+        }) => ({
           ...mocks.decisionState,
-          mutateAsync: async (value: unknown) => {
-            mocks.decide(value);
-            options.onSuccess(mocks.decideResult);
+          mutateAsync: (value: unknown): Promise<unknown> => {
+            const raw: unknown = mocks.decide(value);
+            if (raw instanceof Promise) {
+              return raw.then(
+                async (result: unknown) => {
+                  const resolved: unknown =
+                    result !== undefined ? result : mocks.decideResult;
+                  await options.onSuccess(resolved);
+                  options.onSettled?.();
+                  return resolved;
+                },
+                (error: unknown) => {
+                  const failure =
+                    error instanceof Error ? error : new Error(String(error));
+                  options.onError?.(failure);
+                  options.onSettled?.();
+                  throw failure;
+                },
+              );
+            }
+            const resolved: unknown =
+              raw !== undefined ? raw : mocks.decideResult;
+            return Promise.resolve(options.onSuccess(resolved)).then(() => {
+              options.onSettled?.();
+              return resolved;
+            });
           },
           mutate: (value: unknown) => {
             mocks.decide(value);
-            options.onSuccess(mocks.decideResult);
+            void options.onSuccess(mocks.decideResult);
+            options.onSettled?.();
           },
         }),
       },
       cancel: {
-        useMutation: (options: { onSuccess: () => void }) => ({
+        useMutation: (options: {
+          onSuccess: () => Promise<void> | void;
+          onError?: (error: Error) => void;
+          onSettled?: () => void;
+        }) => ({
+          mutateAsync: (value: unknown): Promise<unknown> => {
+            const raw: unknown = mocks.cancel(value);
+            if (raw instanceof Promise) {
+              return raw.then(
+                async (result: unknown) => {
+                  await options.onSuccess();
+                  options.onSettled?.();
+                  return result;
+                },
+                (error: unknown) => {
+                  const failure =
+                    error instanceof Error ? error : new Error(String(error));
+                  options.onError?.(failure);
+                  options.onSettled?.();
+                  throw failure;
+                },
+              );
+            }
+            return Promise.resolve(options.onSuccess()).then(() => {
+              options.onSettled?.();
+              return raw;
+            });
+          },
           mutate: (value: unknown) => {
             mocks.cancel(value);
-            options.onSuccess();
+            void options.onSuccess();
+            options.onSettled?.();
           },
         }),
       },
@@ -237,6 +324,8 @@ beforeEach(() => {
   mocks.params = "";
   mocks.decisionState = {};
   mocks.decideResult = undefined;
+  mocks.lastAssignmentConfirmBlocked = undefined;
+  mocks.lastAssignmentOnConfirmResult = undefined;
   mocks.refetch.mockResolvedValue({});
   mocks.reconcileNotices
     .mockReset()
@@ -254,6 +343,9 @@ beforeEach(() => {
     mocks.invalidateRooms,
     mocks.invalidatePairings,
     mocks.invalidateMyPairings,
+    mocks.invalidateMatchingContext,
+    mocks.invalidateTimeSlots,
+    mocks.invalidateTutors,
     mocks.invalidateStudentMe,
     mocks.invalidateSessions,
     mocks.invalidateCorrections,
@@ -351,7 +443,7 @@ it("admits one reconciliation while pending and permits a deliberate retry after
   ).toBe(true);
   await act(async () => reject(new Error("Temporary notification failure")));
   expect(screen.getByRole("alert").textContent).toBe(
-    "Temporary notification failure",
+    zh.approvals.reviewerNoticesFailed,
   );
   fireEvent.click(
     screen.getByRole("button", { name: zh.approvals.reviewerNoticesRefresh }),
@@ -1287,7 +1379,31 @@ it("keeps filters and pagination local, omits /admin/approvals links, and render
 });
 
 it.each([
-  ["admin.createPairing", ["invalidatePairings", "invalidateMyPairings", "invalidateStudentMe"]],
+  [
+    "admin.createPairing",
+    [
+      "invalidatePairings",
+      "invalidateMyPairings",
+      "invalidateStudentMe",
+      "invalidateMatchingContext",
+    ],
+  ],
+  [
+    "subjectAvailability.setWillingness",
+    ["invalidateTutors", "invalidateMatchingContext"],
+  ],
+  [
+    "interviewManagement.qualify",
+    ["invalidateTutors", "invalidateMatchingContext"],
+  ],
+  [
+    "admin.updateTimeSlot",
+    ["invalidateTimeSlots", "invalidateMatchingContext"],
+  ],
+  [
+    "admin.setUserCanTutor",
+    ["invalidateTutors", "invalidateMatchingContext"],
+  ],
   ["corrections.correctAttendance", ["invalidateSessions", "invalidateCorrections"]],
   ["corrections.correctPatrol", ["invalidateCorrections", "invalidateSessionFlags"]],
   ["admin.decideSessionFlag", ["invalidateSessionFlags", "invalidateSessions"]],
@@ -1380,4 +1496,302 @@ it("recovers from a failed post-decision cache refresh with a read-only Retry bu
   await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
   expect(mocks.decide).toHaveBeenCalledTimes(1);
   expect(mocks.invalidateNavCounts).toHaveBeenCalledTimes(2);
+});
+
+it("coalesces overlapping dirty-scope refreshes from two deferred decisions and preserves both dirty scopes across failure for read-only Retry", async () => {
+  let resolveRoomDecision!: () => void;
+  let resolveHomeDecision!: () => void;
+  mocks.decide
+    .mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveRoomDecision = resolve;
+        }),
+    )
+    .mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveHomeDecision = resolve;
+        }),
+    );
+
+  let rejectRoomInvalidation!: (error: Error) => void;
+  mocks.invalidateRooms
+    .mockImplementationOnce(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          rejectRoomInvalidation = reject;
+        }),
+    )
+    .mockResolvedValue(undefined);
+
+  const roomRequest = {
+    ...row(),
+    id: "req-room",
+    operation: "admin.updateRoom",
+  };
+  const homeRequest = {
+    ...row(),
+    id: "req-home",
+    operation: "home.createNews",
+  };
+  queue([roomRequest, homeRequest], true);
+  render(view(true));
+
+  const textboxes = screen.getAllByRole("textbox");
+  fireEvent.change(textboxes[0]!, { target: { value: "Approve room" } });
+  fireEvent.change(textboxes[1]!, { target: { value: "Approve news" } });
+
+  // Admit TWO independently deferred decisions so both writes genuinely overlap.
+  const approveButtons = screen.getAllByRole("button", {
+    name: en.approvals.approve,
+  });
+  fireEvent.click(approveButtons[0]!);
+  fireEvent.click(approveButtons[1]!);
+  expect(mocks.decide).toHaveBeenCalledTimes(2);
+
+  // First decision completes and starts refresh pass 1 (admin.updateRoom), held on invalidateRooms.
+  await act(async () => {
+    resolveRoomDecision();
+    await Promise.resolve();
+  });
+  await waitFor(() => expect(mocks.invalidateRooms).toHaveBeenCalledTimes(1));
+  expect(mocks.invalidateHome).toHaveBeenCalledTimes(0);
+
+  // While pass 1 is still in flight, the second decision (home.createNews) completes and dirties its scope.
+  await act(async () => {
+    resolveHomeDecision();
+    await Promise.resolve();
+  });
+  expect(mocks.invalidateHome).toHaveBeenCalledTimes(0);
+
+  // Now fail pass 1's room invalidation: BOTH room and queued home dirty scopes must survive.
+  await act(async () => {
+    rejectRoomInvalidation(new Error("Room cache failure"));
+    await Promise.resolve();
+  });
+  await waitFor(() =>
+    expect(screen.getByRole("alert").textContent).toContain(
+      en.managementRecovery.refreshFailed.replace("{section}", en.approvals.title),
+    ),
+  );
+  expect(mocks.decide).toHaveBeenCalledTimes(2);
+  expect(mocks.invalidateHome).toHaveBeenCalledTimes(0);
+
+  // Clicking read-only Retry must invalidate BOTH room and home scopes without replaying either write.
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: en.managementRecovery.retry.replace("{section}", en.approvals.title),
+    }),
+  );
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  expect(mocks.decide).toHaveBeenCalledTimes(2);
+  expect(mocks.invalidateRooms).toHaveBeenCalledTimes(2);
+  expect(mocks.invalidateHome).toHaveBeenCalledTimes(1);
+});
+
+it("signals confirmBlocked and declines admission cleanly when an assignment confirmation overlaps an active refresh", async () => {
+  let resolveRefresh!: () => void;
+  mocks.refetch
+    .mockImplementationOnce(
+      () =>
+        new Promise<Record<string, never>>((resolve) => {
+          resolveRefresh = () => resolve({});
+        }),
+    )
+    .mockResolvedValue({});
+
+  const assignmentRow = {
+    ...row(),
+    id: "req-assign",
+    operation: "admin.createPairing",
+    canDecide: true,
+    payload: SuperJSON.serialize({ tutorId: "tutor-1", subjectId: "sub-1" }),
+  };
+  queue([assignmentRow], true, 1, true);
+  render(view(true));
+
+  fireEvent.change(screen.getByRole("textbox"), {
+    target: { value: "Approve pairing" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: en.approvals.approve }));
+  const qualDialog = screen.getByRole("dialog", {
+    name: "Qualification confirmation",
+  });
+  expect(qualDialog.getAttribute("data-confirm-blocked")).toBe("false");
+
+  // Start a queue refresh while the qualification dialog is open.
+  fireEvent.click(screen.getByRole("button", { name: en.approvals.refresh }));
+  expect(qualDialog.getAttribute("data-confirm-blocked")).toBe("true");
+
+  // Even if onConfirm is invoked during the active refresh, it returns explicit false (declined admission).
+  fireEvent.click(
+    screen.getByRole("button", { name: "Confirm qualifications" }),
+  );
+  expect(mocks.lastAssignmentOnConfirmResult).toBe(false);
+  expect(mocks.decide).not.toHaveBeenCalled();
+
+  // Once refresh settles, confirmBlocked clears and deliberate confirmation succeeds.
+  await act(async () => {
+    resolveRefresh();
+    await Promise.resolve();
+  });
+  await waitFor(() =>
+    expect(qualDialog.getAttribute("data-confirm-blocked")).toBe("false"),
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: "Confirm qualifications" }),
+  );
+  await waitFor(() => expect(mocks.decide).toHaveBeenCalledTimes(1));
+});
+
+it("blocks same-tick double-clicks on approve, reject, and cancel handlers", () => {
+  // Hold refetch pending so write admission remains active across same-tick clicks.
+  mocks.refetch.mockImplementation(() => new Promise(() => undefined));
+  queue([row()], true);
+  const approveView = render(view(true));
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "Checked" } });
+  const approveBtn = screen.getByRole("button", { name: en.approvals.approve });
+  act(() => {
+    fireEvent.click(approveBtn);
+    fireEvent.click(approveBtn);
+  });
+  expect(mocks.decide).toHaveBeenCalledTimes(1);
+  approveView.unmount();
+
+  mocks.decide.mockClear();
+  const rejectView = render(view(true));
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "Rejected" } });
+  const rejectBtn = screen.getByRole("button", { name: en.approvals.reject });
+  act(() => {
+    fireEvent.click(rejectBtn);
+    fireEvent.click(rejectBtn);
+  });
+  expect(mocks.decide).toHaveBeenCalledTimes(1);
+  rejectView.unmount();
+
+  mocks.cancel.mockClear();
+  queue([row()], false);
+  const cancelView = render(view(false));
+  const cancelBtn = screen.getByRole("button", { name: en.approvals.cancel });
+  act(() => {
+    fireEvent.click(cancelBtn);
+    fireEvent.click(cancelBtn);
+  });
+  expect(mocks.cancel).toHaveBeenCalledTimes(1);
+  cancelView.unmount();
+});
+
+it("collapses non-pending ReviewDisclosure by default unless explicitly targeted via ?request=, and uses 44px mobile target on approval title link", () => {
+  queue([row("APPROVED")], true);
+  const listView = render(view(true));
+  const disclosureBtn = screen.getByRole("button", {
+    name: new RegExp(en.approvals.review.reviewDetails),
+  });
+  expect(disclosureBtn.getAttribute("aria-expanded")).toBe("false");
+  const titleLink = screen.getByRole("link", {
+    name: en.approvals.review.operations.admin_updateRoom,
+  });
+  expect(titleLink.className).toContain("min-h-11");
+  expect(titleLink.className).toContain("lg:min-h-0");
+  listView.unmount();
+
+  // Explicit ?request=... deep link opens the historical disclosure automatically.
+  mocks.params = "request=request-1";
+  queue([row("APPROVED")], true);
+  render(view(true));
+  expect(
+    screen
+      .getByRole("button", {
+        name: new RegExp(en.approvals.review.reviewDetails),
+      })
+      .getAttribute("aria-expanded"),
+  ).toBe("true");
+});
+
+it.each(["approve", "reject", "cancel"] as const)(
+  "displays a dismissible localized error toast when %s fails after switching filters unmounts RequestCard",
+  async (action) => {
+    let rejectMutation!: (error: Error) => void;
+    const pending = new Promise<void>((_resolve, reject) => {
+      rejectMutation = reject;
+    });
+    if (action === "cancel") {
+      mocks.cancel.mockReturnValueOnce(pending);
+      queue([row()], false);
+    } else {
+      mocks.decide.mockReturnValueOnce(pending);
+      queue([row()], true);
+    }
+
+    const rendered = render(view(action !== "cancel", "zh"));
+    if (action === "cancel") {
+      fireEvent.click(
+        screen.getByRole("button", { name: zh.approvals.cancel }),
+      );
+      expect(mocks.cancel).toHaveBeenCalledTimes(1);
+    } else {
+      fireEvent.change(screen.getByRole("textbox"), {
+        target: { value: "核对完毕" },
+      });
+      fireEvent.click(
+        screen.getByRole("button", {
+          name:
+            action === "approve" ? zh.approvals.approve : zh.approvals.reject,
+        }),
+      );
+      expect(mocks.decide).toHaveBeenCalledTimes(1);
+    }
+
+    // Switch filters (and commit search params so both RequestCard unmounts and ApprovalQueue remounts)
+    // while the mutation is still in flight.
+    fireEvent.click(
+      screen.getByRole("button", { name: zh.approvals.states.APPROVED }),
+    );
+    mocks.params = "status=APPROVED";
+    queue([], action !== "cancel", 0);
+    rendered.rerender(view(action !== "cancel", "zh"));
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    // Now reject the in-flight mutation; the persistent owner must still display
+    // the localized error toast instead of failing silently.
+    await act(async () => {
+      rejectMutation(new Error(TRANSLATION_PAGE_MISSING));
+      await Promise.resolve();
+    });
+
+    const alerts = screen.getAllByRole("alert");
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]?.textContent).toContain(
+      zh.translationEditor.pageTarget.missingRecovery,
+    );
+
+    // Dismissing the persistent toast removes it cleanly.
+    fireEvent.click(screen.getByRole("button", { name: "关闭通知" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+  },
+);
+
+it("renders a single non-duplicate error toast when a decision fails while RequestCard stays mounted", async () => {
+  mocks.decide.mockRejectedValueOnce(new Error("FORBIDDEN"));
+  queue([row()], true);
+  render(view(true, "en"));
+
+  fireEvent.change(screen.getByRole("textbox"), {
+    target: { value: "Checked request" },
+  });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: en.approvals.approve }));
+    await Promise.resolve();
+  });
+
+  const alerts = screen.getAllByRole("alert");
+  expect(alerts).toHaveLength(1);
+  expect(alerts[0]?.textContent).toBe("You don't have permission to do this.");
+
+  fireEvent.click(
+    screen.getByRole("button", { name: "Dismiss notification" }),
+  );
+  expect(screen.queryByRole("alert")).toBeNull();
 });

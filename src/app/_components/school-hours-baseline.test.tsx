@@ -244,7 +244,7 @@ it("keeps blank opening values unprefilled and validates account key, non-negati
     within(dialog).getByRole("button", { name: en.tablePatterns.close }),
   );
   expect(screen.getByRole("status").textContent).toContain(
-    "1 individuals selected",
+    "1 individual selected for this review",
   );
   expect(submitBtn.disabled).toBe(true);
 
@@ -320,7 +320,7 @@ it("saves a reviewed batch and preserves another participant's unsubmitted draft
 
   const reviewDialog = screen.getByRole("dialog");
   expect(
-    within(reviewDialog).getByText("1 individual opening balances reviewed"),
+    within(reviewDialog).getByText("1 individual opening balance reviewed"),
   ).toBeTruthy();
 
   fireEvent.click(

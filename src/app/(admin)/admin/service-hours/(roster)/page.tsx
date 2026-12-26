@@ -347,6 +347,28 @@ export default function SummaryPage() {
                       ? "admin.summary.emptyRoster"
                       : "admin.summary.noMatches",
                   )}
+                  action={
+                    rows.length > 0 ? (
+                      <Button
+                        size="compact"
+                        onClick={() =>
+                          updateView(
+                            view.status === "active" &&
+                              view.activity === "all" &&
+                              !view.search
+                              ? { status: "all", activity: "all", search: "" }
+                              : { status: "active", activity: "all", search: "" },
+                          )
+                        }
+                      >
+                        {view.status === "active" &&
+                        view.activity === "all" &&
+                        !view.search
+                          ? t("admin.summary.statusAll")
+                          : t("admin.summary.resetFilters")}
+                      </Button>
+                    ) : undefined
+                  }
                 />
               )}
             </SectionTabs>

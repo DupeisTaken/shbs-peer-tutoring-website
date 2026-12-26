@@ -13,10 +13,12 @@ import messages from "../../../messages/en.json";
 import { RecordTransfer } from "./record-transfer";
 import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 const mocks = vi.hoisted(() => ({
+  invalidate: vi.fn(),
   preview: vi.fn(),
   previewReset: vi.fn(),
   import: vi.fn(),
   importReset: vi.fn(),
+  importOnSuccess: undefined as (() => Promise<void> | void) | undefined,
   data: undefined as
     | undefined
     | {
@@ -32,7 +34,7 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("~/trpc/react", () => ({
   api: {
-    useUtils: () => ({ invalidate: vi.fn() }),
+    useUtils: () => ({ invalidate: mocks.invalidate }),
     recordTransfer: {
       preview: {
         useMutation: () => ({
@@ -44,13 +46,18 @@ vi.mock("~/trpc/react", () => ({
         }),
       },
       import: {
-        useMutation: () => ({
-          mutate: mocks.import,
-          reset: mocks.importReset,
-          data: mocks.importData,
-          error: mocks.importError,
-          isPending: false,
-        }),
+        useMutation: (options?: {
+          onSuccess?: () => Promise<void> | void;
+        }) => {
+          mocks.importOnSuccess = options?.onSuccess;
+          return {
+            mutate: mocks.import,
+            reset: mocks.importReset,
+            data: mocks.importData,
+            error: mocks.importError,
+            isPending: false,
+          };
+        },
       },
       export: {
         useMutation: () => ({
@@ -77,6 +84,8 @@ afterEach(() => {
   mocks.importError = null;
   mocks.error = null;
   mocks.pending = false;
+  mocks.importOnSuccess = undefined;
+  mocks.invalidate.mockReset().mockResolvedValue(undefined);
 });
 
 it("requires selected files, then sends file content for preview", async () => {
@@ -187,4 +196,49 @@ it("wraps the summary table in keyboard-scrollable ScrollTable and routes import
   expect(
     screen.getByRole("region", { name: messages.recordTransfer.complete }),
   ).toBeTruthy();
+});
+
+it("blocks same-tick double-submit on import and offers read-only Retry refresh when post-import invalidation fails", async () => {
+  let perfNow = 1_000;
+  vi.spyOn(performance, "now").mockImplementation(() => perfNow);
+  mocks.data = {
+    ticket: "ticket-2",
+    summary: [{ table: "Tutor", created: 1, skipped: 0 }],
+  };
+  mocks.invalidate.mockRejectedValueOnce(new Error("Cache refresh failed"));
+  render(<RecordTransfer />, { wrapper });
+
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.change(
+    screen.getByLabelText(new RegExp(`^${messages.actionReview.reasonLabel}`)),
+    { target: { value: "Historical archive import" } },
+  );
+  perfNow += INTERVENTION_REVIEW_DELAY_MS;
+  act(() => {
+    fireEvent(window, new Event("focus"));
+  });
+
+  const importBtn = screen.getByRole("button", {
+    name: messages.recordTransfer.importButton,
+  });
+  act(() => {
+    fireEvent.click(importBtn);
+    fireEvent.click(importBtn);
+  });
+  expect(mocks.import).toHaveBeenCalledTimes(1);
+
+  await act(async () => {
+    await mocks.importOnSuccess?.();
+  });
+  expect(screen.getByRole("alert").textContent).toContain(
+    messages.profileCompletion.refreshFailed,
+  );
+
+  mocks.invalidate.mockResolvedValueOnce(undefined);
+  fireEvent.click(
+    screen.getByRole("button", { name: messages.profileCompletion.retryRefresh }),
+  );
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  expect(mocks.import).toHaveBeenCalledTimes(1);
+  expect(mocks.invalidate).toHaveBeenCalledTimes(2);
 });

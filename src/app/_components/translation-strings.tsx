@@ -4,6 +4,7 @@ import {
   memo,
   useCallback,
   useContext,
+  useEffect,
   useLayoutEffect,
   useId,
   useMemo,
@@ -34,8 +35,11 @@ type StringRowData = {
   en: string;
   base: string;
   override: string | null;
+  source?: "override" | "bundled" | "untranslated";
   refs?: { locale: string; value: string }[];
 };
+
+type StringFilter = "all" | "untranslated" | "edited";
 
 type StringDraft = {
   value?: string;
@@ -99,6 +103,9 @@ const StringRow = memo(function StringRow({
   ) => void;
 }) {
   const t = useTranslations();
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const resetButtonRef = useRef<HTMLButtonElement>(null);
+  const returnFocusAfterReset = useRef(false);
   const current = item.override ?? item.base;
   const value = draft?.value ?? current;
   const submitted = draft?.submitted ?? null;
@@ -115,6 +122,13 @@ const StringRow = memo(function StringRow({
     }
   };
   const pending = !!draft?.pending;
+  const rowDisabled = blocked || pending || draft?.refreshFailed;
+  useEffect(() => {
+    if (!rowDisabled && returnFocusAfterReset.current) {
+      returnFocusAfterReset.current = false;
+      textareaRef.current?.focus();
+    }
+  }, [rowDisabled]);
   const submit = (nextValue: string) => {
     const currentDraft = getDraft(draftId);
     if (
@@ -147,9 +161,11 @@ const StringRow = memo(function StringRow({
         )}
         {overridden && (
           <button
+            ref={resetButtonRef}
             type="button"
+            aria-label={t("localization.resetKey", { key: item.key })}
             className="link control-compact inline-flex items-center text-xs"
-            disabled={blocked || pending || draft?.refreshFailed}
+            disabled={rowDisabled}
             onClick={() => {
               if (
                 blocked ||
@@ -157,8 +173,13 @@ const StringRow = memo(function StringRow({
                 getDraft(draftId)?.refreshFailed
               )
                 return;
+              returnFocusAfterReset.current = true;
               onDraftChange(draftId, { value: item.base });
               submit("");
+              if (!getDraft(draftId)?.pending) {
+                returnFocusAfterReset.current = false;
+                textareaRef.current?.focus();
+              }
             }}
           >
             {t("localization.reset")}
@@ -175,10 +196,11 @@ const StringRow = memo(function StringRow({
         </p>
       ))}
       <textarea
-        className="textarea mt-1 w-full text-sm"
+        ref={textareaRef}
+        className="textarea mt-1 w-full text-base lg:text-sm"
         rows={2}
         value={value}
-        disabled={blocked || pending || draft?.refreshFailed}
+        disabled={rowDisabled}
         lang={locale}
         aria-label={item.key}
         aria-describedby={saveHelpId}
@@ -190,7 +212,9 @@ const StringRow = memo(function StringRow({
           )
             onDraftChange(draftId, { value: e.target.value, success: false });
         }}
-        onBlur={() => {
+        onBlur={(e) => {
+          if (e.relatedTarget && e.relatedTarget === resetButtonRef.current)
+            return;
           if (value !== current && value !== submitted) submit(value);
         }}
       />
@@ -244,7 +268,12 @@ export function TranslationStrings({
   const [selectedLocale, setLocale] = useState<string>(displayLocale);
   const [refLocales, setRefLocales] = useState<string[]>([]);
   const [q, setQ] = useState("");
+  const [statusFilter, setStatusFilter] = useState<StringFilter>("all");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [collapsedWhileSearching, setCollapsedWhileSearching] = useState<
+    Set<string>
+  >(new Set());
+  const searchInputRef = useRef<HTMLInputElement>(null);
   // Cache only interacted-with row state, not thousands of hidden DOM nodes.
   // Locale/key ownership survives namespace collapse, search and language changes;
   // the authorized feature owner releases this memory when it unmounts.
@@ -464,36 +493,51 @@ export function TranslationStrings({
   const all = useMemo<StringRowData[]>(() => {
     if (!baseCatalog.data || !overrides.data) return [];
     const enFlat = baseCatalog.data.catalogs.en ?? {};
-    const localFlat =
-      baseCatalog.data.catalogs[baseCatalog.data.locale] ?? enFlat;
+    const bundledLocal = baseCatalog.data.catalogs[baseCatalog.data.locale];
+    const localFlat = bundledLocal ?? enFlat;
     const overrideMap = overrides.data.overrides;
     const refCodes = overrides.data.refLocales;
     const refOverrides = overrides.data.refOverrides;
     return Object.keys(enFlat)
       .sort()
-      .map((key) => ({
-        key,
-        en: enFlat[key]!,
-        base:
-          (Object.hasOwn(localFlat, key) ? localFlat[key] : undefined) ??
-          enFlat[key]!,
-        override: Object.hasOwn(overrideMap, key) ? overrideMap[key]! : null,
-        refs: refCodes.map((rl) => {
-          const rlOverrides = refOverrides[rl];
-          const rlBase = baseCatalog.data.catalogs[rl] ?? enFlat;
-          return {
-            locale: rl,
-            value:
-              (rlOverrides && Object.hasOwn(rlOverrides, key)
-                ? rlOverrides[key]
-                : undefined) ??
-              (Object.hasOwn(rlBase, key) ? rlBase[key] : undefined) ??
-              enFlat[key]!,
-          };
-        }),
-      }));
+      .map((key) => {
+        const override = Object.hasOwn(overrideMap, key)
+          ? overrideMap[key]!
+          : null;
+        const hasBundled =
+          bundledLocal != null && Object.hasOwn(bundledLocal, key);
+        const source: "override" | "bundled" | "untranslated" =
+          override !== null
+            ? "override"
+            : hasBundled
+              ? "bundled"
+              : "untranslated";
+        return {
+          key,
+          en: enFlat[key]!,
+          base:
+            (Object.hasOwn(localFlat, key) ? localFlat[key] : undefined) ??
+            enFlat[key]!,
+          override,
+          source,
+          refs: refCodes.map((rl) => {
+            const rlOverrides = refOverrides[rl];
+            const rlBase = baseCatalog.data.catalogs[rl] ?? enFlat;
+            return {
+              locale: rl,
+              value:
+                (rlOverrides && Object.hasOwn(rlOverrides, key)
+                  ? rlOverrides[key]
+                  : undefined) ??
+                (Object.hasOwn(rlBase, key) ? rlBase[key] : undefined) ??
+                enFlat[key]!,
+            };
+          }),
+        };
+      });
   }, [baseCatalog.data, overrides.data]);
   const needle = q.trim().toLowerCase();
+  const filteringActive = !!needle || statusFilter !== "all";
 
   // Group keys by their top-level namespace (the part before the first dot).
   const groups = useMemo(() => {
@@ -514,18 +558,24 @@ export function TranslationStrings({
   const view = useMemo(() => {
     return groups
       .map(({ ns, rows, edited }) => {
+        const byStatus =
+          statusFilter === "edited"
+            ? rows.filter((r) => r.override !== null)
+            : statusFilter === "untranslated"
+              ? rows.filter((r) => r.source === "untranslated")
+              : rows;
         const shownRows = needle
-          ? rows.filter(
+          ? byStatus.filter(
               (s) =>
                 s.key.toLowerCase().includes(needle) ||
                 s.en.toLowerCase().includes(needle) ||
                 (s.override ?? s.base).toLowerCase().includes(needle),
             )
-          : rows;
+          : byStatus;
         return { ns, rows, edited, shownRows };
       })
-      .filter((g) => !needle || g.shownRows.length > 0);
-  }, [groups, needle]);
+      .filter((g) => !filteringActive || g.shownRows.length > 0);
+  }, [groups, needle, statusFilter, filteringActive]);
 
   const totalShown = useMemo(
     () => view.reduce((n, g) => n + g.shownRows.length, 0),
@@ -553,6 +603,14 @@ export function TranslationStrings({
               excludeKey: scopeQueryKey,
             }),
           () => invalidateAndReport(currentUtils.translationReview.list),
+          ...(currentUtils.translationReview.pendingCount
+            ? [
+                () =>
+                  invalidateAndReport(
+                    currentUtils.translationReview.pendingCount,
+                  ),
+              ]
+            : []),
           async () => {
             await currentMe.refetch({ throwOnError: true });
           },
@@ -749,16 +807,58 @@ export function TranslationStrings({
             ))}
           </select>
         </label>
-        <label className="flex-1 space-y-1 text-sm">
-          <span className="label">{t("localization.searchLabel")}</span>
-          <input
-            className="input w-full"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder={t("localization.search")}
-          />
-        </label>
+        <div className="flex min-w-0 flex-1 items-end gap-2">
+          <label className="min-w-0 flex-1 space-y-1 text-sm">
+            <span className="label">{t("localization.searchLabel")}</span>
+            <input
+              ref={searchInputRef}
+              type="search"
+              className="input w-full"
+              value={q}
+              onChange={(e) => {
+                setQ(e.target.value);
+                setCollapsedWhileSearching(new Set());
+              }}
+              placeholder={t("localization.search")}
+            />
+          </label>
+          {q && (
+            <Button
+              type="button"
+              variant="secondary"
+              size="compact"
+              onClick={() => {
+                setQ("");
+                setCollapsedWhileSearching(new Set());
+                searchInputRef.current?.focus();
+              }}
+            >
+              {t("localization.clearSearch")}
+            </Button>
+          )}
+        </div>
       </div>
+
+      <FilterToolbar label={t("localization.filterLabel")}>
+        {(
+          [
+            ["all", t("localization.filterAll")],
+            ["untranslated", t("localization.filterUntranslated")],
+            ["edited", t("localization.filterEdited")],
+          ] as const
+        ).map(([value, label]) => (
+          <ChoiceButton
+            key={value}
+            selected={statusFilter === value}
+            onClick={() => {
+              setStatusFilter(value);
+              setCollapsedWhileSearching(new Set());
+            }}
+          >
+            {label}
+          </ChoiceButton>
+        ))}
+      </FilterToolbar>
 
       {/* Optional reference languages: shown (read-only) under English in every row. */}
       {langOptions.some((l) => l.code !== locale && l.code !== "en") && (
@@ -792,13 +892,13 @@ export function TranslationStrings({
       ) : (
         <>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="muted text-xs">
+            <p role="status" className="muted text-xs">
               {t("localization.count", {
                 shown: totalShown,
                 total: all.length,
               })}
             </p>
-            {!needle && (
+            {!filteringActive && (
               <div className="flex gap-3">
                 <button
                   type="button"
@@ -824,7 +924,9 @@ export function TranslationStrings({
 
           <div className="space-y-3">
             {view.map(({ ns, rows, edited, shownRows }) => {
-              const open = !!needle || expanded.has(ns);
+              const open = filteringActive
+                ? !collapsedWhileSearching.has(ns)
+                : expanded.has(ns);
               const panelId = `${scopeId}-namespace-${encodeURIComponent(ns)}`;
               const rowBlocked = !ready || retrying || controller.blocked;
               return (
@@ -832,10 +934,19 @@ export function TranslationStrings({
                   <button
                     type="button"
                     aria-expanded={open}
-                    aria-controls={panelId}
-                    className="flex w-full items-center gap-2 px-4 py-3 text-left hover:bg-slate-50"
+                    aria-controls={open ? panelId : undefined}
+                    className="focus-visible:ring-accent-500 flex w-full items-center gap-2 px-4 py-3 text-left hover:bg-slate-50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:outline-hidden"
                     onClick={() => {
-                      if (!needle) toggle(ns);
+                      if (filteringActive) {
+                        setCollapsedWhileSearching((prev) => {
+                          const next = new Set(prev);
+                          if (next.has(ns)) next.delete(ns);
+                          else next.add(ns);
+                          return next;
+                        });
+                      } else {
+                        toggle(ns);
+                      }
                     }}
                   >
                     <DisclosureIcon open={open} />
@@ -843,7 +954,7 @@ export function TranslationStrings({
                       {ns.charAt(0).toUpperCase() + ns.slice(1)}
                     </span>
                     <span className="muted text-xs">
-                      {needle
+                      {filteringActive
                         ? `${shownRows.length} / ${rows.length}`
                         : rows.length}{" "}
                       {t("localization.keysLabel")}
@@ -880,8 +991,9 @@ export function TranslationStrings({
                       })}
                       {shownRows.length > MAX_ROWS_PER_GROUP && (
                         <p className="muted py-2 text-xs">
-                          {t("localization.tooMany", {
-                            max: MAX_ROWS_PER_GROUP,
+                          {t("localization.tooManyMatches", {
+                            shown: MAX_ROWS_PER_GROUP,
+                            total: shownRows.length,
                           })}
                         </p>
                       )}

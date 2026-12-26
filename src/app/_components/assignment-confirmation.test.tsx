@@ -686,3 +686,87 @@ it("releases review after an accepted approval handoff even while the mutation i
   expect(mocks.cancel).toHaveBeenCalledTimes(1);
   expect(mocks.close).not.toHaveBeenCalled();
 });
+
+it("does not lock or auto-submit when delayed qualified preparation finishes during an active refresh, keeping deliberate confirm and cancel paths", async () => {
+  let resolvePrepare!: (value: { ticket: null; mismatches: [] }) => void;
+  mocks.prepare.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        resolvePrepare = resolve;
+      }),
+  );
+  const onConfirm = vi.fn(() => Promise.resolve({ ok: true }));
+  const view = render(
+    dialog("a", { confirmBlocked: false, onConfirm }),
+  );
+  await flush();
+
+  // An active parent refresh starts before preparation finishes.
+  view.rerender(dialog("a", { confirmBlocked: true, onConfirm }));
+  await act(async () => {
+    resolvePrepare({ ticket: null, mismatches: [] });
+    await Promise.resolve();
+  });
+
+  // Auto-submit was gated: modal stays unlocked with Cancel enabled and Escape allowed.
+  expect(onConfirm).not.toHaveBeenCalled();
+  const modal = screen.getByRole("dialog");
+  expect(modal.getAttribute("closedby")).toBe("closerequest");
+  const cancelBtn = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Cancel",
+  });
+  expect(cancelBtn.disabled).toBe(false);
+  const continueBtn = screen.getByRole<HTMLButtonElement>("button", {
+    name: en.tutorWorkload.continue,
+  });
+  expect(continueBtn.disabled).toBe(true);
+
+  // When the refresh finishes, it still waits for deliberate confirmation (no surprise write).
+  view.rerender(dialog("a", { confirmBlocked: false, onConfirm }));
+  await flush();
+  expect(onConfirm).not.toHaveBeenCalled();
+  expect(continueBtn.disabled).toBe(false);
+  expect(cancelBtn.disabled).toBe(false);
+
+  // Deliberate confirmation proceeds cleanly.
+  fireEvent.click(continueBtn);
+  expect(onConfirm).toHaveBeenCalledTimes(1);
+  expect(cancelBtn.disabled).toBe(true);
+
+  // Separate check: user can also cancel freely while gated during refresh.
+  view.unmount();
+  mocks.close.mockClear();
+  mocks.prepare.mockResolvedValueOnce({ ticket: null, mismatches: [] });
+  render(dialog("b", { confirmBlocked: true, onConfirm }));
+  await flush();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(mocks.close).toHaveBeenCalledTimes(1);
+});
+
+it("releases submission lock and exposes deliberate Continue/Cancel when onConfirm declines admission", async () => {
+  mocks.prepare.mockResolvedValue({ ticket: null, mismatches: [] });
+  let decline = true;
+  const onConfirm = vi.fn(() => (decline ? false : Promise.resolve({ ok: true })));
+  render(dialog("a", { onConfirm }));
+  await flush();
+
+  // Initial fast-path attempt was declined synchronously: dialog must NOT lock.
+  expect(onConfirm).toHaveBeenCalledTimes(1);
+  const cancelBtn = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Cancel",
+  });
+  expect(cancelBtn.disabled).toBe(false);
+  expect(screen.getByRole("dialog").getAttribute("closedby")).toBe(
+    "closerequest",
+  );
+
+  // Deliberate Continue retries once parent admission is open.
+  decline = false;
+  const continueBtn = screen.getByRole<HTMLButtonElement>("button", {
+    name: en.tutorWorkload.continue,
+  });
+  expect(continueBtn.disabled).toBe(false);
+  fireEvent.click(continueBtn);
+  expect(onConfirm).toHaveBeenCalledTimes(2);
+  expect(cancelBtn.disabled).toBe(true);
+});

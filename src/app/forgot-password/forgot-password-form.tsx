@@ -69,6 +69,8 @@ export function ForgotPasswordForm({
             type="text"
             required
             autoComplete="username"
+            autoCapitalize="none"
+            spellCheck={false}
             onInput={(event) => {
               if (identifierMissing && event.currentTarget.value.trim()) {
                 setIdentifierMissing(false);

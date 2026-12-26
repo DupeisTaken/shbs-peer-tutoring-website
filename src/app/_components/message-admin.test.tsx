@@ -8,10 +8,13 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { NextIntlClientProvider } from "next-intl";
 import en from "../../../messages/en.json";
 import zh from "../../../messages/zh.json";
+import { installSessionReadReceipts } from "~/lib/session-read-receipts";
+import { createTestQueryClient } from "~/test/query-client";
 import { MessageAdmin, MessagePermissions } from "./message-admin";
 import { SessionViewProvider } from "./session-view-state";
 import { viewStateKey, writeViewState } from "~/lib/session-view-state";
@@ -25,6 +28,11 @@ const advanceDelay = () => {
   });
 };
 const mocks = vi.hoisted(() => ({
+  useRealQuery: false,
+  realSettings: vi.fn<() => Promise<unknown>>(),
+  realPeople:
+    vi.fn<(input: { search: string; page: number }) => Promise<unknown>>(),
+  realUserPermission: vi.fn<(input: { userId: string }) => Promise<unknown>>(),
   role: "HEAD",
   review: vi.fn(),
   moderate: vi.fn(),
@@ -61,125 +69,195 @@ const mocks = vi.hoisted(() => ({
   userPermissionError: null as { message: string; data?: { code?: string } } | null,
   userPermissionRefetch: vi.fn(),
 }));
-vi.mock("~/trpc/react", () => ({
-  api: {
-    account: { me: { useQuery: () => ({ data: { role: mocks.role } }) } },
-    messaging: {
-      supervision: {
-        useQuery: (input: unknown) => {
-          mocks.supervision(input);
-          return {
-            error: mocks.supervisionCode
-              ? { message: "Private access denied", data: { code: mocks.supervisionCode } }
+vi.mock("~/trpc/react", async () => {
+  const { useContext } = await import("react");
+  const { QueryClient, QueryClientContext, useQuery } = await import(
+    "@tanstack/react-query"
+  );
+  const fallbackClient = new QueryClient({
+    defaultOptions: {
+      queries: { retry: false, gcTime: Infinity },
+      mutations: { retry: false, gcTime: Infinity },
+    },
+  });
+  return {
+    api: {
+      account: { me: { useQuery: () => ({ data: { role: mocks.role } }) } },
+      messaging: {
+        supervision: {
+          useQuery: (input: unknown) => {
+            mocks.supervision(input);
+            return {
+              error: mocks.supervisionCode
+                ? {
+                    message: "Private access denied",
+                    data: { code: mocks.supervisionCode },
+                  }
+                : null,
+              isSuccess: !mocks.supervisionCode,
+              isFetching: false,
+              data: {
+                more: mocks.more,
+                rows: [
+                  {
+                    id: "m1",
+                    senderId: "a",
+                    recipientId: "b",
+                    sender: { name: "Sender", username: "sender" },
+                    recipient: { name: "Recipient", username: "recipient" },
+                    createdAt: new Date("2026-09-13T01:00:00Z"),
+                    hiddenAt: null,
+                  },
+                ],
+              },
+              refetch: mocks.supervisionRefetch,
+            };
+          },
+        },
+        review: {
+          useMutation: (options?: { onSuccess?: () => void }) => ({
+            mutate: (input: unknown) => {
+              mocks.review(input);
+              options?.onSuccess?.();
+            },
+            reset: mocks.reset,
+            data: mocks.opened
+              ? { id: "m1", body: "Original evidence", history: [] }
               : null,
-            isSuccess: !mocks.supervisionCode,
-            isFetching: false,
-            data: {
-              more: mocks.more,
-              rows: [
+          }),
+        },
+        moderate: {
+          useMutation: () => ({
+            mutate: mocks.moderate,
+            mutateAsync: async (input: unknown) => {
+              mocks.moderate(input);
+              return {};
+            },
+          }),
+        },
+        settings: {
+          useQuery: (_input?: unknown, options?: { enabled?: boolean }) => {
+            const client = useContext(QueryClientContext);
+            const live = useQuery(
+              {
+                queryKey: [["messaging", "settings"], { type: "query" }],
+                queryFn: () => mocks.realSettings(),
+                enabled: mocks.useRealQuery ? (options?.enabled ?? true) : false,
+              },
+              client ?? fallbackClient,
+            );
+            if (mocks.useRealQuery) return live;
+            return {
+              data: [
                 {
-                  id: "m1",
-                  senderId: "a",
-                  recipientId: "b",
-                  sender: { name: "Sender", username: "sender" },
-                  recipient: { name: "Recipient", username: "recipient" },
-                  createdAt: new Date("2026-09-13T01:00:00Z"),
-                  hiddenAt: null,
+                  role: "STUDENT",
+                  groups: ["MANAGEMENT"],
+                  updatedAt: mocks.settingsUpdatedAt,
                 },
+                { role: "TUTOR", groups: ["MANAGEMENT"], updatedAt: null },
               ],
-            },
-            refetch: mocks.supervisionRefetch,
-          };
+              refetch: mocks.settingsRefetch,
+            };
+          },
         },
-      },
-      review: {
-        useMutation: (options?: { onSuccess?: () => void }) => ({
-          mutate: (input: unknown) => {
-            mocks.review(input);
-            options?.onSuccess?.();
+        permissionUsers: {
+          useQuery: (
+            input: { search: string; page: number },
+            options?: { enabled?: boolean },
+          ) => {
+            mocks.people(input);
+            const client = useContext(QueryClientContext);
+            const live = useQuery(
+              {
+                queryKey: [
+                  ["messaging", "permissionUsers"],
+                  { input, type: "query" },
+                ],
+                queryFn: () => mocks.realPeople(input),
+                enabled: mocks.useRealQuery ? (options?.enabled ?? true) : false,
+              },
+              client ?? fallbackClient,
+            );
+            if (mocks.useRealQuery) return live;
+            return {
+              data: {
+                people: [
+                  { id: "a", name: "Alex", username: "alex", role: "STUDENT" },
+                ],
+                more: mocks.peopleMore,
+              },
+              refetch: mocks.peopleRefetch,
+            };
           },
-          reset: mocks.reset,
-          data: mocks.opened
-            ? { id: "m1", body: "Original evidence", history: [] }
-            : null,
-        }),
-      },
-      moderate: {
-        useMutation: () => ({
-          mutate: mocks.moderate,
-          mutateAsync: async (input: unknown) => {
-            mocks.moderate(input);
-            return {};
-          },
-        }),
-      },
-      settings: {
-        useQuery: () => ({
-          data: [
-            { role: "STUDENT", groups: ["MANAGEMENT"], updatedAt: mocks.settingsUpdatedAt },
-            { role: "TUTOR", groups: ["MANAGEMENT"], updatedAt: null },
-          ],
-          refetch: mocks.settingsRefetch,
-        }),
-      },
-      permissionUsers: {
-        useQuery: (input: unknown) => {
-          mocks.people(input);
-          return {
-            data: {
-              people: [
-                { id: "a", name: "Alex", username: "alex", role: "STUDENT" },
-              ],
-              more: mocks.peopleMore,
-            },
-            refetch: mocks.peopleRefetch,
-          };
         },
-      },
-      userPermission: {
-        useQuery: () => ({
-          data: mocks.userPermissionData,
-          error: mocks.userPermissionError,
-          refetch: mocks.userPermissionRefetch,
-        }),
-      },
-      setPermission: {
-        useMutation: (options?: {
-          onSuccess?: (data: unknown, variables: unknown) => Promise<void> | void;
-        }) => ({
-          mutate: (input: unknown) => {
-            mocks.save(input);
-            if (mocks.saveTriggerSuccess) {
-              void options?.onSuccess?.({ ok: true }, input);
-            }
+        userPermission: {
+          useQuery: (
+            input: { userId: string },
+            options?: { enabled?: boolean },
+          ) => {
+            const client = useContext(QueryClientContext);
+            const live = useQuery(
+              {
+                queryKey: [
+                  ["messaging", "userPermission"],
+                  { input, type: "query" },
+                ],
+                queryFn: () => mocks.realUserPermission(input),
+                enabled: mocks.useRealQuery ? (options?.enabled ?? true) : false,
+              },
+              client ?? fallbackClient,
+            );
+            if (mocks.useRealQuery) return live;
+            return {
+              data: mocks.userPermissionData,
+              error: mocks.userPermissionError,
+              isSuccess: !mocks.userPermissionError && !!mocks.userPermissionData,
+              isFetching: false,
+              refetch: mocks.userPermissionRefetch,
+            };
           },
-          reset: mocks.saveReset,
-          error: mocks.saveError,
-          isPending: false,
-          isSuccess: false,
-        }),
-      },
-      restrict: {
-        useMutation: () => ({
-          mutate: mocks.restrict,
-          mutateAsync: async (input: unknown) => {
-            mocks.restrict(input);
-            if (mocks.restrictReject) {
-              const err = mocks.restrictReject;
-              mocks.restrictReject = null;
-              throw err;
-            }
-            return {};
-          },
-          reset: mocks.restrictReset,
-          error: mocks.restrictError,
-          isPending: false,
-          isSuccess: false,
-        }),
+        },
+        setPermission: {
+          useMutation: (options?: {
+            onSuccess?: (
+              data: unknown,
+              variables: unknown,
+            ) => Promise<void> | void;
+          }) => ({
+            mutate: (input: unknown) => {
+              mocks.save(input);
+              if (mocks.saveTriggerSuccess) {
+                void options?.onSuccess?.({ ok: true }, input);
+              }
+            },
+            reset: mocks.saveReset,
+            error: mocks.saveError,
+            isPending: false,
+            isSuccess: false,
+          }),
+        },
+        restrict: {
+          useMutation: () => ({
+            mutate: mocks.restrict,
+            mutateAsync: async (input: unknown) => {
+              mocks.restrict(input);
+              if (mocks.restrictReject) {
+                const err = mocks.restrictReject;
+                mocks.restrictReject = null;
+                throw err;
+              }
+              return {};
+            },
+            reset: mocks.restrictReset,
+            error: mocks.restrictError,
+            isPending: false,
+            isSuccess: false,
+          }),
+        },
       },
     },
-  },
-}));
+  };
+});
 beforeEach(() => {
   window.sessionStorage.clear();
   vi.clearAllMocks();
@@ -197,6 +275,10 @@ beforeEach(() => {
       this.removeAttribute("open");
     },
   });
+  mocks.useRealQuery = false;
+  mocks.realSettings.mockReset();
+  mocks.realPeople.mockReset();
+  mocks.realUserPermission.mockReset();
   mocks.opened = false;
   mocks.more = false;
   mocks.peopleMore = false;
@@ -799,4 +881,168 @@ it("does not roll back saved permissions when post-save refresh returns stale ca
     expect(studentForm.querySelector("fieldset")?.disabled).toBe(false);
   });
   expect(mocks.save).toHaveBeenCalledTimes(1);
+});
+
+it("conceals cached userPermission details on FORBIDDEN denial, revokes pending review, evicts detail cache, and restores only after an authorized retry (real QueryClient)", async () => {
+  mocks.useRealQuery = true;
+  const client = createTestQueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: 30_000 } },
+  });
+  installSessionReadReceipts(client);
+
+  const detailKey = [
+    ["messaging", "userPermission"],
+    { input: { userId: "a" }, type: "query" },
+  ] as const;
+  const otherKey = [
+    ["messaging", "userPermission"],
+    { input: { userId: "other" }, type: "query" },
+  ] as const;
+
+  const initialDetail = {
+    source: "ROLE" as const,
+    groups: ["MANAGEMENT"],
+    restricted: false,
+    restrictionUpdatedAt: new Date("2026-09-11T00:00:00Z"),
+    suspended: false,
+    role: "STUDENT",
+    updatedAt: new Date("2026-09-12T00:00:00Z"),
+  };
+  const freshAuthorizedDetail = {
+    source: "USER" as const,
+    groups: ["ALL_USERS"],
+    restricted: true,
+    restrictionUpdatedAt: new Date("2026-09-20T00:00:00Z"),
+    suspended: false,
+    role: "STUDENT",
+    updatedAt: new Date("2026-09-20T00:00:00Z"),
+  };
+
+  client.setQueryData(otherKey, {
+    ...initialDetail,
+    source: "DEFAULT",
+  });
+  mocks.realSettings.mockResolvedValue([
+    {
+      role: "STUDENT",
+      groups: ["MANAGEMENT"],
+      updatedAt: new Date("2026-09-10T00:00:00Z"),
+    },
+  ]);
+  mocks.realPeople.mockResolvedValue({
+    people: [{ id: "a", name: "Alex", username: "alex", role: "STUDENT" }],
+    more: false,
+  });
+  mocks.realUserPermission.mockResolvedValueOnce(initialDetail);
+
+  const rendered = render(
+    <QueryClientProvider client={client}>
+      <NextIntlClientProvider
+        locale="en"
+        messages={en}
+        timeZone="Asia/Shanghai"
+      >
+        <MessagePermissions />
+      </NextIntlClientProvider>
+    </QueryClientProvider>,
+  );
+  try {
+    const userChoice = await screen.findByRole("button", {
+      name: /Alex · @alex/,
+    });
+    fireEvent.click(userChoice);
+
+    expect(
+      await screen.findByText("Effective permission source: Role policy"),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("heading", { name: en.messaging.effectivePermission }),
+    ).toBeTruthy();
+    expect(client.getQueryData(detailKey)).toBeTruthy();
+
+    // Open an active pending restriction review dialog before denial arrives.
+    const restrictButton = screen.getByRole("button", {
+      name: en.messaging.restrictAccess,
+    });
+    fireEvent.change(
+      within(restrictButton.parentElement!).getByRole("textbox", {
+        name: en.messaging.reason,
+      }),
+      { target: { value: "Reviewing reported policy concern" } },
+    );
+    fireEvent.click(restrictButton);
+    expect(
+      screen.getByRole("dialog", { name: en.messaging.restrictAccess }),
+    ).toBeTruthy();
+
+    // Detail read returns FORBIDDEN: cached details must conceal immediately,
+    // pending review must be revoked, and only the matching detail cache entry evicted.
+    mocks.realUserPermission.mockRejectedValueOnce(
+      Object.assign(new Error("Detail permission access denied"), {
+        data: { code: "FORBIDDEN" },
+      }),
+    );
+    await act(async () => {
+      await client.refetchQueries({ queryKey: detailKey, exact: true });
+    });
+
+    await waitFor(() => {
+      expect(
+        screen.queryByText("Effective permission source: Role policy"),
+      ).toBeNull();
+      expect(
+        screen.queryByRole("heading", {
+          name: en.messaging.effectivePermission,
+        }),
+      ).toBeNull();
+      expect(
+        screen.queryByRole("button", { name: en.messaging.restrictAccess }),
+      ).toBeNull();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(client.getQueryData(detailKey)).toBeUndefined();
+    });
+    expect(client.getQueryData(otherKey)).toBeTruthy();
+    expect(mocks.realUserPermission).toHaveBeenCalledTimes(2);
+    expect(mocks.restrict).not.toHaveBeenCalled();
+
+    // A transient non-denial failure on Retry must NOT restore the concealed detail editor.
+    mocks.realUserPermission.mockRejectedValueOnce(
+      new Error("Temporary detail outage"),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: en.messaging.retry }),
+    );
+    await waitFor(() => {
+      expect(mocks.realUserPermission).toHaveBeenCalledTimes(3);
+      expect(
+        screen.getByRole<HTMLButtonElement>("button", {
+          name: en.messaging.retry,
+        }).disabled,
+      ).toBe(false);
+    });
+    expect(
+      screen.queryByRole("heading", { name: en.messaging.effectivePermission }),
+    ).toBeNull();
+    expect(client.getQueryData(detailKey)).toBeUndefined();
+
+    // Only a fresh authorized reread restores the detail editor, without resurrecting the revoked review.
+    mocks.realUserPermission.mockResolvedValueOnce(freshAuthorizedDetail);
+    fireEvent.click(
+      screen.getByRole("button", { name: en.messaging.retry }),
+    );
+    expect(
+      await screen.findByText(
+        `Effective permission source: ${en.messaging.sources.USER}`,
+      ),
+    ).toBeTruthy();
+    expect(mocks.realUserPermission).toHaveBeenCalledTimes(4);
+    expect(
+      screen.getByRole("button", { name: en.messaging.allowAccess }),
+    ).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(mocks.restrict).not.toHaveBeenCalled();
+  } finally {
+    rendered.unmount();
+    client.clear();
+  }
 });

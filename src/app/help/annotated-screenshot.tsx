@@ -197,10 +197,14 @@ export function AnnotatedScreenshot({
           href={href}
           target="_blank"
           rel="noopener noreferrer"
-          className="block cursor-zoom-in focus-visible:outline-2 focus-visible:outline-offset-2"
+          className="group/shot relative block cursor-zoom-in focus-visible:outline-hidden"
           aria-label={linkLabel ?? alt}
         >
           {picture}
+          <span
+            aria-hidden="true"
+            className="ring-accent-500 pointer-events-none absolute inset-0 z-10 rounded-[inherit] ring-inset group-focus-visible/shot:ring-3 forced-colors:group-focus-visible/shot:outline-2 forced-colors:group-focus-visible/shot:-outline-offset-2 forced-colors:group-focus-visible/shot:outline-[Highlight]"
+          />
         </a>
       ) : (
         picture

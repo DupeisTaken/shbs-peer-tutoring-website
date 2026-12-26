@@ -1,5 +1,5 @@
 "use client";
-import { useId, type ReactNode } from "react";
+import { useId, useMemo, type ReactNode } from "react";
 import { useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
 import { participantNameLabel } from "./participant-name";
@@ -11,6 +11,16 @@ import {
   groupAssignmentTutors,
   type QualificationOption,
 } from "~/lib/assignment-qualification";
+
+export type AssignmentMatchingContext = {
+  data?: {
+    willingness: { tutorId: string; subjectId: string; willing: boolean }[];
+    slotIdsByTutor: Record<string, string[]>;
+  };
+  isLoading?: boolean;
+  isFetching?: boolean;
+  error?: unknown;
+};
 
 /** Native optgroups retain keyboard navigation and announce the meaning of each group. */
 export function QualifiedTutorSelect({
@@ -26,6 +36,10 @@ export function QualifiedTutorSelect({
   actions,
   labelClassName = "label mb-0",
   className = "",
+  matchingContext,
+  tuteeSlotIds,
+  invalid = false,
+  errorId,
 }: {
   tutors: QualificationOption[];
   subjectId: string;
@@ -42,6 +56,14 @@ export function QualifiedTutorSelect({
   labelClassName?: string;
   /** A caller may place the complete field in its own grid without changing other layouts. */
   className?: string;
+  /** Optional authorized staff matching context (willingness + tutor slot IDs) for /admin/requests. */
+  matchingContext?: AssignmentMatchingContext;
+  /** Active slot IDs for the tutee being matched; used with matchingContext for mutual slot counts. */
+  tuteeSlotIds?: readonly string[];
+  /** Marks the native select invalid for inline form validation. */
+  invalid?: boolean;
+  /** Associates an external FieldError ID via aria-describedby. */
+  errorId?: string;
 }) {
   const t = useTranslations("assignmentQualification");
   const workloadText = useTranslations("tutorWorkload");
@@ -49,6 +71,19 @@ export function QualifiedTutorSelect({
   const names = useTranslations("participantNames");
   const helpId = useId();
   const workloadId = useId();
+  const matchingWillingness = matchingContext?.data?.willingness;
+  const willingnessByTutor = useMemo(() => {
+    const map = new Map<string, boolean>();
+    if (!matchingWillingness || !subjectId) return map;
+    for (const row of matchingWillingness) {
+      if (row.subjectId === subjectId) map.set(row.tutorId, row.willing);
+    }
+    return map;
+  }, [matchingWillingness, subjectId]);
+  const uniqueTuteeSlots = useMemo(
+    () => (tuteeSlotIds ? [...new Set(tuteeSlotIds)] : null),
+    [tuteeSlotIds],
+  );
   const tutorLabel = (tutor: QualificationOption) => {
     const workload = workloads.data?.tutors?.find((row) => row.id === tutor.id);
     // Keep subject/name space available. Unknown or stale data never looks like zero.
@@ -58,7 +93,34 @@ export function QualifiedTutorSelect({
         : workload.preferredMaximum === null
           ? `(${workload.count})`
           : `(${workload.count}/${workload.preferredMaximum})`;
-    return `${optionName(tutor)} ${suffix}`;
+    const base = `${optionName(tutor)} ${suffix}`;
+    if (!matchingContext) return base;
+    if (
+      !matchingContext.data ||
+      matchingContext.error ||
+      matchingContext.isLoading ||
+      matchingContext.isFetching
+    ) {
+      return `${base} · ${t("matchingUnknown")}`;
+    }
+    const willing = willingnessByTutor.get(tutor.id);
+    const willingnessLabel =
+      willing === undefined
+        ? t("willingnessUnknown")
+        : willing
+          ? t("willing")
+          : t("unwilling");
+    if (uniqueTuteeSlots === null) {
+      return `${base} · ${willingnessLabel}`;
+    }
+    const tutorSlots = new Set(
+      matchingContext.data.slotIdsByTutor[tutor.id] ?? [],
+    );
+    let overlap = 0;
+    for (const slotId of uniqueTuteeSlots) {
+      if (tutorSlots.has(slotId)) overlap += 1;
+    }
+    return `${base} · ${willingnessLabel} · ${t("mutualSlots", { count: overlap })}`;
   };
   const grants = api.admin.subjectEligibility.useQuery();
   const subjects = api.admin.subjects.useQuery();
@@ -92,7 +154,8 @@ export function QualifiedTutorSelect({
           className="select min-h-11 lg:min-h-10"
           value={value}
           aria-label={label}
-          aria-describedby={`${helpId} ${workloadId}`}
+          aria-invalid={invalid ? true : undefined}
+          aria-describedby={[helpId, workloadId, errorId].filter(Boolean).join(" ")}
           disabled={
             disabled ||
             !subjectId ||

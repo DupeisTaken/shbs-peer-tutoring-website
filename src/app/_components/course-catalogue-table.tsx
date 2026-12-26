@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useTranslations } from "next-intl";
+import { FieldError, useFormValidation } from "./ui/form-validation";
 import { SummaryTable, TableActions, TableDetails } from "./ui/summary-table";
 import {
   useSessionPageScroll,
@@ -55,6 +56,13 @@ export function CourseCatalogueTable({
 }) {
   const t = useTranslations("courseCatalogue");
   const table = useTranslations("tablePatterns");
+  const validationText = useTranslations("formValidation");
+  const {
+    formRef: batchFormRef,
+    attempted: batchAttempted,
+    markAttempted: markBatchAttempted,
+    resetValidation: resetBatchValidation,
+  } = useFormValidation<HTMLFormElement>();
   const [search, setSearch] = useSessionViewState({
     id: "course-catalogue.search.v1",
     initialState: "",
@@ -106,6 +114,10 @@ export function CourseCatalogueTable({
   }
   const [batchStatus, setBatchStatus] = useState("keep");
   const [batchLevel, setBatchLevel] = useState("keep");
+  const batchNoChangeInvalid =
+    batchAttempted &&
+    batchLevel === "keep" &&
+    batchStatus === "keep";
   const query = search.trim().toLocaleLowerCase();
   const visible = subjects.filter(
     (subject) =>
@@ -248,15 +260,17 @@ export function CourseCatalogueTable({
           </div>
           {selectedIds.length > 0 && (
             <form
-              className="grid items-end gap-3 sm:grid-cols-3"
+              ref={batchFormRef}
+              noValidate
+              className="grid items-start gap-3 sm:grid-cols-3"
               onSubmit={async (e) => {
                 e.preventDefault();
-                if (
-                  pending ||
-                  !visibleSelectedSubjects.length ||
-                  (batchStatus === "keep" && batchLevel === "keep")
-                )
+                if (pending || !visibleSelectedSubjects.length) return;
+                if (batchStatus === "keep" && batchLevel === "keep") {
+                  markBatchAttempted();
                   return;
+                }
+                resetBatchValidation();
                 const ids = visibleSelectedSubjects.map((s) => s.id);
                 const expectedSubjects = visibleSelectedSubjects.map(
                   (s) =>
@@ -292,6 +306,10 @@ export function CourseCatalogueTable({
                 <select
                   className={`select ${control}`}
                   aria-label={t("batchLevel")}
+                  aria-invalid={batchNoChangeInvalid || undefined}
+                  aria-describedby={
+                    batchNoChangeInvalid ? "batch-action-error" : undefined
+                  }
                   value={batchLevel}
                   disabled={pending}
                   onChange={(e) => setBatchLevel(e.target.value)}
@@ -310,6 +328,10 @@ export function CourseCatalogueTable({
                 <select
                   className={`select ${control}`}
                   aria-label={t("batchStatus")}
+                  aria-invalid={batchNoChangeInvalid || undefined}
+                  aria-describedby={
+                    batchNoChangeInvalid ? "batch-action-error" : undefined
+                  }
                   value={batchStatus}
                   disabled={pending}
                   onChange={(e) => setBatchStatus(e.target.value)}
@@ -320,15 +342,19 @@ export function CourseCatalogueTable({
                 </select>
               </label>
               <button
-                className="btn-primary min-h-11 lg:min-h-10"
-                disabled={
-                  pending ||
-                  !visibleSelected.length ||
-                  (batchLevel === "keep" && batchStatus === "keep")
-                }
+                type="submit"
+                className="btn-primary mt-6 min-h-11 lg:min-h-10"
+                disabled={pending || !visibleSelected.length}
               >
                 {t("apply", { count: visibleSelected.length })}
               </button>
+              {batchNoChangeInvalid && (
+                <div className="sm:col-span-3">
+                  <FieldError id="batch-action-error">
+                    {validationText("selectOption")}
+                  </FieldError>
+                </div>
+              )}
               <p className="muted text-sm sm:col-span-3">{t("batchHelp")}</p>
             </form>
           )}

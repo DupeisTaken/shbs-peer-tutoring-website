@@ -147,16 +147,21 @@ it("groups by explicit grants across any requested subject, then by a focused su
 });
 it("requires three distinct panelists and a chair and sends the original concurrency token", () => {
   show();
-  expect(save().disabled).toBe(true);
+  fireEvent.click(save());
+  expect(mocks.mutate).not.toHaveBeenCalled();
+  expect(slot(1).getAttribute("aria-invalid")).toBe("true");
   ["a", "b", "c"].forEach((id, index) =>
     fireEvent.change(slot(index + 1), { target: { value: id } }),
   );
-  expect(save().disabled).toBe(true);
+  fireEvent.click(save());
+  expect(mocks.mutate).not.toHaveBeenCalled();
   fireEvent.click(screen.getByLabelText("Choose panelist 3 as chair"));
   fireEvent.change(slot(3), { target: { value: "d" } });
-  expect(save().disabled).toBe(true);
+  fireEvent.click(save());
+  expect(mocks.mutate).not.toHaveBeenCalled();
   fireEvent.change(slot(3), { target: { value: "c" } });
-  expect(save().disabled).toBe(true);
+  fireEvent.click(save());
+  expect(mocks.mutate).not.toHaveBeenCalled();
   fireEvent.click(screen.getByLabelText("Choose panelist 3 as chair"));
   const saveButton = save();
   fireEvent.click(saveButton);
@@ -202,7 +207,7 @@ it("allows an Admin chair alongside Head while keeping Coordinators as ordinary 
   expect(coordinatorChair.disabled).toBe(true);
   expect(adminChair.disabled).toBe(false);
   fireEvent.click(coordinatorChair);
-  expect(save().disabled).toBe(true);
+  fireEvent.click(save());
   expect(mocks.mutate).not.toHaveBeenCalled();
   fireEvent.click(adminChair);
   expect(save().disabled).toBe(false);
@@ -227,7 +232,8 @@ it("retains a former non-management chair without permitting the old chair assig
   expect((slot(2) as HTMLSelectElement).value).toBe("b");
   expect(formerChair.checked).toBe(true);
   expect(formerChair.disabled).toBe(true);
-  expect(save().disabled).toBe(true);
+  fireEvent.click(save());
+  expect(mocks.mutate).not.toHaveBeenCalled();
   fireEvent.click(
     screen.getByRole("radio", { name: "Choose panelist 3 as chair" }),
   );
@@ -260,7 +266,9 @@ it("retains unavailable historical labels and blocks saving until replacement", 
   });
   expect(retained.disabled).toBe(true);
   expect((slot(1) as HTMLSelectElement).value).toBe("gone");
-  expect(save().disabled).toBe(true);
+  fireEvent.click(save());
+  expect(mocks.mutate).not.toHaveBeenCalled();
+  expect(slot(1).getAttribute("aria-invalid")).toBe("true");
 });
 it("excludes inactive, revoked, suspended and accountless tutors", () => {
   show({
@@ -563,16 +571,20 @@ it("requires a nonblank repair reason and submits its trimmed value with the cap
   });
   expect(reason.required).toBe(true);
   expect(reason.maxLength).toBe(1000);
-  expect(button.disabled).toBe(true);
+  fireEvent.click(button);
+  expect(mocks.mutate).not.toHaveBeenCalled();
+  expect(reason.getAttribute("aria-invalid")).toBe("true");
   expect(
     screen.getByText(
       "Replacing this open panel clears its votes. Recorded completion and earned hours stay as history; new panelists receive no automatic credit. Every replacement panelist must vote again.",
     ),
   ).toBeTruthy();
   fireEvent.change(reason, { target: { value: "   " } });
-  expect(button.disabled).toBe(true);
+  fireEvent.click(button);
+  expect(mocks.mutate).not.toHaveBeenCalled();
   fireEvent.change(reason, { target: { value: "x".repeat(1001) } });
-  expect(button.disabled).toBe(true);
+  fireEvent.click(button);
+  expect(mocks.mutate).not.toHaveBeenCalled();
   fireEvent.change(reason, {
     target: { value: "  Replace unavailable panelist  " },
   });
@@ -649,10 +661,11 @@ it.each(["explicit reload", "accepted save"] as const)(
     }
     await waitFor(() => expect(reason.value).toBe(""));
     expect((slot(1) as HTMLSelectElement).value).toBe("c");
-    expect(
-      screen.getByRole<HTMLButtonElement>("button", { name: "Repair panel" })
-        .disabled,
-    ).toBe(true);
+    const callsBeforeEmpty = mocks.mutate.mock.calls.length;
+    fireEvent.click(
+      screen.getByRole<HTMLButtonElement>("button", { name: "Repair panel" }),
+    );
+    expect(mocks.mutate).toHaveBeenCalledTimes(callsBeforeEmpty);
     fireEvent.change(reason, { target: { value: "New reviewed reason" } });
     fireEvent.click(screen.getByRole("button", { name: "Repair panel" }));
     expect(mocks.mutate).toHaveBeenLastCalledWith({
@@ -681,7 +694,8 @@ it("requires a repair reason after another panel opens without rebasing the orig
   const button = screen.getByRole<HTMLButtonElement>("button", {
     name: "Repair panel",
   });
-  expect(button.disabled).toBe(true);
+  fireEvent.click(button);
+  expect(mocks.mutate).not.toHaveBeenCalled();
   fireEvent.change(
     screen.getByRole("textbox", { name: "Reason for panel repair" }),
     {

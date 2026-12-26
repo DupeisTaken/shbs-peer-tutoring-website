@@ -49,6 +49,8 @@ export function HelpCatalogue({
 }) {
   const copy = helpCopy[locale];
   const id = useId();
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const skipNextFocusFetchRef = useRef(false);
   const [search, setSearch] = useState("");
   const [audience, setAudience] = useState<HelpAudience | "all">("all");
   const [category, setCategory] = useState<HelpCategory | "all">("all");
@@ -301,6 +303,11 @@ export function HelpCatalogue({
     setSearch("");
     setAudience("all");
     setCategory("all");
+    if (searchInputRef.current) {
+      skipNextFocusFetchRef.current = true;
+      searchInputRef.current.focus();
+      skipNextFocusFetchRef.current = false;
+    }
   };
   const active = Boolean(
     search || effectiveAudience !== "all" || effectiveCategory !== "all",
@@ -329,10 +336,17 @@ export function HelpCatalogue({
               {copy.search}
             </label>
             <input
+              ref={searchInputRef}
               id={`${id}-search`}
               type="search"
               value={search}
-              onFocus={() => loadSearchIndex(false)}
+              onFocus={() => {
+                if (skipNextFocusFetchRef.current) {
+                  skipNextFocusFetchRef.current = false;
+                  return;
+                }
+                loadSearchIndex(false);
+              }}
               onChange={(event) => {
                 const next = event.target.value;
                 setSearch(next);
@@ -438,7 +452,7 @@ export function HelpCatalogue({
                 {group.map((article) => (
                   <article
                     key={article.slug}
-                    className="card flex min-w-0 flex-col p-4 sm:p-5"
+                    className="card focus-within:ring-accent-500 relative flex min-w-0 flex-col p-4 transition hover:border-slate-300 focus-within:ring-2 focus-within:ring-offset-2 sm:p-5"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
                       <span className="badge-slate">
@@ -452,7 +466,7 @@ export function HelpCatalogue({
                       <Link
                         prefetch={false}
                         href={`/help/${article.slug}`}
-                        className="link"
+                        className="link after:absolute after:inset-0 focus-visible:outline-hidden"
                       >
                         {article.title}
                       </Link>
@@ -460,17 +474,15 @@ export function HelpCatalogue({
                     <p className="mt-2 flex-1 text-sm leading-6 text-slate-600">
                       {article.summary}
                     </p>
-                    <Link
-                      prefetch={false}
-                      href={`/help/${article.slug}`}
-                      className="link mt-3 inline-flex min-h-11 items-center self-start text-sm lg:min-h-8"
-                      aria-label={`${copy.open}: ${article.title}`}
+                    <span
+                      aria-hidden="true"
+                      className="text-accent-700 mt-3 inline-flex items-center self-start text-sm font-medium"
                     >
                       {copy.open}{" "}
-                      <span aria-hidden="true" className="ml-2">
+                      <span className="ms-2 inline-block rtl:rotate-180">
                         →
                       </span>
-                    </Link>
+                    </span>
                   </article>
                 ))}
               </div>

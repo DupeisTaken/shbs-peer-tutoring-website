@@ -123,4 +123,31 @@ describe("DetailsAutoClose", () => {
     // Background header popover stayed untouched because the open dialog owns top-layer Escape.
     expect(headerMenu.open).toBe(true);
   });
+
+  it("closes on confirmed same-layer Tab-out without pulling focus back, and ignores relatedTarget === null", () => {
+    render(
+      <div>
+        <details data-testid="menu" open>
+          <DetailsAutoClose />
+          <summary>Menu trigger</summary>
+          <button type="button">Inside action</button>
+        </details>
+        <button type="button">Outside control</button>
+      </div>,
+    );
+
+    const details = screen.getByTestId<HTMLDetailsElement>("menu");
+    const inside = screen.getByRole("button", { name: "Inside action" });
+    const outside = screen.getByRole("button", { name: "Outside control" });
+
+    inside.focus();
+    // focusout with relatedTarget === null (e.g. clicking static text inside) must NOT close.
+    fireEvent.focusOut(inside, { relatedTarget: null });
+    expect(details.open).toBe(true);
+
+    // Moving focus to an outside control in the same layer closes without pulling focus back.
+    outside.focus();
+    expect(details.open).toBe(false);
+    expect(document.activeElement).toBe(outside);
+  });
 });

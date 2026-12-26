@@ -124,7 +124,12 @@ it.each(["en", "zh"] as const)(
     const expected = copy.components.workspaceTitles.signupForms;
     for (const [route, expectedHref, renderPage] of signupPages) {
       const { container, unmount } = render(await renderPage());
-      const brand = screen.getByRole("link", { name: expected });
+      const brand = screen.getByRole("link", {
+        name: (accessibleName) =>
+          accessibleName === expected ||
+          accessibleName.endsWith(`:${expected}`) ||
+          accessibleName.endsWith(`: ${expected}`),
+      });
       expect(brand.getAttribute("href"), route).toBe(expectedHref);
       expect(
         screen.getByRole("button", { name: "Go back" }),

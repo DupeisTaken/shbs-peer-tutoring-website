@@ -79,7 +79,8 @@ export function PublicFormPage({
       )}
       <main
         id="main-content"
-        className={`public-form mx-auto w-full px-4 pt-6 pb-12 sm:px-6 sm:pt-10 ${wide ? "max-w-3xl" : "max-w-lg"}`}
+        tabIndex={-1}
+        className={`public-form focus-visible:outline-accent-500 mx-auto w-full px-4 pt-6 pb-12 focus-visible:outline-2 focus-visible:-outline-offset-2 sm:px-6 sm:pt-10 ${wide ? "max-w-3xl" : "max-w-lg"}`}
       >
         <header className="mb-7 text-center">
           <div

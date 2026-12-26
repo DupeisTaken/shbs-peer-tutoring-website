@@ -406,7 +406,8 @@ function AccountDeletionReview({
               {review && !denied && !accessDenied && (
                 <div className="space-y-4">
                   <p className="font-medium break-all">
-                    {review.target.email} · @{review.target.username ?? "—"}
+                    {review.target.email} ·{" "}
+                    <span translate="no">@{review.target.username ?? "—"}</span>
                   </p>
                   <p className="muted text-sm">{t("consequences")}</p>
                   <div className="grid gap-3 sm:grid-cols-2">

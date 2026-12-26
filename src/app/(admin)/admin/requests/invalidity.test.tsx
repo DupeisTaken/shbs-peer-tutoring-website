@@ -133,6 +133,8 @@ vi.mock("~/app/_components/qualified-tutor-select", () => ({
     value,
     onChange,
     disabled,
+    invalid,
+    errorId,
   }: {
     label: string;
     leading?: ReactNode;
@@ -140,6 +142,8 @@ vi.mock("~/app/_components/qualified-tutor-select", () => ({
     value: string;
     onChange: (value: string) => void;
     disabled?: boolean;
+    invalid?: boolean;
+    errorId?: string;
   }) => (
     <div>
       {leading}
@@ -147,6 +151,8 @@ vi.mock("~/app/_components/qualified-tutor-select", () => ({
         aria-label={label}
         value={value}
         disabled={disabled}
+        aria-invalid={invalid ? true : undefined}
+        aria-describedby={errorId}
         onChange={(event) => onChange(event.target.value)}
       >
         <option value="">Choose</option>
@@ -1454,12 +1460,22 @@ it.each(["HEAD", "ADMIN", "COORDINATOR"])(
     const pendingChoice = screen.getByRole("group", {
       name: "Physics",
     });
-    expect(within(pendingChoice).getByRole("combobox")).toBeTruthy();
-    expect(
-      within(pendingChoice).getByRole<HTMLButtonElement>("button", {
+    const pendingSelect = within(pendingChoice).getByRole("combobox");
+    expect(pendingSelect).toBeTruthy();
+    const assignBtn = within(pendingChoice).getByRole<HTMLButtonElement>(
+      "button",
+      {
         name: en.workflow.assign,
-      }).disabled,
-    ).toBe(true);
+      },
+    );
+    expect(assignBtn.disabled).toBe(false);
+    fireEvent.click(assignBtn);
+    expect(pendingSelect.getAttribute("aria-invalid")).toBe("true");
+    expect(
+      within(pendingChoice).getByText(en.formValidation.selectOption),
+    ).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(mocks.assign).not.toHaveBeenCalled();
     const header = screen
       .getByRole("heading", { name: "Public survey student" })
       .closest("article")!

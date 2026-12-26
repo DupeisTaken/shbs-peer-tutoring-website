@@ -436,7 +436,7 @@ function PolicyReview({
         role="region"
         aria-labelledby={titleId}
         aria-describedby={!hasRead ? hintId : undefined}
-        className="max-h-[25dvh] overflow-y-auto rounded-lg border border-slate-200 bg-slate-50 p-4 sm:max-h-[40dvh]"
+        className="focus-visible:ring-focus-ring max-h-[25dvh] overflow-y-auto overscroll-contain rounded-lg border border-slate-200 bg-slate-50 p-4 focus-visible:ring-2 focus-visible:ring-inset focus-visible:outline-hidden forced-colors:focus-visible:-outline-offset-2 sm:max-h-[40dvh]"
         tabIndex={0}
       >
         <div ref={contentRef}>

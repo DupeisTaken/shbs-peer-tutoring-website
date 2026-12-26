@@ -309,3 +309,73 @@ it.each(["en", "zh"] as const)(
     }
   },
 );
+
+it("surfaces scoped willingness and mutual slot overlap without altering optgroups or tutor order", () => {
+  const tutors = [
+    { id: "t1", englishName: "Alpha Tutor" },
+    { id: "t2", englishName: "Beta Tutor" },
+    { id: "t3", englishName: "Gamma Tutor" },
+  ];
+  const { rerender } = render(
+    <QueryClientProvider client={createTestQueryClient()}>
+      <NextIntlClientProvider locale="en" messages={en}>
+        <QualifiedTutorSelect
+          tutors={tutors}
+          subjectId="math"
+          value=""
+          onChange={() => undefined}
+          label="Tutor"
+          tuteeSlotIds={["s1", "s2", "s1"]}
+          matchingContext={{
+            data: {
+              willingness: [
+                { tutorId: "t1", subjectId: "math", willing: false },
+                { tutorId: "t2", subjectId: "math", willing: true },
+              ],
+              slotIdsByTutor: {
+                t1: ["s1", "s2"],
+                t2: ["s2"],
+                t3: [],
+              },
+            },
+          }}
+        />
+      </NextIntlClientProvider>
+    </QueryClientProvider>,
+  );
+  const control = screen.getByRole<HTMLSelectElement>("combobox", {
+    name: "Tutor",
+  });
+  expect(control.querySelectorAll("optgroup")).toHaveLength(2);
+  const optionLabels = Array.from(control.querySelectorAll("optgroup option")).map(
+    (opt) => opt.textContent,
+  );
+  // Preserves exact incoming tutor order (no mutual-time re-ranking) and workload (?) suffix.
+  expect(optionLabels).toEqual([
+    `Alpha Tutor (?) · ${en.assignmentQualification.unwilling} · 2 mutual slots`,
+    `Beta Tutor (?) · ${en.assignmentQualification.willing} · 1 mutual slot`,
+    `Gamma Tutor (?) · ${en.assignmentQualification.willingnessUnknown} · 0 mutual slots`,
+  ]);
+
+  // Unknown/errored matching context shows matchingUnknown instead of fake zeros.
+  rerender(
+    <QueryClientProvider client={createTestQueryClient()}>
+      <NextIntlClientProvider locale="en" messages={en}>
+        <QualifiedTutorSelect
+          tutors={[tutors[0]!]}
+          subjectId="math"
+          value=""
+          onChange={() => undefined}
+          label="Tutor"
+          tuteeSlotIds={["s1"]}
+          matchingContext={{ error: new Error("Unavailable") }}
+        />
+      </NextIntlClientProvider>
+    </QueryClientProvider>,
+  );
+  expect(
+    screen.getByRole("option", {
+      name: `Alpha Tutor (?) · ${en.assignmentQualification.matchingUnknown}`,
+    }),
+  ).toBeTruthy();
+});

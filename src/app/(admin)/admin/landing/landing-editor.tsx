@@ -34,6 +34,7 @@ import { api } from "~/trpc/react";
 import { Markdown } from "~/app/_components/markdown";
 import { DisclosureIcon } from "~/app/_components/icons";
 import { useReadOnly } from "~/app/_components/read-only";
+import { useUnsavedChangesGuard } from "~/app/_components/use-unsaved-changes-guard";
 import { useActionReview } from "~/app/_components/ui/action-review";
 import {
   invalidateAndReport,
@@ -45,6 +46,8 @@ import { settleRefreshes } from "~/lib/settle-refreshes";
 import { queuedApprovalId } from "~/lib/approval-outcome";
 import { formatHomeImageUploadError } from "~/lib/home-image-upload-error";
 import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
+import { formatClientError } from "~/lib/client-error-message";
+import { trpcQueryKey } from "~/lib/trpc-query-key";
 import { useSafeLocale } from "~/app/_components/use-safe-locale";
 import { TranslationIntentRecovery } from "~/app/_components/translation-intent-recovery";
 import { useTranslationIntent } from "~/app/_components/use-translation-intent";
@@ -303,7 +306,9 @@ export default function LandingAdminPage({
   initialView,
 }: { initialView?: LandingEditorView } = {}) {
   const t = useTranslations();
+  const locale = useSafeLocale();
   const readOnly = useReadOnly();
+  const utils = api.useUtils();
   const me = api.account.me.useQuery();
   const accountDenied = useSessionAccessDenied({
     ...me,
@@ -341,6 +346,8 @@ export default function LandingAdminPage({
   const imageDenied = useSessionAccessDenied({
     ...images,
     isSuccess: images.isSuccess && Array.isArray(images.data),
+    denialKey: "landing-images",
+    queryKey: trpcQueryKey(api.home.images, ["home", "images"]),
   });
   const concealed = !privateAccess || imageDenied;
   const canSubmit = !readOnly && !concealed && !me.error && me.isSuccess;
@@ -626,7 +633,11 @@ export default function LandingAdminPage({
                           </Button>
                         }
                       >
-                        {images.error.message}
+                        {localizeAccountErrorOrFallback(
+                          images.error.message,
+                          locale,
+                          formatClientError(images.error, (key) => t(key)),
+                        )}
                       </StatePanel>
                     </div>
                   )}
@@ -665,6 +676,7 @@ export default function LandingAdminPage({
                       <ImageLibrary
                         images={imageList}
                         loading={images.isLoading}
+                        loadError={Boolean(images.error)}
                         readOnly={readOnly}
                         onChanged={async () => {
                           await refreshFresh({
@@ -672,6 +684,8 @@ export default function LandingAdminPage({
                               typeof images.refetch === "function"
                                 ? () => images.refetch({ throwOnError: true })
                                 : undefined,
+                            invalidate: () =>
+                              invalidateAndReport(utils.home.images),
                           });
                         }}
                       />
@@ -759,7 +773,11 @@ function ContentEditor({
 }) {
   const t = useTranslations();
   const languages = api.i18n.languages.useQuery();
-  const denied = useSessionAccessDenied(languages);
+  const denied = useSessionAccessDenied({
+    ...languages,
+    denialKey: "landing-content-languages",
+    queryKey: trpcQueryKey(api.i18n.languages, ["i18n", "languages"]),
+  });
   const [locale, setLocale] = useSessionViewState({
     id: "landing.content.locale.v1",
     initialState: "en",
@@ -830,7 +848,11 @@ function ContentLocaleEditor({
 }) {
   const t = useTranslations();
   const content = api.home.content.useQuery({ locale });
-  const denied = useSessionAccessDenied(content);
+  const denied = useSessionAccessDenied({
+    ...content,
+    denialKey: `landing-content:${locale}`,
+    queryKey: trpcQueryKey(api.home.content, ["home", "content"], { locale }),
+  });
   useLandingScene(
     "content",
     { ready: !!content.data, denied, scope: locale },
@@ -854,8 +876,20 @@ function ContentLocaleEditor({
       {content.isLoading && (
         <p className="muted text-sm">{t("admin.landing.loading")}</p>
       )}
+      {!content.isLoading && content.error && (
+        <StatePanel
+          kind="error"
+          title={t("uiPatterns.loadFailed")}
+          action={
+            <Button onClick={() => void content.refetch()}>
+              {t("uiPatterns.retry")}
+            </Button>
+          }
+        />
+      )}
 
       {!content.isLoading &&
+        content.data &&
         CONTENT_GROUPS.map((group) => (
           <section key={group.key} className="card p-5">
             <h2 className="section-title">
@@ -935,6 +969,7 @@ function ContentField({
       },
     );
   const dirty = value !== baseline;
+  useUnsavedChangesGuard(dirty);
   const label = t(
     `admin.landing.fields.${FIELD_LABEL[field.key] ?? field.key}`,
   );
@@ -992,7 +1027,11 @@ function ContentField({
             )}
             {save.error && !save.error.data?.approvalId && (
               <span role="alert" className="text-xs text-red-600">
-                {save.error.message}
+                {localizeAccountErrorOrFallback(
+                  save.error.message,
+                  locale,
+                  formatClientError(save.error, (key) => t(key)),
+                )}
               </span>
             )}
             {field.override != null && (
@@ -1144,8 +1183,13 @@ function NewsManager({
   readOnly: boolean;
 }) {
   const t = useTranslations();
+  const uiLocale = useSafeLocale();
   const news = api.home.news.useQuery();
-  const denied = useSessionAccessDenied(news);
+  const denied = useSessionAccessDenied({
+    ...news,
+    denialKey: "landing-news",
+    queryKey: trpcQueryKey(api.home.news, ["home", "news"]),
+  });
   useLandingScene("news", { ready: !!news.data, denied, scope: "" });
   const utils = api.useUtils();
   const refresh = () =>
@@ -1163,6 +1207,8 @@ function NewsManager({
 
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
+  const [createRefreshFailed, setCreateRefreshFailed] = useState(false);
+  const [createRefreshing, setCreateRefreshing] = useState(false);
   const newTitleId = useId();
   const newBodyId = useId();
   const validationText = useTranslations("formValidation");
@@ -1172,12 +1218,23 @@ function NewsManager({
     markAttempted: markCreateAttempted,
     resetValidation: resetCreateValidation,
   } = useFormValidation<HTMLElement>();
+  const recoverNewsRefresh = async () => {
+    setCreateRefreshing(true);
+    try {
+      await refresh();
+      setCreateRefreshFailed(false);
+    } catch {
+      setCreateRefreshFailed(true);
+    } finally {
+      setCreateRefreshing(false);
+    }
+  };
   const create = api.home.createNews.useMutation({
     onSuccess: () => {
       setTitle("");
       setBody("");
       resetCreateValidation();
-      void refresh().catch(() => undefined);
+      void recoverNewsRefresh();
     },
   });
 
@@ -1218,7 +1275,7 @@ function NewsManager({
             </label>
             <textarea
               id={newBodyId}
-              className="textarea w-full font-mono text-xs"
+              className="textarea w-full font-mono text-base lg:text-xs"
               rows={5}
               value={body}
               onChange={(e) => setBody(e.target.value)}
@@ -1248,17 +1305,49 @@ function NewsManager({
             )}
             {create.error && !create.error.data?.approvalId && (
               <span role="alert" className="text-sm text-red-600">
-                {create.error.message}
+                {localizeAccountErrorOrFallback(
+                  create.error.message,
+                  uiLocale,
+                  formatClientError(create.error, (key) => t(key)),
+                )}
               </span>
             )}
           </div>
+          {createRefreshFailed && (
+            <InlineNotice
+              tone="warning"
+              announcement="status"
+              action={
+                <Button
+                  size="compact"
+                  disabled={createRefreshing}
+                  onClick={() => void recoverNewsRefresh()}
+                >
+                  {t("profileCompletion.retryRefresh")}
+                </Button>
+              }
+            >
+              {t("profileCompletion.refreshFailed")}
+            </InlineNotice>
+          )}
         </section>
       )}
 
       {news.isLoading && (
         <p className="muted text-sm">{t("admin.landing.loading")}</p>
       )}
-      {!news.isLoading && (news.data ?? []).length === 0 && (
+      {!news.isLoading && news.error && (
+        <StatePanel
+          kind="error"
+          title={t("uiPatterns.loadFailed")}
+          action={
+            <Button onClick={() => void news.refetch()}>
+              {t("uiPatterns.retry")}
+            </Button>
+          }
+        />
+      )}
+      {!news.isLoading && !news.error && (news.data ?? []).length === 0 && (
         <p className="muted text-sm">{t("admin.landing.news.empty")}</p>
       )}
       {(news.data ?? []).map((post) => (
@@ -1765,6 +1854,7 @@ function LocalizedBodyEditor({
   const [preview, setPreview] = useState(false);
   const bodyRef = useRef<HTMLTextAreaElement>(null);
   const dirty = title !== (row?.title ?? "") || body !== (row?.body ?? "");
+  useUnsavedChangesGuard(dirty);
   const titleInvalid = attempted && !title.trim();
   const titleErrorId = `${fieldId}-title-error`;
 
@@ -1833,7 +1923,7 @@ function LocalizedBodyEditor({
           <textarea
             id={`${fieldId}-body`}
             ref={bodyRef}
-            className="textarea w-full font-mono text-xs"
+            className="textarea w-full font-mono text-base lg:text-xs"
             rows={6}
             value={body}
             readOnly={readOnly}
@@ -1863,7 +1953,7 @@ function LocalizedBodyEditor({
                 const img = images.find((i) => i.id === e.target.value);
                 if (img) insertImage(img);
               }}
-              className="select field-auto min-w-40 text-xs"
+              className="select field-auto min-w-40 text-base lg:text-xs"
             >
               <option value="">
                 {t("admin.landing.translation.insertImage")}
@@ -1904,11 +1994,13 @@ function LocalizedBodyEditor({
 function ImageLibrary({
   images,
   loading,
+  loadError = false,
   readOnly,
   onChanged,
 }: {
   images: ImageInfo[];
   loading: boolean;
+  loadError?: boolean;
   readOnly: boolean;
   onChanged: () => Promise<unknown>;
 }) {
@@ -1917,6 +2009,8 @@ function ImageLibrary({
   const review = useLandingReview();
   const utils = api.useUtils();
   const fileRef = useRef<HTMLInputElement>(null);
+  const [uploadRefreshFailed, setUploadRefreshFailed] = useState(false);
+  const [uploadRefreshing, setUploadRefreshing] = useState(false);
   const fileId = useId();
   const hintId = useId();
   const altId = useId();
@@ -2035,7 +2129,15 @@ function ImageLibrary({
       }
       if (fileRef.current) fileRef.current.value = "";
       setAlt("");
-      void onChanged().catch(() => undefined);
+      setUploadRefreshing(true);
+      try {
+        await onChanged();
+        setUploadRefreshFailed(false);
+      } catch {
+        setUploadRefreshFailed(true);
+      } finally {
+        setUploadRefreshing(false);
+      }
     } catch (e) {
       setError(
         formatHomeImageUploadError(
@@ -2111,8 +2213,39 @@ function ImageLibrary({
         </section>
       )}
 
+      {uploadRefreshFailed && (
+        <InlineNotice
+          tone="warning"
+          announcement="status"
+          action={
+            <Button
+              size="compact"
+              disabled={uploadRefreshing}
+              onClick={async () => {
+                setUploadRefreshing(true);
+                try {
+                  await onChanged();
+                  setUploadRefreshFailed(false);
+                } catch {
+                  setUploadRefreshFailed(true);
+                } finally {
+                  setUploadRefreshing(false);
+                }
+              }}
+            >
+              {t("profileCompletion.retryRefresh")}
+            </Button>
+          }
+        >
+          {t("profileCompletion.refreshFailed")}
+        </InlineNotice>
+      )}
+      <span role="status" className="sr-only">
+        {copied ? t("admin.landing.images.copied") : ""}
+      </span>
+
       {loading && <p className="muted text-sm">{t("admin.landing.loading")}</p>}
-      {!loading && images.length === 0 && (
+      {!loading && !loadError && images.length === 0 && (
         <p className="muted text-sm">{t("admin.landing.images.empty")}</p>
       )}
 
@@ -2139,7 +2272,11 @@ function ImageLibrary({
               />
             )}
             <p className="muted text-[11px]">
-              {Math.max(1, Math.round(img.byteSize / 1024))} KB
+              {new Intl.NumberFormat(locale, {
+                style: "unit",
+                unit: "kilobyte",
+                unitDisplay: "short",
+              }).format(Math.max(1, Math.round(img.byteSize / 1024)))}
               {img.createdByName ? ` · ${img.createdByName}` : ""}
             </p>
             <div className="flex flex-col gap-1.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-2">
@@ -2392,8 +2529,13 @@ function SectionsManager({
   readOnly: boolean;
 }) {
   const t = useTranslations();
+  const uiLocale = useSafeLocale();
   const sections = api.home.sections.useQuery();
-  const denied = useSessionAccessDenied(sections);
+  const denied = useSessionAccessDenied({
+    ...sections,
+    denialKey: "landing-sections",
+    queryKey: trpcQueryKey(api.home.sections, ["home", "sections"]),
+  });
   useLandingScene("sections", { ready: !!sections.data, denied, scope: "" });
   const utils = api.useUtils();
   const activeRef = useRef(true);
@@ -2418,6 +2560,8 @@ function SectionsManager({
 
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
+  const [createRefreshFailed, setCreateRefreshFailed] = useState(false);
+  const [createRefreshing, setCreateRefreshing] = useState(false);
   const newTitleId = useId();
   const newBodyId = useId();
   const validationText = useTranslations("formValidation");
@@ -2427,12 +2571,23 @@ function SectionsManager({
     markAttempted: markCreateAttempted,
     resetValidation: resetCreateValidation,
   } = useFormValidation<HTMLElement>();
+  const recoverSectionCreateRefresh = async () => {
+    setCreateRefreshing(true);
+    try {
+      await refresh();
+      setCreateRefreshFailed(false);
+    } catch {
+      setCreateRefreshFailed(true);
+    } finally {
+      setCreateRefreshing(false);
+    }
+  };
   const create = api.home.createSection.useMutation({
     onSuccess: () => {
       setTitle("");
       setBody("");
       resetCreateValidation();
-      void refresh().catch(() => undefined);
+      void recoverSectionCreateRefresh();
     },
   });
   const reorderLock = useRef(false);
@@ -2572,7 +2727,7 @@ function SectionsManager({
             </label>
             <textarea
               id={newBodyId}
-              className="textarea w-full font-mono text-xs"
+              className="textarea w-full font-mono text-base lg:text-xs"
               rows={4}
               value={body}
               onChange={(e) => setBody(e.target.value)}
@@ -2602,10 +2757,31 @@ function SectionsManager({
             )}
             {create.error && !create.error.data?.approvalId && (
               <span role="alert" className="text-sm text-red-600">
-                {create.error.message}
+                {localizeAccountErrorOrFallback(
+                  create.error.message,
+                  uiLocale,
+                  formatClientError(create.error, (key) => t(key)),
+                )}
               </span>
             )}
           </div>
+          {createRefreshFailed && (
+            <InlineNotice
+              tone="warning"
+              announcement="status"
+              action={
+                <Button
+                  size="compact"
+                  disabled={createRefreshing}
+                  onClick={() => void recoverSectionCreateRefresh()}
+                >
+                  {t("profileCompletion.retryRefresh")}
+                </Button>
+              }
+            >
+              {t("profileCompletion.refreshFailed")}
+            </InlineNotice>
+          )}
         </section>
       )}
 
@@ -2624,7 +2800,18 @@ function SectionsManager({
       {sections.isLoading && (
         <p className="muted text-sm">{t("admin.landing.loading")}</p>
       )}
-      {!sections.isLoading && list.length === 0 && (
+      {!sections.isLoading && sections.error && (
+        <StatePanel
+          kind="error"
+          title={t("uiPatterns.loadFailed")}
+          action={
+            <Button onClick={() => void sections.refetch()}>
+              {t("uiPatterns.retry")}
+            </Button>
+          }
+        />
+      )}
+      {!sections.isLoading && !sections.error && list.length === 0 && (
         <p className="muted text-sm">{t("admin.landing.sections.empty")}</p>
       )}
       {list.map((section, i) => (
@@ -2807,7 +2994,7 @@ function SectionCard({
             <button
               type="button"
               className="btn-secondary btn-sm"
-              aria-label={t("admin.landing.sections.actions.moveUp")}
+              aria-label={`${t("admin.landing.sections.actions.moveUp")} (${heading})`}
               disabled={!canUp || moving}
               onClick={() => onMove(section.id, "up")}
             >
@@ -2816,7 +3003,7 @@ function SectionCard({
             <button
               type="button"
               className="btn-secondary btn-sm"
-              aria-label={t("admin.landing.sections.actions.moveDown")}
+              aria-label={`${t("admin.landing.sections.actions.moveDown")} (${heading})`}
               disabled={!canDown || moving}
               onClick={() => onMove(section.id, "down")}
             >
@@ -3392,7 +3579,18 @@ function LayoutEditorSession({
   const addBlockId = useId();
   const languages = api.i18n.languages.useQuery();
   const layout = api.home.layout.useQuery({ owner });
-  const denied = useSessionAccessDenied(layout, languages);
+  const denied = useSessionAccessDenied(
+    {
+      ...layout,
+      denialKey: `landing-layout:${owner}`,
+      queryKey: trpcQueryKey(api.home.layout, ["home", "layout"], { owner }),
+    },
+    {
+      ...languages,
+      denialKey: `landing-layout-languages:${owner}`,
+      queryKey: trpcQueryKey(api.i18n.languages, ["i18n", "languages"]),
+    },
+  );
   const utils = api.useUtils();
   const save = api.home.setLayout.useMutation();
   const saveLock = useRef(false);
@@ -3484,6 +3682,7 @@ function LayoutEditorSession({
     () => draft !== null && !jsonValuesEqual(draft.baseline, draft.blocks),
     [draft],
   );
+  useUnsavedChangesGuard(dirty);
   const updateAt = useCallback(
     (i: number, block: Block) =>
       setBlocks((prev) => prev.map((b, idx) => (idx === i ? block : b))),
@@ -3868,7 +4067,7 @@ const BlockCard = memo(function BlockCard({
             <button
               type="button"
               className="btn-secondary btn-sm"
-              aria-label={t("admin.landing.sections.actions.moveUp")}
+              aria-label={`${t("admin.landing.sections.actions.moveUp")} (${t(`admin.landing.layout.blockTypes.${block.type}`)})`}
               disabled={index === 0}
               onClick={() => onMove(index, "up")}
             >
@@ -3877,7 +4076,7 @@ const BlockCard = memo(function BlockCard({
             <button
               type="button"
               className="btn-secondary btn-sm"
-              aria-label={t("admin.landing.sections.actions.moveDown")}
+              aria-label={`${t("admin.landing.sections.actions.moveDown")} (${t(`admin.landing.layout.blockTypes.${block.type}`)})`}
               disabled={index === count - 1}
               onClick={() => onMove(index, "down")}
             >
@@ -4032,7 +4231,7 @@ function ColumnsBlockEditor({
                     <button
                       type="button"
                       className="btn-secondary btn-sm"
-                      aria-label={t("admin.landing.sections.actions.moveUp")}
+                      aria-label={`${t("admin.landing.sections.actions.moveUp")} (${t(`admin.landing.layout.blockTypes.${leaf.type}`)})`}
                       disabled={li === 0}
                       onClick={() => {
                         const next = [...col];
@@ -4047,7 +4246,7 @@ function ColumnsBlockEditor({
                     <button
                       type="button"
                       className="btn-secondary btn-sm"
-                      aria-label={t("admin.landing.sections.actions.moveDown")}
+                      aria-label={`${t("admin.landing.sections.actions.moveDown")} (${t(`admin.landing.layout.blockTypes.${leaf.type}`)})`}
                       disabled={li === col.length - 1}
                       onClick={() => {
                         const next = [...col];
@@ -4101,7 +4300,7 @@ function ColumnsBlockEditor({
                     ),
                   ]);
                 }}
-                className="select field-auto min-w-40 text-xs"
+                className="select field-auto min-w-40 text-base lg:text-xs"
               >
                 <option value="">
                   {t("admin.landing.layout.columns.addBlock")}
@@ -4173,7 +4372,7 @@ function RichTextBlockEditor({
       </label>
       <textarea
         id={fieldId}
-        className="textarea w-full font-mono text-xs"
+        className="textarea w-full font-mono text-base lg:text-xs"
         rows={4}
         value={block.text[locale] ?? ""}
         onChange={(e) =>
@@ -4407,12 +4606,24 @@ function PagesManager({
   readOnly: boolean;
 }) {
   const t = useTranslations();
+  const uiLocale = useSafeLocale();
   const aboutToggleId = useId();
   const aboutHelpId = useId();
   const newPageTitleId = useId();
   const pages = api.home.pages.useQuery();
   const aboutMode = api.home.aboutMode.useQuery();
-  const denied = useSessionAccessDenied(pages, aboutMode);
+  const denied = useSessionAccessDenied(
+    {
+      ...pages,
+      denialKey: "landing-pages",
+      queryKey: trpcQueryKey(api.home.pages, ["home", "pages"]),
+    },
+    {
+      ...aboutMode,
+      denialKey: "landing-about-mode",
+      queryKey: trpcQueryKey(api.home.aboutMode, ["home", "aboutMode"]),
+    },
+  );
   useLandingScene("pages", { ready: !!pages.data, denied, scope: "" });
   const utils = api.useUtils();
   const activeRef = useRef(true);
@@ -4457,6 +4668,8 @@ function PagesManager({
     ]);
 
   const [title, setTitle] = useState("");
+  const [createRefreshFailed, setCreateRefreshFailed] = useState(false);
+  const [createRefreshing, setCreateRefreshing] = useState(false);
   const validationText = useTranslations("formValidation");
   const {
     formRef: createSectionRef,
@@ -4464,11 +4677,22 @@ function PagesManager({
     markAttempted: markCreateAttempted,
     resetValidation: resetCreateValidation,
   } = useFormValidation<HTMLElement>();
+  const recoverPageCreateRefresh = async () => {
+    setCreateRefreshing(true);
+    try {
+      await refresh();
+      setCreateRefreshFailed(false);
+    } catch {
+      setCreateRefreshFailed(true);
+    } finally {
+      setCreateRefreshing(false);
+    }
+  };
   const create = api.home.createPage.useMutation({
     onSuccess: () => {
       setTitle("");
       resetCreateValidation();
-      void refresh().catch(() => undefined);
+      void recoverPageCreateRefresh();
     },
   });
   const aboutLock = useRef(false);
@@ -4848,8 +5072,29 @@ function PagesManager({
           )}
           {create.error && !create.error.data?.approvalId && (
             <span role="alert" className="text-sm text-red-600">
-              {create.error.message}
+              {localizeAccountErrorOrFallback(
+                create.error.message,
+                uiLocale,
+                formatClientError(create.error, (key) => t(key)),
+              )}
             </span>
+          )}
+          {createRefreshFailed && (
+            <InlineNotice
+              tone="warning"
+              announcement="status"
+              action={
+                <Button
+                  size="compact"
+                  disabled={createRefreshing}
+                  onClick={() => void recoverPageCreateRefresh()}
+                >
+                  {t("profileCompletion.retryRefresh")}
+                </Button>
+              }
+            >
+              {t("profileCompletion.refreshFailed")}
+            </InlineNotice>
           )}
         </section>
       )}
@@ -4869,7 +5114,18 @@ function PagesManager({
       {pages.isLoading && (
         <p className="muted text-sm">{t("admin.landing.loading")}</p>
       )}
-      {!pages.isLoading && list.length === 0 && (
+      {!pages.isLoading && pages.error && (
+        <StatePanel
+          kind="error"
+          title={t("uiPatterns.loadFailed")}
+          action={
+            <Button onClick={() => void pages.refetch()}>
+              {t("uiPatterns.retry")}
+            </Button>
+          }
+        />
+      )}
+      {!pages.isLoading && !pages.error && list.length === 0 && (
         <p className="muted text-sm">{t("admin.landing.pages.empty")}</p>
       )}
       {list.map((p, i) => (
@@ -4930,6 +5186,7 @@ function PageCard({
   moving: boolean;
 }) {
   const t = useTranslations();
+  const contentPanelId = useId();
   const review = useLandingReview();
   const utils = api.useUtils();
   const languages = api.i18n.languages.useQuery();
@@ -5079,7 +5336,7 @@ function PageCard({
             <button
               type="button"
               className="btn-secondary btn-sm"
-              aria-label={t("admin.landing.sections.actions.moveUp")}
+              aria-label={`${t("admin.landing.sections.actions.moveUp")} (${heading})`}
               disabled={!canUp || moving}
               onClick={() => onMove(page.id, "up")}
             >
@@ -5088,7 +5345,7 @@ function PageCard({
             <button
               type="button"
               className="btn-secondary btn-sm"
-              aria-label={t("admin.landing.sections.actions.moveDown")}
+              aria-label={`${t("admin.landing.sections.actions.moveDown")} (${heading})`}
               disabled={!canDown || moving}
               onClick={() => onMove(page.id, "down")}
             >
@@ -5192,17 +5449,18 @@ function PageCard({
           <button
             type="button"
             aria-expanded={open}
+            aria-controls={open ? contentPanelId : undefined}
             onClick={() => {
               setOpened(true);
               setOpen((v) => !v);
             }}
-            className="flex items-center gap-2 text-sm font-medium text-slate-600"
+            className="flex min-h-11 items-center gap-2 text-sm font-medium text-slate-600 lg:min-h-8"
           >
             <DisclosureIcon open={open} />
             {t("admin.landing.pages.editContent")}
           </button>
           {opened && (
-            <div hidden={!open} className="mt-3">
+            <div id={contentPanelId} hidden={!open} className="mt-3">
               <LayoutEditor
                 images={images}
                 readOnly={readOnly}

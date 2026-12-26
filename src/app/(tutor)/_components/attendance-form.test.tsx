@@ -924,3 +924,59 @@ it("renders the localized no-time intro without 00:00–00:00 for non-held sessi
     "You are submitting attendance for Mathematics + Physics (2026-10-26 15:00–15:45).",
   );
 });
+
+it("disambiguates Start/End Now buttons, collapses Disciplinary Cards until used, and gates Record next overdue on successful refresh", async () => {
+  mocks.disciplineFeature = true;
+  const onOpenNextOverdue = vi.fn();
+  const onClose = vi.fn();
+  const renderForm = () => (
+    <AttendanceForm
+      occurrence={attendanceOccurrence}
+      open
+      onClose={onClose}
+      hasNextOverdue
+      onOpenNextOverdue={onOpenNextOverdue}
+    />
+  );
+  const view = render(renderForm());
+
+  // Both Now buttons have distinct Start/End aria-labels.
+  expect(
+    screen.getByRole("button", { name: "tutor.attendance.setStartNow" }),
+  ).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: "tutor.attendance.setEndNow" }),
+  ).toBeTruthy();
+
+  // Disciplinary cards disclosure starts collapsed and auto-opens when a card is selected.
+  const cardsDetails = screen
+    .getByText("tutor.attendance.cardsTitle", { selector: "summary" })
+    .closest("details")!;
+  expect(cardsDetails.open).toBe(false);
+  fireEvent.change(
+    screen.getByLabelText("Remaining Learner tutor.attendance.cardsTitle"),
+    { target: { value: "YELLOW" } },
+  );
+  expect(cardsDetails.open).toBe(true);
+
+  // Record next overdue CTA stays hidden when refresh fails, and appears only after refresh succeeds.
+  mocks.fetchMonthlyTotal.mockRejectedValueOnce(new Error("Refresh failed"));
+  mocks.success = true;
+  view.rerender(renderForm());
+  await act(async () => mocks.submitOnSuccess?.());
+  expect(
+    screen.queryByRole("button", {
+      name: "tutor.attendance.recordNextOverdue",
+    }),
+  ).toBeNull();
+
+  mocks.fetchMonthlyTotal.mockResolvedValueOnce(undefined);
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "tutor.tasks.retry" }));
+  });
+  const nextOverdueBtn = screen.getByRole("button", {
+    name: "tutor.attendance.recordNextOverdue",
+  });
+  fireEvent.click(nextOverdueBtn);
+  expect(onOpenNextOverdue).toHaveBeenCalledOnce();
+});

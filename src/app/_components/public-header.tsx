@@ -12,20 +12,22 @@ import { LanguageSwitcher } from "./language-switcher";
 import { ThemeSwitcher } from "./theme-switcher";
 import { WorkspaceHeaderFrame } from "./workspace-header-frame";
 
-function useOptionalSkipLabel(
+function useOptionalCommonLabel(
+  key: "skipToContent" | "goBack",
   override?: string,
   useDefault = false,
+  fallback = "",
 ): string | undefined {
   let translated: string | undefined;
   try {
     // Runs unconditionally; isolated unit tests without NextIntlClientProvider fall back cleanly.
     const t = useTranslations("common");
-    translated = t("skipToContent");
+    translated = t(key);
   } catch {
     translated = undefined;
   }
   if (override !== undefined) return override || undefined;
-  return useDefault ? (translated ?? "Skip to main content") : undefined;
+  return useDefault ? (translated ?? fallback) : undefined;
 }
 
 /** The frame is also used by local gallery examples; production utilities keep
@@ -72,11 +74,24 @@ export function PublicHeader({
 }) {
   const { APP_TITLE } = useBranding();
   const navigateBack = useBackNavigation(backHref ?? href);
-  const resolvedSkipLabel = useOptionalSkipLabel(skipLabel, defaultSkipLabel);
+  const resolvedSkipLabel = useOptionalCommonLabel(
+    "skipToContent",
+    skipLabel,
+    defaultSkipLabel,
+    "Skip to main content",
+  );
+  const resolvedBackLabel = useOptionalCommonLabel(
+    "goBack",
+    backLabel,
+    true,
+    "Go back",
+  );
+  const isConfiguredBrand = title === undefined || title === APP_TITLE;
   return (
     <PublicHeaderFrame
       href={href}
       title={title ?? APP_TITLE}
+      isBrandTitle={isConfiguredBrand}
       linkTitle={linkTitle}
       hideTitle={hideTitle}
       back={
@@ -84,6 +99,7 @@ export function PublicHeader({
           <BackButton fallbackHref={backHref ?? href} label={backLabel} />
         ) : undefined
       }
+      desktopBackLabel={showBack ? resolvedBackLabel : undefined}
       onDesktopBack={showBack ? navigateBack : undefined}
       navigation={navigation}
       trailingAction={trailingAction}
@@ -105,10 +121,12 @@ export function PublicHeader({
 export function PublicHeaderFrame({
   href = "/",
   back,
+  desktopBackLabel,
   onDesktopBack,
   navigation,
   trailingAction,
   title,
+  isBrandTitle = false,
   linkTitle,
   hideTitle = false,
   help,
@@ -121,9 +139,13 @@ export function PublicHeaderFrame({
   href?: string;
   /** Mobile (`<lg`) left-slot `<` control; also enables the subtle unified `< [PT] Title` button at `lg+`. */
   back?: ReactNode;
+  /** Desktop-only `sr-only` back context announced on the unified `< [PT] Title` lockup. */
+  desktopBackLabel?: string;
   /** Handler invoked when clicking the unified `< [PT] Title` button on desktop (`lg+`). */
   onDesktopBack?: () => void;
   title: string;
+  /** Marks the title as the explicit configured program brand (disables machine translation). */
+  isBrandTitle?: boolean;
   linkTitle?: string;
   hideTitle?: boolean;
   help?: ReactNode;
@@ -166,24 +188,36 @@ export function PublicHeaderFrame({
       title={linkTitle ?? title}
       aria-label={hideTitle ? title : undefined}
       onClick={onDesktopBack ? handleBrandClick : undefined}
-      className={`group/brand focus-visible:ring-accent-500 flex min-h-11 max-w-full min-w-0 items-center gap-2.5 rounded-lg py-1 pr-2 pl-1 text-xl font-bold tracking-tight text-slate-900 transition hover:bg-slate-100/80 hover:text-slate-800 focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden lg:min-h-8 lg:shrink-0 lg:text-lg ${
+      className={`group/brand focus-visible:ring-focus-ring flex min-h-11 max-w-full min-w-0 items-center gap-2.5 rounded-lg py-1 ps-1 pe-2 text-xl font-bold tracking-tight text-slate-900 transition hover:bg-slate-100/80 hover:text-slate-800 focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden lg:min-h-8 lg:shrink-0 lg:text-lg ${
         back
-          ? "lg:-my-0.5 lg:-ml-2 lg:rounded-xl lg:py-1.5 lg:pr-3 lg:pl-2 lg:hover:bg-slate-100/90 lg:active:bg-slate-200/70"
-          : "lg:-ml-1"
+          ? "lg:-my-0.5 lg:-ms-2 lg:rounded-xl lg:py-1.5 lg:ps-2 lg:pe-3 lg:hover:bg-slate-100/90 lg:active:bg-slate-200/70"
+          : "lg:-ms-1"
       }`}
     >
+      {back && !hideTitle ? (
+        <span className="sr-only hidden lg:inline">
+          {desktopBackLabel ?? "Go back"}:{" "}
+        </span>
+      ) : null}
       <span className="inline-flex shrink-0 items-center gap-1.5">
         {back ? (
           <span
             aria-hidden="true"
-            className="hidden text-slate-500 transition duration-150 group-hover/brand:-translate-x-0.5 group-hover/brand:text-slate-900 motion-reduce:transform-none lg:inline-flex rtl:rotate-180 rtl:group-hover/brand:translate-x-0.5"
+            className="hidden text-slate-500 transition duration-150 motion-safe:group-hover/brand:-translate-x-0.5 group-hover/brand:text-slate-900 motion-reduce:transform-none motion-reduce:transition-none lg:inline-flex rtl:rotate-180 motion-safe:rtl:group-hover/brand:translate-x-0.5"
           >
             <ChevronLeftIcon className="h-4 w-4 shrink-0" />
           </span>
         ) : null}
         <BrandMark className="h-8 w-8" />
       </span>
-      {!hideTitle ? <span className="min-w-0 truncate">{title}</span> : null}
+      {!hideTitle ? (
+        <span
+          className="min-w-0 truncate"
+          translate={isBrandTitle ? "no" : undefined}
+        >
+          {title}
+        </span>
+      ) : null}
     </Link>
   );
 
@@ -224,7 +258,7 @@ export function PublicHeaderFrame({
             <>
               <div className="min-w-0">{navigation}</div>
               <div aria-hidden="true" className="hidden lg:block lg:flex-1" />
-              <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-1.5 lg:contents">
+              <div className="ms-auto flex shrink-0 flex-wrap items-center justify-end gap-1.5 lg:contents">
                 <div className="flex shrink-0 items-center gap-1 lg:gap-1.5">
                   {help ? (
                     <div className="shrink-0 empty:hidden">{help}</div>
@@ -232,7 +266,7 @@ export function PublicHeaderFrame({
                   <div className="shrink-0">{theme}</div>
                 </div>
                 <div className="flex shrink-0 items-center gap-2 lg:contents">
-                  <div className="shrink-0 lg:ml-1.5">{language}</div>
+                  <div className="shrink-0 lg:ms-1.5">{language}</div>
                   {trailingAction ? (
                     <>
                       <span
@@ -255,7 +289,7 @@ export function PublicHeaderFrame({
                 <div className="shrink-0">{theme}</div>
               </div>
               <div className="flex shrink-0 items-center gap-2 lg:contents">
-                <div className="shrink-0 lg:ml-1.5">{language}</div>
+                <div className="shrink-0 lg:ms-1.5">{language}</div>
                 {trailingAction ? (
                   <>
                     <span

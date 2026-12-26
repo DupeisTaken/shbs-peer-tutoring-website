@@ -499,9 +499,9 @@ it.each(cases)(
       }),
     );
     await waitFor(() =>
-      expect(screen.getByRole("status").textContent).toContain(
-        "Change applied",
-      ),
+      expect(
+        within(screen.getByRole("dialog")).getByRole("status").textContent,
+      ).toContain("Change applied"),
     );
     expect(state.commit).toHaveBeenLastCalledWith(operation, { id });
   },
@@ -533,9 +533,11 @@ it.each(cases)(
     expect(screen.queryByRole("dialog")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Refresh list" }));
     await waitFor(() =>
-      expect(screen.getByRole("status").textContent).toContain(
-        en.actionReview.applied,
-      ),
+      expect(
+        screen
+          .getAllByRole("status")
+          .some((node) => node.textContent?.includes(en.actionReview.applied)),
+      ).toBe(true),
     );
     expect(state.commit).toHaveBeenCalledExactlyOnceWith(operation, { id });
   },

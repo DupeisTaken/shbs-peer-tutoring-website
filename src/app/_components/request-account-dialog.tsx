@@ -7,7 +7,7 @@ import { minToHm } from "~/lib/time";
 import { formatClientError } from "~/lib/client-error-message";
 import { trpcQueryKey } from "~/lib/trpc-query-key";
 import { ProfileDialog } from "./profile-dialog";
-import { StatePanel } from "./ui/patterns";
+import { ScrollTable, StatePanel } from "./ui/patterns";
 import { QueryFeedback } from "./ui/query-feedback";
 import { DisclosureSection } from "./ui/disclosure-section";
 import { AcademicDetails } from "./academic-profile";
@@ -149,9 +149,11 @@ export function RequestAccountDialog({
                     {ra("accountLabel")}
                   </dt>
                   <dd className="mt-0.5 font-medium break-words text-slate-900">
-                    {data.account.username
-                      ? `@${data.account.username}`
-                      : (data.account.email ?? "—")}
+                    {data.account.username ? (
+                      <span translate="no">@{data.account.username}</span>
+                    ) : (
+                      (data.account.email ?? "—")
+                    )}
                     {data.account.username && data.account.email && (
                       <span className="mt-0.5 block text-xs font-normal [overflow-wrap:anywhere] text-slate-500">
                         {data.account.email}
@@ -271,7 +273,7 @@ export function RequestAccountDialog({
                       utcDayKey(hp.lastSessionDate);
                     return (
                       <details key={hp.pairingId} className="group py-2.5">
-                        <summary className="focus-visible:ring-accent-500 flex min-h-11 cursor-pointer list-none items-start justify-between gap-3 rounded-md focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden lg:min-h-8 [&::-webkit-details-marker]:hidden">
+                        <summary className="focus-visible:ring-focus-ring flex min-h-11 cursor-pointer list-none items-start justify-between gap-3 rounded-md focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden lg:min-h-8 [&::-webkit-details-marker]:hidden">
                           <span className="flex min-w-0 items-start gap-2">
                             <span className="mt-1 shrink-0 text-slate-500">
                               <NativeDisclosureIcon />
@@ -310,7 +312,7 @@ export function RequestAccountDialog({
                               </span>
                             </span>
                           </span>
-                          <span className="shrink-0 text-right text-xs text-slate-600 tabular-nums">
+                          <span className="shrink-0 text-end text-xs text-slate-600 tabular-nums">
                             <span className="block font-medium text-slate-900">
                               {ra("pairingSessionsCount", {
                                 count: hp.totalSessions,
@@ -326,7 +328,7 @@ export function RequestAccountDialog({
                           </span>
                         </summary>
 
-                        <div className="mt-2.5 space-y-2 pl-5">
+                        <div className="mt-2.5 space-y-2 sm:ps-5">
                           {hp.isCurrentTerm && (
                             <p className="text-xs">
                               <Link
@@ -337,17 +339,20 @@ export function RequestAccountDialog({
                               </Link>
                             </p>
                           )}
-                          <div className="overflow-x-auto">
-                            <table className="w-full text-left text-xs">
+                          <ScrollTable
+                            label={`${hp.subject} · ${hp.termName}`}
+                            hint={t("uiPatterns.scrollTable")}
+                          >
+                            <table className="w-full text-start text-xs">
                               <thead>
                                 <tr className="border-b border-slate-200 text-slate-500">
-                                  <th className="py-1.5 pr-3 font-medium">
+                                  <th className="py-1.5 pe-3 text-start font-medium">
                                     {t("tuteeHistory.date")}
                                   </th>
-                                  <th className="py-1.5 pr-3 font-medium">
+                                  <th className="py-1.5 pe-3 text-start font-medium">
                                     {ra("timeColumn")}
                                   </th>
-                                  <th className="py-1.5 font-medium">
+                                  <th className="py-1.5 text-start font-medium">
                                     {t("tuteeHistory.attendance")}
                                   </th>
                                 </tr>
@@ -355,13 +360,13 @@ export function RequestAccountDialog({
                               <tbody className="divide-y divide-slate-100">
                                 {hp.sessions.map((session, sessionIndex) => (
                                   <tr key={`${session.id}:${sessionIndex}`}>
-                                    <td className="py-1.5 pr-3 whitespace-nowrap text-slate-800 tabular-nums">
+                                    <td className="py-1.5 pe-3 whitespace-nowrap text-slate-800 tabular-nums">
                                       {format.dateTime(new Date(session.date), {
                                         dateStyle: "medium",
                                         timeZone: "UTC",
                                       })}
                                     </td>
-                                    <td className="py-1.5 pr-3 whitespace-nowrap text-slate-600 tabular-nums">
+                                    <td className="py-1.5 pe-3 whitespace-nowrap text-slate-600 tabular-nums">
                                       {minToHm(session.startMin)}–
                                       {minToHm(session.endMin)}
                                     </td>
@@ -390,7 +395,7 @@ export function RequestAccountDialog({
                                 ))}
                               </tbody>
                             </table>
-                          </div>
+                          </ScrollTable>
                         </div>
                       </details>
                     );

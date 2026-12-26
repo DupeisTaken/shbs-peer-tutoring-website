@@ -3,11 +3,24 @@
 import type { ReactNode, Ref } from "react";
 import * as nextIntl from "next-intl";
 import {
+  isEnglishErrorLocale,
   localizeAccountError,
-  localizeAccountErrorOrFallback,
+  localizeClientError,
 } from "~/lib/account-error-message";
+import { errorRecoveryKey } from "~/lib/client-error-message";
 import { Button } from "./button";
 import { InlineNotice, StatePanel } from "./patterns";
+
+const NETWORK_ERROR_TITLES: Record<string, string> = {
+  en: "Could not reach the server. Check your connection and try again.",
+  zh: "无法连接到服务器，请检查网络连接后重试。",
+  es: "No se pudo conectar con el servidor. Comprueba tu conexión e inténtalo de nuevo.",
+  fr: "Impossible de joindre le serveur. Vérifiez votre connexion et réessayez.",
+  de: "Der Server konnte nicht erreicht werden. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut.",
+  ja: "サーバーに接続できませんでした。接続を確認してからもう一度お試しください。",
+  ko: "서버에 연결할 수 없습니다. 연결 상태를 확인한 후 다시 시도하세요.",
+  el: "Δεν ήταν δυνατή η σύνδεση με τον διακομιστή. Ελέγξτε τη σύνδεσή σας και προσπαθήστε ξανά.",
+};
 
 const readLocale: () => string = (() => {
   try {
@@ -19,12 +32,60 @@ const readLocale: () => string = (() => {
   }
 })();
 
+type OptionalTranslator = {
+  (key: string): string;
+  has?: (key: string) => boolean;
+};
+
+const readErrorRecoveryTranslations: () => OptionalTranslator | null = (() => {
+  try {
+    return typeof nextIntl.useTranslations === "function"
+      ? () => nextIntl.useTranslations("errorRecovery")
+      : () => null;
+  } catch {
+    return () => null;
+  }
+})();
+
 function useSafeLocale(): string {
   try {
     return readLocale();
   } catch {
     return "en";
   }
+}
+
+function useSafeNetworkErrorCopy(locale: string): string {
+  try {
+    const t = readErrorRecoveryTranslations();
+    if (t && (typeof t.has !== "function" || t.has("network"))) {
+      const value = t("network");
+      if (value && value !== "network" && value !== "errorRecovery.network") {
+        return value;
+      }
+    }
+  } catch {
+    // Provider-less tests fall back to NETWORK_ERROR_TITLES.
+  }
+  const primary = locale.trim().toLowerCase().split(/[-_]/)[0] ?? "en";
+  return NETWORK_ERROR_TITLES[primary] ?? NETWORK_ERROR_TITLES.en!;
+}
+
+function localizeQueryErrorTitle(
+  errorTitle: string,
+  locale: string,
+  networkFallback: string,
+): string {
+  const mapped = localizeAccountError(errorTitle, locale);
+  if (mapped !== errorTitle) return mapped;
+  if (
+    !isEnglishErrorLocale(locale) &&
+    (errorRecoveryKey({ message: errorTitle }) === "errorRecovery.network" ||
+      /^offline$/i.test(errorTitle.trim()))
+  ) {
+    return networkFallback;
+  }
+  return errorTitle;
 }
 
 export type QueryFeedbackProps = {
@@ -61,11 +122,16 @@ export function QueryFeedback({
   headingAs = "h3",
 }: QueryFeedbackProps) {
   const locale = useSafeLocale();
+  const networkCopy = useSafeNetworkErrorCopy(locale);
   if (error) {
-    const localizedTitle = localizeAccountError(errorTitle, locale);
+    const localizedTitle = localizeQueryErrorTitle(
+      errorTitle,
+      locale,
+      networkCopy,
+    );
     const resolvedDetail =
       typeof errorDetail === "string"
-        ? localizeAccountErrorOrFallback(errorDetail, locale, "") || undefined
+        ? localizeClientError(errorDetail, locale, "") || undefined
         : errorDetail;
     const localizedDetail =
       typeof resolvedDetail === "string" &&

@@ -88,11 +88,16 @@ export function AvailabilitySummary({
                   return (
                     <span
                       key={`${day}-${slot.startMin}-${slot.endMin}`}
-                      className="whitespace-nowrap"
+                      className={
+                        slotLabel
+                          ? "min-w-0 [overflow-wrap:anywhere]"
+                          : "min-w-0 whitespace-normal"
+                      }
                     >
                       <span>
                         {slotLabel ? `${slotLabel} (` : ""}
-                        {minToHm(slot.startMin)}–{minToHm(slot.endMin)}
+                        {minToHm(slot.startMin)}–<wbr />
+                        {minToHm(slot.endMin)}
                         {slotLabel ? ")" : ""}
                       </span>
                       {idx < daySlots.length - 1 && (

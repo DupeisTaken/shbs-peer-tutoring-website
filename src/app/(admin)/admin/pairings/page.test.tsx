@@ -8,7 +8,7 @@ import {
   screen,
   within,
 } from "@testing-library/react";
-import { NextIntlClientProvider } from "next-intl";
+import { createTranslator, NextIntlClientProvider } from "next-intl";
 import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import en from "../../../../../messages/en.json";
 import zh from "../../../../../messages/zh.json";
@@ -1101,7 +1101,10 @@ it.each([
         ],
       ],
       [
-        messages.roomAllocation.needsRoomReservations.replace("{count}", "2"),
+        createTranslator({ locale, messages })(
+          "roomAllocation.needsRoomReservations",
+          { count: 2 },
+        ),
         ["roomless", "member-a", "member-b"],
       ],
       [messages.roomAllocation.all, all],
@@ -1287,4 +1290,37 @@ it("opens Retry Room Allocation in a neutral modal with primary confirm button (
       name: en.roomAllocation.retryAllocation,
     }).className,
   ).toContain("btn-primary");
+});
+
+it("filters pairings by any member of a saved group while keeping all members intact, clears on hash arrival, and shows filter-aware empty state", () => {
+  state.rows = savedGroupRows("member-a");
+  const scroll = revealSpy();
+  mount("en");
+
+  // Room schedule lives inside a disclosure rather than expanding inline above the table.
+  const scheduleSummary = screen.getByText(en.admin.pairings.roomSchedule);
+  expect(scheduleSummary.closest("details")?.open).toBe(false);
+
+  const searchInput = screen.getByRole("searchbox", {
+    name: en.admin.pairings.searchPairings,
+  });
+  // Searching "Mathematics" matches member-b and retains its companion member-a.
+  fireEvent.change(searchInput, { target: { value: "Mathematics" } });
+  expect(document.getElementById("member-a")).toBeTruthy();
+  expect(document.getElementById("member-b")).toBeTruthy();
+  expect(document.getElementById("independent")).toBeNull();
+
+  // No-match search renders filter-aware empty state with Reset Filters action.
+  fireEvent.change(searchInput, { target: { value: "NonexistentQuery" } });
+  expect(screen.getByText(en.roomAllocation.noMatches)).toBeTruthy();
+  expect(screen.queryByText(en.roomAllocation.empty)).toBeNull();
+
+  // Hash arrival to a hidden record clears conflicting search and reveals the target.
+  act(() => {
+    window.history.replaceState(null, "", "/admin/pairings#independent");
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  });
+  expect(document.activeElement).toBe(document.getElementById("independent"));
+  expect((searchInput as HTMLInputElement).value).toBe("");
+  expect(scroll).toHaveBeenCalledOnce();
 });

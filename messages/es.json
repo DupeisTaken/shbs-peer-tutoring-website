@@ -1,7 +1,8 @@
 {
   "helpNav": {
     "title": "Centro de ayuda",
-    "downloads": "Manuales PDF"
+    "downloads": "Manuales PDF",
+    "guideCount": "{count, plural, one {# guía} other {# guías}}"
   },
   "recoveryWorkflow": {
     "adoptionPending": "Tu solicitud se ha guardado. Termina de confirmar tu correo electrónico y avisa al personal si necesitas ayuda para vincular tu borrador anterior.",
@@ -189,7 +190,7 @@
     "warningPopupHoldNote": "Si envías, las horas de servicio de esta sesión quedarán en 0 pendientes de revisión administrativa, y tanto tú como la administración recibiréis un aviso.",
     "warningPopupQuestion": "¿Seguro que quieres enviarla?",
     "warningPopupEdit": "Editar",
-    "warningPopupSubmit": "Enviar",
+    "warningPopupSubmit": "Enviar de todos modos",
     "warningReason": {
       "stale_cohort_version": "El horario de esta sesión cambió mientras registrabas la asistencia.",
       "source_changed": "La lista de estudiantes o el horario semanal del emparejamiento cambió.",
@@ -262,8 +263,14 @@
     "excuseAfterMoreWillAwardRed": "Después de esta justificación, {count, plural, one {# ausencia justificada más emitirá} other {# ausencias justificadas más emitirán}} una tarjeta roja. Reprograma si puedes.",
     "excuseAfterMoreWillAwardRedIfApproved": "Si se aprueba esta justificación tardía, {count, plural, one {# ausencia justificada más emitirá} other {# ausencias justificadas más emitirán}} una tarjeta roja. Reprograma si puedes.",
     "excuseAfterMoreWillAwardRedAfterStart": "Si se aprueba esta justificación tardía, {count, plural, one {# ausencia justificada más emitirá} other {# ausencias justificadas más emitirán}} una tarjeta roja.",
-    "dateAfterQuarterEnd": "Elige una fecha igual o anterior a la fecha de fin del trimestre ({date}).",
-    "extraQuarterEndHelp": "El trimestre termina el {date}: las sesiones extra deben programarse en esa fecha o antes."
+    "dateAfterQuarterEnd": "Elige una fecha igual o anterior a la fecha de fin del periodo ({date}).",
+    "extraQuarterEndHelp": "El periodo actual termina el {date}; las sesiones adicionales deben programarse hasta esa fecha inclusive.",
+    "durationMinutes": "{minutes} min",
+    "dateAfterPeriodEnd": "Elige una fecha en o antes del {date} (fin de este período de tutoría).",
+    "extraPeriodEndHelp": "Las sesiones extra de este período deben programarse en o antes del {date}.",
+    "emptyFiltered": "Ninguna sesión coincide con este filtro.",
+    "showAllSessions": "Mostrar todas las sesiones",
+    "historicalRequests": "Solicitudes de horario anteriores"
   },
   "nextRecruitment": {
     "savedForTarget": "Apertura guardada para {name}.",
@@ -522,7 +529,8 @@
     "savesAutomatically": "Los cambios se guardan automáticamente",
     "edit": "Editar detalles",
     "editTitle": "{tutor} · {subject}",
-    "refreshFailed": "El cambio se ha guardado. Actualiza los registros de asignaturas antes de hacer otro cambio."
+    "refreshFailed": "El cambio se ha guardado. Actualiza los registros de asignaturas antes de hacer otro cambio.",
+    "summaryLine": "{qualified} calificadas · {willing} disponible · {unwilling} no disponible · {unknown} sin definir"
   },
   "messaging": {
     "privacyTitle": "Mensajes privados",
@@ -607,7 +615,14 @@
     "cancelReply": "Cancelar Respuesta",
     "replyDraftHelp": "Se conserva tu borrador anterior. Al cancelar, también se conserva este borrador de respuesta en la página.",
     "permissionsDestination": "Permisos de mensajería en Configuración del programa",
-    "privacyDetails": "Más sobre mensajes anteriores"
+    "privacyDetails": "Más sobre mensajes anteriores",
+    "newMessageJump": "Nuevo mensaje",
+    "filterAll": "Todos",
+    "filterUnread": "No leídos",
+    "filterLabel": "Filtrar mensajes",
+    "emptyUnread": "No hay mensajes sin leer.",
+    "replyExcerptLabel": "Respondiendo a:",
+    "reviewOpened": "Mensaje abierto para revisión de supervisión."
   },
   "common": {
     "cancel": "Cancelar",
@@ -855,7 +870,9 @@
     "availability": {
       "title": "Mis horarios disponibles",
       "help": "Marca los horarios en los que puedes enseñar. Ayudan a los coordinadores a programarte.",
-      "edit": "Editar disponibilidad"
+      "edit": "Editar disponibilidad",
+      "summarySlots": "{count, plural, one {# franja horaria seleccionada} other {# franjas horarias seleccionadas}}",
+      "summaryWorkloadLabel": "Máximo preferido"
     },
     "attendance": {
       "title": "Registrar asistencia",
@@ -942,7 +959,9 @@
       "delete": "Eliminar",
       "searchTutees": "Buscar estudiantes",
       "selectedTutees": "{count} seleccionados",
-      "removeSelected": "Quitar a {name}"
+      "removeSelected": "Quitar a {name}",
+      "searchPairings": "Buscar emparejamientos",
+      "searchPlaceholder": "Tutor, estudiante, asignatura o aula"
     },
     "tutors": {
       "title": "Lista de tutores",
@@ -1701,7 +1720,13 @@
       "exemptInactive": "Inactivo",
       "markAllPresent": "Marcar sin registro como presente",
       "periodCurrentBadge": "Actual: {period}",
-      "countStatus": "{count} {status}"
+      "countStatus": "{count} {status}",
+      "codes": {
+        "present": "P",
+        "excusedAbsent": "AJ",
+        "unexcusedAbsent": "AI",
+        "exempt": "E"
+      }
     },
     "timeslots": {
       "title": "Horarios",
@@ -1844,7 +1869,8 @@
       "editSharedRule": "Editar",
       "editSharedPeriods": "Editar periodos ({count})",
       "manageTimeSlots": "Editar franjas horarias",
-      "toggleSlotAvailability": "Haz clic en cualquier franja para personalizar las franjas permitidas de esta aula."
+      "toggleSlotAvailability": "Haz clic en cualquier franja para personalizar las franjas permitidas de esta aula.",
+      "timePlaceholder": "HH:MM"
     },
     "courses": {
       "title": "Materias y niveles",
@@ -1975,7 +2001,7 @@
         "bodyPlaceholder": "Escribe la política en Markdown…",
         "notTranslated": "aún no traducido",
         "notTranslatedShort": "no traducido",
-        "slugLabel": "Identificador",
+        "slugLabel": "Identificador de política",
         "lastEdited": "· Markdown · última edición {date}",
         "editedBy": "por {who}",
         "saving": "Guardando…",
@@ -2761,7 +2787,9 @@
       "compactHelp": "Revisa aquí las tareas pendientes. Cada solicitud conserva su propia revisión y guardado.",
       "confirmScheduleEffective": "¿Cambiar {subject} a «{slot}»? Las sesiones programadas antes del {date} se mantienen sin cambios y el nuevo horario entra en vigor a partir del {date}. Las próximas sesiones elegibles se pueden mover desde Horario.",
       "awaitingVoteCount": "Pendientes de tu voto ({count})",
-      "readyForDecisionCount": "Listas para decisión de presidencia ({count})"
+      "readyForDecisionCount": "Listas para decisión de presidencia ({count})",
+      "overdueAttendance": "{count, plural, one {# sesión pendiente de asistencia} other {# sesiones pendientes de asistencia}}",
+      "pendingReschedules": "{count, plural, one {# solicitud de horario pendiente} other {# solicitudes de horario pendientes}}"
     },
     "activate": {
       "title": "Confirma tu disponibilidad",
@@ -2863,7 +2891,10 @@
       "rejectLateExcuseOption": "Ausente injustificado (Rechazar tardía)",
       "lateExcusePendingSummary": "Justificación tardía enviada por el estudiante (pendiente de decisión)",
       "selfExcusedSummary": "Ausencia justificada enviada por el estudiante",
-      "selfExcuseHelp": "Los estudiantes envían sus ausencias justificadas desde su horario. Aquí solo puede seleccionarse Presente o Ausente injustificado salvo que exista una justificación."
+      "selfExcuseHelp": "Los estudiantes envían sus ausencias justificadas desde su horario. Aquí solo puede seleccionarse Presente o Ausente injustificado salvo que exista una justificación.",
+      "setStartNow": "Establecer hora de inicio a ahora",
+      "setEndNow": "Establecer hora de fin a ahora",
+      "recordNextOverdue": "Registrar la siguiente sesión pendiente"
     },
     "pairings": {
       "loading": "Cargando…",
@@ -3325,7 +3356,8 @@
       "title": "Notificaciones",
       "markAllRead": "Marcar todo como leído",
       "empty": "Nada por ahora.",
-      "unreadLabel": "{title} ({count} sin leer)"
+      "unreadLabel": "{title} ({count} sin leer)",
+      "unread": "No leído"
     },
     "signOut": {
       "label": "Cerrar sesión"
@@ -3408,7 +3440,15 @@
     "addLanguageName": "Nombre (p. ej. Français)",
     "addLanguageBtn": "Agregar idioma",
     "newLanguageHint": "Los idiomas nuevos empiezan ocultos y se pueden habilitar cuando sus traducciones estén listas.",
-    "back": "Volver"
+    "back": "Volver",
+    "filterLabel": "Filtrar textos",
+    "filterAll": "Todos",
+    "filterUntranslated": "Sin traducir",
+    "filterEdited": "Editados",
+    "clearSearch": "Limpiar",
+    "resetKey": "Restablecer {key}",
+    "tooManyMatches": "Mostrando {shown} de {total} claves coincidentes. Reduce tu búsqueda o filtro para ver más.",
+    "languageSaved": "Configuración de idiomas guardada."
   },
   "account": {
     "title": "Cuenta",
@@ -3433,7 +3473,8 @@
       "notifications": "Notificaciones",
       "access": "Acceso y membresía",
       "membership": "Membresía y acceso"
-    }
+    },
+    "usernameManagedByStaff": "Nombre de usuario — administrado por el equipo"
   },
   "crew": {
     "brand": "{team} · Ronda",
@@ -3475,7 +3516,16 @@
         "reasonLabel": "Motivo de salida"
       },
       "statusLabel": "Estado de ronda",
-      "noteLabel": "Nota de la ronda"
+      "noteLabel": "Nota de la ronda",
+      "recordedAt": "Registrado a las {time}",
+      "creditHint": "Tu último patrullaje acreditado fue hace menos de 20 minutos. La próxima ventana de crédito abre alrededor de las {time}, aunque puedes enviar observaciones en cualquier momento.",
+      "manageInAccount": "Administrar membresía de Crew en Configuración de cuenta",
+      "membership": {
+        "title": "Membresía de Crew",
+        "statusActive": "Miembro activo de Crew",
+        "statusOptedOut": "Dado de baja de Crew",
+        "statusInactive": "Miembro inactivo de Crew"
+      }
     }
   },
   "suspended": {
@@ -3618,7 +3668,15 @@
     "retryRead": "Reintentar actualización",
     "identityReadFailed": "No se pudo cargar el acceso de la cuenta. Reintenta antes de editar traducciones.",
     "rejectConfirmTitle": "¿Rechazar borrador de traducción?",
-    "rejectConfirmHelp": "¿Rechazar este borrador sin publicarlo? El borrador se conserva en el historial y no cambiará el texto publicado."
+    "rejectConfirmHelp": "¿Rechazar este borrador sin publicarlo? El borrador se conserva en el historial y no cambiará el texto publicado.",
+    "englishSource": "Texto original en inglés",
+    "currentLive": "Versión actual",
+    "proposedDraft": "Borrador propuesto",
+    "notSet": "Sin definir",
+    "previewMarkdown": "Vista previa de Markdown",
+    "hidePreview": "Ocultar vista previa",
+    "editText": "Editar",
+    "draftApproved": "Borrador publicado."
   },
   "workflows": {
     "interviewsDisabledHistory": "Las entrevistas están deshabilitadas. Los registros existentes siguen disponibles; habilita las entrevistas para registrar la finalización.",
@@ -3824,7 +3882,9 @@
     "requestIncomplete": "Inscripción incompleta",
     "requestConfirmed": "Solicitud confirmada",
     "incompleteHelp": "Falta verificar el correo o completar la revisión final de la cuenta.",
-    "phoneReview": "Teléfono: {phone}"
+    "phoneReview": "Teléfono: {phone}",
+    "wrongEmailAction": "¿Correo incorrecto? Volver a editar",
+    "wrongEmailNotice": "Al volver se conservan tus respuestas para que puedas enviarlas con un correo corregido. Tu solicitud anterior sin verificar seguirá vigente hasta que expire."
   },
   "workflow": {
     "actionFailed": "No se pudo confirmar esta acción. Tu borrador se mantiene.",
@@ -3930,7 +3990,7 @@
     "approve": "Aprobar solicitud",
     "deny": "Rechazar solicitud",
     "denyConsequences": "Esto cierra la solicitud sin cambiar la petición actual ni la asignación de tutor. Se notificará al estudiante y a los tutores correspondientes.",
-    "approveAbortConsequences": "La aprobación finaliza la participación de este estudiante durante todo el trimestre actual, libera todas las asignaciones de tutor y cierra permanentemente esta solicitud. Se bloquearán nuevas solicitudes de este estudiante en el mismo trimestre. Esta acción no se puede deshacer.",
+    "approveAbortConsequences": "La aprobación finaliza la participación de este estudiante durante todo el periodo actual, libera todas las asignaciones de tutores y cierra permanentemente esta solicitud. No podrá volver a solicitar durante el mismo periodo. Esta acción no se puede deshacer.",
     "approveScheduleConsequences": "Libera solo este emparejamiento y devuelve la materia al emparejamiento con su prioridad original. Los demás emparejamientos siguen activos.",
     "legacyRequests": "Solicitudes ingresadas por personal / anteriores",
     "policySetupTitle": "Las políticas de participación no están listas",
@@ -3952,7 +4012,8 @@
       "applyAbort": "Solicitar baja de este semestre",
       "abortConsequences": "Esto solicita dejar las tutorías por el resto del semestre. Tus sesiones actuales continúan hasta que el personal la apruebe. Una vez aprobada, tus emparejamientos finalizan, se notifica a tus tutores y no podrás postular de nuevo este semestre.",
       "approveAbortConsequences": "La aprobación finaliza la participación de este estudiante durante todo el semestre actual, libera todas las asignaciones de tutor y cierra permanentemente esta solicitud. Se bloquearán nuevas solicitudes de este estudiante en el mismo semestre. Esta acción no se puede deshacer.",
-      "legacyWithdrawalHelp": "Puedes pedir al personal retirarte de todas las tutorías de este semestre. Tu participación no cambia hasta que se apruebe. Una vez aprobada, no podrás inscribirte de nuevo en el mismo semestre."
+      "legacyWithdrawalHelp": "Puedes pedir al personal retirarte de todas las tutorías de este semestre. Tu participación no cambia hasta que se apruebe. Una vez aprobada, no podrás inscribirte de nuevo en el mismo semestre.",
+      "stateAborted": "Dejó el programa este semestre"
     },
     "selfServiceSource": "Autoservicio",
     "unknownSource": "Registro anterior",
@@ -4517,7 +4578,7 @@
         "admin_batchUpdateRoomUnavailabilities": "Actualizar periodos bloqueados en varias aulas",
         "program_setSignupContactOptions": "Cambiar métodos de contacto y ejemplos de inscripción",
         "program_setTimingSettings": "Cambiar plazos e intervalos del programa",
-        "program_setPeriodEndDate": "Definir o borrar la fecha de fin del trimestre activo"
+        "program_setPeriodEndDate": "Establecer o borrar la fecha de fin del periodo actual"
       },
       "decisionRequestHelp": "Aprobar y aplicar ejecuta la acción solicitada, incluso cuando esta consiste en rechazar una solicitud. Rechazar con comentarios descarta esta propuesta sin aplicar cambios. Añade una nota para explicar tu decisión.",
       "confirmPassword": "Confirma la contraseña de tu cuenta",
@@ -5632,6 +5693,19 @@
       "refreshFailed": "La disponibilidad se guardó, pero falló la actualización. Reintenta para ver los horarios más recientes.",
       "multiSubjectHelp": "Como tu solicitud incluye {count} asignaturas activas, selecciona al menos {count} franjas horarias.",
       "selectAtLeastForSubjects": "Elige al menos {count} franjas horarias activas para tus {count} asignaturas activas."
+    },
+    "requestStatus": {
+      "pendingVerification": "Pendiente de verificación de correo",
+      "awaitingAssignment": "Esperando asignación de tutor",
+      "partialAssignment": "{assigned} de {total} materias asignadas",
+      "assigned": "Tutor asignado"
+    },
+    "whatHappensNext": {
+      "title": "Qué sucede a continuación",
+      "pendingVerification": "Verifica tu correo electrónico para confirmar tu solicitud y conservar tu prioridad en la cola.",
+      "awaitingAssignment": "El equipo revisa las solicitudes abiertas en orden de envío y te asigna un tutor compatible con tus materias y horarios. Recibirás una notificación al asignarte.",
+      "partialAssignment": "Tu materia asignada aparece en Horario. Las demás materias solicitadas permanecen en la cola mientras se asigna otro tutor.",
+      "assigned": "Tu tutor confirmará tu horario semanal y salón. Las próximas sesiones con fecha aparecerán en Horario."
     }
   },
   "accountProfile": {
@@ -5713,7 +5787,9 @@
     "verifiedNotice": "Correo verificado. Ya puedes usarlo para acceder, recuperar la cuenta o hacerlo principal.",
     "saved": "Correos guardados.",
     "optional": "Los correos secundarios son opcionales. El correo principal basta para configurar y usar la cuenta.",
-    "bindingDisabled": "La administración ha desactivado la vinculación de correos secundarios. Los existentes siguen disponibles para iniciar sesión, recuperar la cuenta, establecerlos como principal o eliminarlos; aquí no se pueden añadir ni verificar nuevos correos."
+    "bindingDisabled": "La administración ha desactivado la vinculación de correos secundarios. Los existentes siguen disponibles para iniciar sesión, recuperar la cuenta, establecerlos como principal o eliminarlos; aquí no se pueden añadir ni verificar nuevos correos.",
+    "passwordRequiredToResend": "Vuelve a ingresar tu contraseña actual arriba para reenviar el código de verificación.",
+    "focusPassword": "Ir a contraseña actual"
   },
   "emailPreferences": {
     "language": "Idioma del correo",
@@ -5816,7 +5892,7 @@
     "loadError": "No se pudieron cargar las cualificaciones. Actualiza para intentarlo de nuevo.",
     "warningTitle": "¿Asignar a un tutor sin esta cualificación?",
     "warningHelp": "Revisa la discrepancia abajo. Espera dos segundos y luego confirma o cancela explícitamente. Las reglas habituales de asignación y horario siguen aplicándose.",
-    "checking": "Comprobando asignación",
+    "checking": "Comprobando asignación…",
     "checkingHelp": "Comprobando las cualificaciones registradas de este tutor.",
     "mismatch": "{tutor} no tiene una cualificación aprobada para {subject}.",
     "cancel": "Cancelar",
@@ -5824,7 +5900,13 @@
     "wait": "Confirmar en {seconds} s",
     "working": "Asignando…",
     "retry": "Revisar de nuevo",
-    "confirmationExpired": "Esta confirmación expiró. Revisa de nuevo antes de confirmar."
+    "confirmationExpired": "Esta confirmación expiró. Revisa de nuevo antes de confirmar.",
+    "checkingTitle": "Comprobando asignación",
+    "willing": "Dispuesto",
+    "unwilling": "No dispuesto",
+    "willingnessUnknown": "Disposición ?",
+    "mutualSlots": "{count, plural, one {# horario en común} other {# horarios en común}}",
+    "matchingUnknown": "Coincidencia ?"
   },
   "qualificationRequests": {
     "completedCount": "({count} completadas)",
@@ -6077,7 +6159,11 @@
     "scrollTable": "Desplázate horizontalmente para comparar todas las columnas.",
     "deleteMeeting": "¿Eliminar la reunión?",
     "deleteMeetingHelp": "¿Eliminar «{title}» y sus registros de asistencia? Esta acción no se puede deshacer.",
-    "attendanceFor": "Asistencia de {name}"
+    "attendanceFor": "Asistencia de {name}",
+    "discardChangesTitle": "¿Descartar los cambios sin guardar?",
+    "discardChangesBody": "Si cierras ahora, se perderán los cambios sin guardar.",
+    "keepEditing": "Seguir editando",
+    "discardChanges": "Descartar cambios"
   },
   "tablePatterns": {
     "actions": "Acciones",
@@ -6240,7 +6326,8 @@
     "changed": "Este ajuste cambió en otra sesión. Recarga el estado antes de intentarlo de nuevo.",
     "billingBoundary": "Desactivar esta opción detiene las comprobaciones aquí, pero no cambia tu plan de facturación de Aliyun.",
     "privacy": "La verificación usa Aliyun en China continental para procesar señales del dispositivo y de interacción.",
-    "privacyLink": "Aviso de privacidad"
+    "privacyLink": "Aviso de privacidad",
+    "retryHint": "Borra este error para que puedas enviar de nuevo y realizar una verificación nueva."
   },
   "pastTutors": {
     "show": "Mostrar tutores anteriores",
@@ -6542,7 +6629,7 @@
     "revision": "Revisión {revision}",
     "title": "Correcciones académicas",
     "intro": "Corrige la evidencia académica histórica de registros de participantes, incluidas personas sin cuenta. Los registros originales y los datos académicos actuales de la cuenta siguen separados.",
-    "atomicHelp": "Cada lote guarda todos los registros juntos. Un registro desactualizado, conflicto de propiedad o error al guardar deja todo el lote sin cambios.",
+    "atomicHelp": "Cada lote guarda todos los registros juntos. Si algún registro cambió en otro lugar, tiene un conflicto de titularidad o no se puede guardar, todo el lote permanece sin cambios.",
     "coordinatorHelp": "El Administrador y el Responsable aplican los cambios directamente. Los coordinadores solicitan aprobación del Administrador.",
     "csvTitle": "Corregir con CSV",
     "csvHelp": "Descarga los registros seleccionados (o esta página), mantén recordId y expectedFingerprint sin cambios, edita valores y añade evidencia y motivo. Sube hasta 50 filas / 256 KiB. Usa \\N para grado o año desconocido. Los nombres nunca se usan para emparejar registros.",
@@ -6564,7 +6651,7 @@
     "next": "Siguiente",
     "page": "Página {page}",
     "selected": "Registros seleccionados ({count})",
-    "draftHelp": "Dejar el grado o año en blanco significa desconocido. Introduce el periodo que describe la evidencia, no el año escolar actual. Se admiten grados sin normalizar de otros sistemas escolares. Actualizar no reemplaza tu borrador ni su versión.",
+    "draftHelp": "Dejar el grado o año en blanco significa desconocido. Indica el periodo que describen los registros, no el año escolar actual. Se admiten grados de otros sistemas escolares. Actualizar conserva tus cambios sin guardar.",
     "rawGrade": "Grado histórico (texto original)",
     "schoolYear": "Año escolar de referencia",
     "evidence": "Evidencia de corrección",
@@ -6821,7 +6908,8 @@
     "verifyEmailHelp": "Verifica tu correo para vincular esta invitación a tu cuenta.",
     "sendVerification": "Enviar código de verificación",
     "addAccess": "Añadir acceso con una invitación",
-    "addAccessHelp": "Introduce una invitación para añadir acceso de tutor, ronda o gestión a tu cuenta existente."
+    "addAccessHelp": "Introduce una invitación para añadir acceso de tutor, ronda o gestión a tu cuenta existente.",
+    "redeemCode": "Canjear código de invitación"
   },
   "unsubscribe": {
     "title": "Preferencias de Correo",
@@ -7115,7 +7203,8 @@
     "droppedEditPriorityWarning": "Guardar cambios en una asignatura dada de baja desbloquea esta opción y restablece tu prioridad de emparejamiento al momento actual.",
     "managedNotice": "Anulación de personal de último recurso: pide al estudiante que edite sus propios datos, disponibilidad o asignaturas sin asignar en el espacio de estudiante siempre que sea posible. Usa este editor solo cuando los flujos habituales no puedan resolver el caso.",
     "managedReasonLabel": "Motivo de la anulación del personal",
-    "managedReasonPlaceholder": "Explica por qué la autoedición del estudiante o la revisión habitual no pudieron resolver esto"
+    "managedReasonPlaceholder": "Explica por qué la autoedición del estudiante o la revisión habitual no pudieron resolver esto",
+    "viewSavedPolicy": "Ver texto de política guardado"
   },
   "signupAppeal": {
     "title": "Revisar solicitud marcada",
@@ -7806,7 +7895,7 @@
     "reloadFailed": "No se pudo recargar la preferencia. Tu borrador y la versión original se conservan.",
     "countHeading": "Bloques asignados",
     "preferenceHeading": "Máximo preferido",
-    "staffHelp": "Carga aproximada del trimestre actual; cada grupo válido guardado cuenta como uno, incluidos los grupos pendientes de horario. Otras asignaciones cuentan por separado.",
+    "staffHelp": "Carga aproximada del periodo actual; cada grupo guardado válido cuenta una vez, incluidos los pendientes de horario. Las demás asignaciones cuentan por separado.",
     "confirmTitle": "¿Asignar por encima de las sesiones preferidas?",
     "continue": "Continuar",
     "reviewAssignment": "Probar asignar una sesión",
@@ -7863,7 +7952,8 @@
     "room": "Aula",
     "versionConflict": "Cambió la asignación de aula guardada. Recarga el emparejamiento antes de guardar de nuevo.",
     "groupScope": "Los cambios solo de aula afectan al grupo combinado: {subjects}.",
-    "needsRoomReservations": "Necesita aula ({count} reservas)"
+    "needsRoomReservations": "Necesita aula ({count} reservas)",
+    "noMatches": "Ningún emparejamiento coincide con el filtro o la búsqueda actual."
   },
   "tutorUpcoming": {
     "interviewsTitle": "Próximas entrevistas",
@@ -8551,7 +8641,7 @@
     "help": "Elige las tutorías que quieres continuar de {source} a {target}.",
     "deadline": "Únete antes de {time} ({zone}).",
     "remaining": "{minutes, plural, one {Queda # minuto} other {Quedan # minutos}}",
-    "loading": "Cargando tutorías anteriores",
+    "loading": "Cargando emparejamientos anteriores…",
     "loadFailed": "No se pudieron cargar las tutorías anteriores.",
     "refreshReadFailed": "No se pudieron comprobar los datos actuales. Tu selección se conserva.",
     "retry": "Reintentar",
@@ -8681,7 +8771,7 @@
     "addExtra": "Añadir sesión extra",
     "sessionsHelp": "Elige una pareja activa o una sesión próxima para organizar una sesión extra de 45 minutos.",
     "openPairings": "Ver parejas",
-    "noExtraSource": "Para añadir una sesión extra se necesita una pareja activa en el trimestre actual.",
+    "noExtraSource": "Se necesita un emparejamiento activo en el periodo actual para agregar una sesión adicional.",
     "upcoming": "Próximos",
     "upcomingHelp": "Tres asuntos: primero los que requieren una acción y después los próximos eventos más cercanos. Las sesiones sin asistencia registrada y las entrevistas pendientes de decisión siguen visibles.",
     "nothingUpcoming": "No hay asuntos pendientes.",
@@ -8709,7 +8799,8 @@
       "reviewMeeting": "Próxima reunión"
     },
     "moreAttendance": "Hay más sesiones pendientes. Registra la asistencia de las sesiones cargadas para que las anteriores aparezcan en Próximos, o consúltalas en Historial.",
-    "noExtraAfterQuarterEnd": "Este trimestre terminó el {date}. Añadir sesión extra solo está disponible hasta la fecha de fin del trimestre."
+    "noExtraAfterQuarterEnd": "El periodo actual terminó el {date}. Agregar una sesión adicional solo está disponible hasta la fecha de fin del periodo.",
+    "noExtraAfterPeriodEnd": "Las sesiones extra están cerradas después del {date} (fin de este período)."
   },
   "notificationPreferences": {
     "title": "Preferencias de notificaciones",
@@ -9684,11 +9775,11 @@
   "programEndDate": {
     "title": "Fecha de fin del trimestre",
     "semesterTitle": "Fecha de fin del semestre",
-    "help": "Define el último día de {period} de forma independiente a las renovaciones trimestrales. Añadir sesión extra y nuevas sesiones solo están disponibles en esta fecha o antes; cambiarla no inicia ni cancela ninguna renovación.",
-    "loading": "Cargando fecha de fin…",
+    "help": "Define el último día de {period} de forma independiente a las actualizaciones del programa. Agregar sesiones adicionales y programar nuevas sesiones solo está disponible hasta esa fecha inclusive.",
+    "loading": "Cargando fecha de fin del periodo…",
     "dateLabel": "Último día del trimestre (inclusive)",
     "semesterDateLabel": "Último día del semestre (inclusive)",
-    "extraCutoffHint": "Las sesiones y las sesiones extra siguen disponibles hasta esta fecha, incluso durante descansos escolares largos mientras el trimestre continúa.",
+    "extraCutoffHint": "Las sesiones y la opción de agregar sesiones adicionales siguen disponibles hasta esta fecha, incluso durante recesos escolares prolongados del periodo actual.",
     "currentBadge": "Termina el {date}",
     "unsetBadge": "Sin fecha de fin",
     "independentRefreshNote": "Hay una renovación programada para {refreshAt}. La renovación y esta fecha de fin funcionan por separado; las nuevas sesiones deben caber antes del límite más temprano.",
@@ -9696,9 +9787,14 @@
     "save": "Guardar fecha de fin",
     "savedDate": "Fecha de fin {date} guardada.",
     "savedWithClosedRequests": "Fecha de fin {date} guardada y {count} solicitud(es) pendiente(s) posterior(es) cerrada(s).",
-    "clearedDate": "Fecha de fin del trimestre borrada.",
+    "clearedDate": "Se borró la fecha de fin del periodo.",
     "futureScheduledNotice": "Aún hay {count} sesión(es) publicada(s) después del {date}. Los registros existentes se conservan; no se podrán programar nuevas sesiones ni sesiones extra después del {date}.",
     "invalidDate": "Elige una fecha de calendario válida.",
-    "beforeStartDate": "La fecha de fin debe ser igual o posterior a la fecha de inicio ({startDate})."
+    "beforeStartDate": "La fecha de fin debe ser igual o posterior a la fecha de inicio ({startDate}).",
+    "periodTitle": "Fecha de fin del período",
+    "periodLoading": "Cargando fecha de fin del período…",
+    "semesterHelp": "Define el último día de {period} independientemente de las actualizaciones del semestre. Agregar sesión extra y programar nuevas sesiones solo está disponible hasta esta fecha, y cambiarla nunca inicia ni cancela una actualización.",
+    "semesterClearedDate": "Se borró la fecha de fin del semestre.",
+    "semesterExtraCutoffHint": "Las sesiones y Agregar sesión extra permanecen disponibles hasta esta fecha, incluso durante recesos escolares de varias semanas dentro del semestre."
   }
 }

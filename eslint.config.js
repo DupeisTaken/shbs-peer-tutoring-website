@@ -54,6 +54,21 @@ export default tseslint.config(
       "react/jsx-uses-react": "off",
       "react/jsx-uses-vars": "off",
       "react/jsx-no-undef": "off",
+
+      // High-signal JSX accessibility guardrails layered atop eslint-config-next's baseline.
+      "jsx-a11y/label-has-associated-control": [
+        "error",
+        { assert: "either", depth: 3 },
+      ],
+      "jsx-a11y/click-events-have-key-events": "error",
+      "jsx-a11y/no-static-element-interactions": "error",
+      "jsx-a11y/interactive-supports-focus": "error",
+      "jsx-a11y/heading-has-content": "error",
+      "jsx-a11y/anchor-is-valid": "error",
+      "jsx-a11y/no-autofocus": ["error", { ignoreNonDOM: true }],
+      "jsx-a11y/tabindex-no-positive": "error",
+      "jsx-a11y/scope": "error",
+      "jsx-a11y/no-redundant-roles": "error",
     },
   },
   {

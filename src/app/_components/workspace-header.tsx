@@ -123,20 +123,20 @@ export function WorkspaceHeader({
             </div>
           </div>
 
-          <div className="ml-auto shrink-0 lg:ml-2">
+          <div className="ms-auto shrink-0 lg:ms-2">
             <LanguageSwitcher compactAtDesktop />
           </div>
 
-          <div className="shrink-0 lg:ml-2">
+          <div className="shrink-0 lg:ms-2">
             <LazyNotificationBell identity={sessionIdentity} />
           </div>
 
           <span
             aria-hidden="true"
-            className="hidden h-5 w-px shrink-0 bg-slate-200 lg:mr-1.5 lg:ml-3.5 lg:block"
+            className="hidden h-5 w-px shrink-0 bg-slate-200 lg:ms-3.5 lg:me-1.5 lg:block"
           />
 
-          <div className="flex shrink-0 items-center gap-2 lg:-mr-2">
+          <div className="flex shrink-0 items-center gap-2 lg:-me-2">
             {identity ? (
               <div className="hidden shrink-0 lg:block">{identity}</div>
             ) : null}

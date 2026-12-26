@@ -4,7 +4,7 @@ import {
   participantNameLabel,
 } from "~/app/_components/participant-name";
 import { invalidateTuteeViews } from "~/lib/tutee-cache";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { getQueryKey } from "@trpc/react-query";
 import { useFormatter, useTranslations } from "next-intl";
@@ -86,6 +86,14 @@ export function StudentWithdrawals({
       retryLabel={recovery("retry", { section })}
       onRetry={retry}
     />
+  );
+  const sectionRef = useRef<HTMLElement>(null);
+  const focusFallback = useCallback(
+    () =>
+      sectionRef.current?.querySelector<HTMLElement>("button:not(:disabled)") ??
+      sectionRef.current?.querySelector<HTMLElement>("h2") ??
+      null,
+    [],
   );
   const [decision, setDecision] = useState<{
     id: string;
@@ -189,9 +197,9 @@ export function StudentWithdrawals({
       </section>
     );
   return (
-    <section className="card space-y-4 p-5">
+    <section ref={sectionRef} className="card space-y-4 p-5">
       <div>
-        <h2 className="section-title">
+        <h2 tabIndex={-1} className="section-title">
           {t("studentHeading")}{" "}
           {hasData && (
             <span className="badge-amber ml-1">{pending.length}</span>
@@ -350,6 +358,7 @@ export function StudentWithdrawals({
           busy={resolve.isPending || refreshing}
           canConfirm={!readBlocked && !refreshFailed}
           error={resolve.error?.message}
+          returnFocusFallback={focusFallback}
           onCancel={closeDecision}
           onConfirm={(ticket) => {
             if (readBlocked || resolve.isPending || refreshing || refreshFailed)

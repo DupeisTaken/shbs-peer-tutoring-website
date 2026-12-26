@@ -38,14 +38,18 @@ export default async function PrivacyPage() {
         />
       )}
 
-      <main id="main-content" className="mx-auto max-w-5xl px-4 py-8 sm:py-12">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="focus-visible:outline-accent-500 mx-auto max-w-5xl px-4 py-8 focus-visible:outline-2 focus-visible:-outline-offset-2 sm:py-12"
+      >
         {/* Explicit language keeps the English fallback accessible in other interface locales. */}
         <article lang={policy.lang} aria-labelledby="privacy-title">
           <div className="max-w-3xl border-b border-slate-200 pb-8">
             <p className="text-accent-700 text-sm font-semibold">{ORG_NAME}</p>
             <h1
               id="privacy-title"
-              className="mt-3 text-4xl font-bold tracking-tight text-slate-900 sm:text-5xl"
+              className="mt-3 text-4xl font-bold tracking-tight break-words text-slate-900 sm:text-5xl"
             >
               {policy.title}
             </h1>

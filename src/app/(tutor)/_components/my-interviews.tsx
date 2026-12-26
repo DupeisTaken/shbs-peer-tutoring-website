@@ -5,6 +5,7 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -359,6 +360,8 @@ function VoteForm({
   const [accepted, setAccepted] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [syncFailed, setSyncFailed] = useState(false);
+  const [pendingChoice, setPendingChoice] = useState<boolean | null>(null);
+  const voteAdmitted = useRef(false);
   const votingClosed = paused || status !== "INTERVIEW";
   const synchronize = async () => {
     setSyncing(true);
@@ -389,6 +392,10 @@ function VoteForm({
       setAccepted(true);
       await synchronize();
     },
+    onSettled: () => {
+      voteAdmitted.current = false;
+      setPendingChoice(null);
+    },
   });
   const pending = !!cast.isPending || syncing;
   // Sync clean (unedited) vote comments when another surface updates the saved vote,
@@ -404,6 +411,16 @@ function VoteForm({
     setSavedComment(serverComment);
   }
   const blocked = votingClosed || pending || syncFailed;
+  const submitVote = (accept: boolean) => {
+    if (blocked || voteAdmitted.current) return;
+    voteAdmitted.current = true;
+    setPendingChoice(accept);
+    cast.mutate({
+      applicationId,
+      accept,
+      comment: comment.trim() || undefined,
+    });
+  };
   useLayoutEffect(() => {
     onPendingChange?.(pending);
     return () => onPendingChange?.(false);
@@ -426,28 +443,18 @@ function VoteForm({
       )}
       <div className="flex flex-wrap items-center gap-2">
         <button
-          className={`btn-sm min-h-11 lg:min-h-8 ${myVote?.accept === true ? "btn-primary" : "btn-secondary"}`}
+          className={`btn-sm min-h-11 lg:min-h-8 ${myVote?.accept === true || pendingChoice === true ? "btn-primary" : "btn-secondary"}`}
+          aria-busy={pendingChoice === true || undefined}
           disabled={blocked}
-          onClick={() =>
-            cast.mutate({
-              applicationId,
-              accept: true,
-              comment: comment.trim() || undefined,
-            })
-          }
+          onClick={() => submitVote(true)}
         >
           <span aria-hidden="true">👍</span> {t("tutor.interviews.accept")}
         </button>
         <button
-          className={`btn-sm min-h-11 lg:min-h-8 ${myVote?.accept === false ? "btn-primary" : "btn-secondary"}`}
+          className={`btn-sm min-h-11 lg:min-h-8 ${myVote?.accept === false || pendingChoice === false ? "btn-primary" : "btn-secondary"}`}
+          aria-busy={pendingChoice === false || undefined}
           disabled={blocked}
-          onClick={() =>
-            cast.mutate({
-              applicationId,
-              accept: false,
-              comment: comment.trim() || undefined,
-            })
-          }
+          onClick={() => submitVote(false)}
         >
           <span aria-hidden="true">👎</span> {t("tutor.interviews.reject")}
         </button>
@@ -1088,6 +1095,7 @@ export function MyInterviews({
 }) {
   const t = useTranslations();
   const locale = useSafeLocale();
+  const headingId = useId();
   const utils = api.useUtils();
   const interviews = api.tutor.myInterviews.useQuery();
   const [approvalSaved, setApprovalSaved] = useState(false);
@@ -1216,6 +1224,7 @@ export function MyInterviews({
   return (
     <section
       id="tutor-interviews"
+      aria-labelledby={headingId}
       onFocus={(event) => {
         if (event.target === event.currentTarget) setExpanded(true);
       }}
@@ -1223,7 +1232,7 @@ export function MyInterviews({
       className="card scroll-mt-6 p-5"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="section-title">
+        <h2 id={headingId} className="section-title">
           {t("dashboard.interviews.title")} ({list.length})
         </h2>
         <div className="flex flex-wrap items-center gap-2">

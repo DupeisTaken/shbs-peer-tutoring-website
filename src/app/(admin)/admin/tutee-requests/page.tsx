@@ -8,7 +8,7 @@ import {
   participantNameLabel,
 } from "~/app/_components/participant-name";
 import { StatePanel } from "~/app/_components/ui/patterns";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { getQueryKey } from "@trpc/react-query";
 import { useActionReview } from "~/app/_components/ui/action-review";
@@ -59,6 +59,15 @@ export default function TuteeRequestsPage() {
   });
   const denied = useSessionAccessDenied(accessState(data));
   if (accessDenied !== denied) setAccessDenied(denied);
+  const pendingSectionRef = useRef<HTMLElement>(null);
+  const finalizedSectionRef = useRef<HTMLElement>(null);
+  const focusInSection = useCallback(
+    (ref: React.RefObject<HTMLElement | null>) => () =>
+      ref.current?.querySelector<HTMLElement>("button:not(:disabled)") ??
+      ref.current?.querySelector<HTMLElement>("h2") ??
+      null,
+    [],
+  );
   const review = useActionReview();
   const revokeReview = review.revoke;
   useEffect(() => {
@@ -152,8 +161,8 @@ export default function TuteeRequestsPage() {
       {data.data && (
         <>
           {/* Tutor-relayed withdrawals retain their seven-day recall policy. */}
-          <section className="card p-5">
-            <h2 className="section-title">
+          <section ref={pendingSectionRef} className="card p-5">
+            <h2 tabIndex={-1} className="section-title">
               {t("admin.tuteeRequests.pendingHeading")}{" "}
               <span className="badge-amber ml-1">{pending.length}</span>
             </h2>
@@ -229,6 +238,7 @@ export default function TuteeRequestsPage() {
                             cancel.mutateAsync({ requestId: req.id, reason }),
                           refresh: invalidate,
                           approvalId: queuedApprovalId,
+                          returnFocusFallback: focusInSection(pendingSectionRef),
                         });
                       }}
                     >
@@ -244,8 +254,8 @@ export default function TuteeRequestsPage() {
           </section>
 
           {/* Removed & opted-out (finalized) */}
-          <section className="card p-5">
-            <h2 className="section-title">
+          <section ref={finalizedSectionRef} className="card p-5">
+            <h2 tabIndex={-1} className="section-title">
               {t("admin.tuteeRequests.removedHeading")}{" "}
               <span className="badge-slate ml-1">{finalized.length}</span>
             </h2>
@@ -322,6 +332,8 @@ export default function TuteeRequestsPage() {
                             }),
                           refresh: invalidate,
                           approvalId: queuedApprovalId,
+                          returnFocusFallback:
+                            focusInSection(finalizedSectionRef),
                         });
                       }}
                     >

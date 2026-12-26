@@ -18,11 +18,13 @@ export function SurveyVerification({
   intentId,
   emailSent = true,
   focusOnMount = false,
+  onEditEmail,
 }: {
   email: string;
   intentId?: string;
   emailSent?: boolean;
   focusOnMount?: boolean;
+  onEditEmail?: () => void;
 }) {
   const survey = useTranslations("survey");
   const utils = api.useUtils();
@@ -109,6 +111,23 @@ export function SurveyVerification({
           >
             {survey("resend")}
           </Button>
+          {onEditEmail && (
+            <div className="space-y-1.5 border-t border-slate-100 pt-3">
+              <Button
+                type="button"
+                variant="secondary"
+                className="w-full"
+                disabled={busy}
+                onClick={() => {
+                  if (busy || admitted.current) return;
+                  onEditEmail();
+                }}
+              >
+                {survey("wrongEmailAction")}
+              </Button>
+              <p className="muted text-xs">{survey("wrongEmailNotice")}</p>
+            </div>
+          )}
         </fieldset>
         {captcha.panel}
         {verify.error && (

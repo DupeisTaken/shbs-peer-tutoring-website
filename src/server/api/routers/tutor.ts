@@ -3708,7 +3708,7 @@ export const tutorRouter = createTRPCRouter({
           throw new TRPCError({
             code: "PRECONDITION_FAILED",
             message:
-              "Tutees apply to leave the quarter from their own account. Use schedule rejection for scheduling problems.",
+              "Tutees apply to leave the current period from their own account. Use schedule rejection for scheduling problems.",
           });
         const open = await tx.tuteeRemovalRequest.findFirst({
           where: { tuteeId: input.tuteeId, state: "PENDING" },
@@ -3717,7 +3717,7 @@ export const tutorRouter = createTRPCRouter({
         if (open) {
           throw new TRPCError({
             code: "BAD_REQUEST",
-            message: "An opt-out for this tutee is already pending.",
+            message: "A withdrawal request for this tutee is already pending.",
           });
         }
         const [tutee, tutor, timing] = await Promise.all([
@@ -3746,14 +3746,15 @@ export const tutorRouter = createTRPCRouter({
           },
           select: { id: true },
         });
+        const cooldownDaysLabel = `${cooldownDays} ${cooldownDays === 1 ? "day" : "days"}`;
         await notifyAdmins(
           {
             ...notificationInAppEvent("tutee_optout_requested", undefined, {
-              en: `${tutor?.englishName ?? "A tutor"} submitted an opt-out for ${tutee?.englishName ?? "a tutee"}. It will auto-approve after ${cooldownDays} days.`,
+              en: `${tutor?.englishName ?? "A tutor"} submitted a withdrawal request for ${tutee?.englishName ?? "a tutee"}. It will auto-approve after ${cooldownDaysLabel}.`,
               zh: `${tutor?.englishName ?? "辅导伙伴"}为${tutee?.englishName ?? "一位学习伙伴"}提交了退出申请，${cooldownDays} 天后将自动生效。`,
             }),
-            title: "Tutee opt-out",
-            body: `${tutor?.englishName ?? "A tutor"} relayed an opt-out for ${tutee?.englishName ?? "a tutee"} (auto-approves in ${cooldownDays} days).`,
+            title: "Tutee withdrawal",
+            body: `${tutor?.englishName ?? "A tutor"} relayed a withdrawal request for ${tutee?.englishName ?? "a tutee"} (auto-approves in ${cooldownDaysLabel}).`,
             link: "/admin/tutee-requests",
           },
           undefined,

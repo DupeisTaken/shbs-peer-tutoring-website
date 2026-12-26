@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
 /** Destinations remain links: browser history, modifier-click and deep links
  * retain native behavior. Only local alternate panels use SectionTabs. */
@@ -20,7 +20,10 @@ export function SectionLinks({
 }) {
   const pathname = usePathname();
   const activeHref = currentHref ?? pathname;
+  const navRef = useRef<HTMLElement>(null);
   const activeRef = useRef<HTMLAnchorElement>(null);
+  const [scrollCues, setScrollCues] = useState({ start: false, end: false });
+
   useEffect(() => {
     if (!flush) return;
     activeRef.current?.scrollIntoView?.({
@@ -28,12 +31,49 @@ export function SectionLinks({
       block: "nearest",
     });
   }, [flush, activeHref]);
-  return (
+
+  useEffect(() => {
+    const el = navRef.current;
+    if (!flush || !el) return;
+
+    const syncCues = () => {
+      const maxScroll = Math.max(0, el.scrollWidth - el.clientWidth);
+      if (el.clientWidth <= 0 || maxScroll <= 2) {
+        setScrollCues((prev) =>
+          prev.start || prev.end ? { start: false, end: false } : prev,
+        );
+        return;
+      }
+      const offset = Math.abs(el.scrollLeft);
+      const start = offset > 2;
+      const end = offset < maxScroll - 2;
+      setScrollCues((prev) =>
+        prev.start === start && prev.end === end ? prev : { start, end },
+      );
+    };
+
+    syncCues();
+    el.addEventListener("scroll", syncCues, { passive: true });
+    const observer =
+      typeof ResizeObserver === "undefined"
+        ? null
+        : new ResizeObserver(syncCues);
+    observer?.observe(el);
+    window.addEventListener("resize", syncCues, { passive: true });
+    return () => {
+      el.removeEventListener("scroll", syncCues);
+      observer?.disconnect();
+      window.removeEventListener("resize", syncCues);
+    };
+  }, [flush, items.length]);
+
+  const nav = (
     <nav
+      ref={navRef}
       aria-label={label}
       className={
         flush
-          ? "scrollbar-hidden -mx-1 -mb-px flex min-w-0 flex-nowrap gap-6 overflow-x-auto scroll-px-2 px-1 pt-0.5 pe-6 lg:pe-1"
+          ? "scrollbar-hidden -mx-1 -mb-px flex min-w-0 flex-nowrap gap-6 overflow-x-auto overscroll-x-contain scroll-px-2 px-1 pt-0.5 pe-6 lg:pe-1"
           : "flex min-w-0 flex-wrap gap-x-6 gap-y-1 border-b border-slate-200"
       }
     >
@@ -57,5 +97,27 @@ export function SectionLinks({
         );
       })}
     </nav>
+  );
+
+  if (!flush) return nav;
+
+  return (
+    <div className="relative min-w-0">
+      <div
+        aria-hidden="true"
+        data-scroll-fade="start"
+        className={`pointer-events-none absolute inset-y-0 start-0 z-10 w-6 bg-gradient-to-r from-slate-50 to-transparent transition-opacity duration-150 forced-colors:hidden rtl:bg-gradient-to-l ${
+          scrollCues.start ? "opacity-100" : "opacity-0"
+        }`}
+      />
+      {nav}
+      <div
+        aria-hidden="true"
+        data-scroll-fade="end"
+        className={`pointer-events-none absolute inset-y-0 end-0 z-10 w-8 bg-gradient-to-l from-slate-50 to-transparent transition-opacity duration-150 forced-colors:hidden rtl:bg-gradient-to-r ${
+          scrollCues.end ? "opacity-100" : "opacity-0"
+        }`}
+      />
+    </div>
   );
 }

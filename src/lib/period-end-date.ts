@@ -64,6 +64,6 @@ export const setPeriodEndDateInputSchema = z
 export type SetPeriodEndDateInput = z.infer<typeof setPeriodEndDateInputSchema>;
 
 export const PERIOD_END_DATE_CONFLICT_MESSAGE =
-  "The quarter end date changed. Reload before saving.";
+  "The period end date changed. Reload before saving.";
 export const PERIOD_END_DATE_BEFORE_START_MESSAGE =
-  "Quarter end date must be on or after the quarter start date.";
+  "Period end date must be on or after the period start date.";

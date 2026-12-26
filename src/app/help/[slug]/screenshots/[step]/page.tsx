@@ -107,8 +107,10 @@ export default async function HelpStepScreenshotPage({
   return (
     <main
       id="main-content"
+      tabIndex={-1}
       lang={locale}
-      className="mx-auto max-w-[1600px] space-y-5 px-4 py-6"
+      dir="ltr"
+      className="focus-visible:outline-accent-500 mx-auto max-w-[1600px] space-y-5 px-4 py-6 focus-visible:outline-2 focus-visible:-outline-offset-2"
     >
       <header className="space-y-3">
         <Link
@@ -138,7 +140,11 @@ export default async function HelpStepScreenshotPage({
                 prefetch={false}
                 href={`/help/${article.slug}/screenshots/${stepNumber}${view.view === 1 ? "" : `?view=${view.view}`}`}
                 aria-current={view.view === viewNumber ? "page" : undefined}
-                className="btn-secondary inline-flex min-h-11 items-center"
+                className={
+                  view.view === viewNumber
+                    ? "btn-primary inline-flex min-h-11 items-center"
+                    : "btn-secondary inline-flex min-h-11 items-center"
+                }
               >
                 {locale === "zh" ? "视图" : "View"} {view.view}
               </Link>
@@ -156,7 +162,7 @@ export default async function HelpStepScreenshotPage({
       </header>
       <figure className="overflow-hidden rounded-lg border border-slate-200 bg-white">
         <div
-          className="overflow-auto"
+          className="focus-visible:ring-accent-500 overflow-auto focus-visible:ring-2 focus-visible:ring-inset focus-visible:outline-hidden forced-colors:focus-visible:-outline-offset-2"
           tabIndex={0}
           role="region"
           aria-label={copy.open}

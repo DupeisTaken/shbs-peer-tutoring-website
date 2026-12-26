@@ -9,6 +9,7 @@ import { FormActions, InlineNotice, StatePanel } from "./ui/patterns";
 import { StatusToast } from "./ui/top-toast";
 import { QueuedApprovalNotice } from "./queued-approval-notice";
 import { Button } from "./ui/button";
+import { FieldError, useFormValidation } from "./ui/form-validation";
 import { api } from "~/trpc/react";
 import { isProgramTimeZone, programDateTimeInput } from "~/lib/program-time";
 import { programTimeZoneLabel } from "~/lib/program-time-zone-label";
@@ -132,6 +133,7 @@ export function TimeZoneEditor({
   onRefreshFailedChange?: (failed: boolean) => void;
 }) {
   const t = useTranslations("programTimeZone");
+  const validationText = useTranslations("formValidation");
   const approvals = useTranslations("approvals");
   const profile = useTranslations("profilePolicy");
   const common = useTranslations("uiPatterns");
@@ -140,6 +142,8 @@ export function TimeZoneEditor({
   const router = useRouter();
   const locale = useLocale();
   const utils = api.useUtils();
+  const { containerRef, attempted, markAttempted, resetValidation } =
+    useFormValidation<HTMLElement>();
   const [timeZone, setTimeZone] = useState(initialTimeZone);
   const [zone, setZone] = useState(initialTimeZone);
   const [reloading, setReloading] = useState(false);
@@ -192,7 +196,7 @@ export function TimeZoneEditor({
     },
   });
   return (
-    <section className="card space-y-4 p-5">
+    <section ref={containerRef} className="card space-y-4 p-5">
       <div>
         <h2 className="section-title">{t("title")}</h2>
         <p className="muted mt-1">{t("help")}</p>
@@ -213,59 +217,71 @@ export function TimeZoneEditor({
           }}
         />
       </label>
-      <label className="block space-y-1">
-        <span className="label">{t("zone")}</span>
-        <select
-          className="select min-h-11 w-full min-w-0 lg:min-h-10"
-          aria-describedby="program-time-zone-label"
-          value={zone}
-          disabled={!admission.allowed || save.isPending || reloading}
-          onChange={(e) => {
-            setZone(e.target.value);
-            setConfirmed(false);
-            setSaved(false);
-            if (save.error) save.reset?.();
-          }}
-        >
-          <option value="UTC">
-            {choices.find((choice) => choice.value === "UTC")?.label}
-          </option>
-          {[
-            ...new Set(
-              choices
-                .filter((choice) => choice.value !== "UTC")
-                .map((choice) => choice.value.split("/")[0]!),
-            ),
-          ].map((region) => (
-            <optgroup key={region} label={region}>
-              {/* Keep a supplied saved alias visible even when it has no region/city separator. */}
-              {choices
-                .filter(
-                  (choice) =>
-                    choice.value === region ||
-                    choice.value.startsWith(region + "/"),
-                )
-                .map(({ value, label }) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
-            </optgroup>
-          ))}
-        </select>
-        <span
-          id="program-time-zone-label"
-          className="block text-sm break-words"
-        >
-          {choices.find((choice) => choice.value === zone)?.label}
-        </span>
-        <span className="muted text-xs">{t("iana")}</span>
-      </label>
-      {!valid && (
-        <p role="alert" className="text-sm text-red-700">
-          {t("invalid")}
-        </p>
-      )}
+      <div>
+        <label className="block space-y-1">
+          <span className="label">{t("zone")}</span>
+          <select
+            className="select min-h-11 w-full min-w-0 lg:min-h-10"
+            aria-invalid={
+              !valid || (attempted && zone === timeZone) ? true : undefined
+            }
+            aria-describedby={
+              !valid || (attempted && zone === timeZone)
+                ? "program-time-zone-label program-time-zone-error"
+                : "program-time-zone-label"
+            }
+            value={zone}
+            disabled={!admission.allowed || save.isPending || reloading}
+            onChange={(e) => {
+              setZone(e.target.value);
+              setConfirmed(false);
+              setSaved(false);
+              resetValidation();
+              if (save.error) save.reset?.();
+            }}
+          >
+            <option value="UTC">
+              {choices.find((choice) => choice.value === "UTC")?.label}
+            </option>
+            {[
+              ...new Set(
+                choices
+                  .filter((choice) => choice.value !== "UTC")
+                  .map((choice) => choice.value.split("/")[0]!),
+              ),
+            ].map((region) => (
+              <optgroup key={region} label={region}>
+                {/* Keep a supplied saved alias visible even when it has no region/city separator. */}
+                {choices
+                  .filter(
+                    (choice) =>
+                      choice.value === region ||
+                      choice.value.startsWith(region + "/"),
+                  )
+                  .map(({ value, label }) => (
+                    <option key={value} value={value}>
+                      {label}
+                    </option>
+                  ))}
+              </optgroup>
+            ))}
+          </select>
+          <span
+            id="program-time-zone-label"
+            className="block text-sm break-words"
+          >
+            {choices.find((choice) => choice.value === zone)?.label}
+          </span>
+          <span className="muted text-xs">{t("iana")}</span>
+        </label>
+        <FieldError id="program-time-zone-error">
+          {!valid
+            ? t("invalid")
+            : attempted && zone === timeZone
+              ? validationText("selectOption")
+              : null}
+        </FieldError>
+      </div>
       {valid && zone !== timeZone && (
         <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm">
           <p className="font-medium">{t("preview")}</p>
@@ -313,9 +329,7 @@ export function TimeZoneEditor({
               variant="primary"
               disabled={
                 !admission.allowed ||
-                !valid ||
                 !confirmed ||
-                zone === timeZone ||
                 save.isPending ||
                 reloading
               }
@@ -324,11 +338,14 @@ export function TimeZoneEditor({
                   !admission.isAllowed() ||
                   save.isPending ||
                   reloading ||
-                  !valid ||
-                  !confirmed ||
-                  zone === timeZone
+                  !confirmed
                 )
                   return;
+                if (!valid || zone === timeZone) {
+                  markAttempted();
+                  return;
+                }
+                resetValidation();
                 save.mutate({ timeZone: zone, expectedTimeZone: timeZone });
               }}
             >

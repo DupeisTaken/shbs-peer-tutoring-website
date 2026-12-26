@@ -19,10 +19,13 @@ import { FormActions, InlineNotice, StatePanel } from "./ui/patterns";
 import { StatusToast } from "./ui/top-toast";
 import { QueryFeedback } from "./ui/query-feedback";
 import { useSessionAccessDenied } from "./session-view-state";
+import { useSafeLocale } from "./use-safe-locale";
+import { localizeAccountError } from "~/lib/account-error-message";
 
 /** Primary replacement stays independent of optional alias binding. The server
  * owns password checks, destination ownership, mailbox proof and identity sync. */
 export function EmailChange({ embedded = false }: { embedded?: boolean }) {
+  const locale = useSafeLocale();
   const t = useTranslations("emailChange");
   const recovery = useTranslations("participantRecovery");
   const ui = useTranslations("uiPatterns");
@@ -241,6 +244,7 @@ export function EmailChange({ embedded = false }: { embedded?: boolean }) {
                       className="input min-h-11 lg:min-h-10"
                       type="email"
                       autoComplete="email"
+                      spellCheck={false}
                       maxLength={254}
                       required
                       aria-invalid={
@@ -390,7 +394,10 @@ export function EmailChange({ embedded = false }: { embedded?: boolean }) {
             confirm.reset?.();
           }}
         >
-          {request.error?.message ?? confirm.error?.message}
+          {localizeAccountError(
+            request.error?.message ?? confirm.error?.message ?? "",
+            locale,
+          )}
         </StatusToast>
       )}
       {saved && (

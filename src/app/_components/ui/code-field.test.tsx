@@ -350,8 +350,8 @@ type PlaceholderCase = {
   fontSize: number;
 };
 const placeholderCases: PlaceholderCase[] = [
-  { name: "ordinary input", tag: "input", fontSize: 14 },
-  { name: "ordinary textarea", tag: "textarea", fontSize: 14 },
+  { name: "ordinary input", tag: "input", fontSize: 16 },
+  { name: "ordinary textarea", tag: "textarea", fontSize: 16 },
   {
     name: "invitation code",
     tag: "input",

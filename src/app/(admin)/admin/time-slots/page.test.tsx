@@ -35,6 +35,7 @@ const auditMutations = vi.hoisted(() => ({
   invalidateRooms: vi.fn<() => Promise<void>>(),
   invalidateAgenda: vi.fn<() => Promise<void>>(),
   invalidateTimeSlots: vi.fn<() => Promise<void>>(),
+  invalidateMatchingContext: vi.fn<() => Promise<void>>(),
   endMin: 990,
   secondSlot: false,
 }));
@@ -49,6 +50,9 @@ vi.mock("~/trpc/react", () => ({
           rooms: { invalidate: auditMutations.invalidateRooms },
           pairings: target,
           assignmentWorkloads: target,
+          assignmentMatchingContext: {
+            invalidate: auditMutations.invalidateMatchingContext,
+          },
         },
         tutor: {
           myPairings: target,
@@ -139,6 +143,7 @@ beforeEach(() => {
   auditMutations.invalidateRooms.mockResolvedValue(undefined);
   auditMutations.invalidateAgenda.mockResolvedValue(undefined);
   auditMutations.invalidateTimeSlots.mockResolvedValue(undefined);
+  auditMutations.invalidateMatchingContext.mockResolvedValue(undefined);
   auditMutations.del.mockResolvedValue({ ok: true });
 });
 afterEach(cleanup);
@@ -508,8 +513,15 @@ it("announces create/update errors with role=alert, locks dialog while synchroni
   });
   expect(auditMutations.invalidateRooms).toHaveBeenCalledTimes(1);
   expect(auditMutations.invalidateAgenda).toHaveBeenCalledTimes(1);
+  expect(auditMutations.invalidateMatchingContext).toHaveBeenCalledTimes(1);
 
-  // Delete also invalidates admin.rooms and sessionPlanning.agenda.
+  // Create also invalidates assignmentMatchingContext.
+  await act(async () => {
+    await auditMutations.createOnSuccess?.();
+  });
+  expect(auditMutations.invalidateMatchingContext).toHaveBeenCalledTimes(2);
+
+  // Delete also invalidates admin.rooms, sessionPlanning.agenda, and assignmentMatchingContext.
   fireEvent.click(
     screen.getByRole("button", { name: en.admin.timeslots.delete }),
   );
@@ -518,9 +530,10 @@ it("announces create/update errors with role=alert, locks dialog while synchroni
     within(delDialog).getByRole("button", { name: en.admin.timeslots.delete }),
   );
   await waitFor(() =>
-    expect(auditMutations.invalidateRooms).toHaveBeenCalledTimes(2),
+    expect(auditMutations.invalidateRooms).toHaveBeenCalledTimes(3),
   );
-  expect(auditMutations.invalidateAgenda).toHaveBeenCalledTimes(2);
+  expect(auditMutations.invalidateAgenda).toHaveBeenCalledTimes(3);
+  expect(auditMutations.invalidateMatchingContext).toHaveBeenCalledTimes(3);
 });
 
 it("renders create.error and queued-approval notices inside Add Slot modal without duplicating behind it, and resets on close/reopen (#1429)", () => {

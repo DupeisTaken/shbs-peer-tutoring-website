@@ -1,5 +1,5 @@
 "use client";
-import { useContext, useLayoutEffect, useRef, useState } from "react";
+import { useContext, useId, useLayoutEffect, useRef, useState } from "react";
 import { QueryClientContext } from "@tanstack/react-query";
 import { useLocale, useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
@@ -17,7 +17,10 @@ import {
 } from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
 import { useSessionAccessDenied } from "./session-view-state";
+import { useUnsavedChangesGuard } from "./use-unsaved-changes-guard";
 import { viewAccessDenied } from "~/lib/session-view-state";
+import { FieldError, useFormValidation } from "./ui/form-validation";
+import { Markdown } from "./markdown";
 import {
   useTranslationIntent,
   type TranslationIntentHandlers,
@@ -38,6 +41,11 @@ export function TranslationComposer({
   const saveBoundary = useTranslations("saveBoundary");
   const editor = useTranslations("translationEditor");
   const errorRecovery = useTranslations("errorRecovery");
+  const validationText = useTranslations("formValidation");
+  const fieldIds = useId();
+  const { formRef, attempted, markAttempted, resetValidation } =
+    useFormValidation<HTMLFormElement>();
+  const [previewMarkdown, setPreviewMarkdown] = useState(false);
   const me = api.account.me.useQuery();
   const access = translationAccess(me.data);
   const capabilityRevoked = useRef(false);
@@ -69,6 +77,9 @@ export function TranslationComposer({
   // different context does not publish, copy into it, or discard the previous text.
   const drafts = useRef(new Map<string, { title: string; body: string }>());
   const destinations = useRef(new Map<string, string>());
+  const [dirtyDraftKeys, setDirtyDraftKeys] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   const capabilityPruned = useRef(false);
   const contextKey = (type: string, language: string) =>
     JSON.stringify([type, language]);
@@ -110,6 +121,7 @@ export function TranslationComposer({
       if (admission.current && submitted.current)
         retain(submitted.current.key, submitted.current.intent);
       drafts.current = retained;
+      setDirtyDraftKeys(new Set());
       const current = retained.get(draftKey(kind, locale, target));
       if (!current) setTarget("");
       setTitle(current?.title ?? "");
@@ -118,31 +130,22 @@ export function TranslationComposer({
     if (me.isSuccess && access.edit && !me.error)
       capabilityPruned.current = false;
   }, [me.isSuccess, me.data, me.error, access.edit, kind, locale, target]);
-  const rememberDraft = () => {
-    destinations.current.set(contextKey(kind, locale), target);
-    if (target)
-      drafts.current.set(draftKey(kind, locale, target), { title, body });
-  };
-  const changeContext = (nextKind: string, nextLocale: string) => {
-    rememberDraft();
-    resetOutcome();
-    const nextTarget =
-      destinations.current.get(contextKey(nextKind, nextLocale)) ?? "";
-    const draft = drafts.current.get(
-      draftKey(nextKind, nextLocale, nextTarget),
-    );
-    setKind(nextKind);
-    setLocale(nextLocale);
-    setTarget(nextTarget);
-    setTitle(draft?.title ?? "");
-    setBody(draft?.body ?? "");
-  };
   const languages = api.i18n.managedLanguages.useQuery(undefined, {
     enabled: !concealed && access.edit,
   });
   const contentInput = { locale };
   const content = api.home.content.useQuery(contentInput, {
     enabled: !concealed && access.edit && kind === "content",
+  });
+  const englishContentInput = { locale: "en" } as const;
+  const englishContentEnabled =
+    !concealed &&
+    access.edit &&
+    kind === "content" &&
+    locale !== "en" &&
+    Boolean(target);
+  const englishContent = api.home.content.useQuery(englishContentInput, {
+    enabled: englishContentEnabled,
   });
   const news = api.home.news.useQuery(undefined, {
     enabled: !concealed && access.edit && kind === "news",
@@ -192,6 +195,9 @@ export function TranslationComposer({
       // the captured origin so active reads complete ahead of origin recovery.
       const invalidations = await Promise.allSettled([
         invalidateAndReport(utils.translationReview.list),
+        ...(utils.translationReview.pendingCount
+          ? [invalidateAndReport(utils.translationReview.pendingCount)]
+          : []),
         invalidateAndReport(utils.home),
       ]);
       if (
@@ -279,12 +285,40 @@ export function TranslationComposer({
                 body: tr?.body ?? "",
               };
             })
-          : (pages.data ?? []).map((x) => ({
-              id: x.id,
-              label: x.slug,
-              title: "",
-              body: (x.title as Record<string, string>)[locale] ?? "",
-            }));
+          : (pages.data ?? []).map((x) => {
+              const titles = x.title as Record<string, string>;
+              const localizedTitle = (titles[locale] ?? "").trim();
+              const displayTitle =
+                localizedTitle.length > 0
+                  ? localizedTitle
+                  : (titles.en ?? "").trim();
+              return {
+                id: x.id,
+                label: displayTitle ? `${displayTitle} (${x.slug})` : x.slug,
+                title: "",
+                body: titles[locale] ?? "",
+              };
+            });
+  const englishSource = (() => {
+    if (locale === "en" || !target) return null;
+    if (kind === "content") {
+      const row = (englishContent.data ?? []).find((x) => x.key === target);
+      return row ? { title: null, body: row.override ?? row.default ?? "" } : null;
+    }
+    if (kind === "news") {
+      const row = (news.data ?? []).find((x) => x.id === target);
+      const enTr = row?.translations.find((v) => v.locale === "en");
+      return enTr ? { title: enTr.title, body: enTr.body } : null;
+    }
+    if (kind === "sections") {
+      const row = (sections.data ?? []).find((x) => x.id === target);
+      const enTr = row?.translations.find((v) => v.locale === "en");
+      return enTr ? { title: enTr.title, body: enTr.body } : null;
+    }
+    const row = (pages.data ?? []).find((x) => x.id === target);
+    const enTitle = row ? (row.title as Record<string, string>).en : undefined;
+    return enTitle != null ? { title: null, body: enTitle } : null;
+  })();
   const destinationRead =
     kind === "content"
       ? content
@@ -324,11 +358,34 @@ export function TranslationComposer({
         denialKey: "destination",
         queryKey: destinationKey,
       },
+      ...(englishContentEnabled
+        ? [
+            {
+              ...englishContent,
+              denialKey: "english-source",
+              queryKey: getQueryKey(
+                api.home.content,
+                englishContentInput,
+                "query",
+              ),
+            },
+          ]
+        : []),
     ].map((query) => ({
       ...query,
       isSuccess: query.isSuccess && query.data != null,
     })),
   );
+  const englishSourceQuery =
+    kind === "content" ? englishContent : destinationRead;
+  const englishSourceMissing =
+    englishSourceQuery.isSuccess && englishSourceQuery.data == null;
+  const englishSourceError =
+    englishSourceQuery.error ??
+    (englishSourceMissing ? new Error(editor("readFailed")) : null);
+  const englishSourceLoading =
+    englishSourceQuery.isLoading ||
+    (!englishSourceQuery.isSuccess && !englishSourceError);
   useLayoutEffect(() => {
     synchronizationAllowed.current = !concealed && !denied && access.edit;
   });
@@ -352,6 +409,53 @@ export function TranslationComposer({
   const receipt = receipts[key];
   const intent = JSON.stringify([title, body]);
   const alreadyAccepted = receipt?.intent === intent;
+  const selectedOption = options.find((o) => o.id === target);
+  const currentDraftDirty = Boolean(
+    target &&
+      !alreadyAccepted &&
+      (selectedOption
+        ? title !== selectedOption.title || body !== selectedOption.body
+        : dirtyDraftKeys.has(key) || title.trim() || body.trim()),
+  );
+  let hasOtherDirtyDraft = false;
+  for (const dirtyKey of dirtyDraftKeys) {
+    if (dirtyKey !== key) {
+      hasOtherDirtyDraft = true;
+      break;
+    }
+  }
+  const hasUnsavedDraft = currentDraftDirty || hasOtherDirtyDraft;
+  useUnsavedChangesGuard(!concealed && access.edit && hasUnsavedDraft);
+  const rememberDraft = () => {
+    destinations.current.set(contextKey(kind, locale), target);
+    if (target) {
+      drafts.current.set(key, { title, body });
+      setDirtyDraftKeys((previous) => {
+        const hasKey = previous.has(key);
+        if (currentDraftDirty === hasKey) return previous;
+        const next = new Set(previous);
+        if (currentDraftDirty) next.add(key);
+        else next.delete(key);
+        return next;
+      });
+    }
+  };
+  const changeContext = (nextKind: string, nextLocale: string) => {
+    rememberDraft();
+    resetOutcome();
+    resetValidation();
+    setPreviewMarkdown(false);
+    const nextTarget =
+      destinations.current.get(contextKey(nextKind, nextLocale)) ?? "";
+    const draft = drafts.current.get(
+      draftKey(nextKind, nextLocale, nextTarget),
+    );
+    setKind(nextKind);
+    setLocale(nextLocale);
+    setTarget(nextTarget);
+    setTitle(draft?.title ?? "");
+    setBody(draft?.body ?? "");
+  };
   const blocked =
     concealed ||
     pending ||
@@ -386,12 +490,51 @@ export function TranslationComposer({
         async () => {
           await destinationRead.refetch();
         },
+        ...(englishContentEnabled
+          ? [
+              async () => {
+                await englishContent.refetch();
+              },
+            ]
+          : []),
       ]);
     } catch {
       // Each query retains its own read failure and recovery state.
     } finally {
       setSyncing(false);
     }
+  };
+  const formatErrorMessage = (
+    err: { message: string; data?: unknown } | null,
+    defaultFallback: string,
+  ) => {
+    if (!err) return null;
+    if (
+      err.message === editor("readFailed") ||
+      err.message === editor("acceptedRefreshFailed")
+    ) {
+      return err.message;
+    }
+    const clientError: ClientErrorLike = {
+      message: err.message,
+      data:
+        "data" in err &&
+        err.data &&
+        typeof err.data === "object" &&
+        "code" in err.data
+          ? { code: (err.data as { code?: string | null }).code }
+          : undefined,
+    };
+    const recoveryKey = errorRecoveryKey(clientError);
+    const fallback =
+      recoveryKey === "errorRecovery.generic"
+        ? defaultFallback
+        : errorRecovery(recoveryKey.replace(/^errorRecovery\./, ""));
+    return localizeAccountErrorOrFallback(
+      err.message,
+      initialLocale,
+      fallback,
+    );
   };
   const error =
     saveContent.error ??
@@ -400,39 +543,18 @@ export function TranslationComposer({
     savePage.error ??
     refreshError ??
     readError;
-  const localizedError = (() => {
-    if (!error) return null;
-    if (
-      error.message === editor("readFailed") ||
-      error.message === editor("acceptedRefreshFailed")
-    ) {
-      return error.message;
-    }
-    const clientError: ClientErrorLike = {
-      message: error.message,
-      data:
-        "data" in error &&
-        error.data &&
-        typeof error.data === "object" &&
-        "code" in error.data
-          ? { code: (error.data as { code?: string | null }).code }
-          : undefined,
-    };
-    const recoveryKey = errorRecoveryKey(clientError);
-    const fallback =
-      recoveryKey === "errorRecovery.generic"
-        ? error === refreshError
-          ? editor("acceptedRefreshFailed")
-          : error === readError
-            ? editor("readFailed")
-            : errorRecovery("generic")
-        : errorRecovery(recoveryKey.replace(/^errorRecovery\./, ""));
-    return localizeAccountErrorOrFallback(
-      error.message,
-      initialLocale,
-      fallback,
-    );
-  })();
+  const localizedError = formatErrorMessage(
+    error,
+    error === refreshError
+      ? editor("acceptedRefreshFailed")
+      : error === readError
+        ? editor("readFailed")
+        : errorRecovery("generic"),
+  );
+  const localizedEnglishSourceError = formatErrorMessage(
+    englishSourceError,
+    editor("readFailed"),
+  );
   if (concealed) return null;
   if (denied || (me.data && !access.edit))
     return (
@@ -452,8 +574,18 @@ export function TranslationComposer({
         )}
       </div>
     );
+  const targetInvalid = !target || !options.some((option) => option.id === target);
+  const titleRequired = kind === "news" || kind === "sections";
+  const titleInvalid = titleRequired && !title.trim();
+  const localeInvalid = !languages.data?.some(
+    (language) => language.code === locale,
+  );
+  const targetErrorId = `${fieldIds}-target-err`;
+  const titleErrorId = `${fieldIds}-title-err`;
   return (
     <form
+      ref={formRef}
+      noValidate
       className="card space-y-4 p-6"
       onSubmit={(e) => {
         e.preventDefault();
@@ -462,11 +594,14 @@ export function TranslationComposer({
           admission.current ||
           blocked ||
           alreadyAccepted ||
-          !target ||
-          !options.some((option) => option.id === target) ||
-          !languages.data?.some((language) => language.code === locale)
+          localeInvalid
         )
           return;
+        if (targetInvalid || titleInvalid) {
+          markAttempted();
+          return;
+        }
+        resetValidation();
         admission.current = true;
         setAdmitted(true);
         const origin: SubmittedTranslation = {
@@ -489,6 +624,12 @@ export function TranslationComposer({
             const saved = { ...origin, published: receipt.mode === "PUBLISH" };
             accepted.current.set(origin.key, origin.intent);
             setReceipts((previous) => ({ ...previous, [origin.key]: saved }));
+            setDirtyDraftKeys((previous) => {
+              if (!previous.has(origin.key)) return previous;
+              const next = new Set(previous);
+              next.delete(origin.key);
+              return next;
+            });
             resetOutcome();
             try {
               if (
@@ -510,6 +651,12 @@ export function TranslationComposer({
             // applies the same pruning rule as it does to other unsent edits.
             if (capabilityRevoked.current) {
               drafts.current.delete(origin.key);
+              setDirtyDraftKeys((previous) => {
+                if (!previous.has(origin.key)) return previous;
+                const next = new Set(previous);
+                next.delete(origin.key);
+                return next;
+              });
               setTarget("");
               setTitle("");
               setBody("");
@@ -592,77 +739,169 @@ export function TranslationComposer({
           </select>
         </label>
       </div>
-      <label className="block">
-        <span className="label">{t("target")}</span>
-        <select
-          className="select w-full"
-          required
-          value={target}
-          aria-label={t("target")}
-          disabled={pending || controller.blocked || loading || !!readError}
-          onChange={(e) => {
-            if (pending || controller.blocked || loading || readError) return;
-            rememberDraft();
-            resetOutcome();
-            setTarget(e.target.value);
-            const value =
-              drafts.current.get(draftKey(kind, locale, e.target.value)) ??
-              options.find((v) => v.id === e.target.value);
-            setTitle(value?.title ?? "");
-            setBody(value?.body ?? "");
-          }}
-        >
-          <option value="">—</option>
-          {options.map((o) => (
-            <option key={o.id} value={o.id}>
-              {o.label.slice(0, 100)}
-            </option>
-          ))}
-        </select>
-      </label>
-      {(kind === "news" || kind === "sections") && (
+      <div className="space-y-1">
         <label className="block">
-          <span className="label">{t("title")}</span>
-          <input
-            className="input w-full"
-            value={title}
-            aria-label={t("title")}
+          <span className="label">{t("target")}</span>
+          <select
+            className="select w-full"
+            required
+            value={target}
+            aria-label={t("target")}
+            aria-invalid={attempted && targetInvalid ? true : undefined}
+            aria-describedby={
+              attempted && targetInvalid ? targetErrorId : undefined
+            }
+            disabled={pending || controller.blocked || loading || !!readError}
+            onChange={(e) => {
+              if (pending || controller.blocked || loading || readError) return;
+              rememberDraft();
+              resetOutcome();
+              resetValidation();
+              setTarget(e.target.value);
+              const value =
+                drafts.current.get(draftKey(kind, locale, e.target.value)) ??
+                options.find((v) => v.id === e.target.value);
+              setTitle(value?.title ?? "");
+              setBody(value?.body ?? "");
+            }}
+          >
+            <option value="">—</option>
+            {options.map((o) => (
+              <option key={o.id} value={o.id}>
+                {o.label.slice(0, 100)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <FieldError id={targetErrorId}>
+          {attempted && targetInvalid ? validationText("selectOption") : null}
+        </FieldError>
+      </div>
+      {locale !== "en" && target && (
+        <section
+          aria-label={editor("englishSource")}
+          className="space-y-1.5 rounded-lg border border-slate-200 bg-slate-50 p-3.5 text-sm"
+        >
+          <p className="text-xs font-semibold text-slate-600">
+            {editor("englishSource")}
+          </p>
+          {englishSourceLoading ? (
+            <p role="status" className="muted">
+              {editor("loading")}
+            </p>
+          ) : englishSourceError ? (
+            kind === "content" ? (
+              <div className="space-y-2">
+                <p role="alert" className="text-sm text-red-700">
+                  {localizedEnglishSourceError}
+                </p>
+                <button
+                  type="button"
+                  className="btn-secondary control-compact text-xs"
+                  disabled={englishContent.isFetching}
+                  onClick={() => {
+                    void englishContent.refetch();
+                  }}
+                >
+                  {editor("retryRead")}
+                </button>
+              </div>
+            ) : (
+              <p className="muted">{localizedEnglishSourceError}</p>
+            )
+          ) : englishSource ? (
+            <div lang="en" className="space-y-1 text-slate-800">
+              {englishSource.title && (
+                <p className="font-semibold [overflow-wrap:anywhere]">
+                  {englishSource.title}
+                </p>
+              )}
+              <p className="[overflow-wrap:anywhere] whitespace-pre-wrap">
+                {englishSource.body || editor("notSet")}
+              </p>
+            </div>
+          ) : (
+            <p className="muted">{editor("notSet")}</p>
+          )}
+        </section>
+      )}
+      {titleRequired && (
+        <div className="space-y-1">
+          <label className="block">
+            <span className="label">{t("title")}</span>
+            <input
+              className="input w-full"
+              value={title}
+              aria-label={t("title")}
+              aria-invalid={attempted && titleInvalid ? true : undefined}
+              aria-describedby={
+                attempted && titleInvalid ? titleErrorId : undefined
+              }
+              disabled={pending || controller.blocked}
+              onChange={(e) => {
+                if (pending || controller.blocked) return;
+                resetOutcome();
+                setTitle(e.target.value);
+              }}
+              required
+              maxLength={200}
+            />
+          </label>
+          <FieldError id={titleErrorId}>
+            {attempted && titleInvalid ? validationText("requiredField") : null}
+          </FieldError>
+        </div>
+      )}
+      <div className="space-y-1.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <label
+            htmlFor={`${fieldIds}-body`}
+            className="label mb-0"
+          >
+            {t("translation")}
+          </label>
+          {titleRequired && (
+            <button
+              type="button"
+              className="btn-secondary control-compact text-xs"
+              aria-pressed={previewMarkdown}
+              onClick={() => setPreviewMarkdown((current) => !current)}
+            >
+              {editor(previewMarkdown ? "editText" : "previewMarkdown")}
+            </button>
+          )}
+        </div>
+        {titleRequired && previewMarkdown ? (
+          <div
+            lang={locale}
+            className="min-h-40 rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 text-sm text-slate-800"
+          >
+            {body.trim() ? (
+              <Markdown>{body}</Markdown>
+            ) : (
+              <p className="muted">{editor("notSet")}</p>
+            )}
+          </div>
+        ) : (
+          <textarea
+            id={`${fieldIds}-body`}
+            className="input min-h-40 w-full"
+            value={body}
+            aria-label={t("translation")}
             disabled={pending || controller.blocked}
             onChange={(e) => {
               if (pending || controller.blocked) return;
               resetOutcome();
-              setTitle(e.target.value);
+              setBody(e.target.value);
             }}
-            required
-            maxLength={200}
+            maxLength={kind === "pages" ? 200 : 20000}
           />
-        </label>
-      )}
-      <label className="block">
-        <span className="label">{t("translation")}</span>
-        <textarea
-          className="input min-h-40 w-full"
-          value={body}
-          aria-label={t("translation")}
-          disabled={pending || controller.blocked}
-          onChange={(e) => {
-            if (pending || controller.blocked) return;
-            resetOutcome();
-            setBody(e.target.value);
-          }}
-          maxLength={kind === "pages" ? 200 : 20000}
-        />
-      </label>
+        )}
+      </div>
       {loading && <p role="status">{editor("loading")}</p>}
       <button
         className="btn-primary"
-        disabled={
-          blocked ||
-          alreadyAccepted ||
-          !target ||
-          !options.some((option) => option.id === target) ||
-          !languages.data?.some((language) => language.code === locale)
-        }
+        disabled={blocked || alreadyAccepted || localeInvalid}
       >
         {editor(access.publish ? "publishEdit" : "submitDraft")}
       </button>

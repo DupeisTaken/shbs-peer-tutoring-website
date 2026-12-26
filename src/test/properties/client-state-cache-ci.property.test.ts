@@ -2744,10 +2744,16 @@ describe("8. Client & account error localization + tRPC validation summary (79be
             ),
           ).toBe("string");
           // Prototype keys inside validation summary detail must not match Object.prototype
+          // and must not leak unmapped raw text in non-English locales.
           const detailMsg = `Please correct the highlighted field: ${protoKey}.`;
           const localizedDetail = localizeAccountError(detailMsg, locale);
           expect(typeof localizedDetail).toBe("string");
-          expect(localizedDetail).toContain(protoKey);
+          expect(localizedDetail).not.toContain("function");
+          if (isEnglishErrorLocale(locale)) {
+            expect(localizedDetail).toContain(protoKey);
+          } else {
+            expect(localizedDetail).not.toContain(protoKey);
+          }
         },
       ),
       { numRuns: PROP_RUNS.fast },

@@ -14,6 +14,14 @@ import {
   TableDetails,
 } from "~/app/_components/ui/summary-table";
 import { DEFAULT_THEME, THEMES, isTheme, type Theme } from "~/lib/theme";
+import { FieldRequirement } from "~/app/_components/field-requirement";
+import {
+  CardListSkeleton,
+  DashboardSkeleton,
+  Skeleton,
+  TableSkeleton,
+} from "~/app/_components/ui/skeleton";
+import { useSafeLocale } from "~/app/_components/use-safe-locale";
 import { SortingExample } from "./sorting-example";
 import { RecipeGallery } from "./recipes";
 
@@ -39,7 +47,9 @@ const en = {
   profile: "Profile names",
   profileHelp: "Both names are included when you save this section.",
   name: "Display name",
-  otherName: "Name in another language (optional)",
+  otherName: "Name in another language",
+  optional: "Optional",
+  required: "Required",
   save: "Save profile",
   cancel: "Cancel",
   saved: "Profile saved in this example.",
@@ -118,6 +128,15 @@ const en = {
   recoveryDone: "Example schedule loaded. There are no meetings yet.",
   implementation: "Implementation",
   usage: "Pattern guidance",
+  skeletons: "Reserve layout while loading",
+  skeletonsUse:
+    "Use shape-matched skeletons for route transitions and frame-preserving refreshes. Shapes stay aria-hidden while a screen-reader status announces loading.",
+  skeletonVariant: "Skeleton shape",
+  skeletonTable: "Table",
+  skeletonCards: "Card list",
+  skeletonDashboard: "Dashboard",
+  skeletonBase: "Inline shapes",
+  skeletonLoading: "Loading example content…",
 };
 const zh: Record<keyof typeof en, string> = {
   badge: "开发环境 · 示例数据",
@@ -139,7 +158,9 @@ const zh: Record<keyof typeof en, string> = {
   profile: "个人资料姓名",
   profileHelp: "保存此分区时将同时保存两个姓名字段。",
   name: "显示姓名",
-  otherName: "其他语言姓名（可选）",
+  otherName: "其他语言姓名",
+  optional: "可选",
+  required: "必填",
   save: "保存个人资料",
   cancel: "取消",
   saved: "已在本示例中保存个人资料。",
@@ -213,6 +234,15 @@ const zh: Record<keyof typeof en, string> = {
   recoveryDone: "示例日程已加载，目前暂无会议。",
   implementation: "实现组件",
   usage: "模式说明",
+  skeletons: "加载时保留版面骨架",
+  skeletonsUse:
+    "在路由切换和局部刷新时使用与内容形状匹配的骨架占位。图形元素保持 aria-hidden，同时通过屏幕阅读器状态文本播报加载状态。",
+  skeletonVariant: "骨架样式",
+  skeletonTable: "表格",
+  skeletonCards: "卡片列表",
+  skeletonDashboard: "仪表盘",
+  skeletonBase: "基础占位块",
+  skeletonLoading: "正在加载示例内容…",
 };
 
 type ExampleState = "normal" | "pending" | "error" | "readonly";
@@ -249,7 +279,10 @@ function Example({
 
 /** A living component catalogue: state is local, and no example imports application mutations. */
 export function UIGallery() {
-  const [locale, setLocale] = useState<"en" | "zh">("en");
+  const activeLocale = useSafeLocale();
+  const [locale, setLocale] = useState<"en" | "zh">(() =>
+    activeLocale.toLowerCase().startsWith("zh") ? "zh" : "en",
+  );
   const [theme, setTheme] = useState<Theme>(DEFAULT_THEME);
   const [state, setState] = useState<ExampleState>("normal");
   const [draft, setDraft] = useState({
@@ -265,6 +298,9 @@ export function UIGallery() {
   const [dialog, setDialog] = useState(false);
   const [archived, setArchived] = useState(false);
   const [recovered, setRecovered] = useState(false);
+  const [skeletonVariant, setSkeletonVariant] = useState<
+    "table" | "cards" | "dashboard" | "base"
+  >("table");
   const t = locale === "en" ? en : zh;
   const pending = state === "pending";
   const readOnly = state === "readonly";
@@ -288,12 +324,16 @@ export function UIGallery() {
     <NextIntlClientProvider
       locale={locale}
       timeZone="Asia/Shanghai"
-      messages={{ tablePatterns: { details: t.viewDetails, close: t.close } }}
+      messages={{
+        tablePatterns: { details: t.viewDetails, close: t.close },
+        signupFields: { optional: t.optional, required: t.required },
+      }}
     >
       <main
         id="ui-gallery-main"
+        tabIndex={-1}
         lang={locale === "zh" ? "zh-CN" : "en"}
-        className="mx-auto max-w-7xl space-y-6 px-4 py-8 sm:px-6 lg:py-12"
+        className="focus-visible:outline-accent-500 mx-auto max-w-7xl space-y-6 px-4 py-8 focus-visible:outline-2 focus-visible:-outline-offset-2 sm:px-6 lg:py-12"
       >
         <header className="max-w-3xl space-y-3">
           <p className="text-accent-700 text-sm font-semibold">{t.badge}</p>
@@ -410,7 +450,10 @@ export function UIGallery() {
                   />
                 </label>
                 <label className="block space-y-2 text-sm font-medium">
-                  {t.otherName}
+                  <span>
+                    {t.otherName}
+                    <FieldRequirement state="optional" />
+                  </span>
                   <input
                     className="input"
                     readOnly={readOnly}
@@ -611,7 +654,7 @@ export function UIGallery() {
               <caption className="sr-only">{t.matrixLabel}</caption>
               <thead className="bg-slate-50 text-slate-600">
                 <tr>
-                  <th scope="col" className="p-3">
+                  <th scope="col" className="table-sticky-start p-3">
                     {t.slot}
                   </th>
                   {["204", "205", "206"].map((room) => (
@@ -627,7 +670,7 @@ export function UIGallery() {
               <tbody>
                 {["15:00", "16:00", "17:00"].map((time, index) => (
                   <tr key={time} className="border-b border-slate-100">
-                    <th scope="row" className="p-3 font-medium">
+                    <th scope="row" className="table-sticky-start p-3 font-medium">
                       {time}
                     </th>
                     {[0, 1, 2].map((room) => (
@@ -681,6 +724,64 @@ export function UIGallery() {
                 </StatePanel>
               )}
             </div>
+          </Example>
+
+          <Example
+            number="08"
+            title={t.skeletons}
+            description={t.skeletonsUse}
+            components="Skeleton · TableSkeleton · CardListSkeleton · DashboardSkeleton"
+          >
+            <div
+              role="group"
+              aria-label={t.skeletonVariant}
+              className="flex flex-wrap gap-2"
+            >
+              {(
+                [
+                  ["table", t.skeletonTable],
+                  ["cards", t.skeletonCards],
+                  ["dashboard", t.skeletonDashboard],
+                  ["base", t.skeletonBase],
+                ] as const
+              ).map(([value, label]) => (
+                <ChoiceButton
+                  key={value}
+                  selected={skeletonVariant === value}
+                  onClick={() => setSkeletonVariant(value)}
+                >
+                  {label}
+                </ChoiceButton>
+              ))}
+            </div>
+            {skeletonVariant === "table" && (
+              <TableSkeleton label={t.skeletonLoading} rows={3} columns={3} />
+            )}
+            {skeletonVariant === "cards" && (
+              <CardListSkeleton label={t.skeletonLoading} count={2} />
+            )}
+            {skeletonVariant === "dashboard" && (
+              <DashboardSkeleton
+                label={t.skeletonLoading}
+                kpiCount={2}
+                sectionCount={2}
+              />
+            )}
+            {skeletonVariant === "base" && (
+              <div
+                aria-busy="true"
+                className="card flex items-center gap-3 p-4"
+              >
+                <span role="status" className="sr-only">
+                  {t.skeletonLoading}
+                </span>
+                <Skeleton className="h-10 w-10 shrink-0 rounded-full" />
+                <div className="min-w-0 flex-1 space-y-2">
+                  <Skeleton className="h-4 w-40 max-w-full" />
+                  <Skeleton tone="subtle" className="h-3.5 w-64 max-w-full" />
+                </div>
+              </div>
+            )}
           </Example>
         </div>
 

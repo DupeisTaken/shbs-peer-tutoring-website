@@ -3,7 +3,7 @@
 .header {
   display: block;
   width: 100%;
-  margin-bottom: 10px;
+  margin-bottom: 0.625rem;
 }
 
 .headerRow {
@@ -11,11 +11,11 @@
   flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: 4px 16px;
+  gap: 0.25rem 1rem;
 }
 
 .headerTitle {
-  font-size: 14px;
+  font-size: 0.875rem;
   font-weight: 500;
   color: #334155;
 }
@@ -23,8 +23,8 @@
 .scaleLegend {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 10px;
-  font-size: 12px;
+  gap: 0.25rem 0.625rem;
+  font-size: 0.75rem;
   font-weight: 400;
   line-height: 1.5;
   color: #64748b;
@@ -41,19 +41,19 @@
 .row {
   display: grid;
   grid-template-columns: 1fr;
-  gap: 10px;
-  padding: 14px 0;
+  gap: 0.625rem;
+  padding: 0.875rem 0;
   border-bottom: 1px solid #e2e8f0;
 }
 
 .row:last-child {
   border-bottom: 0;
-  padding-bottom: 4px;
+  padding-bottom: 0.25rem;
 }
 
 .rowLabel {
   color: #0f172a;
-  font-size: 14px;
+  font-size: 0.875rem;
   font-weight: 500;
   line-height: 1.45;
   overflow-wrap: anywhere;
@@ -62,10 +62,10 @@
 .choices {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 4px;
+  gap: 0.25rem;
   border: 1px solid #e2e8f0;
   border-radius: 10px;
-  padding: 4px;
+  padding: 0.25rem;
   background: #f8fafc;
   transition:
     border-color 120ms,
@@ -82,11 +82,12 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  min-height: 44px;
-  padding: 6px 4px;
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  padding: 0.375rem 0.25rem;
   border: 1px solid transparent;
   border-radius: 7px;
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-weight: 550;
   font-variant-numeric: tabular-nums;
   line-height: 1.35;
@@ -107,12 +108,12 @@
 .choice:has(:checked) {
   color: var(--accent-800);
   background: #fff;
-  border-color: var(--accent-300);
+  border-color: var(--action-background);
   box-shadow: 0 1px 3px #0f172a0d;
 }
 
 .choice:has(:focus-visible) {
-  outline: 2px solid var(--accent-600);
+  outline: 2px solid var(--action-background);
   outline-offset: 2px;
 }
 
@@ -127,10 +128,10 @@
 
 @media (min-width: 640px) {
   .row {
-    grid-template-columns: minmax(0, 1fr) 232px;
+    grid-template-columns: minmax(0, 1fr) minmax(15.5rem, 16.5rem);
     align-items: center;
     row-gap: 0;
-    column-gap: 20px;
+    column-gap: 1.25rem;
   }
 
   .errorSlot {
@@ -139,8 +140,13 @@
 }
 
 @media (min-width: 1024px) {
+  .row {
+    grid-template-columns: minmax(0, 1fr) 14.5rem;
+  }
+
   .choice {
-    min-height: 38px;
+    min-width: 0;
+    min-height: 2.375rem;
   }
 }
 

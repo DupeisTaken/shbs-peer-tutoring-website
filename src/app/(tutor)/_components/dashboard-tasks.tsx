@@ -15,6 +15,7 @@ import { resolveSchoolCalendarDay } from "~/lib/school-calendar";
 import { SchoolCalendarDayContext } from "~/app/_components/school-calendar-notice";
 import { useVisibilityAwareInterval } from "~/app/_components/use-idle-poll";
 import { useSessionAccessDenied } from "~/app/_components/session-view-state";
+import { trpcQueryKey } from "~/lib/trpc-query-key";
 import Link from "next/link";
 
 const taskTargets = new Set([
@@ -27,6 +28,7 @@ const taskTargets = new Set([
 ]);
 const scheduleTargets = new Set([
   "attendance",
+  "session-requests-title",
   "tutor-interviews",
   "tutor-meetings",
 ]);
@@ -63,20 +65,29 @@ export function DashboardTasks({
     status === "ACTIVE",
   );
   const revealFrame = useRef<number | null>(null);
-  const revealTask = useCallback((id: string) => {
-    if (!taskTargets.has(id) || document.querySelector("dialog[open]")) return;
-    if (revealFrame.current !== null) cancelAnimationFrame(revealFrame.current);
-    // Keep the anchor's native URL/history behavior; reveal after its default
-    // scroll so the measured, possibly wrapped header cannot cover the heading.
-    revealFrame.current = requestAnimationFrame(() => {
-      revealFrame.current = null;
+  const revealTask = useCallback(
+    (id: string) => {
       if (
-        window.location.hash === `#${id}` &&
-        !document.querySelector("dialog[open]")
+        (!taskTargets.has(id) &&
+          !(compact && id === "session-requests-title")) ||
+        document.querySelector("dialog[open]")
       )
-        focusVisibleContext(document.getElementById(id));
-    });
-  }, []);
+        return;
+      if (revealFrame.current !== null)
+        cancelAnimationFrame(revealFrame.current);
+      // Keep the anchor's native URL/history behavior; reveal after its default
+      // scroll so the measured, possibly wrapped header cannot cover the heading.
+      revealFrame.current = requestAnimationFrame(() => {
+        revealFrame.current = null;
+        if (
+          window.location.hash === `#${id}` &&
+          !document.querySelector("dialog[open]")
+        )
+          focusVisibleContext(document.getElementById(id));
+      });
+    },
+    [compact],
+  );
   useEffect(() => {
     const revealHash = () => revealTask(window.location.hash.slice(1));
     revealHash();
@@ -89,41 +100,113 @@ export function DashboardTasks({
   }, [revealTask]);
   const active = status === "ACTIVE";
   // Share Schedule's agenda key and fingerprint invalidation instead of polling a second reader.
-  const agenda = api.sessionPlanning.agenda.useQuery(
-    {
-      role: "tutor",
-      includeRecurringSchedule: true,
-      compactNotices: true,
-      activeCalendarOnly: true,
-    },
-    {
-      enabled: active,
-      refetchInterval: false,
-    },
-  );
-  const agendaDenied = useSessionAccessDenied(agenda);
+  const agendaInput = {
+    role: "tutor" as const,
+    includeRecurringSchedule: true,
+    compactNotices: true,
+    activeCalendarOnly: true,
+  };
+  const agenda = api.sessionPlanning.agenda.useQuery(agendaInput, {
+    enabled: active,
+    refetchInterval: false,
+  });
+  const agendaDenied = useSessionAccessDenied({
+    ...agenda,
+    denialKey: "dashboard-tasks-agenda",
+    queryKey: trpcQueryKey(
+      api.sessionPlanning.agenda,
+      ["sessionPlanning", "agenda"],
+      agendaInput,
+    ),
+  });
   const schoolTimeZone = agenda.data?.timeZone ?? timeZone ?? DEFAULT_TIME_ZONE;
   const date = programDateKey(now, schoolTimeZone);
   const horizonEnd = new Date(`${date}T00:00:00Z`);
   horizonEnd.setUTCDate(horizonEnd.getUTCDate() + 13);
-  const calendar = api.program.schoolCalendar.useQuery(
-    { from: date, to: horizonEnd.toISOString().slice(0, 10) },
-    {
-      enabled: active,
-      refetchInterval: false,
-    },
-  );
+  const calendarInput = {
+    from: date,
+    to: horizonEnd.toISOString().slice(0, 10),
+  };
+  const calendar = api.program.schoolCalendar.useQuery(calendarInput, {
+    enabled: active,
+    refetchInterval: false,
+  });
+  const calendarDenied = useSessionAccessDenied({
+    ...calendar,
+    denialKey: "dashboard-tasks-calendar",
+    queryKey: trpcQueryKey(
+      api.program.schoolCalendar,
+      ["program", "schoolCalendar"],
+      calendarInput,
+    ),
+  });
   const pairings = api.tutor.myPairings.useQuery();
+  const pairingsDenied = useSessionAccessDenied({
+    ...pairings,
+    denialKey: "dashboard-tasks-pairings",
+    queryKey: trpcQueryKey(api.tutor.myPairings, ["tutor", "myPairings"]),
+  });
   const roster = api.studentWorkflow.tutorRoster.useQuery();
+  const rosterDenied = useSessionAccessDenied({
+    ...roster,
+    denialKey: "dashboard-tasks-roster",
+    queryKey: trpcQueryKey(
+      api.studentWorkflow.tutorRoster,
+      ["studentWorkflow", "tutorRoster"],
+    ),
+  });
   const removals = api.tutor.myTuteeRemovalRequests.useQuery();
+  const removalsDenied = useSessionAccessDenied({
+    ...removals,
+    denialKey: "dashboard-tasks-removals",
+    queryKey: trpcQueryKey(
+      api.tutor.myTuteeRemovalRequests,
+      ["tutor", "myTuteeRemovalRequests"],
+    ),
+  });
   const membership = api.tutor.myStatusRequest.useQuery();
+  const membershipDenied = useSessionAccessDenied({
+    ...membership,
+    denialKey: "dashboard-tasks-membership",
+    queryKey: trpcQueryKey(
+      api.tutor.myStatusRequest,
+      ["tutor", "myStatusRequest"],
+    ),
+  });
   const qualifications = api.qualificationApplication.mine.useQuery();
+  const qualificationsDenied = useSessionAccessDenied({
+    ...qualifications,
+    denialKey: "dashboard-tasks-qualifications",
+    queryKey: trpcQueryKey(
+      api.qualificationApplication.mine,
+      ["qualificationApplication", "mine"],
+    ),
+  });
   const interviews = api.tutor.myInterviews.useQuery(undefined, {
     enabled: active && interviewsEnabled,
+  });
+  const interviewsDenied = useSessionAccessDenied({
+    ...interviews,
+    denialKey: "dashboard-tasks-interviews",
+    queryKey: trpcQueryKey(api.tutor.myInterviews, ["tutor", "myInterviews"]),
   });
   const meetings = api.tutor.myMeetings.useQuery(undefined, {
     enabled: active && meetingsEnabled,
   });
+  const meetingsDenied = useSessionAccessDenied({
+    ...meetings,
+    denialKey: "dashboard-tasks-meetings",
+    queryKey: trpcQueryKey(api.tutor.myMeetings, ["tutor", "myMeetings"]),
+  });
+  const anyDenied =
+    pairingsDenied ||
+    rosterDenied ||
+    removalsDenied ||
+    membershipDenied ||
+    qualificationsDenied ||
+    (active && (calendarDenied || agendaDenied)) ||
+    (active && interviewsEnabled && interviewsDenied) ||
+    (active && meetingsEnabled && meetingsDenied);
   const queries = [
     pairings,
     roster,
@@ -135,16 +218,65 @@ export function DashboardTasks({
     ...(active && interviewsEnabled ? [interviews] : []),
     ...(active && meetingsEnabled ? [meetings] : []),
   ];
-  const schoolDay = resolveSchoolCalendarDay(date, calendar.data ?? []);
-  const entries = pairingEntries(pairings.data ?? []);
+  const schoolDay = resolveSchoolCalendarDay(
+    date,
+    calendarDenied ? [] : (calendar.data ?? []),
+  );
+  const entries = pairingEntries(pairingsDenied ? [] : (pairings.data ?? []));
+  const agendaCohorts = agendaDenied ? [] : (agenda.data?.cohorts ?? []);
+  const agendaRequests = agendaDenied ? [] : (agenda.data?.requests ?? []);
+  const agendaSuggestions = agendaDenied ? [] : (agenda.data?.suggestions ?? []);
   // Weekly assignments still own setup/repair tasks. Today's teaching uses only
   // effective dated cohorts, so moved/cancelled originals cannot reappear here.
-  const today = (agendaDenied ? [] : (agenda.data?.cohorts ?? [])).filter(
+  const today = agendaCohorts.filter(
     (cohort) =>
       cohort.date === date &&
       !cohort.unavailable &&
       (cohort.status === "SCHEDULED" || cohort.status === "RECORDED"),
   );
+  // Shared un-truncated action projection: never derive counts from upcomingPreview().
+  const overdueAttendance = active
+    ? agendaCohorts.filter(
+        (cohort) =>
+          !cohort.unavailable &&
+          !cohort.tutoringPaused &&
+          cohort.status === "SCHEDULED" &&
+          cohort.needsAttendance,
+      ).length
+    : 0;
+  const pendingReschedules = active
+    ? agendaRequests.filter(
+        (request) =>
+          (request.status === "PENDING" &&
+            request.currentOffer?.myResponse?.state === "PENDING") ||
+          request.status === "SPLIT_REQUESTED",
+      ).length +
+      (agenda.data?.canTutorWrite
+        ? agendaSuggestions.filter((suggestion) => {
+            const cohort = agendaCohorts.find(
+              (item) => item.id === suggestion.cohortId,
+            );
+            if (!cohort || cohort.unavailable) return false;
+            if (cohort.status !== "SCHEDULED" && !cohort.canArrangeException)
+              return false;
+            if (new Date(cohort.startsAt).getTime() <= now.getTime())
+              return false;
+            if (
+              typeof suggestion.sourceVersion === "number" &&
+              suggestion.sourceVersion !== cohort.version
+            )
+              return false;
+            const pausedOnly =
+              cohort.pausedTutees?.some(
+                (person) => person.id === suggestion.tuteeId,
+              ) ?? false;
+            return (
+              pausedOnly ||
+              cohort.tutees.some((person) => person.id === suggestion.tuteeId)
+            );
+          }).length
+        : 0)
+    : 0;
   // One valid unscheduled group is one plan, not one task for every subject.
   // Invalid groups get their own repair task rather than an invented appointment.
   const unscheduled = entries.filter(
@@ -154,15 +286,20 @@ export function DashboardTasks({
   const needsRepair = entries.filter(
     (entry) => entry.groupStatus === "needsRepair",
   ).length;
-  const reviews = (roster.data ?? []).filter(
+  const reviews = (rosterDenied ? [] : (roster.data ?? [])).filter(
     (r) => r.pending || !r.verified || r.editedAt,
   ).length;
-  const pendingQualifications = (qualifications.data?.requests ?? []).filter(
+  const pendingQualifications = (
+    qualificationsDenied ? [] : (qualifications.data?.requests ?? [])
+  ).filter(
     (request) => request.status === "PENDING" || request.status === "INTERVIEW",
   ).length;
-  const openInterviews = (interviews.data ?? []).filter(
-    (interview) => !interview.isInvalid && isOpenInterview(interview),
-  );
+  const openInterviews = (
+    interviewsDenied ? [] : (interviews.data ?? [])
+  ).filter((interview) => !interview.isInvalid && isOpenInterview(interview));
+  const visibleRemovals = removalsDenied ? [] : (removals.data ?? []);
+  const visibleMeetings = meetingsDenied ? [] : (meetings.data ?? []);
+  const visibleMembership = membershipDenied ? null : membership.data;
   const pendingInterviews = openInterviews.length;
   const awaitingMyVote = openInterviews.filter(
     (interview) => interview.status === "INTERVIEW" && interview.myVote === null,
@@ -186,21 +323,39 @@ export function DashboardTasks({
     ...(status === "PENDING"
       ? [{ id: "tutor-activation", label: t("activation") }]
       : []),
-    ...(unscheduled || needsRepair || reviews || removals.data?.length
+    ...(overdueAttendance > 0
+      ? [
+          {
+            id: "attendance",
+            label: t("overdueAttendance", { count: overdueAttendance }),
+          },
+        ]
+      : []),
+    ...(pendingReschedules > 0
+      ? [
+          {
+            id: "session-requests-title",
+            label: t("pendingReschedules", { count: pendingReschedules }),
+          },
+        ]
+      : []),
+    ...(unscheduled || needsRepair || reviews || visibleRemovals.length
       ? [
           {
             id: "tutor-pairings",
             label: pairingsText("title"),
             detail: [
-              ...(pairings.data
+              ...(!pairingsDenied && pairings.data
                 ? [t("unconfirmedCount", { count: unscheduled })]
                 : []),
               ...(needsRepair
                 ? [groupText("repairCount", { count: needsRepair })]
                 : []),
-              ...(roster.data ? [t("rosterCount", { count: reviews })] : []),
-              ...(removals.data?.length
-                ? [t("pendingOptOuts", { count: removals.data.length })]
+              ...(!rosterDenied && roster.data
+                ? [t("rosterCount", { count: reviews })]
+                : []),
+              ...(visibleRemovals.length
+                ? [t("pendingOptOuts", { count: visibleRemovals.length })]
                 : []),
             ].join(" · "),
           },
@@ -219,11 +374,11 @@ export function DashboardTasks({
           },
         ]
       : []),
-    ...(active && meetingsEnabled && meetings.data?.length
+    ...(active && meetingsEnabled && visibleMeetings.length
       ? [
           {
             id: "tutor-meetings",
-            label: t("meetings", { count: meetings.data.length }),
+            label: t("meetings", { count: visibleMeetings.length }),
           },
         ]
       : []),
@@ -304,7 +459,7 @@ export function DashboardTasks({
         </InlineNotice>
       )}
       <nav aria-label={t("attention")}>
-        {membership.data && (
+        {visibleMembership && (
           <Link
             className="btn-secondary btn-sm"
             href="/my-account#tutor-membership"
@@ -322,8 +477,9 @@ export function DashboardTasks({
             </li>
           ))}
         </ul>
-        {!membership.data &&
+        {!visibleMembership &&
           !links.length &&
+          !anyDenied &&
           queries.every(
             (query) => query.data !== undefined && !query.error,
           ) && <p className="muted text-sm">{t("emptyTasks")}</p>}

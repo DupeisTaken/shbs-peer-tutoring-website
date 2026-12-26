@@ -19,12 +19,15 @@ import {
 import { programDateTimeInput } from "~/lib/program-time";
 import { ProfileDialog } from "~/app/_components/profile-dialog";
 import { Modal } from "~/app/_components/ui/modal";
+import { DisclosureSection } from "~/app/_components/ui/disclosure-section";
 import { InlineNotice } from "~/app/_components/ui/patterns";
 import {
   FieldError,
   useFormValidation,
 } from "~/app/_components/ui/form-validation";
 import { StatusToast } from "~/app/_components/ui/top-toast";
+import { useSafeLocale } from "~/app/_components/use-safe-locale";
+import { localizeAccountError } from "~/lib/account-error-message";
 import { DisciplineSlots } from "~/app/_components/discipline-slots";
 import { FieldRequirement } from "~/app/_components/field-requirement";
 import {
@@ -80,6 +83,8 @@ export function AttendanceForm({
   onRetry,
   onReload,
   readBlocked = false,
+  hasNextOverdue = false,
+  onOpenNextOverdue,
 }: {
   occurrence: AgendaCohort;
   open: boolean;
@@ -89,9 +94,12 @@ export function AttendanceForm({
   onRetry?: () => void;
   onReload?: () => void;
   readBlocked?: boolean;
+  hasNextOverdue?: boolean;
+  onOpenNextOverdue?: () => void;
 }) {
   const t = useTranslations();
   const planning = useTranslations("sessionPlanning");
+  const locale = useSafeLocale();
   const timeZone = useTimeZone();
   const nowHm = () => programDateTimeInput(new Date(), timeZone).slice(11);
   const router = useRouter();
@@ -100,6 +108,8 @@ export function AttendanceForm({
   const disciplineQuery = api.tutor.myTuteeDiscipline.useQuery();
   const roomsQuery = api.tutor.rooms.useQuery();
   const [refreshFailed, setRefreshFailed] = useState(false);
+  const [totalsRefreshed, setTotalsRefreshed] = useState(false);
+  const [cardsOpen, setCardsOpen] = useState(false);
   const [checkingWarnings, setCheckingWarnings] = useState(false);
   const [warningPrompt, setWarningPrompt] = useState<{
     payload: {
@@ -187,7 +197,9 @@ export function AttendanceForm({
           ]
         : []),
     ]);
-    setRefreshFailed(results.some((result) => result.status === "rejected"));
+    const failed = results.some((result) => result.status === "rejected");
+    setRefreshFailed(failed);
+    if (!failed) setTotalsRefreshed(true);
     router.refresh();
   };
   const [savedDismissed, setSavedDismissed] = useState(false);
@@ -356,6 +368,17 @@ export function AttendanceForm({
           .map((learner) => learner.tuteeId)
       : [],
   );
+  const hasCardDraftOrError =
+    Object.values(cards).some(
+      (card) =>
+        card.color === "YELLOW" ||
+        card.color === "RED" ||
+        card.reason.trim().length > 0,
+    ) ||
+    (attempted && missingCardReasonTuteeIds.size > 0);
+  if (hasCardDraftOrError && !cardsOpen) {
+    setCardsOpen(true);
+  }
   const standingByTutee = new Map(
     (disciplineQuery.data ?? []).map((item) => [item.tuteeId, item]),
   );
@@ -832,6 +855,7 @@ export function AttendanceForm({
                     />
                     <button
                       type="button"
+                      aria-label={t("tutor.attendance.setStartNow")}
                       className="btn-secondary btn-sm shrink-0"
                       onClick={() => setValue("startTime", nowHm())}
                     >
@@ -865,6 +889,7 @@ export function AttendanceForm({
                     />
                     <button
                       type="button"
+                      aria-label={t("tutor.attendance.setEndNow")}
                       className="btn-secondary btn-sm shrink-0"
                       onClick={() => setValue("endTime", nowHm())}
                     >
@@ -1026,103 +1051,110 @@ export function AttendanceForm({
             </FieldError>
           </div>
 
-          {/* Disciplinary cards: aligned unboxed section with native selects + inline reason */}
+          {/* Disciplinary cards: collapsed inside a mounted disclosure that auto-opens for selections, reasons, or errors */}
           {selectedPairing && held && features?.DISCIPLINE && (
             <div className="border-t border-slate-200 pt-5">
-              <fieldset className="min-w-0">
-                <legend className="label">
-                  {t("tutor.attendance.cardsTitle")}
-                </legend>
-                <p className="muted mb-3 text-xs">
-                  {t("tutor.attendance.cardsHelp")}
-                </p>
-                <div className="space-y-2.5">
-                  {unionTutees.map((t2) => {
-                    const color = cards[t2.tuteeId]?.color ?? "";
-                    const cardReasonMissing =
-                      attempted && missingCardReasonTuteeIds.has(t2.tuteeId);
-                    const tuteeLabel = participantNameLabel(
-                      t2.tutee.englishName,
-                      t2.tutee.user?.username,
-                      t("participantNames.unnamed"),
-                    );
-                    return (
-                      <div
-                        key={t2.tuteeId}
-                        className="flex flex-col gap-2 rounded-md border border-slate-100 bg-slate-50/60 p-2.5 sm:flex-row sm:flex-wrap sm:items-start sm:gap-2.5 sm:border-0 sm:bg-transparent sm:p-0"
-                      >
-                        <div className="flex max-w-full flex-wrap items-center gap-2 sm:shrink-0">
-                          <span className="min-w-0 text-sm font-medium wrap-anywhere text-slate-800 sm:w-28">
-                            <ParticipantName
-                              name={t2.tutee.englishName}
-                              username={t2.tutee.user?.username}
-                            />
-                          </span>
-                          <select
-                            aria-label={`${tuteeLabel} ${t("tutor.attendance.cardsTitle")}`}
-                            className="select sm:field-auto min-w-0 sm:min-w-32"
-                            value={color}
-                            onChange={(e) =>
-                              setCard(t2.tuteeId, {
-                                color: e.target.value as CardColor,
-                              })
-                            }
-                          >
-                            <option value="">
-                              {t("tutor.attendance.noCard")}
-                            </option>
-                            <option value="YELLOW">
-                              {t("tutor.attendance.yellow")}
-                            </option>
-                            <option value="RED">
-                              {t("tutor.attendance.red")}
-                            </option>
-                          </select>
-                        </div>
-                        {(color === "YELLOW" || color === "RED") && (
-                          <div className="min-w-0 space-y-1 sm:min-w-52 sm:flex-1">
-                            <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-2">
-                              <label
-                                htmlFor={`attendance-card-${t2.tuteeId}-reason`}
-                                className="label relative mb-0 shrink-0 text-xs text-slate-600 sm:whitespace-nowrap"
-                              >
-                                <span className="sr-only">{tuteeLabel} </span>
-                                {t("tutor.attendance.reasonRequired")}
-                                <span className="sm:sr-only">
-                                  <FieldRequirement state="required" />
-                                </span>
-                              </label>
-                              <input
-                                id={`attendance-card-${t2.tuteeId}-reason`}
-                                className="input min-w-0 flex-1"
-                                aria-invalid={
-                                  cardReasonMissing ? true : undefined
-                                }
-                                aria-describedby={
-                                  cardReasonMissing
-                                    ? `attendance-card-${t2.tuteeId}-error`
-                                    : undefined
-                                }
-                                value={cards[t2.tuteeId]?.reason ?? ""}
-                                onChange={(e) =>
-                                  setCard(t2.tuteeId, { reason: e.target.value })
-                                }
+              <DisclosureSection
+                title={t("tutor.attendance.cardsTitle")}
+                lifetime="mounted"
+                open={cardsOpen}
+                onOpenChange={setCardsOpen}
+              >
+                <fieldset className="min-w-0">
+                  <legend className="sr-only">
+                    {t("tutor.attendance.cardsTitle")}
+                  </legend>
+                  <p className="muted mb-3 text-xs">
+                    {t("tutor.attendance.cardsHelp")}
+                  </p>
+                  <div className="space-y-2.5">
+                    {unionTutees.map((t2) => {
+                      const color = cards[t2.tuteeId]?.color ?? "";
+                      const cardReasonMissing =
+                        attempted && missingCardReasonTuteeIds.has(t2.tuteeId);
+                      const tuteeLabel = participantNameLabel(
+                        t2.tutee.englishName,
+                        t2.tutee.user?.username,
+                        t("participantNames.unnamed"),
+                      );
+                      return (
+                        <div
+                          key={t2.tuteeId}
+                          className="flex flex-col gap-2 rounded-md border border-slate-100 bg-slate-50/60 p-2.5 sm:flex-row sm:flex-wrap sm:items-start sm:gap-2.5 sm:border-0 sm:bg-transparent sm:p-0"
+                        >
+                          <div className="flex max-w-full flex-wrap items-center gap-2 sm:shrink-0">
+                            <span className="min-w-0 text-sm font-medium wrap-anywhere text-slate-800 sm:w-28">
+                              <ParticipantName
+                                name={t2.tutee.englishName}
+                                username={t2.tutee.user?.username}
                               />
-                            </div>
-                            <FieldError
-                              id={`attendance-card-${t2.tuteeId}-error`}
+                            </span>
+                            <select
+                              aria-label={`${tuteeLabel} ${t("tutor.attendance.cardsTitle")}`}
+                              className="select sm:field-auto min-w-0 sm:min-w-32"
+                              value={color}
+                              onChange={(e) =>
+                                setCard(t2.tuteeId, {
+                                  color: e.target.value as CardColor,
+                                })
+                              }
                             >
-                              {cardReasonMissing
-                                ? validationText("enterReason")
-                                : null}
-                            </FieldError>
+                              <option value="">
+                                {t("tutor.attendance.noCard")}
+                              </option>
+                              <option value="YELLOW">
+                                {t("tutor.attendance.yellow")}
+                              </option>
+                              <option value="RED">
+                                {t("tutor.attendance.red")}
+                              </option>
+                            </select>
                           </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </fieldset>
+                          {(color === "YELLOW" || color === "RED") && (
+                            <div className="min-w-0 space-y-1 sm:min-w-52 sm:flex-1">
+                              <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-2">
+                                <label
+                                  htmlFor={`attendance-card-${t2.tuteeId}-reason`}
+                                  className="label relative mb-0 shrink-0 text-xs text-slate-600 sm:whitespace-nowrap"
+                                >
+                                  <span className="sr-only">{tuteeLabel} </span>
+                                  {t("tutor.attendance.reasonRequired")}
+                                  <span className="sm:sr-only">
+                                    <FieldRequirement state="required" />
+                                  </span>
+                                </label>
+                                <input
+                                  id={`attendance-card-${t2.tuteeId}-reason`}
+                                  className="input min-w-0 flex-1"
+                                  aria-invalid={
+                                    cardReasonMissing ? true : undefined
+                                  }
+                                  aria-describedby={
+                                    cardReasonMissing
+                                      ? `attendance-card-${t2.tuteeId}-error`
+                                      : undefined
+                                  }
+                                  value={cards[t2.tuteeId]?.reason ?? ""}
+                                  onChange={(e) =>
+                                    setCard(t2.tuteeId, { reason: e.target.value })
+                                  }
+                                />
+                              </div>
+                              <FieldError
+                                id={`attendance-card-${t2.tuteeId}-error`}
+                              >
+                                {cardReasonMissing
+                                  ? validationText("enterReason")
+                                  : null}
+                              </FieldError>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </fieldset>
+              </DisclosureSection>
             </div>
           )}
 
@@ -1164,10 +1196,26 @@ export function AttendanceForm({
               autoDismiss={!onReload}
               onDismiss={onReload ? undefined : () => submit.reset?.()}
             >
-              {submit.error.message}
+              {localizeAccountError(submit.error.message, locale)}
             </StatusToast>
           )
         )}
+        {submit.isSuccess &&
+          totalsRefreshed &&
+          !refreshFailed &&
+          hasNextOverdue &&
+          onOpenNextOverdue && (
+            <div className="mt-4 flex justify-center">
+              <button
+                type="button"
+                className="btn-primary"
+                disabled={busy || readBlocked}
+                onClick={onOpenNextOverdue}
+              >
+                {t("tutor.attendance.recordNextOverdue")}
+              </button>
+            </div>
+          )}
         {refreshFailed && (
           <div className="mt-3">
             <InlineNotice

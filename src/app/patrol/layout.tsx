@@ -107,7 +107,8 @@ export default async function PatrolLayout({
 
         <main
           id="main-content"
-          className="mx-auto max-w-5xl px-4 py-5 sm:py-6 lg:px-6"
+          tabIndex={-1}
+          className="focus-visible:outline-accent-500 mx-auto max-w-5xl px-4 py-5 focus-visible:outline-2 focus-visible:-outline-offset-2 sm:py-6 lg:px-6"
         >
           {children}
         </main>

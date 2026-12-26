@@ -215,7 +215,7 @@ export function RoomGrid(data: ScheduleData) {
     return (
       <td
         data-sort-value={blocked ? -1 : matches.length ? occupants.length : ""}
-        className={`border-b border-l border-slate-100 p-2 text-center align-middle ${blocked || occupants.length ? "bg-slate-100 text-slate-800" : ""}`}
+        className={`border-b border-s border-slate-100 p-2 text-center align-middle ${blocked || occupants.length ? "bg-slate-100 text-slate-800" : ""}`}
       >
         {blocked ? (
           <span
@@ -314,7 +314,7 @@ export function RoomGrid(data: ScheduleData) {
           <SummaryTable sortable label={t("schedule")}>
             <thead>
               <tr>
-                <th className="sticky left-0 z-10 bg-white">{t("slot")}</th>
+                <th className="table-sticky-start">{t("slot")}</th>
                 {selected.map((room) => (
                   <th key={room.id}>{room.name}</th>
                 ))}
@@ -330,9 +330,11 @@ export function RoomGrid(data: ScheduleData) {
                       slot.endMin
                     }
                     scope="row"
-                    className="sticky left-0 z-10 bg-white p-2 text-left font-medium whitespace-nowrap"
+                    className="table-sticky-start p-2 font-medium"
                   >
-                    {slotText(slot, locale)}
+                    <span className="table-sticky-start-inner">
+                      {slotText(slot, locale)}
+                    </span>
                   </th>
                   {selected.map((room) => (
                     <Fragment key={room.id}>
@@ -360,7 +362,7 @@ export function RoomGrid(data: ScheduleData) {
                 <SummaryTable sortable label={`${t("schedule")}: ${room.name}`}>
                   <thead>
                     <tr>
-                      <th className="sticky left-0 z-10 bg-white">
+                      <th className="table-sticky-start">
                         {scheduleText("time")}
                       </th>
                       {[1, 2, 3, 4, 5, 6, 7].map((day) => (
@@ -377,10 +379,12 @@ export function RoomGrid(data: ScheduleData) {
                             interval.startMin * 1441 + interval.endMin
                           }
                           scope="row"
-                          className="sticky left-0 z-10 bg-white p-2 text-left font-medium whitespace-nowrap"
+                          className="table-sticky-start p-2 font-medium"
                         >
-                          {minToHm(interval.startMin)}–
-                          {minToHm(interval.endMin)}
+                          <span className="table-sticky-start-inner tabular-nums">
+                            {minToHm(interval.startMin)}–
+                            {minToHm(interval.endMin)}
+                          </span>
                         </th>
                         {[1, 2, 3, 4, 5, 6, 7].map((day) => (
                           <Fragment key={day}>

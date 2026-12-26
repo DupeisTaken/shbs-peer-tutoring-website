@@ -14,7 +14,7 @@ import {
   useQuery,
   type QueryClient,
 } from "@tanstack/react-query";
-import { NextIntlClientProvider } from "next-intl";
+import { createTranslator, NextIntlClientProvider } from "next-intl";
 import en from "../../../messages/en.json";
 import zh from "../../../messages/zh.json";
 import ServiceHoursPage from "../(admin)/admin/service-hours/(roster)/page";
@@ -166,7 +166,9 @@ const rosterNames = () =>
 it.each(["en", "zh"] as const)(
   "retains every digit of long totals in program and compact summaries (%s)",
   (locale) => {
-    const copy = (locale === "zh" ? zh : en).admin.summary;
+    const messages = locale === "zh" ? zh : en;
+    const copy = messages.admin.summary;
+    const tSummary = createTranslator({ locale, messages });
     const totals = {
       earned: 67.5,
       extras: 10.333333333333334,
@@ -178,7 +180,7 @@ it.each(["en", "zh"] as const)(
     render(show(locale));
     for (const name of [
       copy.programTotals,
-      copy.filteredSubtotal.replace("{count}", "1"),
+      tSummary("admin.summary.filteredSubtotal", { count: 1 }),
     ]) {
       const region = within(screen.getByRole("region", { name }));
       for (const [label, value] of [
@@ -202,6 +204,7 @@ it.each(["en", "zh"] as const)(
   (locale) => {
     const messages = locale === "zh" ? zh : en;
     const copy = messages.admin.summary;
+    const tSummary = createTranslator({ locale, messages });
     query.rows = ["Quarter One", "Quarter Two", "Quarter Three"].map((name) =>
       row(name, { adjustmentCount: 1, extras: 0.25, total: 0.25 }),
     );
@@ -209,7 +212,7 @@ it.each(["en", "zh"] as const)(
     render(show(locale));
     for (const name of [
       copy.programTotals,
-      copy.filteredSubtotal.replace("{count}", "3"),
+      tSummary("admin.summary.filteredSubtotal", { count: 3 }),
     ]) {
       const totals = within(screen.getByRole("region", { name }));
       expect(totals.getAllByText("0.75")).toHaveLength(2);
@@ -255,7 +258,9 @@ it.each(["en", "zh"] as const)(
 it.each(["en", "zh"] as const)(
   "filters evidence independently and keeps program totals separate (%s)",
   (locale) => {
-    const copy = locale === "zh" ? zh.admin.summary : en.admin.summary;
+    const messages = locale === "zh" ? zh : en;
+    const copy = messages.admin.summary;
+    const tSummary = createTranslator({ locale, messages });
     render(show(locale));
     expect(
       screen.getByRole<HTMLSelectElement>("combobox", {
@@ -278,7 +283,7 @@ it.each(["en", "zh"] as const)(
     expect(within(totals).getByText("5")).toBeTruthy();
     expect(
       screen.getByRole("region", {
-        name: copy.filteredSubtotal.replace("{count}", "1"),
+        name: tSummary("admin.summary.filteredSubtotal", { count: 1 }),
       }).textContent,
     ).toContain("-3");
     fireEvent.click(screen.getByRole("button", { name: copy.resetFilters }));
@@ -349,6 +354,10 @@ it("distinguishes no matches, an empty roster and an initial read failure", () =
   expect(screen.getByText(en.admin.summary.noMatches)).toBeTruthy();
   expect(screen.queryByText(en.admin.summary.emptyRoster)).toBeNull();
   expect(screen.queryByRole("table")).toBeNull();
+  const emptyReset = within(
+    screen.getByText(en.admin.summary.noMatches).closest("section, div")!,
+  ).getByRole("button", { name: en.admin.summary.resetFilters });
+  expect(emptyReset).toBeTruthy();
   query.rows = [];
   view.rerender(show());
   expect(screen.getByText(en.admin.summary.emptyRoster)).toBeTruthy();
