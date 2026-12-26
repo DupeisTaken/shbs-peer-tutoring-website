@@ -146,6 +146,7 @@ export async function gracefulShutdown(signal?: NodeJS.Signals): Promise<void> {
       let httpTimedOut = false;
       let remainingRequests = 0;
       let closeAdmission: (() => void) | undefined;
+      let closeHttpServers: (() => Promise<void>) | undefined;
 
       try {
         const shutdownMod = await import("./server/shutdown");
@@ -155,8 +156,10 @@ export async function gracefulShutdown(signal?: NodeJS.Signals): Promise<void> {
           markShuttingDown,
           waitForInFlightRequests,
           abortAllSseStreams,
+          closeTrackedHttpServers,
         } = shutdownMod;
         closeAdmission = closeShutdownAdmission;
+        closeHttpServers = closeTrackedHttpServers;
         markShuttingDown();
         abortAllSseStreams?.();
 
@@ -292,6 +295,9 @@ export async function gracefulShutdown(signal?: NodeJS.Signals): Promise<void> {
           shutdownState.shbsAdmissionClosed = true;
         }
         try {
+          // Stop accepting new HTTP connections BEFORE tearing down shared DB/PG
+          // pools so late requests cannot enter against a closing Prisma client.
+          await closeHttpServers?.();
           await closeSharedResources(shutdownState, signalLabel);
         } finally {
           const exitCode =
@@ -359,7 +365,7 @@ export async function register() {
 
     // Resolve all required modules concurrently while keeping optional observability
     // and realtime modules isolated so their failure never blocks server startup.
-    const [workerMods, loggerMod, metricsMod, realtimeResult] =
+    const [workerMods, loggerMod, metricsMod, shutdownMod, realtimeResult] =
       await Promise.all([
         disableDevWorkers
           ? Promise.resolve(null)
@@ -372,6 +378,7 @@ export async function register() {
             ]),
         import("./server/observability/logger").catch(() => null),
         import("./server/observability/metrics").catch(() => null),
+        import("./server/shutdown").catch(() => null),
         Promise.all([
           import("./server/realtime/notify-bus"),
           import("./server/i18n/message-overrides-cache"),
@@ -386,6 +393,12 @@ export async function register() {
       ]);
 
     if (isShutdownStarted()) return;
+
+    try {
+      shutdownMod?.installHttpServerShutdownTracker?.();
+    } catch {
+      /* Ignore optional HTTP shutdown tracker setup errors. */
+    }
 
     if (!shutdownState.shbsUnhandledRejectionRegistered && loggerMod) {
       shutdownState.shbsUnhandledRejectionRegistered = true;

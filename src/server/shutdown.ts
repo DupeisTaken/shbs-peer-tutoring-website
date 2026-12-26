@@ -1,4 +1,12 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { subscribe, unsubscribe } from "node:diagnostics_channel";
+import type { IncomingMessage, Server, ServerResponse } from "node:http";
+
+type HttpServerRequestStartMessage = {
+  request?: IncomingMessage;
+  response?: ServerResponse;
+  server?: Server;
+};
 
 type ShutdownGlobalState = typeof globalThis & {
   shbsShuttingDown?: boolean;
@@ -7,6 +15,8 @@ type ShutdownGlobalState = typeof globalThis & {
   shbsInFlightWaiters?: Set<() => void>;
   shbsInFlightScope?: AsyncLocalStorage<boolean>;
   shbsSseAbortControllers?: Set<AbortController>;
+  shbsHttpShutdownListener?: (message: unknown) => void;
+  shbsTrackedHttpServers?: Set<Server>;
 };
 
 export class ShutdownAdmissionClosedError extends Error {
@@ -18,9 +28,165 @@ export class ShutdownAdmissionClosedError extends Error {
   }
 }
 
+const HTTP_SERVER_REQUEST_START_CHANNEL = "http.server.request.start";
+const HTTP_SERVER_CLOSE_GRACE_MS = 1_000;
+
 function getShutdownState(): ShutdownGlobalState {
   const state: ShutdownGlobalState = globalThis;
   return state;
+}
+
+function getTrackedHttpServers(): Set<Server> {
+  const state = getShutdownState();
+  state.shbsTrackedHttpServers ??= new Set();
+  return state.shbsTrackedHttpServers;
+}
+
+/**
+ * Exclude readiness probes and long-lived SSE streams from HTTP-level drain
+ * tracking so `/api/trpc/health` and `/api/internal/status` continue answering
+ * 503 during drain and SSE streams are aborted explicitly via `registerSseStream`.
+ */
+export function isExcludedFromHttpShutdownTracking(
+  request: Pick<IncomingMessage, "method" | "url" | "headers"> | undefined,
+): boolean {
+  if (request?.method !== "GET" || !request.url) return false;
+  const rawPath = request.url.split("?", 1)[0] ?? "";
+  if (
+    rawPath === "/api/schedule-events" ||
+    rawPath === "/api/internal/status"
+  ) {
+    return true;
+  }
+  if (rawPath.startsWith("/api/trpc/")) {
+    let suffix: string;
+    try {
+      suffix = decodeURIComponent(rawPath.slice("/api/trpc/".length));
+    } catch {
+      return false;
+    }
+    if (suffix !== "health") return false;
+    const headers: Record<string, string | string[] | undefined> =
+      request.headers ?? {};
+    if (headers["transfer-encoding"] !== undefined) {
+      return false;
+    }
+    const contentLength = headers["content-length"];
+    const lengthText = Array.isArray(contentLength)
+      ? contentLength[0]?.trim()
+      : contentLength?.trim();
+    if (lengthText && lengthText !== "0") {
+      return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Subscribe to Node's built-in `http.server.request.start` diagnostics channel
+ * so EVERY incoming HTTP request — including App Router SSR page streams and
+ * Route Handlers after their Web `Response` object resolves — stays counted in
+ * `shbsInFlightRequests` until `ServerResponse` finishes flushing to the socket
+ * (`finish`) or the client disconnects (`close`).
+ */
+export function installHttpServerShutdownTracker(): void {
+  const state = getShutdownState();
+  if (state.shbsHttpShutdownListener) return;
+
+  const onRequestStart = (rawMessage: unknown) => {
+    const message = rawMessage as HttpServerRequestStartMessage | null;
+    const req = message?.request;
+    const res = message?.response;
+    const srv = message?.server;
+
+    if (srv) {
+      const servers = getTrackedHttpServers();
+      if (!servers.has(srv)) {
+        servers.add(srv);
+        srv.once("close", () => {
+          servers.delete(srv);
+        });
+      }
+    }
+
+    if (!res || isExcludedFromHttpShutdownTracking(req)) {
+      return;
+    }
+    if (res.writableEnded || res.destroyed) {
+      return;
+    }
+
+    const release = trackInFlightRequest();
+    const done = () => {
+      res.off("finish", done);
+      res.off("close", done);
+      release();
+    };
+    res.once("finish", done);
+    res.once("close", done);
+  };
+
+  state.shbsHttpShutdownListener = onRequestStart;
+  subscribe(HTTP_SERVER_REQUEST_START_CHANNEL, onRequestStart);
+}
+
+/**
+ * Stop accepting new connections and close idle keep-alive sockets on any
+ * observed Node `http.Server` after in-flight requests drain and admission
+ * closes, and before shared DB/PG pools disconnect — ensuring completed
+ * responses flush cleanly and late arrivals cannot enter during teardown.
+ * Synchronous no-op (zero timers) when no `http.Server` was observed.
+ */
+export function closeTrackedHttpServers(
+  timeoutMs = HTTP_SERVER_CLOSE_GRACE_MS,
+): Promise<void> {
+  const servers = getShutdownState().shbsTrackedHttpServers;
+  if (!servers?.size) return Promise.resolve();
+
+  const snapshot = [...servers];
+  servers.clear();
+
+  const closePromises = snapshot.map(
+    (srv) =>
+      new Promise<void>((resolve) => {
+        if (!srv.listening) {
+          resolve();
+          return;
+        }
+        try {
+          srv.close(() => resolve());
+          srv.closeIdleConnections?.();
+        } catch {
+          resolve();
+        }
+      }),
+  );
+
+  if (timeoutMs <= 0) {
+    return Promise.resolve();
+  }
+
+  const closeAll = Promise.allSettled(closePromises).then(() => undefined);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    closeAll,
+    new Promise<void>((resolve) => {
+      timer = setTimeout(() => {
+        for (const srv of snapshot) {
+          try {
+            srv.closeAllConnections?.();
+          } catch {
+            /* ignore connection teardown errors */
+          }
+        }
+        resolve();
+      }, timeoutMs);
+      timer.unref?.();
+    }),
+  ]).finally(() => {
+    clearTimeout(timer);
+  });
 }
 
 function getInFlightWaiters(): Set<() => void> {
@@ -192,6 +358,15 @@ export function abortAllSseStreams(): void {
 
 export function resetShutdownStateForTest(): void {
   const state = getShutdownState();
+  if (state.shbsHttpShutdownListener) {
+    unsubscribe(
+      HTTP_SERVER_REQUEST_START_CHANNEL,
+      state.shbsHttpShutdownListener,
+    );
+    delete state.shbsHttpShutdownListener;
+  }
+  state.shbsTrackedHttpServers?.clear();
+  delete state.shbsTrackedHttpServers;
   delete state.shbsShuttingDown;
   delete state.shbsAdmissionClosed;
   delete state.shbsInFlightRequests;
