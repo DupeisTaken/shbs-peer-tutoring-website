@@ -961,6 +961,62 @@ it("changes from the fixed desktop pane to document scroll at the responsive bre
   fixture.remove();
 });
 
+it("coalesces sustained scroll writes with leading + trailing persist and preserves trailing persist across ordinary gestures", () => {
+  const fixture = scrollFixture();
+  const setItemSpy = vi.spyOn(Storage.prototype, "setItem");
+  const rendered = render(scrollView());
+
+  // 1. Leading write persists on next frame immediately.
+  fixture.pane.scrollTop = 100;
+  fireEvent.scroll(fixture.pane);
+  fixture.frames();
+  expect(window.sessionStorage.getItem(scrollKey("desktop"))).toBe("100");
+  const writesAfterLead = setItemSpy.mock.calls.length;
+
+  // 2. Sustained scrolling inside cooldown coalesces without immediate writes.
+  vi.advanceTimersByTime(40);
+  fixture.pane.scrollTop = 160;
+  fireEvent.scroll(fixture.pane);
+  vi.advanceTimersByTime(30);
+  fixture.pane.scrollTop = 201;
+  fireEvent.scroll(fixture.pane);
+  fixture.frames();
+  expect(setItemSpy.mock.calls.length).toBe(writesAfterLead);
+  expect(window.sessionStorage.getItem(scrollKey("desktop"))).toBe("100");
+
+  // 3. An ordinary gesture (keydown/pointerdown) after restoration has ended
+  //    must NOT cancel the pending trailing scroll persist.
+  fireEvent.keyDown(window, { key: "Shift" });
+  fireEvent.pointerDown(window);
+  vi.advanceTimersByTime(200);
+  fixture.frames();
+  expect(window.sessionStorage.getItem(scrollKey("desktop"))).toBe("201");
+  expect(setItemSpy.mock.calls.length).toBe(writesAfterLead + 1);
+
+  // 4. pagehide flushes immediately even inside cooldown.
+  vi.advanceTimersByTime(20);
+  fixture.pane.scrollTop = 333;
+  fireEvent.scroll(fixture.pane);
+  expect(window.sessionStorage.getItem(scrollKey("desktop"))).toBe("201");
+  fireEvent(window, new Event("pagehide"));
+  expect(window.sessionStorage.getItem(scrollKey("desktop"))).toBe("333");
+
+  // 5. Navigating away cancels pending trailing persist without overwriting with 0.
+  vi.advanceTimersByTime(20);
+  fixture.pane.scrollTop = 444;
+  fireEvent.scroll(fixture.pane);
+  window.history.replaceState(null, "", "/other");
+  fixture.pane.scrollTop = 0;
+  vi.advanceTimersByTime(300);
+  fixture.frames();
+  expect(window.sessionStorage.getItem(scrollKey("desktop"))).toBe("333");
+
+  // Unmount flushes lastPosition captured while on owned route (444).
+  rendered.unmount();
+  expect(window.sessionStorage.getItem(scrollKey("desktop"))).toBe("444");
+  fixture.remove();
+});
+
 it("keeps named denial freshness with a changing query list without refetching unrelated catalogues", async () => {
   type Scope = "current" | "cached";
   type PrivateRead = { label: string };

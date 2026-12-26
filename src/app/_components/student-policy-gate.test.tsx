@@ -611,3 +611,33 @@ it("gives the scrollable policy reader overscroll-contain and an inset focus-vis
     "forced-colors:focus-visible:-outline-offset-2",
   );
 });
+
+it("suppresses search-only refetches for enumerated presentation params while preserving semantic tab/filter transitions", async () => {
+  const view = render(<StudentPolicyGate />);
+  await act(async () => undefined);
+  expect(mocks.refetch).not.toHaveBeenCalled();
+
+  // Strictly enumerated presentation params do not trigger a gate refetch.
+  mocks.search = "sort=name&dir=asc&page=2&search=alice";
+  view.rerender(<StudentPolicyGate />);
+  await act(async () => undefined);
+  expect(mocks.refetch).not.toHaveBeenCalled();
+
+  // Changing only pagination/search again still suppresses refetch.
+  mocks.search = "sort=name&dir=desc&page=3&search=bob";
+  view.rerender(<StudentPolicyGate />);
+  await act(async () => undefined);
+  expect(mocks.refetch).not.toHaveBeenCalled();
+
+  // Semantic tab/panel/entity params still trigger a refresh (even alongside presentation params).
+  mocks.search = "sort=name&dir=desc&page=3&search=bob&view=messages";
+  view.rerender(<StudentPolicyGate />);
+  await act(async () => undefined);
+  expect(mocks.refetch).toHaveBeenCalledTimes(1);
+
+  // Unknown query params fail closed and still trigger a refresh.
+  mocks.search = "sort=name&dir=desc&page=3&search=bob&view=messages&panel=people";
+  view.rerender(<StudentPolicyGate />);
+  await act(async () => undefined);
+  expect(mocks.refetch).toHaveBeenCalledTimes(2);
+});

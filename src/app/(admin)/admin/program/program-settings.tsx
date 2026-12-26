@@ -195,26 +195,96 @@ function ProgramSettingsPage({ deliveryQuota }: { deliveryQuota?: ReactNode }) {
         key={settingsIdentity}
         allowed={canWriteSettings}
       >
-        <SectionTabs
-          label={t("admin.program.title")}
-          value={panel}
-          onChange={setPanel}
-          items={(["period", "people", "communication", "access"] as const).map(
-            (value) => ({
-              value,
-              label: t(`admin.program.panels.${value}`),
-            }),
-          )}
-        >
-          {/* Hidden panels retain independent settings drafts and refresh confirmation. */}
-          <div hidden={panel !== "period"} className="space-y-6">
-            {account.error && privatePanelState("period")}
-            {current.error && (
+        <ProgramSettingsPanels
+          panel={panel}
+          onChangePanel={setPanel}
+          period={period}
+          currentLoading={current.isLoading}
+          currentError={!!current.error}
+          currentFetching={current.isFetching}
+          onRetryPeriod={() => void current.refetch()}
+          accountRole={account.data?.role}
+          accountError={!!account.error}
+          canReadSettings={canReadSettings}
+          canEditPeriod={canEditPeriod}
+          canApplyPeriod={canApplyPeriod}
+          deliveryQuota={deliveryQuota}
+          privatePanelState={privatePanelState}
+        />
+      </ProgramWriteAdmissionProvider>
+    </div>
+  );
+}
+
+/** Mounted inside the account+role keyed ProgramWriteAdmissionProvider so
+ * unvisited tabs stay lazy while visited panels retain independent drafts,
+ * rank-change boundaries, and write-admission ownership across tab switches. */
+function ProgramSettingsPanels({
+  panel,
+  onChangePanel,
+  period,
+  currentLoading,
+  currentError,
+  currentFetching,
+  onRetryPeriod,
+  accountRole,
+  accountError,
+  canReadSettings,
+  canEditPeriod,
+  canApplyPeriod,
+  deliveryQuota,
+  privatePanelState,
+}: {
+  panel: ProgramPanel;
+  onChangePanel: (panel: ProgramPanel) => void;
+  period: CurrentPeriod | null | undefined;
+  currentLoading: boolean;
+  currentError: boolean;
+  currentFetching: boolean;
+  onRetryPeriod: () => void;
+  accountRole: string | undefined;
+  accountError: boolean;
+  canReadSettings: boolean;
+  canEditPeriod: boolean;
+  canApplyPeriod: boolean;
+  deliveryQuota?: ReactNode;
+  privatePanelState: (key: ProgramPanel) => ReactNode;
+}) {
+  const t = useTranslations();
+  const [visitedPanels, setVisitedPanels] = useState<ReadonlySet<ProgramPanel>>(
+    () => new Set([panel]),
+  );
+  if (!visitedPanels.has(panel)) {
+    const next = new Set(visitedPanels);
+    next.add(panel);
+    setVisitedPanels(next);
+  }
+  const mounted = (key: ProgramPanel) =>
+    panel === key || visitedPanels.has(key);
+
+  return (
+    <SectionTabs
+      label={t("admin.program.title")}
+      value={panel}
+      onChange={onChangePanel}
+      items={(["period", "people", "communication", "access"] as const).map(
+        (value) => ({
+          value,
+          label: t(`admin.program.panels.${value}`),
+        }),
+      )}
+    >
+      {/* Hidden visited panels retain independent settings drafts and refresh confirmation. */}
+      <div hidden={panel !== "period"} className="space-y-6">
+        {mounted("period") && (
+          <>
+            {accountError && privatePanelState("period")}
+            {currentError && (
               <QueryFeedback
                 hasData={!!period}
-                loading={current.isLoading}
+                loading={currentLoading}
                 error
-                retrying={current.isFetching}
+                retrying={currentFetching}
                 loadingTitle={t("admin.program.loading")}
                 errorTitle={t("managementRecovery.loadFailed", {
                   section: t("admin.program.currentPeriod"),
@@ -222,7 +292,7 @@ function ProgramSettingsPage({ deliveryQuota }: { deliveryQuota?: ReactNode }) {
                 retryLabel={t("managementRecovery.retry", {
                   section: t("admin.program.currentPeriod"),
                 })}
-                onRetry={() => void current.refetch()}
+                onRetry={onRetryPeriod}
               />
             )}
             {canReadSettings && (
@@ -240,16 +310,20 @@ function ProgramSettingsPage({ deliveryQuota }: { deliveryQuota?: ReactNode }) {
                 canReadSettings={canReadSettings}
                 canApplyRecruitment={
                   canReadSettings &&
-                  ["ADMIN", "HEAD"].includes(account.data?.role ?? "")
+                  ["ADMIN", "HEAD"].includes(accountRole ?? "")
                 }
                 canEditPeriod={canEditPeriod}
                 canApplyPeriod={canApplyPeriod}
-                readFailed={!!current.error}
+                readFailed={currentError}
               />
             )}
-          </div>
-          <div hidden={panel !== "people"} className="space-y-6">
-            {(!canReadSettings || account.error) && privatePanelState("people")}
+          </>
+        )}
+      </div>
+      <div hidden={panel !== "people"} className="space-y-6">
+        {mounted("people") && (
+          <>
+            {(!canReadSettings || accountError) && privatePanelState("people")}
             {canReadSettings && (
               <>
                 <ProgramProfileSettings />
@@ -257,27 +331,41 @@ function ProgramSettingsPage({ deliveryQuota }: { deliveryQuota?: ReactNode }) {
               </>
             )}
             {canReadSettings &&
-              ["HEAD", "ADMIN"].includes(account.data?.role ?? "") && (
+              ["HEAD", "ADMIN"].includes(accountRole ?? "") && (
                 <MessagePermissions />
               )}
-          </div>
-          <div hidden={panel !== "communication"} className="space-y-6">
-            {(!canReadSettings || account.error) &&
+          </>
+        )}
+      </div>
+      <div hidden={panel !== "communication"} className="space-y-6">
+        {mounted("communication") && (
+          <>
+            {(!canReadSettings || accountError) &&
               privatePanelState("communication")}
             {canReadSettings && (
               <>
-                <ProgramEmailSettings deliveryQuota={["HEAD", "ADMIN"].includes(account.data?.role ?? "") ? deliveryQuota : null} />
+                <ProgramEmailSettings
+                  deliveryQuota={
+                    ["HEAD", "ADMIN"].includes(accountRole ?? "")
+                      ? deliveryQuota
+                      : null
+                  }
+                />
                 <ProgramCaptchaSettings />
               </>
             )}
-          </div>
-          <div hidden={panel !== "access"} className="space-y-6">
-            {(!canReadSettings || account.error) && privatePanelState("access")}
+          </>
+        )}
+      </div>
+      <div hidden={panel !== "access"} className="space-y-6">
+        {mounted("access") && (
+          <>
+            {(!canReadSettings || accountError) && privatePanelState("access")}
             {period && canReadSettings && <FeatureToggles />}
-          </div>
-        </SectionTabs>
-      </ProgramWriteAdmissionProvider>
-    </div>
+          </>
+        )}
+      </div>
+    </SectionTabs>
   );
 }
 

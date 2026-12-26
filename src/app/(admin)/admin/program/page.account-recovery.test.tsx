@@ -749,15 +749,21 @@ it.each([
     expect(fixture.readPeriod).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole("button", { name: retryLabel }));
     await waitForPhase("account", "success");
-    await screen.findByLabelText(en.profilePolicy.usePreferredNames, {
-      selector: 'input[type="checkbox"]',
-    });
     await waitFor(() => expect(fixture.readNext).toHaveBeenCalledTimes(1));
     expect(fixture.privateChild).toHaveBeenCalled();
     expect(screen.getByLabelText(en.admin.program.confirmLabel)).toBeTruthy();
     expect(screen.queryByRole("button", { name: retryLabel })).toBeNull();
     expect(fixture.readAccount).toHaveBeenCalledTimes(3);
     expect(fixture.readPeriod).toHaveBeenCalledTimes(1);
+    // Unvisited panels stay lazy until selected; visiting People mounts it on demand.
+    expect(preferred(true)).toBeNull();
+    expect(fixture.readPolicy).toHaveBeenCalledTimes(0);
+    fireEvent.click(
+      screen.getByRole("tab", { name: en.admin.program.panels.people }),
+    );
+    await screen.findByLabelText(en.profilePolicy.usePreferredNames, {
+      selector: 'input[type="checkbox"]',
+    });
     expect(fixture.readPolicy).toHaveBeenCalledTimes(1);
     expect(fixture.writePolicy).not.toHaveBeenCalled();
     expect(fixture.writeRefresh).not.toHaveBeenCalled();

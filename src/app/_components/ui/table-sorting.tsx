@@ -115,16 +115,37 @@ export function sortTableChildren(
     // Always use the same flattened tree, even without sorting, to preserve keys.
     if (sort.dir === "none" || index < 0)
       return cloneElement(section, {}, rows);
-    const isRecord = (row: ReactElement<CellProps>) =>
-      row.type === "tr" &&
-      elements(row.props.children).every(
-        (cell) => (cell.props.colSpan ?? 1) === 1,
-      );
-    const records = rows.filter(isRecord).map((row, position) => ({
-      row,
-      position,
-      value: valueOf(elements(row.props.children)[index]),
-    }));
+    const rowIsRecord = new Array<boolean>(rows.length);
+    const records: Array<{
+      row: ReactElement<CellProps>;
+      position: number;
+      value: string | number | null;
+    }> = [];
+    // Extract each row's cells once during an active sort.
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i]!;
+      if (row.type !== "tr") {
+        rowIsRecord[i] = false;
+        continue;
+      }
+      const cells = elements(row.props.children);
+      let record = true;
+      for (const cell of cells) {
+        if ((cell.props.colSpan ?? 1) !== 1) {
+          record = false;
+          break;
+        }
+      }
+      rowIsRecord[i] = record;
+      if (record) {
+        records.push({
+          row,
+          position: records.length,
+          value: valueOf(cells[index]),
+        });
+      }
+    }
+    const direction = sort.dir === "asc" ? 1 : -1;
     records.sort((a, b) => {
       // Unknowns stay last in both directions; equal values retain source order.
       if (a.value === null || b.value === null)
@@ -133,7 +154,7 @@ export function sortTableChildren(
           a.position - b.position
         );
       return (
-        compare(a.value, b.value, locale) * (sort.dir === "asc" ? 1 : -1) ||
+        compare(a.value, b.value, locale) * direction ||
         a.position - b.position
       );
     });
@@ -141,7 +162,7 @@ export function sortTableChildren(
     return cloneElement(
       section,
       {},
-      rows.map((row) => (isRecord(row) ? records[next++]!.row : row)),
+      rows.map((row, i) => (rowIsRecord[i] ? records[next++]!.row : row)),
     );
   });
 }

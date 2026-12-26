@@ -829,3 +829,75 @@ it("supports per-error allowRetry predicates to keep transient errors retryable 
   expect(commit).toHaveBeenCalledTimes(3);
   expect(refresh).toHaveBeenCalledOnce();
 });
+
+it("keeps open and blocked referentially stable across unrelated parent renders while updating blocked on busy/blockedKeys transitions", async () => {
+  const seenOpen: unknown[] = [];
+  const seenBlocked: unknown[] = [];
+  let finishCommit!: () => void;
+  const commit = vi.fn(
+    () =>
+      new Promise<void>((resolve) => {
+        finishCommit = resolve;
+      }),
+  );
+  const refresh = vi.fn(async () => undefined);
+
+  function Probe({ draft }: { draft: string }) {
+    const review = useActionReview();
+    seenOpen.push(review.open);
+    seenBlocked.push(review.blocked);
+    return (
+      <div>
+        <span data-testid="draft">{draft}</span>
+        <button
+          type="button"
+          disabled={review.blocked("row-1")}
+          onClick={() =>
+            review.open({
+              key: "row-1",
+              title: "Confirm action",
+              description: "Proceed",
+              confirmLabel: "Apply",
+              commit,
+              refresh,
+            })
+          }
+        >
+          Trigger
+        </button>
+        {review.dialog}
+      </div>
+    );
+  }
+
+  const view = render(
+    <NextIntlClientProvider locale="en" messages={en}>
+      <Probe draft="a" />
+    </NextIntlClientProvider>,
+  );
+  view.rerender(
+    <NextIntlClientProvider locale="en" messages={en}>
+      <Probe draft="ab" />
+    </NextIntlClientProvider>,
+  );
+  expect(seenOpen).toHaveLength(2);
+  expect(seenOpen[1]).toBe(seenOpen[0]);
+  expect(seenBlocked[1]).toBe(seenBlocked[0]);
+
+  fireEvent.click(screen.getByRole("button", { name: "Trigger" }));
+  const beforeCommitBlocked = seenBlocked[seenBlocked.length - 1];
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+  await waitFor(() =>
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", { name: "Trigger" })
+        .disabled,
+    ).toBe(true),
+  );
+  expect(seenBlocked[seenBlocked.length - 1]).not.toBe(beforeCommitBlocked);
+  expect(seenOpen[seenOpen.length - 1]).toBe(seenOpen[0]);
+
+  await act(async () => {
+    finishCommit();
+  });
+  await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+});

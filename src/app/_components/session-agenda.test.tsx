@@ -9,7 +9,8 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { NextIntlClientProvider } from "next-intl";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import type { ScheduleView } from "~/lib/schedule-overview";
 import type { RouterOutputs } from "~/trpc/react";
 import en from "../../../messages/en.json";
@@ -175,19 +176,32 @@ vi.mock("~/app/(tutor)/_components/attendance-form", () => ({
     open,
     onClose,
     onSaved,
+    onReady,
+    portalTarget,
   }: {
     occurrence: { id: string };
     open: boolean;
     onClose: () => void;
     onSaved?: () => void;
-  }) =>
-    open ? (
-      <div role="dialog">
+    onReady?: () => void;
+    portalTarget?: Element | null;
+  }) => {
+    useEffect(() => {
+      onReady?.();
+    }, [onReady]);
+    if (!open) return null;
+    const content = (
+      <>
         <p>{occurrence.id}</p>
         <button onClick={() => onSaved?.()}>Save attendance mock</button>
         <button onClick={onClose}>Close attendance</button>
-      </div>
-    ) : null,
+      </>
+    );
+    if (portalTarget !== undefined) {
+      return portalTarget ? createPortal(content, portalTarget) : null;
+    }
+    return <div role="dialog">{content}</div>;
+  },
 }));
 
 const messages = en.sessionPlanning;
@@ -739,14 +753,16 @@ it("does not add tutor appointment types to the tutee agenda", () => {
   );
   expect(screen.queryByText("Private interview")).toBeNull();
 });
-it("places coordination before formal controls and opens attendance only from the exact cohort", () => {
+it("places coordination before formal controls and opens attendance only from the exact cohort", async () => {
   show();
   const card = screen.getByRole("article");
   const buttons = within(card).getAllByRole("button");
   expect(buttons[0]?.textContent).toBe("Message to coordinate");
   expect(screen.queryByRole("dialog")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: messages.record }));
-  expect(screen.getByRole("dialog").textContent).toContain("cohort-synthetic");
+  expect((await screen.findByRole("dialog")).textContent).toContain(
+    "cohort-synthetic",
+  );
   fireEvent.click(screen.getByRole("button", { name: "Close attendance" }));
   expect(screen.queryByRole("dialog")).toBeNull();
 });
@@ -1025,7 +1041,7 @@ it("admits one allocation preview while repeated Review clicks are pending", asy
   );
   expect(screen.getByText(/B202/)).toBeTruthy();
 });
-it("requires explicit resume or discard when switching exact attendance contexts", () => {
+it("requires explicit resume or discard when switching exact attendance contexts", async () => {
   state.data!.cohorts.push({
     ...attendanceOccurrence,
     id: "second-cohort",
@@ -1033,7 +1049,7 @@ it("requires explicit resume or discard when switching exact attendance contexts
   });
   show();
   fireEvent.click(screen.getAllByRole("button", { name: messages.record })[0]!);
-  fireEvent.click(screen.getByRole("button", { name: "Close attendance" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Close attendance" }));
   fireEvent.click(screen.getAllByRole("button", { name: messages.record })[1]!);
   expect(screen.getByRole("dialog").textContent).toContain(messages.switchHelp);
   fireEvent.click(screen.getByRole("button", { name: messages.resume }));
@@ -1042,6 +1058,46 @@ it("requires explicit resume or discard when switching exact attendance contexts
   fireEvent.click(screen.getAllByRole("button", { name: messages.record })[1]!);
   fireEvent.click(screen.getByRole("button", { name: messages.discard }));
   expect(screen.getByRole("dialog").textContent).toContain("second-cohort");
+});
+it("preserves the captured draft subjects in the dialog title when reopening an unfinished attendance draft after an agenda refresh", async () => {
+  const view = show();
+  fireEvent.click(screen.getByRole("button", { name: messages.record }));
+  const initialTitle = messages.attendanceTitle.replace(
+    "{subjects}",
+    attendanceOccurrence.subjects.join(" + "),
+  );
+  expect(
+    (await screen.findByRole("dialog")).getAttribute("aria-label"),
+  ).toBe(initialTitle);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Close attendance" }),
+  );
+  expect(screen.queryByRole("dialog")).toBeNull();
+
+  // Background refresh updates the cohort's subjects while the draft stays closed.
+  state.data = {
+    ...state.data!,
+    cohorts: [
+      {
+        ...attendanceOccurrence,
+        subjects: ["Refreshed Subject"],
+      },
+    ],
+  };
+  view.rerender(
+    <NextIntlClientProvider
+      locale="en"
+      timeZone="Asia/Shanghai"
+      messages={en}
+    >
+      <SessionAgenda role="tutor" />
+    </NextIntlClientProvider>,
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: messages.record }));
+  expect(screen.getByRole("dialog").getAttribute("aria-label")).toBe(
+    initialTitle,
+  );
 });
 it("keeps explicitly agreed closed-day sessions visible and warns in a new-time editor", () => {
   state.data!.cohorts = [
@@ -1451,7 +1507,7 @@ function UnifiedAgenda({ role = "tutor" }: { role?: "tutor" | "tutee" }) {
     />
   );
 }
-it("keeps ended missing attendance in Upcoming and its overview, preserving a draft across filters", () => {
+it("keeps ended missing attendance in Upcoming and its overview, preserving a draft across filters", async () => {
   state.data!.cohorts = [
     {
       ...attendanceOccurrence,
@@ -1495,7 +1551,7 @@ it("keeps ended missing attendance in Upcoming and its overview, preserving a dr
       { name: messages.record },
     ),
   );
-  const draft = screen.getByRole("dialog");
+  const draft = await screen.findByRole("dialog");
   fireEvent.click(
     screen.getByRole("button", { name: en.unifiedSchedule.filter.history }),
   );
@@ -1977,7 +2033,7 @@ it("surfaces server errors when refresh scheduling fails", async () => {
   expect(screen.queryByText(messages.refreshed)).toBeNull();
 });
 
-it("clears the completed attendance draft guard after save so opening another session does not prompt to discard", () => {
+it("clears the completed attendance draft guard after save so opening another session does not prompt to discard", async () => {
   state.data!.cohorts.push({
     ...attendanceOccurrence,
     id: "second-cohort",
@@ -1989,7 +2045,7 @@ it("clears the completed attendance draft guard after save so opening another se
   });
 
   fireEvent.click(recordButtons[0]!);
-  expect(screen.getByRole("dialog").textContent).toContain("cohort-synthetic");
+  expect((await screen.findByRole("dialog")).textContent).toContain("cohort-synthetic");
   fireEvent.click(screen.getByRole("button", { name: "Save attendance mock" }));
   fireEvent.click(screen.getByRole("button", { name: "Close attendance" }));
 

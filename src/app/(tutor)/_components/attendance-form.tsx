@@ -2,6 +2,7 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useForm, useWatch } from "react-hook-form";
 import { useTranslations, useTimeZone } from "next-intl";
 import { useRouter } from "next/navigation";
@@ -82,6 +83,8 @@ export function AttendanceForm({
   onSaved,
   onRetry,
   onReload,
+  onReady,
+  portalTarget,
   readBlocked = false,
   hasNextOverdue = false,
   onOpenNextOverdue,
@@ -93,6 +96,10 @@ export function AttendanceForm({
   onSaved?: () => void;
   onRetry?: () => void;
   onReload?: () => void;
+  onReady?: () => void;
+  /** When supplied by an enclosing dialog owner, portal the form body into it
+   * instead of mounting a second `<ProfileDialog>`. */
+  portalTarget?: Element | null;
   readBlocked?: boolean;
   hasNextOverdue?: boolean;
   onOpenNextOverdue?: () => void;
@@ -220,6 +227,9 @@ export function AttendanceForm({
     onBusyChange?.(busy);
     return () => onBusyChange?.(false);
   }, [busy, onBusyChange]);
+  useEffect(() => {
+    onReady?.();
+  }, [onReady]);
   const [tuteeState, setTuteeState] = useState<Record<string, TuteeEntry>>(() =>
     Object.fromEntries(
       snapshot.tutees.map((learner) => [
@@ -392,6 +402,7 @@ export function AttendanceForm({
     )
       return;
     submissionState.current = "pending";
+    onBusyChange?.(true);
     submit.mutate(payload);
   };
   const onSubmit = async (values: FormValues) => {
@@ -598,17 +609,8 @@ export function AttendanceForm({
     executeSubmit(payload);
   };
   if (!open) return null;
-  return (
-    <ProfileDialog
-      size="default"
-      title={planning("attendanceTitle", {
-        subjects: snapshot.subjects.join(" + "),
-      })}
-      pending={busy}
-      onClose={() => {
-        if (submissionState.current !== "pending" && !busy) onClose();
-      }}
-    >
+  const content = (
+    <>
       {readBlocked && (
         <div className="mb-4">
           <InlineNotice
@@ -1317,6 +1319,23 @@ export function AttendanceForm({
           </div>
         </Modal>
       )}
+    </>
+  );
+  if (portalTarget !== undefined) {
+    return portalTarget ? createPortal(content, portalTarget) : null;
+  }
+  return (
+    <ProfileDialog
+      size="default"
+      title={planning("attendanceTitle", {
+        subjects: snapshot.subjects.join(" + "),
+      })}
+      pending={busy}
+      onClose={() => {
+        if (submissionState.current !== "pending" && !busy) onClose();
+      }}
+    >
+      {content}
     </ProfileDialog>
   );
 }

@@ -11,6 +11,7 @@ import { TimedActionDialog } from "./timed-action-dialog";
 import { InlineNotice } from "./ui/patterns";
 import { StatusToast } from "./ui/top-toast";
 import { policyActionTarget, type PolicySlug } from "~/lib/policy-evidence";
+import { hasOnlyPresentationQueryChanges } from "~/lib/gate-query-params";
 
 /** The root layout persists across navigation. Refresh on visits and focus, and
  * prompt for published revisions only. Dismissal never grants participation. */
@@ -88,7 +89,12 @@ export function StudentPolicyGate({
   useEffect(() => {
     const previous = previousVisit.current;
     previousVisit.current = { path, search };
-    if (!skipPolicyGate && previous.path === path && previous.search !== search)
+    if (
+      !skipPolicyGate &&
+      previous.path === path &&
+      previous.search !== search &&
+      !hasOnlyPresentationQueryChanges(previous.search, search)
+    )
       void refetch({ cancelRefetch: false });
   }, [path, search, skipPolicyGate, refetch]);
   const policy = status.data?.state === "review" ? status.data : null;

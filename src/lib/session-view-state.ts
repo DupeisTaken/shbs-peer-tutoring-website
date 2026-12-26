@@ -5,14 +5,15 @@ export type ViewState = ViewValue | Readonly<Record<string, ViewValue>>;
 export const VIEW_STATE_PREFIX = "shbs:view:v1:";
 const MAX_ENTRIES = 100;
 const MAX_BYTES = 4096;
+const utf8Encoder = new TextEncoder();
 
 /** Bound the full entry, including route criteria embedded in its encoded key.
  * Reject huge live text cheaply before allocating a UTF-8 encoding buffer. */
 function withinStorageBudget(key: string, raw = "") {
   if (key.length + raw.length > MAX_BYTES) return false;
-  const encoder = new TextEncoder();
   return (
-    encoder.encode(key).byteLength + encoder.encode(raw).byteLength <= MAX_BYTES
+    utf8Encoder.encode(key).byteLength + utf8Encoder.encode(raw).byteLength <=
+    MAX_BYTES
   );
 }
 
@@ -93,13 +94,19 @@ export function writeViewState(
       removeViewState(storage, key);
       return;
     }
+    const existed = storage.getItem(key) !== null;
+    if (existed) {
+      // Updating an existing entry never increases the stored entry count.
+      storage.setItem(key, raw);
+      return;
+    }
     const keys = Array.from({ length: storage.length }, (_, index) =>
       storage.key(index),
     ).filter((item): item is string => !!item?.startsWith(VIEW_STATE_PREFIX));
     storage.setItem(key, raw);
     // Capacity pruning follows a successful write. A quota failure may remove
     // this entry's stale value, but must not evict an unrelated remembered view.
-    if (!keys.includes(key) && keys.length >= MAX_ENTRIES)
+    if (keys.length >= MAX_ENTRIES)
       for (const old of keys.slice(0, keys.length - MAX_ENTRIES + 1))
         removeViewState(storage, old);
   } catch {

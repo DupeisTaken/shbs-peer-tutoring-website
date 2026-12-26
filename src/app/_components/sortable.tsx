@@ -1,7 +1,8 @@
 "use client";
 
-import { useState, type ComponentProps } from "react";
+import { useCallback, useMemo, useState, type ComponentProps } from "react";
 import { Button } from "~/app/_components/ui/button";
+import { compareLocaleStrings } from "~/lib/locale-collator";
 
 export type SortDir = "asc" | "desc" | "none";
 export type Sort = {
@@ -24,10 +25,14 @@ export function nextSort(before: Pick<Sort, "key" | "dir">, key: string) {
 /** No sort preserves the feature's incoming order, including later refreshes. */
 export function useSort(defaultKey = "", defaultDir: SortDir = "none"): Sort {
   const [sort, setSort] = useState({ key: defaultKey, dir: defaultDir });
-  return {
-    ...sort,
-    toggle: (key) => setSort((before) => nextSort(before, key)),
-  };
+  const toggle = useCallback(
+    (key: string) => setSort((before) => nextSort(before, key)),
+    [],
+  );
+  return useMemo(
+    () => ({ key: sort.key, dir: sort.dir, toggle }),
+    [sort.key, sort.dir, toggle],
+  );
 }
 
 /** Locale-aware comparator (numeric-aware) for use inside an array sort.
@@ -44,10 +49,7 @@ export function compare(
     return aNonFinite ? 1 : -1;
   }
   if (typeof a === "number" && typeof b === "number") return a - b;
-  return String(a).localeCompare(String(b), locale, {
-    numeric: true,
-    sensitivity: "base",
-  });
+  return compareLocaleStrings(String(a), String(b), locale);
 }
 
 /** A clickable `<th>` that drives the shared sort state and shows the active direction. */

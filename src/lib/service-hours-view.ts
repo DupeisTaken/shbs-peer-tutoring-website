@@ -1,3 +1,4 @@
+import { getLocaleCollator } from "./locale-collator";
 import { cleanServiceHoursSum } from "./service-hours";
 import { viewEnum, viewFields, viewSearch } from "./session-view-state";
 
@@ -68,6 +69,8 @@ export function selectServiceHoursRows(
     return !query || row.englishName.toLocaleLowerCase(locale).includes(query);
   });
   if (view.sortDir === "none") return selected;
+  const collator = getLocaleCollator(locale);
+  const direction = view.sortDir === "asc" ? 1 : -1;
   // Stable sorting preserves distinct IDs, including people sharing a name.
   return selected.sort((a, b) => {
     const first = a[view.sortKey];
@@ -75,11 +78,8 @@ export function selectServiceHoursRows(
     const comparison =
       typeof first === "number" && typeof second === "number"
         ? first - second
-        : String(first).localeCompare(String(second), locale, {
-            numeric: true,
-            sensitivity: "base",
-          });
-    return comparison * (view.sortDir === "asc" ? 1 : -1);
+        : collator.compare(String(first), String(second));
+    return comparison * direction;
   });
 }
 
