@@ -14,7 +14,29 @@ import {
 
 /** Approval replay must include legacy helpers which import the shared db directly.
  * Async-local scope keeps those writes in the decision transaction without crossing requests. */
-export const databaseScope = new AsyncLocalStorage<TransactionDb>();
+const databaseScopeToken = new AsyncLocalStorage<{
+  client: object;
+  token: object;
+}>();
+const rawDatabaseScope = new AsyncLocalStorage<TransactionDb>();
+const originalDatabaseScopeRun = rawDatabaseScope.run.bind(rawDatabaseScope);
+rawDatabaseScope.run = function runWithScopedLedgerToken<
+  R,
+  TArgs extends unknown[],
+>(store: TransactionDb, callback: (...args: TArgs) => R, ...args: TArgs): R {
+  const unwrapped = unwrapDatabaseClient(store);
+  if (!unwrapped) {
+    return originalDatabaseScopeRun(store, callback, ...args);
+  }
+  const existing = databaseScopeToken.getStore();
+  if (existing?.client === unwrapped) {
+    return originalDatabaseScopeRun(store, callback, ...args);
+  }
+  return databaseScopeToken.run({ client: unwrapped, token: {} }, () =>
+    originalDatabaseScopeRun(store, callback, ...args),
+  );
+};
+export const databaseScope = rawDatabaseScope;
 export const approvalScope = new AsyncLocalStorage<string>();
 const txNotifyScope = new AsyncLocalStorage<Map<string, NotifyEntry>>();
 const pendingBatchNotifies = new WeakMap<object, NotifyEntry[]>();
@@ -464,3 +486,163 @@ export function scopedDatabase(base: PrismaClient): PrismaClient {
 }
 
 const databaseBases = new WeakMap<PrismaClient, PrismaClient>();
+
+const PRISMA_TX_SCOPE_SYMBOL = Symbol.for(
+  "prisma.client.transaction.scope_context",
+);
+
+export type ActiveTransactionBinding = {
+  /** Fresh per-attempt token so reused mock clients never share a ledger across independent attempts. */
+  token: object;
+  /** Underlying non-Prisma mock transaction client(s) belonging to this transaction. */
+  clients: ReadonlySet<object>;
+};
+
+export type PrismaSavepointContext = {
+  txId: string;
+  scopeId: string;
+  scopeState: { stack: string[] };
+  engine: {
+    transaction: (
+      action: string,
+      headers: unknown,
+      payload: unknown,
+    ) => Promise<unknown>;
+  } | null;
+};
+
+/** Unwrap any `scopedDatabase` proxy to its underlying Prisma client/tx object. */
+export function unwrapDatabaseClient(client: unknown): object | null {
+  if (!client || typeof client !== "object") return null;
+  const unwrapped: unknown = databaseBases.get(client as PrismaClient) ?? client;
+  return unwrapped && typeof unwrapped === "object" ? unwrapped : null;
+}
+
+/**
+ * Extract the stable per-transaction `scopeState` identity object from a real
+ * Prisma 7 interactive transaction client (`tx[PRISMA_TX_SCOPE_SYMBOL].scopeState`).
+ *
+ * Prisma 7 allocates a brand-new `scopeState` object for every top-level
+ * interactive transaction (including retries) and shares that exact object across
+ * every direct or wrapped savepoint (`outer.$transaction(...)`). Using it directly
+ * keeps a real Prisma transaction's ledger identity completely invariant even
+ * when another independent transaction is active in `AsyncLocalStorage`.
+ */
+export function getPrismaScopeStateIdentity(client: unknown): object | null {
+  const raw = unwrapDatabaseClient(client);
+  if (!raw) return null;
+  const scope = (raw as Record<symbol, unknown>)[PRISMA_TX_SCOPE_SYMBOL];
+  if (!scope || typeof scope !== "object") return null;
+  const rec = scope as { scopeState?: unknown };
+  return rec.scopeState && typeof rec.scopeState === "object"
+    ? rec.scopeState
+    : null;
+}
+
+/**
+ * Extract Prisma 7 savepoint tracking context (`txId`, `scopeId`, shared
+ * `scopeState.stack`, and optional `_engine`) for an interactive transaction client.
+ */
+export function getPrismaSavepointContext(
+  client: unknown,
+): PrismaSavepointContext | null {
+  const scoped = databaseScope.getStore();
+  const unwrappedScoped = scoped ? unwrapDatabaseClient(scoped) : null;
+  const isProxy =
+    client && typeof client === "object"
+      ? databaseBases.has(client as PrismaClient)
+      : false;
+  const raw =
+    isProxy && unwrappedScoped ? unwrappedScoped : unwrapDatabaseClient(client);
+  if (!raw) return null;
+  const scope = (raw as Record<symbol, unknown>)[PRISMA_TX_SCOPE_SYMBOL];
+  if (!scope || typeof scope !== "object") return null;
+  const rec = scope as {
+    txId?: unknown;
+    scopeId?: unknown;
+    scopeState?: { stack?: unknown } | null;
+  };
+  if (
+    typeof rec.txId !== "string" ||
+    typeof rec.scopeId !== "string" ||
+    !rec.scopeState ||
+    typeof rec.scopeState !== "object" ||
+    !Array.isArray(rec.scopeState.stack)
+  ) {
+    return null;
+  }
+  const maybeEngine = (raw as { _engine?: unknown })._engine;
+  const engine =
+    maybeEngine &&
+    typeof maybeEngine === "object" &&
+    typeof (maybeEngine as { transaction?: unknown }).transaction === "function"
+      ? (maybeEngine as {
+          transaction: (
+            action: string,
+            headers: unknown,
+            payload: unknown,
+          ) => Promise<unknown>;
+        })
+      : null;
+  return {
+    txId: rec.txId,
+    scopeId: rec.scopeId,
+    scopeState: rec.scopeState as { stack: string[] },
+    engine,
+  };
+}
+
+/** Return true when `client` carries Prisma 7's interactive-transaction symbol. */
+export function isPrismaTransactionClient(client: unknown): boolean {
+  const raw = unwrapDatabaseClient(client);
+  return Boolean(
+    raw && (raw as Record<symbol, unknown>)[PRISMA_TX_SCOPE_SYMBOL] !== undefined,
+  );
+}
+
+/**
+ * Resolve the lock-ledger identity for a possibly `scopedDatabase`-wrapped
+ * or `databaseScope`-redirected Prisma transaction handle.
+ *
+ * - Real Prisma 7 interactive transactions (outer or direct/nested savepoint):
+ *   ALWAYS resolve directly to `scopeState` — invariant across nested async
+ *   contexts and independent overlapping transactions.
+ * - Non-`scopeState` mock transactions: match `activeBinding.clients.has(raw)` ->
+ *   `activeBinding.token` (isolating reused mocks per attempt), `databaseScope`
+ *   unwrapped client -> `unwrappedScoped`, or synthetic symbol handle -> `raw`.
+ * - Returns `null` for root clients or bare unit mocks outside any transaction.
+ */
+export function resolveTransactionClientIdentity(
+  client: unknown,
+  activeBinding?: ActiveTransactionBinding,
+): object | null {
+  if (!client || typeof client !== "object") return null;
+  const scoped = databaseScope.getStore();
+  const unwrappedScoped = scoped
+    ? (databaseBases.get(scoped as PrismaClient) ?? scoped)
+    : undefined;
+  const isProxy = databaseBases.has(client as PrismaClient);
+  const raw: unknown =
+    isProxy && unwrappedScoped
+      ? unwrappedScoped
+      : (databaseBases.get(client as PrismaClient) ?? client);
+  if (!raw || typeof raw !== "object") return null;
+
+  const prismaScopeState = getPrismaScopeStateIdentity(raw);
+  if (prismaScopeState) {
+    return prismaScopeState;
+  }
+  if (activeBinding?.clients.has(raw)) {
+    return activeBinding.token;
+  }
+  if (unwrappedScoped && raw === unwrappedScoped) {
+    const scopedToken = databaseScopeToken.getStore();
+    return scopedToken?.client === unwrappedScoped
+      ? scopedToken.token
+      : unwrappedScoped;
+  }
+  if ((raw as Record<symbol, unknown>)[PRISMA_TX_SCOPE_SYMBOL] !== undefined) {
+    return raw;
+  }
+  return null;
+}

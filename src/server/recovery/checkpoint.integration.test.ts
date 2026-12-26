@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, expect, it } from "vitest";
 import { db } from "~/server/db";
+import { resolveTransactionClientIdentity } from "~/server/db-scope";
+import { resetTransactionLockLedgerForTest } from "~/server/lock-dag";
 import { decideMembership } from "~/server/membership";
 import { readNextRecruitment } from "~/server/program/next-recruitment";
 import { applyProgramRefresh } from "~/server/program/refresh";
@@ -147,6 +149,8 @@ it("captures an ordinary signup edit and appends compensation without replacing 
   await fixture(async (tx, data) => {
     const source = await signup(tx, data);
     await editOwnedStudentSignup(tx, source.owner.id, { id: source.survey.id, expectedVersion: 0, clientKey: randomUUID(), answers: { ...source.answers, secondChoiceId: undefined, preferredContact: "Later local contact" } });
+    // Separate production operation inside this single-transaction rollback fixture.
+    resetTransactionLockLedgerForTest(resolveTransactionClientIdentity(tx));
     const checkpoint = await tx.recoveryCheckpoint.findFirstOrThrow({ where: { adapter: "STUDENT_WORKFLOW", sourceId: source.survey.id } });
     const plan = await inspectRecoveryCheckpoint(tx, { checkpointId: checkpoint.id });
     expect(plan.coverage).toBe("COMPLETE");
@@ -166,6 +170,8 @@ it("keeps a recalled request closed and requires exact-owner fresh submission th
     const source = await signup(tx, data);
     const ticket = await tx.studentActionConfirmation.create({ data: { userId: source.owner.id, action: "RECALL", target: source.survey.id, readyAt: new Date(0), expiresAt: new Date(Date.now() + 3600000) } });
     await recallStudentRequest(tx, source.owner.id, source.survey.id, ticket.id);
+    // Separate production operation inside this single-transaction rollback fixture.
+    resetTransactionLockLedgerForTest(resolveTransactionClientIdentity(tx));
     const checkpoint = await tx.recoveryCheckpoint.findFirstOrThrow({ where: { adapter: "STUDENT_WORKFLOW", sourceId: source.survey.id } });
     const plan = await inspectRecoveryCheckpoint(tx, { checkpointId: checkpoint.id });
     expect(plan.coverage).toBe("COMPLETE");
@@ -197,6 +203,8 @@ it("allows an ordinary legacy correction while recording that its malformed old 
     const source = await signup(tx, data, { malformedPayload: true });
     const ticket = await tx.studentActionConfirmation.create({ data: { userId: source.owner.id, action: "RECALL", target: source.survey.id, readyAt: new Date(0), expiresAt: new Date(Date.now() + 3600000) } });
     await expect(recallStudentRequest(tx, source.owner.id, source.survey.id, ticket.id)).resolves.toMatchObject({ ok: true });
+    // Separate production operation inside this single-transaction rollback fixture.
+    resetTransactionLockLedgerForTest(resolveTransactionClientIdentity(tx));
     const checkpoint = await tx.recoveryCheckpoint.findFirstOrThrow({ where: { sourceId: source.survey.id } });
     expect(checkpoint.schemaVersion).toBe(0);
     const plan = await inspectRecoveryCheckpoint(tx, { checkpointId: checkpoint.id });

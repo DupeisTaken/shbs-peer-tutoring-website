@@ -21,6 +21,7 @@ vi.mock("./session-version", () => ({ changeVerifiedPassword: mocks.change }));
 vi.mock("~/server/program/features", () => ({ getFeatures: mocks.features }));
 vi.mock("~/server/email/sender", () => ({ isEmailDeliveryAvailable: mocks.delivery, emailSender: { send: vi.fn() } }));
 vi.mock("~/server/account-profile", () => ({ lockAccountProfile: vi.fn(), updateAccountProfile: vi.fn() }));
+vi.mock("./username-namespace", () => ({ lockUsernameNamespace: vi.fn() }));
 vi.mock("./username", () => ({ lockUsernameNamespace: vi.fn(), ensureUserUsername: vi.fn() }));
 
 import { db } from "~/server/db";

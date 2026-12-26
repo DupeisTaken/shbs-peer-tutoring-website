@@ -48,6 +48,7 @@ import {
   lockAttendanceApproval,
   lockAttendanceApprovalTarget,
 } from "~/server/attendance-approval";
+import { checkpointAdapterRequiresHead } from "~/server/recovery/checkpoint-contract";
 import {
   executionParticipantId,
   executionParticipantIdsBatch,
@@ -1280,7 +1281,7 @@ export function buildApprovalDecisionNotification(params: {
 
 /** Review permissions reflect immutable requested effects, including conditional restores.
  * Unknown historical operations remain readable but cannot acquire replay authority. */
-function requestAuthority(
+export function requestAuthority(
   request: {
     operation: string;
     payload: unknown;
@@ -1303,6 +1304,19 @@ function requestAuthority(
       request.payload as Parameters<typeof superjson.deserialize>[0],
     );
   } catch {
+    // Pending checkpoint restores must fail closed to HEAD-only authority when
+    // payload deserialization fails, never falling back to a stored ADMIN rule.
+    if (request.operation === "recovery.restoreCheckpoint") {
+      const closed = classifyApproval(request.operation, {}, {
+        checkpointRequiresHead: true,
+      });
+      return (
+        closed && {
+          ...closed,
+          category: targets?.reviewAuthority?.category ?? closed.category,
+        }
+      );
+    }
     return targets?.reviewAuthority ?? null;
   }
   let checkpointRequiresHead: boolean | undefined;
@@ -1311,10 +1325,9 @@ function requestAuthority(
     const adapter = checkpointId
       ? checkpointAdapters?.get(checkpointId)
       : undefined;
-    // Fail closed to Head-only review whenever the checkpoint is missing or
-    // not preloaded, matching proposalAuthority and reconcileManagementReviewNotifications.
-    checkpointRequiresHead =
-      adapter === undefined || adapter === "PROGRAM_REFRESH";
+    // Fail closed to Head-only review whenever the checkpoint is missing,
+    // not preloaded, PROGRAM_REFRESH, or an unrecognized adapter.
+    checkpointRequiresHead = checkpointAdapterRequiresHead(adapter);
   }
   const current = classifyApproval(request.operation, deserialized, {
     checkpointRequiresHead,
@@ -1762,12 +1775,22 @@ export const approvalRouter = createTRPCRouter({
                       );
                     } catch (error) {
                       if (input.approve) throw error;
-                      liveAuthority =
-                        (
-                          request.targets as {
-                            reviewAuthority?: ApprovalAuthority;
-                          } | null
-                        )?.reviewAuthority ?? requestAuthority(request);
+                      if (request.operation === "recovery.restoreCheckpoint") {
+                        // Never downgrade a pending checkpoint restore to stored ADMIN
+                        // authority if live adapter authority resolution throws.
+                        liveAuthority = classifyApproval(
+                          request.operation,
+                          {},
+                          { checkpointRequiresHead: true },
+                        );
+                      } else {
+                        liveAuthority =
+                          (
+                            request.targets as {
+                              reviewAuthority?: ApprovalAuthority;
+                            } | null
+                          )?.reviewAuthority ?? requestAuthority(request);
+                      }
                     }
                   }
                   const authority = liveAuthority ?? requestAuthority(request);

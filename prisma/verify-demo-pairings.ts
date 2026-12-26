@@ -5,7 +5,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { PrismaClient, StudentSurvey } from "../generated/prisma";
 import { policyActionTarget } from "../src/lib/policy-evidence";
 import { createCaller } from "../src/server/api/root";
-import { databaseScope, scopedDatabase } from "../src/server/db-scope";
+import { databaseScope, resolveTransactionClientIdentity, scopedDatabase } from "../src/server/db-scope";
+import { resetTransactionLockLedgerForTest } from "../src/server/lock-dag";
 import { currentPolicy } from "../src/server/policy-acceptance";
 import { acceptStudentPolicy, prepareStudentAction } from "../src/server/student-workflow";
 import type { DomainDb, TransactionDb } from "../src/server/transactions";
@@ -146,6 +147,7 @@ export async function verifyDemoPairingWorkflows(db: PrismaClient) {
     ]));
     await delay(Math.max(0, readyAt - Date.now()) + 20);
     for (const item of pending) {
+      resetTransactionLockLedgerForTest(resolveTransactionClientIdentity(tx));
       await acceptStudentPolicy(tx, item.userId, policy.revision, item.policyTicket.id);
       assert.ok((await tx.studentActionConfirmation.findUniqueOrThrow({
         where: { id: item.policyTicket.id },
@@ -165,6 +167,7 @@ export async function verifyDemoPairingWorkflows(db: PrismaClient) {
     let selfService = 0;
     let staffOrUnknown = 0;
     for (const assignment of assignments) {
+      resetTransactionLockLedgerForTest(resolveTransactionClientIdentity(tx));
       const { lesson, tuteeId } = assignment;
       const subject = await tx.subject.findUniqueOrThrow({ where: { id: lesson.subjectId } });
       const self = pending.find((row) => row.assignment.id === assignment.id);
@@ -214,6 +217,7 @@ export async function verifyDemoPairingWorkflows(db: PrismaClient) {
     assert.equal(initial.groups.length, 1);
     const originalGroup = initial.groups[0]!;
     const split = await alice.pairingGroups.save({ snapshot: initial.snapshot, groups: [] });
+    resetTransactionLockLedgerForTest(resolveTransactionClientIdentity(tx));
     assert.equal(split.groups.length, 0);
     assert.equal(split.pairings.length, 3);
     assert.ok(split.pairings.every((row) => !row.scheduleConfirmed && !row.groupId && !row.timeSlotId));

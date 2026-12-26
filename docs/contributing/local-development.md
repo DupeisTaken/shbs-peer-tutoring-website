@@ -285,6 +285,30 @@ evidence directory). None of these submit mutations.
 | `node scripts/test-tutor-form-layout.mjs` | Tutor creation dialog layout, draft retention, focus and validation across 5 widths in EN/ZH |
 | `node --test --test-concurrency=1 scripts/test-public-signup-urls.mjs` | Canonical public signup routes, permanent redirects, query preservation and feature-disabled states (see [URL convention](../reference/technical-report.md#public-signup-url-convention)) |
 
+### Multi-session browser E2E suite and Lock-DAG assertions
+
+Run the isolated, authenticated multi-session browser regression suite against a
+fresh disposable database (`shbs_e2e_<8hex>_demo`) and an owned loopback
+production `next start` server:
+
+```bash
+SHBS_E2E_ADMIN_DATABASE_URL="postgresql://postgres:password@127.0.0.1:5432/postgres" npm run test:e2e
+```
+
+- Playwright stays isolated in `.validation/e2e/playwright` (cloned from
+  `.github/help-playwright/`); never add Playwright to root `package.json`.
+- `scripts/e2e/runner.mjs` refuses non-loopback hosts, query-string overrides,
+  and pre-existing databases, never inherits `.env`'s `DATABASE_URL`, saves
+  failure screenshots under `.validation/e2e/artifacts/`, and drops only the
+  database it created. Run harness safety unit tests with
+  `node --test scripts/e2e/e2e-harness.test.mjs`.
+- During Vitest runs, [lock-dag.ts](../../src/server/lock-dag.ts) automatically
+  enforces partial-order advisory-lock monotonicity, sorted entity-family keys,
+  shared-to-exclusive upgrade rejection, and non-overlapping lock acquisitions
+  within each transaction (`SHBS_LOCK_DAG_ASSERT=0` disables; `=1` enables
+  outside Vitest; zero overhead in production by default). Cross-registry
+  invariants live in [registry-invariants.test.ts](../../src/server/registry-invariants.test.ts).
+
 ### Runtime packaging checks
 
 Run daemon-free packaging, deployment-helper and archive-accounting checks:

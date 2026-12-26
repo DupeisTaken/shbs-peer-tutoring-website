@@ -5,7 +5,21 @@ import {
   isSerializationFailure,
   UsernameSnapshotConflict,
 } from "./auth/username-snapshot";
-import { databaseScope, scopedDatabase } from "./db-scope";
+import {
+  databaseScope,
+  getPrismaSavepointContext,
+  getPrismaScopeStateIdentity,
+  isPrismaTransactionClient,
+  resolveTransactionClientIdentity,
+  scopedDatabase,
+  unwrapDatabaseClient,
+  type ActiveTransactionBinding,
+} from "./db-scope";
+import {
+  isLockDagEnforcementEnabled,
+  withLockLedgerSavepoint,
+  withTrackedAdvisoryLock,
+} from "./lock-dag";
 export type TransactionDb = Prisma.TransactionClient;
 export type DomainDb = PrismaClient | TransactionDb;
 
@@ -49,15 +63,29 @@ const isolationRank: Record<Prisma.TransactionIsolationLevel, number> = {
   Serializable: 4,
 };
 
-const isolationScope =
-  new AsyncLocalStorage<Prisma.TransactionIsolationLevel>();
+type IsolationContext = {
+  level: Prisma.TransactionIsolationLevel;
+  token: object;
+  clients: ReadonlySet<object>;
+};
+
+const isolationScope = new AsyncLocalStorage<IsolationContext>();
 
 /** Track the isolation level of an externally started transaction in this async context. */
 export function withIsolationScope<T>(
   level: Prisma.TransactionIsolationLevel,
   work: () => Promise<T>,
+  client?: object,
 ): Promise<T> {
-  return isolationScope.run(level, work);
+  const unwrapped = unwrapDatabaseClient(client);
+  return isolationScope.run(
+    {
+      level,
+      token: {},
+      clients: new Set(unwrapped ? [unwrapped] : []),
+    },
+    work,
+  );
 }
 
 /** Return true when executing inside an `inTransaction` or `withIsolationScope` transaction boundary. */
@@ -65,10 +93,18 @@ export function hasActiveTransactionScope(): boolean {
   return Boolean(isolationScope.getStore());
 }
 
+/** Return the active per-attempt transaction binding for Lock-DAG tracking. */
+export function getActiveTransactionBinding():
+  | ActiveTransactionBinding
+  | undefined {
+  const active = isolationScope.getStore();
+  return active ? { token: active.token, clients: active.clients } : undefined;
+}
+
 export function assertCompatibleIsolation(
   requested?: Prisma.TransactionIsolationLevel,
 ): void {
-  const active = isolationScope.getStore();
+  const active = isolationScope.getStore()?.level;
   if (active && requested && isolationRank[requested] > isolationRank[active]) {
     throw new Error(
       `Cannot nest ${requested} transaction inside active ${active} transaction.`,
@@ -116,19 +152,74 @@ export async function inTransaction<T>(
   const scoped = databaseScope.getStore();
   if (scoped) return work(scopedDatabase(scoped as PrismaClient));
   if (!("$transaction" in client)) return work(client);
-  const level = options?.isolationLevel ?? "ReadCommitted";
+  const active = isolationScope.getStore();
+  const rawClient = unwrapDatabaseClient(client);
+  const prismaScopeState = getPrismaScopeStateIdentity(client);
+  const sameActiveMockTx = Boolean(
+    active && !prismaScopeState && rawClient && active.clients.has(rawClient),
+  );
+  const nestedParentToken =
+    prismaScopeState ??
+    (sameActiveMockTx
+      ? active!.token
+      : rawClient && isPrismaTransactionClient(rawClient)
+        ? rawClient
+        : null);
+
   const { retrySerialization, ...prismaOptions } = options ?? {};
+  const txOptions = { timeout: 20000, ...prismaOptions };
+
+  if (nestedParentToken) {
+    // Nested Prisma 7 interactive `$transaction` savepoint shares the enclosing
+    // PostgreSQL transaction; real Prisma transactions keep their stable
+    // `scopeState` identity across async contexts while mocks keep `active.token`.
+    const effectiveLevel =
+      options?.isolationLevel ??
+      (sameActiveMockTx ? active?.level : undefined) ??
+      "ReadCommitted";
+    return await client.$transaction(
+      (innerTx) => {
+        const nextClients = new Set(
+          sameActiveMockTx ? (active?.clients ?? []) : [],
+        );
+        if (rawClient) nextClients.add(rawClient);
+        const unwrappedInner = unwrapDatabaseClient(innerTx);
+        if (unwrappedInner) nextClients.add(unwrappedInner);
+
+        return isolationScope.run(
+          {
+            level: effectiveLevel,
+            token: nestedParentToken,
+            clients: nextClients,
+          },
+          () => withLockLedgerSavepoint(nestedParentToken, () => work(innerTx)),
+        );
+      },
+      txOptions,
+    );
+  }
+
+  const level = options?.isolationLevel ?? "ReadCommitted";
   const maxRetries =
     retrySerialization === true
       ? 2
       : typeof retrySerialization === "number"
         ? Math.max(0, Math.min(5, Math.floor(retrySerialization)))
         : 0;
-  const txOptions = { timeout: 20000, ...prismaOptions };
   for (let attempt = 0; ; attempt++) {
     try {
       return await client.$transaction(
-        (tx) => isolationScope.run(level, () => work(tx)),
+        (tx) => {
+          const unwrappedTx = unwrapDatabaseClient(tx);
+          return isolationScope.run(
+            {
+              level,
+              token: {},
+              clients: new Set(unwrappedTx ? [unwrappedTx] : []),
+            },
+            () => work(tx),
+          );
+        },
         txOptions,
       );
     } catch (error) {
@@ -144,5 +235,21 @@ export async function lockEntity(
   client: TransactionDb,
   key: string,
 ): Promise<void> {
-  await client.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
+  if (!isLockDagEnforcementEnabled()) {
+    await client.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
+    return;
+  }
+  const txIdentity = resolveTransactionClientIdentity(
+    client,
+    getActiveTransactionBinding(),
+  );
+  await withTrackedAdvisoryLock(
+    txIdentity,
+    key,
+    "EXCLUSIVE",
+    async () => {
+      await client.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
+    },
+    getPrismaSavepointContext(client),
+  );
 }
