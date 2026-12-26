@@ -2013,15 +2013,18 @@ it("guards pairing-fallback zero-window no-shows when session.timeSlotId is null
   });
   await editSlot(900, 990);
 
-  // Combined PairingGroup unit expansion: grouped sibling pairing with timeSlotId: null is updated by
-  // allocateSlotCohort along with its slot-linked group mate, so its pending zero-window no-show blocks.
+  // Combined PairingGroup unit expansion: archived grouped sibling pairing with timeSlotId: null is
+  // expanded by roomUnitMembers alongside its slot-linked group mate, so its pending zero-window no-show blocks.
   await db.timeSlot.update({ where: { id: slotId }, data: { endMin: 960 } });
-  await db.pairing.update({ where: { id: pairingId }, data: { endMin: 960 } });
+  await db.pairing.update({
+    where: { id: pairingId },
+    data: { termId: inactiveTerm.id, endMin: 960 },
+  });
   const group = await db.pairingGroup.create({
     data: {
       id: "fallback-group",
       tutorId,
-      termId: "integrity-term",
+      termId: inactiveTerm.id,
       primaryPairingId: pairingId,
     },
   });
@@ -2033,7 +2036,7 @@ it("guards pairing-fallback zero-window no-shows when session.timeSlotId is null
     data: {
       id: "fallback-group-sibling",
       tutorId,
-      termId: "integrity-term",
+      termId: inactiveTerm.id,
       groupId: group.id,
       subject: "Grouped Chemistry",
       timeSlotId: null,
@@ -2066,7 +2069,7 @@ it("guards pairing-fallback zero-window no-shows when session.timeSlotId is null
   });
   await db.pairing.update({
     where: { id: pairingId },
-    data: { groupId: null },
+    data: { groupId: null, termId: "integrity-term" },
   });
   await db.pairing.delete({ where: { id: groupSibling.id } });
   await db.pairingGroup.delete({ where: { id: group.id } });
