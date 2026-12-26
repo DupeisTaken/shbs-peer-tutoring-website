@@ -1,8 +1,12 @@
+import http from "node:http";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ShutdownAdmissionClosedError,
   closeShutdownAdmission,
+  closeTrackedHttpServers,
   getInFlightRequestCount,
+  installHttpServerShutdownTracker,
+  isExcludedFromHttpShutdownTracking,
   isShutdownAdmissionClosed,
   isShuttingDown,
   markShuttingDown,
@@ -198,5 +202,191 @@ describe("shutdown barrier and in-flight HTTP request tracking", () => {
     await expect(withInFlightRequest(() => "reopened")).resolves.toBe(
       "reopened",
     );
+  });
+
+  it("exempts readiness probes and SSE streams from HTTP shutdown tracking while tracking SSR/API routes", () => {
+    expect(
+      isExcludedFromHttpShutdownTracking({
+        method: "GET",
+        url: "/api/trpc/health",
+        headers: {},
+      }),
+    ).toBe(true);
+    expect(
+      isExcludedFromHttpShutdownTracking({
+        method: "GET",
+        url: "/api/trpc/health?batch=1",
+        headers: {},
+      }),
+    ).toBe(true);
+    // Body-bearing GET /api/trpc/health is NOT a readiness probe.
+    expect(
+      isExcludedFromHttpShutdownTracking({
+        method: "GET",
+        url: "/api/trpc/health",
+        headers: { "content-length": "12" },
+      }),
+    ).toBe(false);
+    // Encoded slash path and transfer-encoding headers are NOT readiness probes.
+    expect(
+      isExcludedFromHttpShutdownTracking({
+        method: "GET",
+        url: "/api/trpc%2Fhealth",
+        headers: {},
+      }),
+    ).toBe(false);
+    expect(
+      isExcludedFromHttpShutdownTracking({
+        method: "GET",
+        url: "/api/trpc/health",
+        headers: { "transfer-encoding": "chunked" },
+      }),
+    ).toBe(false);
+    expect(
+      isExcludedFromHttpShutdownTracking({
+        method: "GET",
+        url: "/api/internal/status",
+        headers: {},
+      }),
+    ).toBe(true);
+    expect(
+      isExcludedFromHttpShutdownTracking({
+        method: "GET",
+        url: "/api/schedule-events",
+        headers: {},
+      }),
+    ).toBe(true);
+    expect(
+      isExcludedFromHttpShutdownTracking({
+        method: "GET",
+        url: "/admin",
+        headers: {},
+      }),
+    ).toBe(false);
+    expect(
+      isExcludedFromHttpShutdownTracking({
+        method: "POST",
+        url: "/api/trpc/admin.pairings",
+        headers: {},
+      }),
+    ).toBe(false);
+  });
+
+  it("tracks real HTTP responses until finish so SSR and API bodies flush before shutdown drain resolves", async () => {
+    installHttpServerShutdownTracker();
+    let releaseResponse!: () => void;
+    let requestSeen!: () => void;
+    const requestSeenPromise = new Promise<void>((resolve) => {
+      requestSeen = resolve;
+    });
+
+    const server = http.createServer((req, res) => {
+      if (req.url === "/api/trpc/health") {
+        res.statusCode = isShuttingDown() ? 503 : 200;
+        res.end("health");
+        return;
+      }
+      requestSeen();
+      void new Promise<void>((resolve) => {
+        releaseResponse = resolve;
+      }).then(() => {
+        res.statusCode = 200;
+        res.end("ssr-body-complete");
+      });
+    });
+
+    await new Promise<void>((resolve) => {
+      server.listen(0, "127.0.0.1", () => resolve());
+    });
+    const addr = server.address();
+    if (!addr || typeof addr === "string") {
+      throw new Error("Expected TCP server address");
+    }
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+    try {
+      const ssrFetch = fetch(`${baseUrl}/admin`).then(async (r) => ({
+        status: r.status,
+        body: await r.text(),
+      }));
+      await requestSeenPromise;
+
+      // SSR route (not wrapped in withInFlightRequest) is still tracked until res.finish.
+      expect(getInFlightRequestCount()).toBe(1);
+
+      markShuttingDown();
+      let drained = false;
+      const drainPromise = waitForInFlightRequests(5_000).then((result) => {
+        drained = result.drained;
+        return result;
+      });
+
+      // Health probe bypasses tracking and immediately returns 503 during drain.
+      const healthRes = await fetch(`${baseUrl}/api/trpc/health`);
+      expect(healthRes.status).toBe(503);
+      expect(drained).toBe(false);
+
+      releaseResponse();
+      const [ssrOutcome, drainOutcome] = await Promise.all([
+        ssrFetch,
+        drainPromise,
+      ]);
+      expect(ssrOutcome).toEqual({ status: 200, body: "ssr-body-complete" });
+      expect(drainOutcome).toEqual({ drained: true, remaining: 0 });
+      expect(getInFlightRequestCount()).toBe(0);
+
+      await closeTrackedHttpServers(1_000);
+      expect(server.listening).toBe(false);
+    } finally {
+      if (server.listening) {
+        server.closeAllConnections?.();
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
+    }
+  });
+
+  it("releases in-flight HTTP tracking on premature client abort and returns immediately on closeTrackedHttpServers(0)", async () => {
+    installHttpServerShutdownTracker();
+    let requestSeen!: () => void;
+    const requestSeenPromise = new Promise<void>((resolve) => {
+      requestSeen = resolve;
+    });
+
+    const server = http.createServer((_req, _res) => {
+      // Intentionally leave response open until client aborts.
+      requestSeen();
+    });
+    await new Promise<void>((resolve) => {
+      server.listen(0, "127.0.0.1", () => resolve());
+    });
+    const addr = server.address();
+    if (!addr || typeof addr === "string") {
+      throw new Error("Expected TCP server address");
+    }
+
+    try {
+      const controller = new AbortController();
+      const abortedFetch = fetch(`http://127.0.0.1:${addr.port}/slow`, {
+        signal: controller.signal,
+      }).catch(() => "aborted");
+
+      await requestSeenPromise;
+      expect(getInFlightRequestCount()).toBe(1);
+
+      controller.abort();
+      await abortedFetch;
+      await vi.waitFor(() => {
+        expect(getInFlightRequestCount()).toBe(0);
+      });
+
+      // timeoutMs=0 initiates close without waiting indefinitely.
+      await closeTrackedHttpServers(0);
+      expect(server.listening).toBe(false);
+    } finally {
+      server.closeAllConnections?.();
+      if (server.listening) {
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
+    }
   });
 });

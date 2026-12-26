@@ -19,6 +19,7 @@ user tasks and operational procedures belong in [guides](../guides/README.md).
 | Historical monthly overview snapshots (retired; read-only history & CSV) | [Legacy monthly reports](monthly-service-hours.md) |
 | Public signup rate limits, recovery and trusted proxy boundary     | [Signup protection](signup-protection.md)                                                                              |
 | Optional CAPTCHA integration and rollout requirements              | [CAPTCHA](captcha.md)                                                                                                  |
+| Live load, soak, SSE fanout, and chaos benchmark harness           | [Performance benchmarks](performance-benchmarks.md)                                                                    |
 
 Inspect current source and tests before changing a contract. Historical reports
 are available through [Git history](../contributing/documentation.md#historical-evidence-and-continuation-notes)

@@ -1,3 +1,4 @@
+import http from "node:http";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -955,14 +956,12 @@ it("wires PG listener and awaits waitForPgListenerReady before starting workers 
   mocks.startPgListener.mockImplementation(() => {
     order.push("startPgListener");
   });
-  mocks.waitForPgListenerReady.mockImplementation(
-    (timeoutMs?: number) => {
-      order.push(`waitForPgListenerReady:${timeoutMs}`);
-      return new Promise<boolean>((resolve) => {
-        resolveReady = resolve;
-      });
-    },
-  );
+  mocks.waitForPgListenerReady.mockImplementation((timeoutMs?: number) => {
+    order.push(`waitForPgListenerReady:${timeoutMs}`);
+    return new Promise<boolean>((resolve) => {
+      resolveReady = resolve;
+    });
+  });
   mocks.startStudentDeadlineWorker.mockImplementation(() => {
     order.push("startStudentDeadlineWorker");
   });
@@ -1187,4 +1186,67 @@ it("clamps SHUTDOWN_PRE_DRAIN_MS at 5000ms and treats non-numeric values as 0", 
   expect(mocks.dbDisconnect).toHaveBeenCalledOnce();
   expect(exitSpy).toHaveBeenCalledWith(143);
   expect(vi.getTimerCount()).toBe(0);
+});
+
+it("closes observed HTTP listeners before disconnecting shared DB/PG resources during SIGTERM", async () => {
+  vi.stubEnv("NEXT_RUNTIME", "nodejs");
+  vi.stubEnv("NODE_ENV", "production");
+  vi.stubEnv("NEXT_MANUAL_SIG_HANDLE", "1");
+
+  const order: string[] = [];
+  const exitSpy = vi
+    .spyOn(process, "exit")
+    .mockImplementation((() => undefined) as never);
+  mocks.dbDisconnect.mockImplementation(async () => {
+    order.push("db.disconnect");
+  });
+
+  await register();
+
+  let releaseHandler!: () => void;
+  let handlerEntered!: () => void;
+  const handlerEnteredPromise = new Promise<void>((resolve) => {
+    handlerEntered = resolve;
+  });
+
+  const server = http.createServer((_req, res) => {
+    handlerEntered();
+    void new Promise<void>((resolve) => {
+      releaseHandler = resolve;
+    }).then(() => {
+      res.statusCode = 200;
+      res.end("drained-ok");
+    });
+  });
+  server.once("close", () => {
+    order.push("http.close");
+  });
+
+  await new Promise<void>((resolve) => {
+    server.listen(0, "127.0.0.1", () => resolve());
+  });
+  const addr = server.address();
+  if (!addr || typeof addr === "string") {
+    throw new Error("Expected TCP server address");
+  }
+
+  try {
+    const reqPromise = fetch(`http://127.0.0.1:${addr.port}/admin`).then(
+      async (r) => ({ status: r.status, body: await r.text() }),
+    );
+    await handlerEnteredPromise;
+
+    const shutdownPromise = gracefulShutdown("SIGTERM");
+    releaseHandler();
+
+    const [response] = await Promise.all([reqPromise, shutdownPromise]);
+    expect(response).toEqual({ status: 200, body: "drained-ok" });
+    expect(order).toEqual(["http.close", "db.disconnect"]);
+    expect(exitSpy).toHaveBeenCalledWith(143);
+  } finally {
+    server.closeAllConnections?.();
+    if (server.listening) {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  }
 });
