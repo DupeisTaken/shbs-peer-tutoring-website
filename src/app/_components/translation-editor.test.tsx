@@ -71,8 +71,24 @@ vi.mock("./translation-strings", () => ({
     ),
 }));
 vi.mock("./translation-composer", () => ({
-  TranslationComposer: ({ concealed }: { concealed?: boolean }) =>
-    concealed ? null : <div>website-editor</div>,
+  TranslationComposer: ({
+    concealed,
+    onDirtyChange,
+  }: {
+    concealed?: boolean;
+    onDirtyChange?: (dirty: boolean) => void;
+  }) =>
+    concealed ? null : (
+      <div>
+        website-editor
+        <button type="button" onClick={() => onDirtyChange?.(true)}>
+          mark-website-dirty
+        </button>
+        <button type="button" onClick={() => onDirtyChange?.(false)}>
+          mark-website-clean
+        </button>
+      </div>
+    ),
 }));
 vi.mock("./translation-review", () => ({
   TranslationReview: ({ concealed }: { concealed?: boolean }) =>
@@ -259,4 +275,34 @@ it("retains but disables drafts during cached access failures, and removes them 
     screen.getByRole<HTMLInputElement>("textbox", { name: "Translation draft" })
       .value,
   ).toBe("");
+});
+
+it("keeps beforeunload armed when switching tabs away from a dirty Website text draft inside Activity", () => {
+  state.me = { role: "TUTOR", canTranslate: true };
+  const view = render(<TranslationEditor />);
+  fireEvent.click(screen.getByRole("tab", { name: "website" }));
+  fireEvent.click(screen.getByRole("button", { name: "mark-website-dirty" }));
+
+  const whileVisible = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(whileVisible);
+  expect(whileVisible.defaultPrevented).toBe(true);
+
+  // Switch back to Interface text: Website text enters `<Activity mode="hidden">`.
+  fireEvent.click(screen.getByRole("tab", { name: "strings" }));
+  const whileHidden = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(whileHidden);
+  expect(whileHidden.defaultPrevented).toBe(true);
+
+  // Revoking editing authority disarms the guard immediately.
+  state.me = { role: "TUTOR", canTranslate: false };
+  view.rerender(<TranslationEditor />);
+  const afterRevoke = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(afterRevoke);
+  expect(afterRevoke.defaultPrevented).toBe(false);
+
+  // Unmounting also leaves no lingering guard.
+  view.unmount();
+  const afterUnmount = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(afterUnmount);
+  expect(afterUnmount.defaultPrevented).toBe(false);
 });

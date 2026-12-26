@@ -5,6 +5,7 @@ import { SESSION_RECOVERY_COOKIE } from "~/lib/session-recovery";
 import { returnDestination } from "~/lib/return-destination";
 import { isHttpsRequest } from "~/server/security-headers";
 import { authConfig } from "./config";
+import { shouldUseSecureCookiePrefix } from "./pending-two-factor";
 import {
   SESSION_COOKIE_CLEANUP_RE,
   extractSessionCookieCandidates,
@@ -180,12 +181,18 @@ export async function recoverInvalidSession(
       .map(({ name }) => name);
 
   // Synchronously reject syntactically invalid / oversized / non-contiguous session
-  // cookies without consuming async crypto or DB recovery slots.
+  // cookies (and plain cookies in production HTTPS where Auth.js requires secure
+  // prefixes) without consuming async crypto or DB recovery slots.
+  const requireSecure = shouldUseSecureCookiePrefix();
   const toVerify: Array<{
     baseName: string;
     candidate: NonNullable<ReturnType<typeof candidateByBase.get>>;
   }> = [];
   for (const baseName of baseNames) {
+    if (requireSecure && !isSecureSessionCookieName(baseName)) {
+      invalidNames.push(...namesForBase(baseName));
+      continue;
+    }
     const candidate = candidateByBase.get(baseName);
     if (!candidate) {
       invalidNames.push(...namesForBase(baseName));

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { programDateKey } from "~/lib/program-time";
+import { isSessionAbsoluteExpired, type Role } from "~/server/auth/config";
 import type { DomainDb } from "~/server/transactions";
 
 export const schedulePollFingerprintInput = z.object({
@@ -24,6 +25,7 @@ export type SchedulePollFingerprint = {
 
 type FingerprintRow = {
   accountAlive: boolean;
+  accountRole: string | null;
   accountVerified: boolean;
   accountOk: boolean;
   tutorExists: boolean;
@@ -142,6 +144,8 @@ export async function readSchedulePollFingerprint(
     tutorId?: string | null;
     historyAccessRevision?: number | null;
     sessionVersion?: number | null;
+    authTime?: unknown;
+    requireAuthTime?: boolean;
   },
   input: SchedulePollFingerprintInput,
   now = new Date(),
@@ -544,6 +548,7 @@ export async function readSchedulePollFingerprint(
         AND a."historyAccessRevision" = ${expectedHistoryRevision}
         AND (${!checkSessionVersion} OR a."sessionVersion" = ${expectedSessionVersion})
       ) AS "accountAlive",
+      a.role::text AS "accountRole",
       (
         a."mustChangePassword" IS NOT TRUE
         AND a."emailVerifiedAt" IS NOT NULL
@@ -670,6 +675,20 @@ export async function readSchedulePollFingerprint(
     throw new TRPCError({
       code: "UNAUTHORIZED",
       message: "History access changed. Sign in again before continuing.",
+    });
+  }
+  if (
+    (actor.requireAuthTime || actor.authTime !== undefined) &&
+    (!row.accountRole ||
+      isSessionAbsoluteExpired(
+        actor.authTime,
+        row.accountRole as Role,
+        now.getTime(),
+      ))
+  ) {
+    throw new TRPCError({
+      code: "UNAUTHORIZED",
+      message: "Session expired. Sign in again before continuing.",
     });
   }
   if (!row.accountVerified || !row.accountOk) {

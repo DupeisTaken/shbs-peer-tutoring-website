@@ -1,8 +1,10 @@
 import { getToken, type JWT } from "next-auth/jwt";
 import { authConfig } from "./config";
+import { shouldUseSecureCookiePrefix } from "./pending-two-factor";
 import {
   configuredAuthSecrets,
   extractSessionCookieCandidates,
+  isSecureSessionCookieName,
   parseSessionCookieNames,
 } from "./session-cookies";
 
@@ -34,7 +36,11 @@ export async function readRequestSessionToken(
   if (!candidates || !secret) {
     return null;
   }
+  const requireSecure = shouldUseSecureCookiePrefix();
   for (const candidate of candidates) {
+    if (requireSecure && !isSecureSessionCookieName(candidate.cookieName)) {
+      continue;
+    }
     try {
       const token = await getToken({
         req: { headers: new Headers({ cookie: candidate.cookieHeader }) },

@@ -1,5 +1,5 @@
-import { type DefaultSession, type NextAuthConfig } from "next-auth";
-import { type DefaultJWT } from "next-auth/jwt";
+import type { DefaultSession, NextAuthConfig } from "next-auth";
+import type { DefaultJWT } from "next-auth/jwt";
 
 /**
  * App roles. Keep the shared configuration independent of the Prisma client.
@@ -18,10 +18,13 @@ export const PARTICIPANT_SESSION_ABSOLUTE_MAX_MS = 30 * 24 * 60 * 60_000;
 /** Maximum permitted forward clock skew for `authTime` (5 minutes). */
 const MAX_AUTH_TIME_FUTURE_SKEW_MS = 5 * 60_000;
 
-export function sessionAbsoluteMaxAgeMs(role: Role): number {
-  return role === "HEAD" || role === "ADMIN" || role === "COORDINATOR"
-    ? MANAGEMENT_SESSION_ABSOLUTE_MAX_MS
-    : PARTICIPANT_SESSION_ABSOLUTE_MAX_MS;
+export function sessionAbsoluteMaxAgeMs(role: Role | undefined | null): number {
+  return role === "STUDENT" ||
+    role === "VIEWER" ||
+    role === "CREW" ||
+    role === "TUTOR"
+    ? PARTICIPANT_SESSION_ABSOLUTE_MAX_MS
+    : MANAGEMENT_SESSION_ABSOLUTE_MAX_MS;
 }
 
 /** Fail-closed absolute session expiry check against immutable `authTime` (ms). */

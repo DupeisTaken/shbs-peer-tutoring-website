@@ -13,6 +13,7 @@ import { TranslationStrings } from "./translation-strings";
 import { TranslationComposer } from "./translation-composer";
 import { TranslationReview } from "./translation-review";
 import { useSessionAccessDenied } from "./session-view-state";
+import { useUnsavedChangesGuard } from "./use-unsaved-changes-guard";
 import { TranslationIntentRecovery } from "./translation-intent-recovery";
 import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
 import { useSafeLocale } from "./use-safe-locale";
@@ -65,6 +66,7 @@ export function TranslationEditor({
   };
   const [selected, setSelected] = useState<View>(initialView);
   const [visited, setVisited] = useState<View[]>([]);
+  const [websiteDirty, setWebsiteDirty] = useState(false);
   // Catalog administration is independent of permission to edit translation text.
   const canOpenLanguages = access.publish || access.edit;
   const view: View =
@@ -82,10 +84,14 @@ export function TranslationEditor({
   if (me.isSuccess && me.data?.id && !me.error && identity !== me.data.id) {
     setIdentity(me.data.id);
     setVisited(concealed ? [] : [view]);
+    setWebsiteDirty(false);
   } else if (!concealed && !visited.includes(view))
     setVisited([...visited, view]);
   const stringsConcealed = concealed || !access.edit;
   const languagesConcealed = concealed || !canOpenLanguages;
+  // Keep `beforeunload` armed outside `<Activity>` so switching tabs away from
+  // `Website text` (which retains its unsaved draft) never silently disarms it.
+  useUnsavedChangesGuard(!stringsConcealed && websiteDirty);
   return (
     <div key={identity} className="min-w-0">
       {/* Receipt checks contain no translation payload and remain available to
@@ -207,7 +213,10 @@ export function TranslationEditor({
                       : "hidden"
                   }
                 >
-                  <TranslationComposer concealed={stringsConcealed} />
+                  <TranslationComposer
+                    concealed={stringsConcealed}
+                    onDirtyChange={setWebsiteDirty}
+                  />
                 </Activity>
               )}
               {visited.includes("review") && (

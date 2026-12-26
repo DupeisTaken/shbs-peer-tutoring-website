@@ -106,13 +106,14 @@ describe("GET /api/schedule-fingerprint", () => {
     expect(forbidden.status).toBe(403);
   });
 
-  it("decodes session cookie JWT directly without calling auth() and enforces sessionVersion in the single CTE", async () => {
+  it("decodes session cookie JWT directly without calling auth() and enforces sessionVersion and authTime in the single CTE", async () => {
     mocks.hasSessionCookie.mockReturnValue(true);
     mocks.readRequestSessionToken.mockResolvedValueOnce({
       sub: "user-jwt-1",
       tutorId: "tutor-jwt-1",
       historyAccessRevision: 4,
       sessionVersion: 7,
+      authTime: 1_700_000_000_000,
     });
     const ok = await GET(
       new Request("http://localhost/api/schedule-fingerprint?role=tutor", {
@@ -128,6 +129,8 @@ describe("GET /api/schedule-fingerprint", () => {
         tutorId: "tutor-jwt-1",
         historyAccessRevision: 4,
         sessionVersion: 7,
+        authTime: 1_700_000_000_000,
+        requireAuthTime: true,
       },
       expect.objectContaining({ role: "tutor" }),
     );

@@ -181,4 +181,27 @@ describe("interface string provenance classification (P1 #5)", () => {
     expect(rows.find((row) => row.key === sampleKey)?.source).toBe("override");
     expect(rows.find((row) => row.key === secondKey)?.source).toBe("bundled");
   });
+
+  it("enforces MAX_TRANSLATION_LOCALE_LENGTH on baseCatalog and overrides matching strings", async () => {
+    const { db, session } = mockLocalizationDb({ overrides: [] });
+    const caller = localizationRouter.createCaller({
+      db,
+      session,
+      headers: new Headers(),
+    });
+    const oversized = "x".repeat(200);
+
+    await expect(caller.baseCatalog({ locale: oversized })).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+    });
+    await expect(
+      caller.baseCatalog({ locale: "en", refLocales: [oversized] }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(caller.overrides({ locale: oversized })).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+    });
+    await expect(
+      caller.overrides({ locale: "en", refLocales: [oversized] }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
 });

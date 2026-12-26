@@ -1874,6 +1874,10 @@ BEGIN
     GRANT SELECT, INSERT ON TABLE public."AuditLog" TO "${POSTGRES_APP_USER}";
     GRANT UPDATE (undone, "undoneAt") ON TABLE public."AuditLog" TO "${POSTGRES_APP_USER}";
   END IF;
+  IF to_regclass('public."_prisma_migrations"') IS NOT NULL THEN
+    REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON TABLE public."_prisma_migrations" FROM "${POSTGRES_APP_USER}";
+    GRANT SELECT ON TABLE public."_prisma_migrations" TO "${POSTGRES_APP_USER}";
+  END IF;
   IF to_regprocedure('public.lock_audit_log_for_account_deletion()') IS NOT NULL THEN
     GRANT EXECUTE ON FUNCTION public.lock_audit_log_for_account_deletion() TO "${POSTGRES_APP_USER}";
   END IF;

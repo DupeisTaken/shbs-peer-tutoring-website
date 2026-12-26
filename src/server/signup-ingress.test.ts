@@ -24,13 +24,16 @@ async function signedSessionCookie(
     maxAge?: number;
     sub?: string | null;
     chunks?: number;
+    authTime?: number;
+    role?: "ADMIN" | "HEAD" | "TUTOR" | "STUDENT";
   } = {},
 ): Promise<string> {
   const secret = opts.secret ?? process.env.AUTH_SECRET ?? "test-secret";
   const tokenPayload: Parameters<typeof encode>[0]["token"] = {
-    role: "ADMIN",
+    role: opts.role ?? "ADMIN",
     tutorId: null,
     sessionVersion: 1,
+    authTime: opts.authTime ?? Date.now(),
     ...(opts.sub !== null ? { sub: opts.sub ?? "staff-user-1" } : {}),
   };
   const value = await encode({
@@ -1321,4 +1324,27 @@ it("canonicalizes Gmail/Googlemail dot-aliases strictly for rate-limit keys whil
   expect(canonicalRateLimitMailbox("opaque-token-123")).toBe(
     "opaque-token-123",
   );
+});
+
+it("rejects expired-authTime cookies and plain session cookies in production HTTPS before granting auth pool or body-cap tiers", async () => {
+  const expiredAdminCookie = await signedSessionCookie(
+    "__Secure-authjs.session-token",
+    {
+      role: "ADMIN",
+      authTime: Date.now() - 8 * 24 * 60 * 60_000,
+    },
+  );
+  expect(await hasVerifiedSessionCookie(expiredAdminCookie)).toBe(false);
+
+  vi.stubEnv("NODE_ENV", "production");
+  vi.stubEnv("AUTH_URL", "https://school.example.edu");
+  const plainProdCookie = await signedSessionCookie("authjs.session-token", {
+    role: "ADMIN",
+  });
+  const secureProdCookie = await signedSessionCookie(
+    "__Secure-authjs.session-token",
+    { role: "ADMIN" },
+  );
+  expect(await hasVerifiedSessionCookie(plainProdCookie)).toBe(false);
+  expect(await hasVerifiedSessionCookie(secureProdCookie)).toBe(true);
 });

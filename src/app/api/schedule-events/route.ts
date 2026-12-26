@@ -146,7 +146,9 @@ export async function GET(request: Request) {
         isStaff: boolean;
         sessionVersion: number | undefined;
         historyAccessRevision: number | undefined;
+        authTime: unknown;
         requireSessionVersion: boolean;
+        requireAuthTime: boolean;
       }
     | { status: Exclude<ScheduleEventsAccessStatus, "ok"> };
 
@@ -160,6 +162,7 @@ export async function GET(request: Request) {
       }
       const { status, isStaff } = await resolveScheduleEventsSession(db, token, {
         requireSessionVersion: true,
+        requireAuthTime: true,
       });
       if (status !== "ok") return { status };
       return {
@@ -171,7 +174,9 @@ export async function GET(request: Request) {
           typeof token.historyAccessRevision === "number"
             ? token.historyAccessRevision
             : undefined,
+        authTime: token.authTime,
         requireSessionVersion: true,
+        requireAuthTime: true,
       };
     }
     const session = await auth();
@@ -195,7 +200,9 @@ export async function GET(request: Request) {
       isStaff,
       sessionVersion: session.sessionVersion,
       historyAccessRevision: session.historyAccessRevision,
+      authTime: undefined,
       requireSessionVersion,
+      requireAuthTime: false,
     };
     });
   } catch (error) {
@@ -224,7 +231,9 @@ export async function GET(request: Request) {
     userId,
     sessionVersion,
     historyAccessRevision,
+    authTime,
     requireSessionVersion,
+    requireAuthTime,
   } = authResult;
   let streamIsStaff = authResult.isStaff;
 
@@ -288,14 +297,16 @@ export async function GET(request: Request) {
   const uid = userId;
   const ver = sessionVersion;
   const histRev = historyAccessRevision;
+  const issuedAt = authTime;
   const requireVer = requireSessionVersion;
+  const requireAbsAuthTime = requireAuthTime;
 
   cleanup = admitSseClient({
     userId: uid,
     controller: streamAbort,
     send: sendFrame,
     close: closeStream,
-    recheckKey: `${uid}:${ver ?? ""}:${histRev ?? ""}:${requireVer ? 1 : 0}`,
+    recheckKey: `${uid}:${ver ?? ""}:${histRev ?? ""}:${typeof issuedAt === "number" ? issuedAt : ""}:${requireVer ? 1 : 0}:${requireAbsAuthTime ? 1 : 0}`,
     recheckAuth: async () => {
       const checked = await resolveScheduleEventsSession(
         db,
@@ -303,8 +314,12 @@ export async function GET(request: Request) {
           sub: uid,
           sessionVersion: ver,
           historyAccessRevision: histRev,
+          authTime: issuedAt,
         },
-        { requireSessionVersion: requireVer },
+        {
+          requireSessionVersion: requireVer,
+          requireAuthTime: requireAbsAuthTime,
+        },
       );
       if (checked.status !== "ok") return { ok: false };
       return { ok: true, isStaff: checked.isStaff };

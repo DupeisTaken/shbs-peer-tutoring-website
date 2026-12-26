@@ -189,6 +189,7 @@ describe("GET /api/schedule-events (SSE push)", () => {
         sub: "user-sse-1",
         sessionVersion: 3,
         historyAccessRevision: 0,
+        authTime: Date.now(),
       });
       mocks.findUniqueUser.mockResolvedValueOnce(eligibleUser(overrides));
 
@@ -205,6 +206,7 @@ describe("GET /api/schedule-events (SSE push)", () => {
       sub: "user-sse-1",
       sessionVersion: 3,
       historyAccessRevision: 0,
+      authTime: Date.now(),
     });
     mocks.findUniqueUser.mockResolvedValueOnce(
       eligibleUser({ schoolDeparture: { reason: null } }),
@@ -218,6 +220,7 @@ describe("GET /api/schedule-events (SSE push)", () => {
       sub: "user-sse-tutee",
       sessionVersion: 3,
       historyAccessRevision: 0,
+      authTime: Date.now(),
     });
     mocks.findUniqueUser.mockResolvedValueOnce(
       eligibleUser({
@@ -232,6 +235,60 @@ describe("GET /api/schedule-events (SSE push)", () => {
     );
     expect(tuteeRes.status).toBe(200);
     expect(getActiveSseStreamCount()).toBe(2);
+  });
+
+  it("rejects expired-authTime cookie sessions on connect and revokes open streams once authTime expires", async () => {
+    vi.useFakeTimers();
+    const now = Date.UTC(2026, 11, 27, 0, 0, 0);
+    vi.setSystemTime(now);
+
+    mocks.hasSessionCookie.mockReturnValueOnce(true);
+    mocks.readRequestSessionToken.mockResolvedValueOnce({
+      sub: "user-sse-expired",
+      sessionVersion: 3,
+      historyAccessRevision: 0,
+      authTime: now - 31 * 24 * 60 * 60_000,
+    });
+    mocks.findUniqueUser.mockResolvedValueOnce(eligibleUser());
+    const expiredRes = await GET(
+      new Request("http://localhost/api/schedule-events"),
+    );
+    expect(expiredRes.status).toBe(401);
+    expect(getActiveSseStreamCount()).toBe(0);
+
+    // Connect 10 minutes before the 7-day management absolute cap; 30-min recheck must revoke.
+    mocks.hasSessionCookie.mockReturnValueOnce(true);
+    mocks.readRequestSessionToken.mockResolvedValueOnce({
+      sub: "user-sse-admin-expiring",
+      sessionVersion: 3,
+      historyAccessRevision: 0,
+      authTime: now - (7 * 24 * 60 * 60_000 - 10 * 60_000),
+    });
+    const adminRow = eligibleUser({
+      role: "ADMIN",
+      tutorId: null,
+      tuteeMember: false,
+    });
+    mocks.findUniqueUser
+      .mockResolvedValueOnce(adminRow)
+      .mockResolvedValueOnce(adminRow);
+    const res = await GET(new Request("http://localhost/api/schedule-events"));
+    expect(res.status).toBe(200);
+    const reader = res.body!.getReader();
+    const decoder = new TextDecoder();
+    await reader.read(); // ready
+
+    await vi.advanceTimersByTimeAsync(30 * 60_000);
+    let sawRevoked = false;
+    for (;;) {
+      const next = await reader.read();
+      if (next.done) break;
+      if (decoder.decode(next.value).includes("event: auth-revoked\ndata: 1\n\n")) {
+        sawRevoked = true;
+      }
+    }
+    expect(sawRevoked).toBe(true);
+    expect(getActiveSseStreamCount()).toBe(0);
   });
 
   it.each([
@@ -252,6 +309,7 @@ describe("GET /api/schedule-events (SSE push)", () => {
         sub: "user-sse-1",
         sessionVersion: 3,
         historyAccessRevision: 0,
+        authTime: Date.now(),
       });
       mocks.findUniqueUser
         .mockResolvedValueOnce(eligibleUser())

@@ -2,7 +2,11 @@ import { requireInternalOpsAccess } from "~/server/observability/internal-access
 import { db } from "~/server/db";
 import { renderPrometheusMetrics } from "~/server/observability/metrics";
 import { getQueueBacklogSnapshot } from "~/server/observability/queue-backlog";
-import { isShuttingDown, withInFlightRequest } from "~/server/shutdown";
+import {
+  ShutdownAdmissionClosedError,
+  isShuttingDown,
+  withInFlightRequest,
+} from "~/server/shutdown";
 
 export const dynamic = "force-dynamic";
 
@@ -30,5 +34,10 @@ export async function GET(request: Request): Promise<Response> {
       await getQueueBacklogSnapshot(db);
     }
     return renderMetricsResponse();
+  }).catch((error: unknown) => {
+    if (error instanceof ShutdownAdmissionClosedError) {
+      return renderMetricsResponse();
+    }
+    throw error;
   });
 }

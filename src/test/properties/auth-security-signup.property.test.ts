@@ -4667,10 +4667,25 @@ describe("Cluster 7: Edge/proxy security boundaries (c385067c0, 6de9e2a9d, 7702b
             secret,
             salt: cookieName,
             maxAge: 3600,
-            token: { sub, role: "ADMIN", tutorId: null },
+            token: { sub, role: "ADMIN", tutorId: null, authTime: Date.now() },
           });
           expect(await hasVerifiedSessionCookie(`${cookieName}=${jwt}`)).toBe(true);
           expect(await hasVerifiedSessionCookie(`${otherName}=${jwt}`)).toBe(false);
+
+          const expiredJwt = await encode({
+            secret,
+            salt: cookieName,
+            maxAge: 3600,
+            token: {
+              sub,
+              role: "ADMIN",
+              tutorId: null,
+              authTime: Date.now() - 8 * 24 * 60 * 60_000,
+            },
+          });
+          expect(
+            await hasVerifiedSessionCookie(`${cookieName}=${expiredJwt}`),
+          ).toBe(false);
 
           const mid = Math.ceil(jwt.length / 2);
           const c0 = `${cookieName}.0=${jwt.slice(0, mid)}`;

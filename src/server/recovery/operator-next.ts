@@ -817,6 +817,9 @@ export async function runIsolatedNextClone(
     await clone.query(
       `GRANT USAGE,SELECT,UPDATE ON ALL SEQUENCES IN SCHEMA public TO ${quote(role)}`,
     );
+    await clone.query(
+      `DO $$ BEGIN IF to_regprocedure('public.lock_audit_log_for_account_deletion()') IS NOT NULL THEN GRANT EXECUTE ON FUNCTION public.lock_audit_log_for_account_deletion() TO ${quote(role)}; END IF; END $$`,
+    );
     const before = await queueState(clone);
     await new Promise<void>((accept, reject) => {
       sink.once("error", reject);

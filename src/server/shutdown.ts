@@ -54,7 +54,8 @@ export function isExcludedFromHttpShutdownTracking(
   const rawPath = request.url.split("?", 1)[0] ?? "";
   if (
     rawPath === "/api/schedule-events" ||
-    rawPath === "/api/internal/status"
+    rawPath === "/api/internal/status" ||
+    rawPath === "/api/internal/metrics"
   ) {
     return true;
   }
