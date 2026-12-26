@@ -260,6 +260,7 @@ export async function runCreateAdmin(
   const db: PrismaClient = new PrismaClient({
     adapter: new PrismaPg({
       connectionString: utcDatabaseUrl(input.connectionString),
+      max: 2,
     }),
   });
 

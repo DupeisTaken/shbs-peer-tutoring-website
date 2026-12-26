@@ -2,13 +2,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initTRPC, TRPCError } from "@trpc/server";
 import superjson from "superjson";
 import {
+  closeShutdownAdmission,
   getInFlightRequestCount,
   resetShutdownStateForTest,
+  waitForInFlightRequests,
 } from "~/server/shutdown";
 
 const routerControls = vi.hoisted(() => ({
   auth: vi.fn(async () => null),
   releaseSlow: null as (() => void) | null,
+  releaseSlowMutation: null as (() => void) | null,
+  rejectSlowMutation: null as ((err: Error) => void) | null,
   healthSawInFlightCount: -1,
 }));
 
@@ -28,6 +32,13 @@ vi.mock("~/server/api/root", () => {
           routerControls.releaseSlow = resolve;
         });
         return { done: true };
+      }),
+      slowMutation: t.procedure.mutation(async () => {
+        await new Promise<void>((resolve, reject) => {
+          routerControls.releaseSlowMutation = resolve;
+          routerControls.rejectSlowMutation = reject;
+        });
+        return { mutated: true };
       }),
       fail: t.procedure.query(() => {
         throw new TRPCError({
@@ -62,6 +73,8 @@ beforeEach(() => {
 afterEach(() => {
   routerControls.auth.mockReset().mockResolvedValue(null);
   routerControls.releaseSlow = null;
+  routerControls.releaseSlowMutation = null;
+  routerControls.rejectSlowMutation = null;
   routerControls.healthSawInFlightCount = -1;
   resetShutdownStateForTest();
   vi.restoreAllMocks();
@@ -295,5 +308,91 @@ describe("/api/trpc/[trpc] route", () => {
     expect(serializedLogs).not.toContain("super-secret-password-9876");
     expect(serializedLogs).not.toContain("postgres://");
     expect(serializedLogs).not.toContain("Database connection failed");
+  });
+
+  it("returns 503 for new non-health requests once shutdown admission is closed while keeping GET /api/trpc/health exempt", async () => {
+    closeShutdownAdmission();
+
+    const rejected = await GET(new Request("http://localhost/api/trpc/ping"));
+    expect(rejected.status).toBe(503);
+    expect(rejected.headers.get("cache-control")).toBe("private, no-store");
+    expect(await rejected.json()).toEqual({ error: "Service shutting down" });
+    expect(getInFlightRequestCount()).toBe(0);
+
+    const health = await GET(new Request("http://localhost/api/trpc/health"));
+    expect(health.status).toBe(200);
+    expect(getInFlightRequestCount()).toBe(0);
+  });
+
+  it("holds shutdown drain open until streaming jsonl batch mutations settle", async () => {
+    const res = await POST(
+      new Request("http://localhost/api/trpc/slowMutation?batch=1", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "trpc-accept": "application/jsonl",
+        },
+        body: JSON.stringify({ "0": { json: null } }),
+      }),
+    );
+    expect(res.status).toBe(200);
+
+    const settlePendingMutation = () => {
+      routerControls.releaseSlowMutation?.();
+      routerControls.releaseSlowMutation = null;
+      routerControls.rejectSlowMutation = null;
+    };
+
+    try {
+      await vi.waitFor(() => {
+        expect(routerControls.releaseSlowMutation).not.toBeNull();
+      });
+
+      // Response already returned, yet the mutation is still in flight and must block drain.
+      expect(getInFlightRequestCount()).toBe(1);
+      const earlyDrain = await waitForInFlightRequests(20);
+      expect(earlyDrain).toEqual({ drained: false, remaining: 1 });
+
+      const drainPromise = waitForInFlightRequests(1_000);
+      routerControls.releaseSlowMutation?.();
+      routerControls.releaseSlowMutation = null;
+
+      expect(await drainPromise).toEqual({ drained: true, remaining: 0 });
+      expect(getInFlightRequestCount()).toBe(0);
+      const body = await res.text();
+      expect(body).toContain('"mutated":true');
+    } finally {
+      settlePendingMutation();
+    }
+
+    // Rejecting streaming mutations must also release their drain reference.
+    const failedRes = await POST(
+      new Request("http://localhost/api/trpc/slowMutation?batch=1", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "trpc-accept": "application/jsonl",
+        },
+        body: JSON.stringify({ "0": { json: null } }),
+      }),
+    );
+    expect(failedRes.status).toBe(200);
+
+    try {
+      await vi.waitFor(() => {
+        expect(routerControls.rejectSlowMutation).not.toBeNull();
+      });
+      expect(getInFlightRequestCount()).toBe(1);
+
+      const drainPromise = waitForInFlightRequests(1_000);
+      routerControls.rejectSlowMutation?.(new Error("mutation failed"));
+      routerControls.rejectSlowMutation = null;
+
+      expect(await drainPromise).toEqual({ drained: true, remaining: 0 });
+      expect(getInFlightRequestCount()).toBe(0);
+      await failedRes.text();
+    } finally {
+      settlePendingMutation();
+    }
   });
 });

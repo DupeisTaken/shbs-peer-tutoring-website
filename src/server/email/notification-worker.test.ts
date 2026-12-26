@@ -104,14 +104,21 @@ afterEach(async () => {
   delete mutableDelivery.findFirst;
   setPgListenerConnectedForTest(false);
   const g = globalThis as typeof globalThis & {
+    notificationWorkerToken?: symbol;
     notificationWorkerShutdown?: boolean;
     notificationWorkerRunning?: boolean;
     notificationWakePending?: boolean;
+    notificationInitialTimer?: ReturnType<typeof setTimeout>;
     notificationFollowUpTimer?: ReturnType<typeof setTimeout>;
   };
+  g.notificationWorkerToken = undefined;
   g.notificationWorkerShutdown = false;
   g.notificationWorkerRunning = false;
   g.notificationWakePending = false;
+  if (g.notificationInitialTimer) {
+    clearTimeout(g.notificationInitialTimer);
+    g.notificationInitialTimer = undefined;
+  }
   if (g.notificationFollowUpTimer) {
     clearTimeout(g.notificationFollowUpTimer);
     g.notificationFollowUpTimer = undefined;
@@ -670,6 +677,79 @@ describe("startNotificationWorker lifecycle and fault containment", () => {
       releaseCalendar?.();
       await Promise.allSettled(stopping ? [stopping] : []);
     }
+  });
+
+  it("anchors recurring cadence to staggered startup so deadlines inside the first window are not skipped", async () => {
+    setPgListenerConnectedForTest(true);
+    const mutableDelivery = db.emailDelivery as unknown as Record<string, unknown>;
+    mutableDelivery.findFirst = vi.fn(async () => null);
+    const startMs = Date.now();
+    const dueInsideFirstCadence = new Date(startMs + 20_000);
+    mocks.lease
+      .mockResolvedValueOnce([
+        {
+          timeZone: "Asia/Shanghai",
+          emailEnabled: true,
+          drainDue: false,
+          nextDrainAt: dueInsideFirstCadence,
+          earliestCalDate: null,
+          nextNonRecurringDueAt: null,
+          recurringSlots: [],
+          calendarOverrides: [],
+        },
+      ])
+      .mockResolvedValue([
+        {
+          timeZone: "Asia/Shanghai",
+          emailEnabled: true,
+          drainDue: false,
+          nextDrainAt: null,
+          earliestCalDate: null,
+          nextNonRecurringDueAt: null,
+          recurringSlots: [],
+          calendarOverrides: [],
+        },
+      ]);
+
+    // 1. Staggered start is idempotent while initialTimer is pending and anchors recurring 30s cadence to t=4500ms.
+    startNotificationWorker({ initialDelayMs: 4_500 });
+    startNotificationWorker({ initialDelayMs: 4_500 });
+    expect(mocks.lease).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(4_499);
+    expect(mocks.lease).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(mocks.lease).toHaveBeenCalledTimes(1);
+
+    // Next tick fires at t=34_500ms (4_500 + 30_000), NOT skipped until t=60_000ms.
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(mocks.lease).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(mocks.lease).toHaveBeenCalledTimes(2);
+    await stopNotificationWorker();
+    expect(vi.getTimerCount()).toBe(0);
+
+    // 2. Early immediate wake runs before initialDelayMs, cancels initialTimer (no double-fire), and anchors cadence.
+    mocks.lease.mockClear();
+    startNotificationWorker({ initialDelayMs: 4_500 });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(mocks.lease).not.toHaveBeenCalled();
+    wakeNotificationWorker({ immediate: true });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.lease).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(4_500);
+    expect(mocks.lease).toHaveBeenCalledTimes(1);
+    await stopNotificationWorker();
+    expect(vi.getTimerCount()).toBe(0);
+
+    // 3. Stopping before initialDelayMs fires leaves zero timers and runs zero probes.
+    mocks.lease.mockClear();
+    startNotificationWorker({ initialDelayMs: 4_500 });
+    await stopNotificationWorker();
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(mocks.lease).not.toHaveBeenCalled();
   });
 });
 

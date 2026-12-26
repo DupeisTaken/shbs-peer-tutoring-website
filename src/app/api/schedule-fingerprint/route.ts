@@ -7,7 +7,10 @@ import {
 } from "~/server/auth/request-token";
 import { db } from "~/server/db";
 import { rateLimit } from "~/server/rate-limit";
-import { withInFlightRequest } from "~/server/shutdown";
+import {
+  ShutdownAdmissionClosedError,
+  withInFlightRequest,
+} from "~/server/shutdown";
 import {
   readSchedulePollFingerprint,
   type SchedulePollFingerprint,
@@ -158,5 +161,13 @@ export async function GET(request: Request) {
       }
       throw error;
     }
+  }).catch((error: unknown) => {
+    if (error instanceof ShutdownAdmissionClosedError) {
+      return new Response(null, {
+        status: 503,
+        headers: { "Cache-Control": "private, no-store" },
+      });
+    }
+    throw error;
   });
 }

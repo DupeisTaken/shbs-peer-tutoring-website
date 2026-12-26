@@ -971,6 +971,7 @@ export async function drainNotificationQueue(
 
 const state = globalThis as typeof globalThis & {
   notificationWorker?: ReturnType<typeof setInterval>;
+  notificationWorkerToken?: symbol;
   notificationWorkerShutdown?: boolean;
   notificationWorkerActiveTick?: Promise<void>;
   notificationWorkerRunning?: boolean;
@@ -980,6 +981,7 @@ const state = globalThis as typeof globalThis & {
   notificationWakeGeneration?: number;
   notificationWakePending?: boolean;
   notificationFollowUpTimer?: ReturnType<typeof setTimeout>;
+  notificationInitialTimer?: ReturnType<typeof setTimeout>;
   notificationRunNow?: () => void;
 };
 const SCHOOL_CALENDAR_REMINDER_INTERVAL_MS = 5 * 60_000;
@@ -1157,7 +1159,7 @@ export function wakeNotificationWorker(options?: { immediate?: boolean }) {
   recordWorkerNextWake("notifications", Date.now());
   if (
     options?.immediate &&
-    state.notificationWorker &&
+    (state.notificationWorker || state.notificationInitialTimer) &&
     !state.notificationWorkerShutdown
   ) {
     if (state.notificationWorkerRunning) {
@@ -1168,8 +1170,12 @@ export function wakeNotificationWorker(options?: { immediate?: boolean }) {
   }
 }
 
-export function startNotificationWorker() {
-  if (state.notificationWorker) return;
+export function startNotificationWorker(options?: {
+  initialDelayMs?: number;
+}) {
+  if (state.notificationWorker || state.notificationInitialTimer) return;
+  const workerToken = Symbol("notification-worker");
+  state.notificationWorkerToken = workerToken;
   state.notificationWorkerShutdown = false;
   state.notificationWorkerRunning = false;
   state.notificationNextDrainAt = 0;
@@ -1181,6 +1187,10 @@ export function startNotificationWorker() {
     clearTimeout(state.notificationFollowUpTimer);
     state.notificationFollowUpTimer = undefined;
   }
+  if (state.notificationInitialTimer) {
+    clearTimeout(state.notificationInitialTimer);
+    state.notificationInitialTimer = undefined;
+  }
   recordWorkerStart("notifications", 30_000);
   let running = false;
   let nextCalendarReminderAt = 0;
@@ -1189,9 +1199,21 @@ export function startNotificationWorker() {
   let nextWeeklyScheduleAt = 0;
   let idleDrainStep = 0;
   const isCurrentWorker = () =>
-    state.notificationWorker === worker && !state.notificationWorkerShutdown;
+    state.notificationWorkerToken === workerToken &&
+    !state.notificationWorkerShutdown;
+  const ensureRecurringInterval = () => {
+    if (state.notificationWorker || !isCurrentWorker()) return;
+    const worker = setInterval(() => void run(), 30_000);
+    state.notificationWorker = worker;
+    worker.unref();
+  };
   const run = async () => {
     if (running || !isCurrentWorker()) return;
+    if (state.notificationInitialTimer) {
+      clearTimeout(state.notificationInitialTimer);
+      state.notificationInitialTimer = undefined;
+    }
+    ensureRecurringInterval();
     const canCombinedProbe =
       typeof (db as { emailDelivery?: { findFirst?: unknown } })
         .emailDelivery?.findFirst === "function" &&
@@ -1331,14 +1353,14 @@ export function startNotificationWorker() {
                       nextWeeklyScheduleWakeMs,
                     ].filter((ms): ms is number => typeof ms === "number" && ms > nowMs);
                     const earliest = Math.min(...candidates);
-                    const computedNextProbeAt = Math.max(nowMs + 30_000, earliest);
+                    const computedNextProbeAt = earliest;
                     const wakeResolution = resolveWorkerWakeAfterTick({
                       tickWakeGeneration,
                       currentWakeGeneration:
                         state.notificationWakeGeneration ?? 0,
                       wakePending: Boolean(state.notificationWakePending),
                       shutdown: Boolean(state.notificationWorkerShutdown),
-                      hasWorker: state.notificationWorker === worker,
+                      hasWorker: state.notificationWorkerToken === workerToken,
                       tickFailed: false,
                       computedNextAllowedAt: computedNextProbeAt,
                     });
@@ -1513,7 +1535,7 @@ export function startNotificationWorker() {
                   currentWakeGeneration: state.notificationWakeGeneration ?? 0,
                   wakePending: Boolean(state.notificationWakePending),
                   shutdown: Boolean(state.notificationWorkerShutdown),
-                  hasWorker: state.notificationWorker === worker,
+                  hasWorker: state.notificationWorkerToken === workerToken,
                   tickFailed: false,
                   computedNextAllowedAt: Date.now() + delay,
                 });
@@ -1559,7 +1581,7 @@ export function startNotificationWorker() {
           state.notificationWorkerRunning = false;
           state.notificationWorkerActiveTick = undefined;
         }
-        if (state.notificationWorker === worker) {
+        if (state.notificationWorkerToken === workerToken) {
           const wakeResolution = resolveWorkerWakeAfterTick({
             tickWakeGeneration,
             currentWakeGeneration: state.notificationWakeGeneration ?? 0,
@@ -1588,16 +1610,36 @@ export function startNotificationWorker() {
     await tick;
   };
   state.notificationRunNow = () => void run();
-  const worker = setInterval(() => void run(), 30_000);
-  state.notificationWorker = worker;
-  worker.unref();
-  void run();
+  const initialDelayMs =
+    typeof options?.initialDelayMs === "number" &&
+    Number.isFinite(options.initialDelayMs) &&
+    options.initialDelayMs > 0
+      ? options.initialDelayMs
+      : 0;
+  if (initialDelayMs > 0) {
+    const initialTimer = setTimeout(() => {
+      if (state.notificationInitialTimer === initialTimer) {
+        state.notificationInitialTimer = undefined;
+      }
+      void run();
+    }, initialDelayMs);
+    state.notificationInitialTimer = initialTimer;
+    initialTimer.unref?.();
+  } else {
+    ensureRecurringInterval();
+    void run();
+  }
 }
 
 export function stopNotificationWorker(): Promise<void> {
   state.notificationWorkerShutdown = true;
+  state.notificationWorkerToken = undefined;
   state.notificationWakePending = false;
   state.notificationRunNow = undefined;
+  if (state.notificationInitialTimer) {
+    clearTimeout(state.notificationInitialTimer);
+    state.notificationInitialTimer = undefined;
+  }
   if (state.notificationFollowUpTimer) {
     clearTimeout(state.notificationFollowUpTimer);
     state.notificationFollowUpTimer = undefined;

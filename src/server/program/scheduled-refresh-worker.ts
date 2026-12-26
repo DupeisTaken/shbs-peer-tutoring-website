@@ -11,6 +11,7 @@ import { sweepScheduledRefreshes } from "./scheduled-refresh";
 
 const state = globalThis as typeof globalThis & {
   scheduledRefreshWorker?: ReturnType<typeof setInterval>;
+  scheduledRefreshWorkerToken?: symbol;
   scheduledRefreshShutdown?: boolean;
   scheduledRefreshActiveTick?: Promise<void>;
   scheduledRefreshRunning?: boolean;
@@ -18,6 +19,7 @@ const state = globalThis as typeof globalThis & {
   scheduledRefreshWakeGeneration?: number;
   scheduledRefreshWakePending?: boolean;
   scheduledRefreshFollowUpTimer?: ReturnType<typeof setTimeout>;
+  scheduledRefreshInitialTimer?: ReturnType<typeof setTimeout>;
   scheduledRefreshRunNow?: () => void;
 };
 
@@ -67,7 +69,7 @@ export function wakeScheduledRefreshWorker(options?: { immediate?: boolean }) {
   recordWorkerNextWake("scheduled-refresh", Date.now());
   if (
     options?.immediate &&
-    state.scheduledRefreshWorker &&
+    (state.scheduledRefreshWorker || state.scheduledRefreshInitialTimer) &&
     !state.scheduledRefreshShutdown
   ) {
     if (state.scheduledRefreshRunning) {
@@ -79,8 +81,12 @@ export function wakeScheduledRefreshWorker(options?: { immediate?: boolean }) {
 }
 
 /** Process guards bound local work; database transactions own cross-instance admission. */
-export function startScheduledRefreshWorker() {
-  if (state.scheduledRefreshWorker) return;
+export function startScheduledRefreshWorker(options?: {
+  initialDelayMs?: number;
+}) {
+  if (state.scheduledRefreshWorker || state.scheduledRefreshInitialTimer) return;
+  const workerToken = Symbol("scheduled-refresh-worker");
+  state.scheduledRefreshWorkerToken = workerToken;
   state.scheduledRefreshShutdown = false;
   state.scheduledRefreshRunning = false;
   state.scheduledRefreshNextAllowedAt = 0;
@@ -91,12 +97,28 @@ export function startScheduledRefreshWorker() {
     clearTimeout(state.scheduledRefreshFollowUpTimer);
     state.scheduledRefreshFollowUpTimer = undefined;
   }
+  if (state.scheduledRefreshInitialTimer) {
+    clearTimeout(state.scheduledRefreshInitialTimer);
+    state.scheduledRefreshInitialTimer = undefined;
+  }
   recordWorkerStart("scheduled-refresh", 30_000);
   let running = false;
   const isCurrentWorker = () =>
-    state.scheduledRefreshWorker === worker && !state.scheduledRefreshShutdown;
+    state.scheduledRefreshWorkerToken === workerToken &&
+    !state.scheduledRefreshShutdown;
+  const ensureRecurringInterval = () => {
+    if (state.scheduledRefreshWorker || !isCurrentWorker()) return;
+    const worker = setInterval(() => void run(), 30_000);
+    state.scheduledRefreshWorker = worker;
+    worker.unref();
+  };
   const run = async () => {
     if (running || !isCurrentWorker()) return;
+    if (state.scheduledRefreshInitialTimer) {
+      clearTimeout(state.scheduledRefreshInitialTimer);
+      state.scheduledRefreshInitialTimer = undefined;
+    }
+    ensureRecurringInterval();
     if (Date.now() < (state.scheduledRefreshNextAllowedAt ?? 0)) return;
     running = true;
     state.scheduledRefreshRunning = true;
@@ -146,7 +168,7 @@ export function startScheduledRefreshWorker() {
               currentWakeGeneration: state.scheduledRefreshWakeGeneration ?? 0,
               wakePending: Boolean(state.scheduledRefreshWakePending),
               shutdown: Boolean(state.scheduledRefreshShutdown),
-              hasWorker: state.scheduledRefreshWorker === worker,
+              hasWorker: state.scheduledRefreshWorkerToken === workerToken,
               tickFailed: false,
               computedNextAllowedAt,
             });
@@ -178,7 +200,7 @@ export function startScheduledRefreshWorker() {
           state.scheduledRefreshRunning = false;
           state.scheduledRefreshActiveTick = undefined;
         }
-        if (state.scheduledRefreshWorker === worker) {
+        if (state.scheduledRefreshWorkerToken === workerToken) {
           const wakeResolution = resolveWorkerWakeAfterTick({
             tickWakeGeneration,
             currentWakeGeneration: state.scheduledRefreshWakeGeneration ?? 0,
@@ -207,16 +229,36 @@ export function startScheduledRefreshWorker() {
     await tick;
   };
   state.scheduledRefreshRunNow = () => void run();
-  const worker = setInterval(() => void run(), 30_000);
-  state.scheduledRefreshWorker = worker;
-  worker.unref();
-  void run();
+  const initialDelayMs =
+    typeof options?.initialDelayMs === "number" &&
+    Number.isFinite(options.initialDelayMs) &&
+    options.initialDelayMs > 0
+      ? options.initialDelayMs
+      : 0;
+  if (initialDelayMs > 0) {
+    const initialTimer = setTimeout(() => {
+      if (state.scheduledRefreshInitialTimer === initialTimer) {
+        state.scheduledRefreshInitialTimer = undefined;
+      }
+      void run();
+    }, initialDelayMs);
+    state.scheduledRefreshInitialTimer = initialTimer;
+    initialTimer.unref?.();
+  } else {
+    ensureRecurringInterval();
+    void run();
+  }
 }
 
 export function stopScheduledRefreshWorker(): Promise<void> {
   state.scheduledRefreshShutdown = true;
+  state.scheduledRefreshWorkerToken = undefined;
   state.scheduledRefreshWakePending = false;
   state.scheduledRefreshRunNow = undefined;
+  if (state.scheduledRefreshInitialTimer) {
+    clearTimeout(state.scheduledRefreshInitialTimer);
+    state.scheduledRefreshInitialTimer = undefined;
+  }
   if (state.scheduledRefreshFollowUpTimer) {
     clearTimeout(state.scheduledRefreshFollowUpTimer);
     state.scheduledRefreshFollowUpTimer = undefined;

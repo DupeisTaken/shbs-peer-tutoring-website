@@ -111,7 +111,7 @@ function runtimeSourceCopies(dockerfile = readFileSync(path.join(root, "Dockerfi
   if (!/^COPY --from=runtime-files --chown=nextjs:nodejs \/runtime-output\/app \.\/\s*$/m.test(runner)) return direct;
   const prepared = dockerfile.split(/^FROM .+ AS runtime-files\s*$/m)[1]?.split(/^FROM /m)[0] ?? "";
   if (
-    /^RUN node scripts\/assemble-runtime\.mjs \.next\/standalone \/runtime-production\/node_modules \/runtime-output --app-root \/app\s*$/m.test(
+    /^RUN (?:--mount=type=bind,from=prod-deps,source=\/app\/node_modules,target=\/runtime-production\/node_modules )?node scripts\/assemble-runtime\.mjs \.next\/standalone \/runtime-production\/node_modules \/runtime-output --app-root \/app\s*$/m.test(
       prepared,
     )
   ) {
@@ -317,8 +317,8 @@ test("runner stage stays consolidated to 3 layers with zero duplicate overlays",
     .filter((line) => /^(?:RUN|COPY|ADD)\b/i.test(line));
   assert.equal(
     preparedLayerCommands.length,
-    2,
-    `Expected exactly 2 runtime-files layers (production modules copy + consolidated assembler), got ${preparedLayerCommands.length}`,
+    1,
+    `Expected exactly 1 runtime-files layer (bind-mounted consolidated assembler), got ${preparedLayerCommands.length}`,
   );
 });
 
@@ -557,6 +557,15 @@ test("production Compose publishes only the public web proxy", () => {
     services.app.healthcheck.test,
     [
       "CMD",
+      "env",
+      "-u",
+      "http_proxy",
+      "-u",
+      "HTTP_PROXY",
+      "-u",
+      "all_proxy",
+      "-u",
+      "ALL_PROXY",
       "wget",
       "-q",
       "-T",
@@ -565,10 +574,27 @@ test("production Compose publishes only the public web proxy", () => {
       "/dev/null",
       "http://127.0.0.1:3000/api/trpc/health",
     ],
-    "app healthcheck must use lightweight BusyBox wget against /api/trpc/health",
+    "app healthcheck must use proxy-safe lightweight BusyBox wget against /api/trpc/health",
   );
   assert.equal(services.app.stop_grace_period, "20s");
   assert.equal(services.app.environment?.NEXT_MANUAL_SIG_HANDLE, "1");
+  assert.equal(services.app.environment?.KEEP_ALIVE_TIMEOUT, "55000");
+  assert.equal(
+    services.app.environment?.SHUTDOWN_PRE_DRAIN_MS,
+    "${SHUTDOWN_PRE_DRAIN_MS:-5000}",
+  );
+  assert.equal(
+    services.app.environment?.SKIP_MIGRATIONS,
+    "${SKIP_MIGRATIONS:-0}",
+  );
+  assert.ok(
+    services.app.healthcheck.test.some((part) => String(part).includes("wget")) &&
+      !services.app.healthcheck.test.some((part) => /\bnode\b/.test(String(part))),
+    "app healthcheck must use proxy-safe BusyBox wget rather than spawning Node",
+  );
+  assert.equal(services.caddy.stop_grace_period, "20s");
+  assert.ok(services.caddy.healthcheck, "caddy service must declare an admin API healthcheck");
+  assert.equal(services.db.mem_reservation, "${DB_MEM_RESERVATION:-256m}");
   const entrypoint = readFileSync(path.join(root, "entrypoint.sh"), "utf8");
   assert.match(entrypoint, /^export NEXT_MANUAL_SIG_HANDLE=/m);
   assert.equal(
@@ -655,11 +681,15 @@ test("production Compose enforces bounded log rotation and least-privilege servi
   assert.match(bluegreen, /NODE_OPTIONS:\s*\$\{APP_NODE_OPTIONS:---max-old-space-size=640\}/);
   assert.doesNotMatch(bluegreen, /MALLOC_ARENA_MAX/, "bluegreen overlay must not set dead glibc MALLOC_ARENA_MAX");
   assert.match(bluegreen, /DATABASE_POOL_MAX:\s*\$\{DATABASE_POOL_MAX:-15\}/);
+  assert.match(bluegreen, /KEEP_ALIVE_TIMEOUT:\s*"55000"/);
+  assert.match(bluegreen, /SHUTDOWN_PRE_DRAIN_MS:\s*\$\{SHUTDOWN_PRE_DRAIN_MS:-5000\}/);
+  assert.match(bluegreen, /oom_score_adj:\s*200/);
   assert.match(
     bluegreen,
-    /"wget",\s*"-q",\s*"-T",\s*"4",\s*"-O",\s*"\/dev\/null",\s*"http:\/\/127\.0\.0\.1:3000\/api\/trpc\/health"/,
-    "bluegreen slot healthcheck must use lightweight BusyBox wget against /api/trpc/health",
+    /"env",\s*"-u",\s*"http_proxy",\s*"-u",\s*"HTTP_PROXY",\s*"-u",\s*"all_proxy",\s*"-u",\s*"ALL_PROXY",\s*"wget",\s*"-q",\s*"-T",\s*"4",\s*"-O",\s*"\/dev\/null",\s*"http:\/\/127\.0\.0\.1:3000\/api\/trpc\/health"/,
+    "bluegreen slot healthcheck must use proxy-safe lightweight BusyBox wget against /api/trpc/health",
   );
+  assert.doesNotMatch(bluegreen, /"node",\s*"-e"/);
 
   const entrypoint = readFileSync(path.join(root, "entrypoint.sh"), "utf8");
   assert.match(entrypoint, /^export NODE_OPTIONS="\$\{NODE_OPTIONS---max-old-space-size=640\}"$/m);
@@ -1068,6 +1098,19 @@ test("proxy policy preserves the single client-IP overwrite and enforces strict 
   );
   assert.match(caddy, /\blb_try_duration\b/);
   assert.match(caddy, /\bhealth_uri\s+\/api\/trpc\/health\b/);
+  for (const [label, content] of [
+    ["Caddyfile", caddy],
+    ["Caddyfile.bluegreen", caddyBluegreen],
+  ]) {
+    assert.match(content, /\bhealth_interval\s+2s\b/, `${label} must keep 2s active health interval`);
+    assert.match(content, /\bhealth_timeout\s+4s\b/, `${label} must use 4s health timeout (> 3s DB timeout)`);
+    assert.match(content, /\bhealth_fails\s+2\b/, `${label} must require 2 consecutive health failures`);
+    assert.match(content, /\bhealth_passes\s+1\b/, `${label} must recover on 1 passing health probe`);
+    assert.doesNotMatch(content, /\bfail_duration\b/, `${label} must not eject the single upstream via passive fail_duration`);
+    assert.match(content, /\btransport\s+http\s*\{/, `${label} must configure explicit HTTP transport pool`);
+    assert.match(content, /\bkeepalive\s+45s\b/, `${label} keepalive must sit below Next KEEP_ALIVE_TIMEOUT (55s)`);
+    assert.match(content, /\bencode\s+@compressible\s+zstd\s+gzip\b/, `${label} must exclude SSE from compression`);
+  }
 });
 
 test("operator and local shell scripts track 100755 executable bits, LF line endings, and explicit Bash invocations in docs (#1480)", () => {

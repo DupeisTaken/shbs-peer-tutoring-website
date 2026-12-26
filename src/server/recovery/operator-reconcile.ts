@@ -545,20 +545,23 @@ export async function readReconciliationSnapshot(
       "SignupLease",
     ]),
   ]) {
-    const size = await db.query(
-      `SELECT count(*)::text AS count FROM public.${quote(table)}`,
+    const summary = await db.query(
+      `WITH bounded AS MATERIALIZED (SELECT t AS rec FROM public.${quote(table)} t LIMIT 10001), sizes AS (SELECT count(*) AS n FROM bounded) SELECT n::text AS count, CASE WHEN n <= 10000 THEN (SELECT encode(sha256(convert_to(COALESCE(jsonb_agg(to_jsonb(rec) ORDER BY to_jsonb(rec)::text),'[]'::jsonb)::text,'UTF8')),'hex') FROM bounded) END AS fingerprint FROM sizes`,
     );
+    const rowCount = Number(summary.rows[0]?.count);
     operatorAssert(
-      Number(size.rows[0]?.count) <= 10000,
+      Number.isSafeInteger(rowCount) && rowCount >= 0 && rowCount <= 10000,
       "SECURITY_MANIFEST_TOO_LARGE",
     );
-    const digest = await db.query(
-      `SELECT encode(sha256(convert_to(COALESCE(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text),'[]'::jsonb)::text,'UTF8')),'hex') AS fingerprint FROM public.${quote(table)} t`,
+    const fingerprint = summary.rows[0]?.fingerprint;
+    operatorAssert(
+      typeof fingerprint === "string" && /^[a-f0-9]{64}$/.test(fingerprint),
+      "INVALID_SECURITY_CAPABILITY_FINGERPRINT",
     );
     capabilityFingerprints.push({
       table,
-      count: size.rows[0]?.count,
-      fingerprint: digest.rows[0]?.fingerprint,
+      count: String(summary.rows[0]?.count),
+      fingerprint,
     });
   }
   return {
@@ -792,10 +795,10 @@ async function replaceRows(
   rows: Record<string, unknown>[],
 ) {
   await db.query(`DELETE FROM public.${quote(table)}`);
-  for (const row of rows)
+  if (rows.length > 0)
     await db.query(
-      `INSERT INTO public.${quote(table)} SELECT * FROM jsonb_populate_record(NULL::public.${quote(table)},$1::jsonb)`,
-      [JSON.stringify(row)],
+      `INSERT INTO public.${quote(table)} SELECT * FROM jsonb_populate_recordset(NULL::public.${quote(table)},$1::jsonb)`,
+      [JSON.stringify(rows)],
     );
 }
 
@@ -1145,19 +1148,16 @@ export async function reconcileSecuritySnapshot(
     }
   }
   for (const account of credentialRetirementOrder(current.accounts)) {
-    await updateFromRecord(
-      target,
-      "User",
-      account,
-      ACCOUNT_FIELDS.filter(
-        (field) =>
-          field !== "sessionVersion" && field !== "refreshAuthorityRevision" &&
-          (field !== "emailLocale" || Object.hasOwn(account, field)),
-      ),
+    const fields = ACCOUNT_FIELDS.filter(
+      (field) =>
+        field !== "id" &&
+        field !== "sessionVersion" &&
+        field !== "refreshAuthorityRevision" &&
+        (field !== "emailLocale" || Object.hasOwn(account, field)),
     );
     await target.query(
-      'UPDATE public."User" SET "passwordHash"=NULL WHERE id=$1',
-      [account.id],
+      `UPDATE public."User" t SET ${fields.map((field) => `${quote(field)}=s.${quote(field)}`).join(",")},"passwordHash"=NULL FROM jsonb_populate_record(NULL::public."User",$1::jsonb) s WHERE t.id=s.id`,
+      [JSON.stringify(account)],
     );
   }
   const sourceUsers = byId(current.accounts);
@@ -1241,15 +1241,15 @@ export async function reconcileSecuritySnapshot(
   const generations = await target.query(
     `SELECT id,"sessionVersion","refreshAuthorityRevision"${current.identityVersion === 1 ? ',"historyAccessRevision"' : ""} FROM public."User" ORDER BY id`,
   );
+  const epochIds: string[] = [];
+  const sessionVersions: number[] = [];
+  const refreshAuthorityRevisions: number[] = [];
+  const historyAccessRevisions: number[] = [];
   for (const actual of generations.rows) {
-    const old = oldUsers.get(String(actual.id)),
-      now = sourceUsers.get(String(actual.id));
-    const fields = [
-      "sessionVersion",
-      "refreshAuthorityRevision",
-      ...(current.identityVersion === 1 ? ["historyAccessRevision"] : []),
-    ];
-    const values = fields.map((field) => {
+    const id = String(actual.id);
+    const old = oldUsers.get(id),
+      now = sourceUsers.get(id);
+    const nextEpoch = (field: string) => {
       const value =
         Math.max(
           Number(actual[field]),
@@ -1261,11 +1261,31 @@ export async function reconcileSecuritySnapshot(
         "RECOVERY_SECURITY_EPOCH_EXHAUSTED",
       );
       return value;
-    });
-    await target.query(
-      `UPDATE public."User" SET ${fields.map((field, index) => `${quote(field)}=$${index + 1}`).join(",")} WHERE id=$${fields.length + 1}`,
-      [...values, actual.id],
-    );
+    };
+    epochIds.push(id);
+    sessionVersions.push(nextEpoch("sessionVersion"));
+    refreshAuthorityRevisions.push(nextEpoch("refreshAuthorityRevision"));
+    if (current.identityVersion === 1) {
+      historyAccessRevisions.push(nextEpoch("historyAccessRevision"));
+    }
+  }
+  if (epochIds.length > 0) {
+    if (current.identityVersion === 1) {
+      await target.query(
+        'UPDATE public."User" t SET "sessionVersion"=v."sessionVersion","refreshAuthorityRevision"=v."refreshAuthorityRevision","historyAccessRevision"=v."historyAccessRevision" FROM unnest($1::text[],$2::int[],$3::int[],$4::int[]) AS v(id,"sessionVersion","refreshAuthorityRevision","historyAccessRevision") WHERE t.id=v.id',
+        [
+          epochIds,
+          sessionVersions,
+          refreshAuthorityRevisions,
+          historyAccessRevisions,
+        ],
+      );
+    } else {
+      await target.query(
+        'UPDATE public."User" t SET "sessionVersion"=v."sessionVersion","refreshAuthorityRevision"=v."refreshAuthorityRevision" FROM unnest($1::text[],$2::int[],$3::int[]) AS v(id,"sessionVersion","refreshAuthorityRevision") WHERE t.id=v.id',
+        [epochIds, sessionVersions, refreshAuthorityRevisions],
+      );
+    }
   }
   await target.query(
     'ALTER TABLE public."User" ENABLE TRIGGER account_session_version',

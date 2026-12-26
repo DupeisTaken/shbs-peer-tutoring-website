@@ -6,7 +6,10 @@ import { trustedClientIp } from "~/server/auth/client-ip";
 import { getHelpAccess } from "~/server/help/access";
 import { helpPrivateHeaders } from "~/server/help/assets";
 import { rateLimit } from "~/server/rate-limit";
-import { withInFlightRequest } from "~/server/shutdown";
+import {
+  ShutdownAdmissionClosedError,
+  withInFlightRequest,
+} from "~/server/shutdown";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -108,5 +111,13 @@ export async function GET(request: Request) {
         headers: helpPrivateHeaders,
       });
     }
+  }).catch((error: unknown) => {
+    if (error instanceof ShutdownAdmissionClosedError) {
+      return new Response("Service shutting down", {
+        status: 503,
+        headers: helpPrivateHeaders,
+      });
+    }
+    throw error;
   });
 }

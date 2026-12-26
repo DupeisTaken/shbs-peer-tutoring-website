@@ -1,7 +1,10 @@
 import { trustedClientIp } from "~/server/auth/client-ip";
 import { db } from "~/server/db";
 import { rateLimit } from "~/server/rate-limit";
-import { withInFlightRequest } from "~/server/shutdown";
+import {
+  ShutdownAdmissionClosedError,
+  withInFlightRequest,
+} from "~/server/shutdown";
 import {
   getSchoolHoursRecipientResponse,
   postSchoolHoursRecipientResponse,
@@ -47,6 +50,18 @@ function temporaryResponse(
   );
 }
 
+function requestLocale(request: Request): SchoolHoursReportLocale {
+  try {
+    return (
+      parseSchoolHoursReportLocale(
+        new URL(request.url).searchParams.get("lang"),
+      ) ?? "en"
+    );
+  } catch {
+    return "en";
+  }
+}
+
 /** Bearer access grants this fixed saved report only. No session, redirect,
  * tracking asset or request-Host-derived link is needed. Recipient links add
  * mailbox-bound self-service; a shared legacy token remains read-only. */
@@ -85,6 +100,11 @@ export async function GET(
     } catch {
       return temporaryResponse(503, locale);
     }
+  }).catch((error: unknown) => {
+    if (error instanceof ShutdownAdmissionClosedError) {
+      return temporaryResponse(503, requestLocale(request));
+    }
+    throw error;
   });
 }
 
@@ -102,6 +122,15 @@ export async function HEAD(
       status: response.status,
       headers: response.headers,
     });
+  }).catch((error: unknown) => {
+    if (error instanceof ShutdownAdmissionClosedError) {
+      const response = temporaryResponse(503, requestLocale(request));
+      return new Response(null, {
+        status: response.status,
+        headers: response.headers,
+      });
+    }
+    throw error;
   });
 }
 
@@ -112,5 +141,10 @@ export async function POST(
   return withInFlightRequest(async () => {
     const { token } = await params;
     return postSchoolHoursRecipientResponse(request, token);
+  }).catch((error: unknown) => {
+    if (error instanceof ShutdownAdmissionClosedError) {
+      return temporaryResponse(503, requestLocale(request));
+    }
+    throw error;
   });
 }

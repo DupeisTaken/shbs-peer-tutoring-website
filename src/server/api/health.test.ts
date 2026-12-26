@@ -13,10 +13,15 @@ import {
   markShuttingDown,
   resetShutdownStateForTest,
 } from "~/server/shutdown";
+import {
+  renderPrometheusMetrics,
+  resetObservabilityForTest,
+} from "~/server/observability/metrics";
 
 afterEach(() => {
   resetHealthProbeCacheForTest();
   resetShutdownStateForTest();
+  resetObservabilityForTest();
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
@@ -180,5 +185,42 @@ describe("appRouter.health probe", () => {
     vi.stubEnv("VITEST", "");
     await expect(caller.health()).resolves.toMatchObject({ ok: true });
     expect(queryRaw).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps HEALTH_CACHE_TTL_MS at 1500ms and excludes health probes from tRPC request/duration metrics on success and error", async () => {
+    expect(HEALTH_CACHE_TTL_MS).toBe(1_500);
+    resetObservabilityForTest();
+
+    const queryRaw = vi
+      .fn()
+      .mockResolvedValueOnce([{ "?column?": 1 }])
+      .mockRejectedValueOnce(new Error("db offline"));
+    const caller = createCaller({
+      db: { $queryRaw: queryRaw } as never,
+      session: null,
+      headers: new Headers(),
+    });
+
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("VITEST", "");
+
+    // Successful health call must not pollute tRPC metrics.
+    await expect(caller.health()).resolves.toMatchObject({ ok: true });
+
+    // Failing health call (DB error / 503) must not pollute tRPC metrics.
+    resetHealthProbeCacheForTest();
+    await expect(caller.health()).rejects.toMatchObject({
+      code: "SERVICE_UNAVAILABLE",
+    });
+
+    // Shutdown 503 health call must not pollute tRPC metrics.
+    markShuttingDown();
+    await expect(caller.health()).rejects.toMatchObject({
+      code: "SERVICE_UNAVAILABLE",
+    });
+
+    const prom = renderPrometheusMetrics();
+    expect(prom).not.toContain('path="health"');
+    expect(prom).not.toContain('shbs_trpc_duration_seconds_count{type="query"}');
   });
 });

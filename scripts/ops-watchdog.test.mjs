@@ -133,7 +133,7 @@ while [[ $# -gt 0 ]]; do
       if [[ "$2" = - ]]; then read_config=1; fi
       shift 2
       ;;
-    -H|-w|--max-time)
+    -H|-w|-o|--max-time)
       shift 2
       ;;
     -d)
@@ -161,6 +161,10 @@ fi
 if (( is_post == 1 )); then
   printf '%s\\n' "$payload" >> webhooks.log
   printf '%s\\n' "$url" >> webhook_urls.log
+  if [[ "\${STUB_WEBHOOK_FAIL:-0}" = 1 ]]; then
+    exit 22
+  fi
+  printf '%s' "\${STUB_WEBHOOK_STATUS:-200}"
   exit 0
 fi
 
@@ -179,6 +183,17 @@ if [[ "$*" == *"OPS_METRICS_TOKEN="* || "$*" == *"super-secret-metrics-token"* ]
   exit 99
 fi
 printf 'docker %s\\n' "$*" >> docker_calls.log
+if [[ "$*" == *"127.0.0.1:2019/config/apps/http"* ]]; then
+  printf '%s\\n' "\${STUB_CADDY_ADMIN_BODY:-{\"servers\":{\"srv0\":{\"routes\":[{\"handle\":[{\"handler\":\"reverse_proxy\",\"upstreams\":[{\"dial\":\"app-blue:3000\"}]}]}]}}}}"
+  exit 0
+fi
+if [[ "$*" == *" ps --status running --services"* ]]; then
+  if [[ -n "\${STUB_DOCKER_PS_EXIT:-}" && "\${STUB_DOCKER_PS_EXIT}" != 0 ]]; then
+    exit "$STUB_DOCKER_PS_EXIT"
+  fi
+  printf '%s\\n' "\${STUB_DOCKER_PS_SERVICES:-app-blue}"
+  exit 0
+fi
 if [[ "$STUB_STATUS_UNREACHABLE" = 1 ]]; then
   exit 1
 fi
@@ -1064,4 +1079,325 @@ test("rejects invalid numeric values for OPS_BACKUP_HOLD_* env vars", (t) => {
     assert.notEqual(res.status, 0, `expected rejection for ${key}=${value}`);
     assert.match(res.stderr, new RegExp(`\\[ops-watchdog\\] ${key} must be`));
   }
+});
+
+test("alerts on stale .deploy.lock, stale .backup.lock, restore rehearsal failure/staleness, and low disk/inodes without removing locks", (t) => {
+  const f = fixture(t, {
+    statusUrl: "http://127.0.0.1:3000/api/internal/status",
+    webhookUrl: "https://alerts.invalid/hook",
+  });
+  f.writeBackupProm({ lastSuccess: 1793690000, exitCode: 0, lockBlocked: 0 });
+
+  // Stub stat to report old lock mtimes and df to report 92% disk & 88% inodes.
+  writeFileSync(
+    path.join(f.directory, "bin", "stat"),
+    "#!/bin/bash\nprintf '%s\\n' '1793600000'\n",
+  );
+  chmodSync(path.join(f.directory, "bin", "stat"), 0o755);
+  writeFileSync(
+    path.join(f.directory, "bin", "df"),
+    "#!/bin/bash\nif [[ \"$1\" == \"-Pi\" ]]; then\n  printf 'Filesystem Inodes IUsed IFree IUse%% Mounted\\n/dev/vda1 1000 880 120 88%% /\\n'\nelse\n  printf 'Filesystem 1024-blocks Used Available Capacity Mounted\\n/dev/vda1 1000 920 80 92%% /\\n'\nfi\n",
+  );
+  chmodSync(path.join(f.directory, "bin", "df"), 0o755);
+  writeFileSync(path.join(f.directory, "bin", "awk"), "#!/bin/bash\nexec /usr/bin/awk \"$@\"\n");
+  chmodSync(path.join(f.directory, "bin", "awk"), 0o755);
+
+  mkdirSync(path.join(f.directory, ".deploy.lock"));
+  mkdirSync(path.join(f.backupDir, ".backup.lock"));
+  writeFileSync(
+    path.join(f.backupDir, ".restore-rehearsal-status.prom"),
+    [
+      "shbs_restore_rehearsal_last_attempt_timestamp_seconds 1793000000",
+      "shbs_restore_rehearsal_last_success_timestamp_seconds 1792000000",
+      "shbs_restore_rehearsal_last_exit_code 1",
+      "",
+    ].join("\n"),
+  );
+
+  const res = f.run({
+    OPS_WEBHOOK_RETRY_DELAY_SECONDS: "0",
+    STUB_STATUS_BODY: JSON.stringify(makeHealthyStatusPayload()),
+  });
+  assert.notEqual(res.status, 0);
+  const hooks = f.webhooks();
+  assert.equal(hooks.length, 1);
+  for (const expected of [
+    "backup_lock_stale",
+    "deploy_lock_stale",
+    "disk_inodes_low",
+    "disk_space_low",
+    "restore_rehearsal_failed",
+    "restore_rehearsal_stale",
+  ]) {
+    assert.ok(
+      hooks[0].alerts.includes(expected),
+      `Expected alert '${expected}' in ${JSON.stringify(hooks[0].alerts)}`,
+    );
+  }
+  // Fail-closed: watchdog must never delete locks.
+  assert.equal(existsSync(path.join(f.directory, ".deploy.lock")), true);
+  assert.equal(existsSync(path.join(f.backupDir, ".backup.lock")), true);
+});
+
+test("preserves stderr diagnostics and failed-webhook warnings after acquiring flock lock (H6)", (t) => {
+  const f = fixture(t, {
+    statusUrl: "http://127.0.0.1:3000/api/internal/status",
+    webhookUrl: "https://alerts.invalid/hook",
+  });
+  f.writeBackupProm({ lastSuccess: 1793690000, exitCode: 0, lockBlocked: 0 });
+  const flockStub = path.join(f.directory, "bin", "flock");
+  writeFileSync(
+    flockStub,
+    "#!/bin/bash\nprintf 'flock %s\\n' \"$*\" >> flock_calls.log\nexit 0\n",
+  );
+  chmodSync(flockStub, 0o755);
+
+  const res = f.run({
+    OPS_WEBHOOK_RETRIES: "1",
+    OPS_WEBHOOK_RETRY_DELAY_SECONDS: "0",
+    STUB_STATUS_UNREACHABLE: "1",
+    STUB_WEBHOOK_FAIL: "1",
+  });
+  assert.notEqual(res.status, 0);
+  assert.match(res.stderr, /\[ops-watchdog\] UNHEALTHY alerts=app_unreachable/);
+  assert.match(res.stderr, /\[ops-watchdog\] Warning: failed to deliver alert webhook\./);
+  assert.equal(existsSync(path.join(f.directory, "flock_calls.log")), true);
+});
+
+test("uncommenting OPS_* tuning examples in .env.example passes ops-watchdog.sh validation cleanly (L1)", (t) => {
+  const envExample = readFileSync(path.join(root, ".env.example"), "utf8");
+  const opsExampleLines = envExample
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => /^#\s*OPS_[A-Z0-9_]+=/.test(line))
+    .map((line) => line.replace(/^#\s*/, ""));
+  assert.ok(opsExampleLines.length >= 4, "expected documented commented OPS_* tuning examples in .env.example");
+  for (const line of opsExampleLines) {
+    assert.equal(
+      line.includes("#"),
+      false,
+      `commented .env.example tuning line must not contain inline '#' comments: ${line}`,
+    );
+  }
+  const f = fixture(t, {
+    statusUrl: "http://127.0.0.1:3000/api/internal/status",
+    extraEnvLines: opsExampleLines,
+  });
+  f.writeBackupProm({ lastSuccess: 1793690000, exitCode: 0, lockBlocked: 0 });
+  const res = f.run({
+    STUB_STATUS_BODY: JSON.stringify(makeHealthyStatusPayload()),
+  });
+  assert.equal(res.status, 0, res.stderr);
+});
+
+test("wraps OPS_CHECK_CONTAINERS docker compose ps in timeout and alerts container_check_failed on non-zero or timed-out exit", (t) => {
+  const f = fixture(t, {
+    statusUrl: "http://127.0.0.1:3000/api/internal/status",
+    webhookUrl: "https://alerts.invalid/hook",
+    withTimeoutStub: true,
+  });
+  f.writeBackupProm({ lastSuccess: 1793690000, exitCode: 0, lockBlocked: 0 });
+  mkdirSync(path.join(f.directory, ".caddy-state"), { recursive: true });
+  writeFileSync(
+    path.join(f.directory, ".caddy-state", "upstream.caddy"),
+    "reverse_proxy app-blue:3000 {\n\timport proxy_common\n}\n",
+  );
+  const healthyBody = JSON.stringify(makeHealthyStatusPayload());
+
+  // 1) Normal run wraps docker compose ps in host timeout and succeeds cleanly.
+  const okRes = f.run({
+    OPS_CHECK_CONTAINERS: "1",
+    OPS_COMPOSE_EXEC_TIMEOUT_SECONDS: "12",
+    STUB_STATUS_BODY: healthyBody,
+    STUB_DOCKER_PS_SERVICES: "app-blue",
+  });
+  assert.equal(okRes.status, 0, okRes.stderr);
+  assert.ok(
+    f.timeoutCalls().some((c) => /^timeout 12 docker compose .* ps --status running --services$/.test(c)),
+    `expected timeout-wrapped docker compose ps call:\n${f.timeoutCalls().join("\n")}`,
+  );
+
+  // 2) Non-zero docker compose ps exit raises container_check_failed.
+  const failRes = f.run({
+    OPS_CHECK_CONTAINERS: "1",
+    OPS_WEBHOOK_RETRY_DELAY_SECONDS: "0",
+    STUB_STATUS_BODY: healthyBody,
+    STUB_DOCKER_PS_EXIT: "1",
+  });
+  assert.notEqual(failRes.status, 0);
+  assert.deepEqual(f.webhooks().at(-1).alerts, ["container_check_failed"]);
+
+  // 3) Timeout expiry (exit 124) also raises container_check_failed.
+  const fTimeout = fixture(t, {
+    statusUrl: "http://127.0.0.1:3000/api/internal/status",
+    webhookUrl: "https://alerts.invalid/hook",
+    withTimeoutStub: true,
+  });
+  fTimeout.writeBackupProm({ lastSuccess: 1793690000, exitCode: 0, lockBlocked: 0 });
+  mkdirSync(path.join(fTimeout.directory, ".caddy-state"), { recursive: true });
+  writeFileSync(
+    path.join(fTimeout.directory, ".caddy-state", "upstream.caddy"),
+    "reverse_proxy app-blue:3000 {\n\timport proxy_common\n}\n",
+  );
+  const timeoutRes = fTimeout.run({
+    OPS_CHECK_CONTAINERS: "1",
+    OPS_WEBHOOK_RETRY_DELAY_SECONDS: "0",
+    STUB_STATUS_BODY: healthyBody,
+    STUB_TIMEOUT_EXPIRE: "1",
+  });
+  assert.notEqual(timeoutRes.status, 0);
+  assert.deepEqual(fTimeout.webhooks().at(-1).alerts, ["container_check_failed"]);
+});
+
+test("rejects HTTP 307 webhook redirect, retries all attempts, fails delivery, and does not commit dedupe state", (t) => {
+  const f = fixture(t, {
+    statusUrl: "http://127.0.0.1:3000/api/internal/status",
+    webhookUrl: "https://alerts.invalid/hook",
+  });
+  f.writeBackupProm({ lastSuccess: 1793690000, exitCode: 0, lockBlocked: 0 });
+
+  const stateFile = path.join(f.backupDir, ".ops-watchdog-state");
+  const res = f.run({
+    OPS_WEBHOOK_RETRIES: "3",
+    OPS_WEBHOOK_RETRY_DELAY_SECONDS: "0",
+    STUB_STATUS_UNREACHABLE: "1",
+    STUB_WEBHOOK_STATUS: "307",
+  });
+  assert.notEqual(res.status, 0);
+  assert.equal(f.webhooks().length, 3, "must retry all 3 webhook attempts on HTTP 307");
+  assert.match(res.stderr, /\[ops-watchdog\] Warning: failed to deliver alert webhook\./);
+  assert.equal(
+    existsSync(stateFile),
+    false,
+    "must NOT commit dedupe state when webhook returned HTTP 307",
+  );
+
+  // Once webhook returns 2xx (e.g., 204), delivery succeeds and commits dedupe state.
+  const okRes = f.run({
+    OPS_WEBHOOK_RETRIES: "3",
+    OPS_WEBHOOK_RETRY_DELAY_SECONDS: "0",
+    STUB_STATUS_UNREACHABLE: "1",
+    STUB_WEBHOOK_STATUS: "204",
+  });
+  assert.notEqual(okRes.status, 0);
+  assert.equal(f.webhooks().length, 4);
+  assert.equal(existsSync(stateFile), true, "expected dedupe state after 2xx webhook delivery");
+});
+
+test("honors custom DEPLOY_LOCK_DIR from .env and caller env for stale-lock alerting and split-brain/dual-slot suppression", (t) => {
+  const healthyBody = JSON.stringify(makeHealthyStatusPayload());
+  const mismatchedCaddyAdmin = JSON.stringify({
+    servers: {
+      srv0: {
+        routes: [
+          {
+            handle: [
+              {
+                handler: "reverse_proxy",
+                upstreams: [{ dial: "app-green:3000" }],
+              },
+            ],
+          },
+        ],
+      },
+    },
+  });
+
+  // (a) Custom DEPLOY_LOCK_DIR configured in .env suppresses caddy_split_brain & dual_app_slots_running
+  // while active (fresh mtime), and alerts deploy_lock_stale when old without deleting the lock.
+  const fDotEnv = fixture(t, {
+    statusUrl: "http://127.0.0.1:3000/api/internal/status",
+    webhookUrl: "https://alerts.invalid/hook",
+    extraEnvLines: ["DEPLOY_LOCK_DIR='custom-locks/active.lock'"],
+  });
+  fDotEnv.writeBackupProm({ lastSuccess: 1793690000, exitCode: 0, lockBlocked: 0 });
+  mkdirSync(path.join(fDotEnv.directory, ".caddy-state"), { recursive: true });
+  writeFileSync(
+    path.join(fDotEnv.directory, ".caddy-state", "upstream.caddy"),
+    "reverse_proxy app-blue:3000 {\n\timport proxy_common\n}\n",
+  );
+  writeFileSync(
+    path.join(fDotEnv.directory, "bin", "stat"),
+    "#!/bin/bash\nprintf '%s\\n' \"${STUB_STAT_MTIME:-1793699990}\"\n",
+  );
+  chmodSync(path.join(fDotEnv.directory, "bin", "stat"), 0o755);
+
+  const customLockDotEnv = path.join(fDotEnv.directory, "custom-locks", "active.lock");
+
+  // Without custom lock held, split-brain and dual-slot alerts fire.
+  const unlockedRes = fDotEnv.run({
+    OPS_CHECK_CADDY_SPLIT_BRAIN: "1",
+    OPS_CHECK_CONTAINERS: "1",
+    OPS_WEBHOOK_RETRY_DELAY_SECONDS: "0",
+    STUB_STATUS_BODY: healthyBody,
+    STUB_CADDY_ADMIN_BODY: mismatchedCaddyAdmin,
+    STUB_DOCKER_PS_SERVICES: "app-blue\napp-green",
+  });
+  assert.notEqual(unlockedRes.status, 0);
+  assert.deepEqual(fDotEnv.webhooks().at(-1).alerts, [
+    "caddy_split_brain",
+    "dual_app_slots_running",
+  ]);
+
+  // With fresh custom lock held, both caddy_split_brain and dual_app_slots_running are suppressed.
+  mkdirSync(customLockDotEnv, { recursive: true });
+  const activeRes = fDotEnv.run({
+    STUB_NOW: "1793700060",
+    STUB_STAT_MTIME: "1793700050",
+    OPS_CHECK_CADDY_SPLIT_BRAIN: "1",
+    OPS_CHECK_CONTAINERS: "1",
+    OPS_WEBHOOK_RETRY_DELAY_SECONDS: "0",
+    STUB_STATUS_BODY: healthyBody,
+    STUB_CADDY_ADMIN_BODY: mismatchedCaddyAdmin,
+    STUB_DOCKER_PS_SERVICES: "app-blue\napp-green",
+  });
+  assert.equal(activeRes.status, 0, activeRes.stderr);
+  assert.equal(fDotEnv.webhooks().at(-1).status, "resolved");
+
+  // When custom lock ages beyond OPS_DEPLOY_LOCK_MAX_AGE_SECONDS, deploy_lock_stale fires (and lock is preserved).
+  const staleRes = fDotEnv.run({
+    STUB_NOW: "1793700120",
+    STUB_STAT_MTIME: "1793600000",
+    OPS_CHECK_CADDY_SPLIT_BRAIN: "1",
+    OPS_CHECK_CONTAINERS: "1",
+    OPS_WEBHOOK_RETRY_DELAY_SECONDS: "0",
+    STUB_STATUS_BODY: healthyBody,
+    STUB_CADDY_ADMIN_BODY: mismatchedCaddyAdmin,
+    STUB_DOCKER_PS_SERVICES: "app-blue\napp-green",
+  });
+  assert.notEqual(staleRes.status, 0);
+  assert.deepEqual(fDotEnv.webhooks().at(-1).alerts, ["deploy_lock_stale"]);
+  assert.equal(existsSync(customLockDotEnv), true, "watchdog must never remove custom deploy lock");
+
+  // (b) Caller env DEPLOY_LOCK_DIR takes precedence over .env DEPLOY_LOCK_DIR.
+  const callerLock = path.join(fDotEnv.directory, "caller-override.lock");
+  mkdirSync(callerLock, { recursive: true });
+  rmSync(customLockDotEnv, { recursive: true, force: true });
+  const callerActiveRes = fDotEnv.run({
+    STUB_NOW: "1793700180",
+    STUB_STAT_MTIME: "1793700170",
+    DEPLOY_LOCK_DIR: callerLock,
+    OPS_CHECK_CADDY_SPLIT_BRAIN: "1",
+    OPS_CHECK_CONTAINERS: "1",
+    OPS_WEBHOOK_RETRY_DELAY_SECONDS: "0",
+    STUB_STATUS_BODY: healthyBody,
+    STUB_CADDY_ADMIN_BODY: mismatchedCaddyAdmin,
+    STUB_DOCKER_PS_SERVICES: "app-blue\napp-green",
+  });
+  assert.equal(callerActiveRes.status, 0, callerActiveRes.stderr);
+  assert.equal(fDotEnv.webhooks().at(-1).status, "resolved");
+
+  const callerStaleRes = fDotEnv.run({
+    STUB_NOW: "1793700240",
+    STUB_STAT_MTIME: "1793600000",
+    DEPLOY_LOCK_DIR: callerLock,
+    OPS_CHECK_CADDY_SPLIT_BRAIN: "1",
+    OPS_CHECK_CONTAINERS: "1",
+    OPS_WEBHOOK_RETRY_DELAY_SECONDS: "0",
+    STUB_STATUS_BODY: healthyBody,
+    STUB_CADDY_ADMIN_BODY: mismatchedCaddyAdmin,
+    STUB_DOCKER_PS_SERVICES: "app-blue\napp-green",
+  });
+  assert.notEqual(callerStaleRes.status, 0);
+  assert.deepEqual(fDotEnv.webhooks().at(-1).alerts, ["deploy_lock_stale"]);
 });

@@ -22,6 +22,12 @@ services:
       # Let src/instrumentation.ts drain background workers and close DB/SMTP pools
       # on SIGTERM/SIGINT before exiting inside the 20s stop_grace_period.
       NEXT_MANUAL_SIG_HANDLE: "1"
+      # Keep Node HTTP keep-alive above Caddy's 45s upstream keepalive and below Node's 60s headersTimeout.
+      KEEP_ALIVE_TIMEOUT: "55000"
+      # Minimum shutdown settle window (within 10s drain) so Caddy's 2s x 2 active healthcheck sees 503.
+      SHUTDOWN_PRE_DRAIN_MS: ${SHUTDOWN_PRE_DRAIN_MS:-5000}
+      # Default 0 runs migrations on boot; scripts/deploy.sh --rollback passes SKIP_MIGRATIONS=1 for legacy app slot.
+      SKIP_MIGRATIONS: ${SKIP_MIGRATIONS:-0}
       # App talks to the db service over the internal network.
       DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
       # Behind Caddy's TLS-terminating proxy.
@@ -35,6 +41,15 @@ services:
       test:
         [
           "CMD",
+          "env",
+          "-u",
+          "http_proxy",
+          "-u",
+          "HTTP_PROXY",
+          "-u",
+          "all_proxy",
+          "-u",
+          "ALL_PROXY",
           "wget",
           "-q",
           "-T",
@@ -65,6 +80,7 @@ services:
   db:
     image: postgres:16-alpine
     mem_limit: ${DB_MEM_LIMIT:-512m}
+    mem_reservation: ${DB_MEM_RESERVATION:-256m}
     shm_size: 128m
     # Bound RAM for a 2 GiB single-VPS host, bound WAL growth and reclaim dead
     # tuples promptly on a 40 GiB disk, and enable slow-query / lock-wait observability.
@@ -151,11 +167,36 @@ services:
       - NET_BIND_SERVICE
     security_opt:
       - no-new-privileges:true
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "env",
+          "-u",
+          "http_proxy",
+          "-u",
+          "HTTP_PROXY",
+          "-u",
+          "all_proxy",
+          "-u",
+          "ALL_PROXY",
+          "wget",
+          "-q",
+          "-T",
+          "3",
+          "-O",
+          "/dev/null",
+          "http://127.0.0.1:2019/config/apps/http",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
     logging:
       driver: json-file
       options:
         max-size: "10m"
         max-file: "3"
+    stop_grace_period: 20s
     restart: unless-stopped
 
 volumes:

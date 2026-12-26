@@ -44,6 +44,9 @@ type RealtimeBusState = typeof globalThis & {
   shbsPgListenerStopped?: boolean;
   shbsPgListenerConnected?: boolean;
   shbsPgListenerHasConnectedOnce?: boolean;
+  shbsPgListenerInitialSettled?: boolean;
+  shbsPgListenerNeedsInitialCatchUp?: boolean;
+  shbsPgListenerReadyWaiters?: Set<(ready: boolean) => void>;
   shbsPgListenerClient?: Client;
   shbsPgListenerReconnectTimer?: ReturnType<typeof setTimeout>;
   shbsPgListenerReconnectAttempt?: number;
@@ -70,6 +73,74 @@ function getReconnectListeners(): Set<ReconnectListener> {
   const s = getState();
   s.shbsPgReconnectListeners ??= new Set();
   return s.shbsPgReconnectListeners;
+}
+
+function getReadyWaiters(): Set<(ready: boolean) => void> {
+  const s = getState();
+  s.shbsPgListenerReadyWaiters ??= new Set();
+  return s.shbsPgListenerReadyWaiters;
+}
+
+function settleInitialReadyWaiters(ready: boolean): void {
+  const s = getState();
+  s.shbsPgListenerInitialSettled = true;
+  const waiters = s.shbsPgListenerReadyWaiters;
+  if (!waiters?.size) return;
+  const snapshot = [...waiters];
+  waiters.clear();
+  for (const notify of snapshot) {
+    notify(ready);
+  }
+}
+
+/**
+ * Wait up to `timeoutMs` for the initial PostgreSQL LISTEN handshake to settle.
+ * Resolves immediately with zero timers when the listener is not started,
+ * already stopped, already connected, or has already settled its initial attempt.
+ */
+export function waitForPgListenerReady(timeoutMs = 1_000): Promise<boolean> {
+  const s = getState();
+  if (s.shbsPgListenerStopped) {
+    return Promise.resolve(false);
+  }
+  if (s.shbsPgListenerConnected) {
+    return Promise.resolve(true);
+  }
+  if (
+    !s.shbsPgListenerStarted ||
+    s.shbsPgListenerInitialSettled ||
+    timeoutMs <= 0
+  ) {
+    if (s.shbsPgListenerStarted && !s.shbsPgListenerHasConnectedOnce) {
+      s.shbsPgListenerNeedsInitialCatchUp = true;
+    }
+    return Promise.resolve(false);
+  }
+  return new Promise<boolean>((resolve) => {
+    const waiters = getReadyWaiters();
+    let settled = false;
+    const finish = (ready: boolean) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      waiters.delete(finish);
+      resolve(ready);
+    };
+    const timer = setTimeout(() => {
+      const current = getState();
+      const connected = Boolean(current.shbsPgListenerConnected);
+      if (
+        !connected &&
+        !current.shbsPgListenerStopped &&
+        !current.shbsPgListenerHasConnectedOnce
+      ) {
+        current.shbsPgListenerNeedsInitialCatchUp = true;
+      }
+      finish(connected);
+    }, timeoutMs);
+    timer.unref?.();
+    waiters.add(finish);
+  });
 }
 
 /** True only when this Node process currently holds an active PostgreSQL LISTEN connection. */
@@ -133,7 +204,7 @@ export function subscribeNotifyChannel(
   };
 }
 
-/** Subscribe to PG LISTEN reconnect events (fires after a drop+reconnect, never initial boot). */
+/** Subscribe to PG LISTEN reconnect/catch-up events (fires after a drop+reconnect or after a delayed/retried initial connect once startup moved on). */
 export function subscribePgReconnect(listener: ReconnectListener): () => void {
   const set = getReconnectListeners();
   set.add(listener);
@@ -271,7 +342,10 @@ function detachClientListeners(client: Client): void {
 
 async function connectListener(connectionString: string): Promise<void> {
   const s = getState();
-  if (s.shbsPgListenerStopped) return;
+  if (s.shbsPgListenerStopped) {
+    settleInitialReadyWaiters(false);
+    return;
+  }
 
   const client = new Client({
     connectionString: utcDatabaseUrl(connectionString),
@@ -289,11 +363,20 @@ async function connectListener(connectionString: string): Promise<void> {
   ) => {
     if (disconnected) return;
     disconnected = true;
-    const wasConnected = Boolean(s.shbsPgListenerConnected);
-    if (s.shbsPgListenerClient === client) {
-      s.shbsPgListenerClient = undefined;
+    if (s.shbsPgListenerClient !== client) {
+      detachClientListeners(client);
+      void client.end().catch(() => undefined);
+      return;
     }
+    const wasConnected = Boolean(s.shbsPgListenerConnected);
+    s.shbsPgListenerClient = undefined;
     s.shbsPgListenerConnected = false;
+    if (!s.shbsPgListenerHasConnectedOnce && !s.shbsPgListenerStopped) {
+      s.shbsPgListenerNeedsInitialCatchUp = true;
+    }
+    if (!s.shbsPgListenerInitialSettled) {
+      settleInitialReadyWaiters(false);
+    }
     s.shbsPgListenerLastDisconnectedAt = Date.now();
     s.shbsPgListenerDisconnectCount = (s.shbsPgListenerDisconnectCount ?? 0) + 1;
     if (error !== undefined) {
@@ -344,15 +427,18 @@ async function connectListener(connectionString: string): Promise<void> {
       return;
     }
     const wasReconnect = Boolean(s.shbsPgListenerHasConnectedOnce);
+    const needsInitialCatchUp = Boolean(s.shbsPgListenerNeedsInitialCatchUp);
     s.shbsPgListenerHasConnectedOnce = true;
+    s.shbsPgListenerNeedsInitialCatchUp = false;
     s.shbsPgListenerConnected = true;
     s.shbsPgListenerLastConnectedAt = Date.now();
     s.shbsPgListenerReconnectAttempt = 0;
+    settleInitialReadyWaiters(true);
     logInfo("pg-listener", wasReconnect ? "reconnected" : "connected", {
       channels: ALL_CHANNELS.length,
       disconnectCount: s.shbsPgListenerDisconnectCount ?? 0,
     });
-    if (wasReconnect) {
+    if (wasReconnect || needsInitialCatchUp) {
       dispatchReconnect();
     }
   } catch (error) {
@@ -367,16 +453,19 @@ async function connectListener(connectionString: string): Promise<void> {
 }
 
 /** Start the dedicated non-pooled PostgreSQL LISTEN client once per Node process. */
-export function startPgListener(connectionString?: string): void {
-  if (process.env.VITEST || process.env.NODE_ENV === "test") return;
+export function startPgListener(connectionString?: string): boolean {
+  if (process.env.VITEST || process.env.NODE_ENV === "test") return false;
   const url = connectionString ?? process.env.DATABASE_URL;
-  if (!url) return;
+  if (!url) return false;
   const s = getState();
-  if (s.shbsPgListenerStarted) return;
+  if (s.shbsPgListenerStarted) return false;
   s.shbsPgListenerStarted = true;
   s.shbsPgListenerStopped = false;
+  s.shbsPgListenerInitialSettled = false;
+  s.shbsPgListenerNeedsInitialCatchUp = false;
   s.shbsPgListenerReconnectAttempt = 0;
   void connectListener(url);
+  return true;
 }
 
 /**
@@ -387,6 +476,8 @@ export async function stopPgListener(): Promise<void> {
   const s = getState();
   s.shbsPgListenerStopped = true;
   s.shbsPgListenerConnected = false;
+  s.shbsPgListenerNeedsInitialCatchUp = false;
+  settleInitialReadyWaiters(false);
   if (s.shbsPgListenerReconnectTimer) {
     clearTimeout(s.shbsPgListenerReconnectTimer);
     s.shbsPgListenerReconnectTimer = undefined;
@@ -415,6 +506,7 @@ export async function stopPgListener(): Promise<void> {
 /** Test-only helper to reset global listener/subscriber state cleanly. */
 export function resetNotifyBusForTest(): void {
   const s = getState();
+  settleInitialReadyWaiters(false);
   if (s.shbsPgListenerReconnectTimer) {
     clearTimeout(s.shbsPgListenerReconnectTimer);
     s.shbsPgListenerReconnectTimer = undefined;
@@ -426,6 +518,9 @@ export function resetNotifyBusForTest(): void {
   s.shbsPgListenerStopped = false;
   s.shbsPgListenerConnected = false;
   s.shbsPgListenerHasConnectedOnce = false;
+  s.shbsPgListenerInitialSettled = false;
+  s.shbsPgListenerNeedsInitialCatchUp = false;
+  s.shbsPgListenerReadyWaiters?.clear();
   s.shbsPgListenerClient = undefined;
   s.shbsPgListenerReconnectAttempt = 0;
   s.shbsPgListenerDisconnectCount = 0;

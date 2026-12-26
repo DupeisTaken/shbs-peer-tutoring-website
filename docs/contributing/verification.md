@@ -154,22 +154,27 @@ main-branch runs, manual campaigns and other repos share the same pool.
   and `vite` pinned to a patched release) without disabling lint rules or audit
   checks. Run `npm run test:lint-glob` and `npm audit` when changing lint or test
   toolchain dependencies, and remove scoped overrides once upstream ships clean chains.
-- **Docker cache & promotion:** `image` imports cache read-only from GHCR
-  (`type=registry,ref=ghcr.io/<repo>:buildcache`) and GHA (`type=gha`) without
-  exporting cache on the required build path, because unbounded BuildKit cache
-  export previously stalled jobs before smoke checks. Before running
-  `scripts/smoke-image.sh`, `image` scans the built container with Trivy
-  (`aquasecurity/trivy-action`) and fails on fixable `HIGH`/`CRITICAL` OS CVEs.
-  `main` runs save the smoke-tested image as a one-day artifact; `publish`
-  promotes it by verified image ID without rebuilding, pushes a SLSA build
-  provenance attestation (`actions/attest-build-provenance`,
-  `push-to-registry: true`) for the published digest, and then runs a
-  best-effort (`continue-on-error: true`) BuildKit cache-warming step exporting
-  `--target runtime-files` to `ghcr.io/<repo>:buildcache` (`mode=max`). Because
-  `verify` depends on conditional `recovery-rehearsal` (skipped on `main`),
-  `publish` gates explicitly with `always() && !cancelled()` plus `verify` and
-  `image` success (and `main` `push`/`workflow_dispatch`) instead of relying on
-  GitHub Actions' implicit transitive `success()` check.
+- **Docker cache & promotion:** `image` and `image-storage` authenticate
+  read-only to GHCR (`packages: read` on trusted non-fork runs) and import cache
+  from `ghcr.io/<repo>:buildcache` without exporting cache on the required build
+  path, because unbounded BuildKit cache export previously stalled jobs before
+  smoke checks. `image` opts into `SHBS_SKIP_TYPECHECK=1` (after `checks`
+  has already completed full `next typegen`, ESLint, and `tsc --noEmit`), while
+  `image-storage` and local Docker builds retain full build-time type-checking.
+  Before running `scripts/smoke-image.sh`, `image` scans the built container
+  with Trivy (`aquasecurity/trivy-action`) and fails on fixable
+  `HIGH`/`CRITICAL` OS CVEs. `main` runs save the smoke-tested image as a
+  one-day artifact; `publish` promotes it by verified image ID without
+  rebuilding, pushes a SLSA build provenance attestation
+  (`actions/attest-build-provenance`, `push-to-registry: true`) for the
+  published digest, and then runs a best-effort (`continue-on-error: true`)
+  BuildKit cache-warming step exporting `--target build-cache-anchor` (warming
+  `deps`, `generated-client`, and `prod-deps` without rebuilding the Next.js
+  app) to `ghcr.io/<repo>:buildcache` (`mode=max`). Because `verify` depends on
+  conditional `recovery-rehearsal` (skipped on `main`), `publish` gates
+  explicitly with `always() && !cancelled()` plus `verify` and `image` success
+  (and `main` `push`/`workflow_dispatch`) instead of relying on GitHub Actions'
+  implicit transitive `success()` check.
 - **Runtime packaging & CLI smoke:** [Dockerfile](../../Dockerfile) installs
   production dependencies in a parallel `prod-deps` stage with BuildKit cache
   mounts (avoiding serial post-build `npm prune`) and runs

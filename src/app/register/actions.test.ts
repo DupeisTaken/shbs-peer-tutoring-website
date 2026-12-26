@@ -3,9 +3,14 @@ import {
   rateLimitEntryCountForTest,
   resetRateLimitsForTest,
 } from "~/server/rate-limit";
+import {
+  getInFlightRequestCount,
+  resetShutdownStateForTest,
+} from "~/server/shutdown";
 const state = vi.hoisted(() => ({
   auth: vi.fn(),
   signIn: vi.fn(),
+  signOut: vi.fn(),
   inspect: vi.fn(),
   owner: vi.fn(),
   redeem: vi.fn(),
@@ -16,7 +21,7 @@ const state = vi.hoisted(() => ({
 vi.mock("~/server/auth", () => ({
   auth: state.auth,
   signIn: state.signIn,
-  signOut: vi.fn(),
+  signOut: state.signOut,
 }));
 vi.mock("~/server/db", () => ({ db: {} }));
 vi.mock("next/headers", () => ({
@@ -32,6 +37,7 @@ import {
   invitationSignIn,
   rememberInvitation,
   resolveRememberedInvitation,
+  switchInvitationAccount,
 } from "./actions";
 const input = { invitationId: "recipient-invitation", proof: "a".repeat(64) };
 
@@ -83,6 +89,7 @@ it("recovers only a server-validated HttpOnly handoff cookie for manual code ent
 beforeEach(() => {
   vi.clearAllMocks();
   resetRateLimitsForTest();
+  resetShutdownStateForTest();
   state.headers = new Headers();
   state.auth.mockResolvedValue(null);
   state.inspect.mockResolvedValue({
@@ -94,6 +101,7 @@ beforeEach(() => {
     completed: false,
   });
   state.signIn.mockResolvedValue(undefined);
+  state.signOut.mockResolvedValue(undefined);
   state.owner.mockResolvedValue({ id: "recipient" });
   state.redeem.mockResolvedValue({ completed: true });
 });
@@ -122,6 +130,7 @@ it("never records completion after failed session creation", async () => {
 afterEach(() => {
   vi.unstubAllEnvs();
   resetRateLimitsForTest();
+  resetShutdownStateForTest();
 });
 
 it("rate-limits verified rememberInvitation and invitationSignIn before touching inspectAccountInvitation on overflow", async () => {
@@ -253,4 +262,45 @@ it("never automatically accepts participation when the code signs in an existing
     completedLogin: false,
   });
   expect(state.redeem).not.toHaveBeenCalled();
+});
+
+it("tracks switchInvitationAccount in-flight requests until signOut settles on resolve or redirect/reject", async () => {
+  let resolveSignOut!: () => void;
+  state.signOut.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        resolveSignOut = resolve;
+      }),
+  );
+
+  expect(getInFlightRequestCount()).toBe(0);
+  const pendingResolve = switchInvitationAccount("inv-123");
+  await vi.waitFor(() => {
+    expect(state.signOut).toHaveBeenCalledWith({
+      redirectTo: "/signin?callbackUrl=%2Fregister%3Finvitation%3Dinv-123",
+    });
+  });
+  expect(getInFlightRequestCount()).toBe(1);
+
+  resolveSignOut();
+  await expect(pendingResolve).resolves.toBeUndefined();
+  expect(getInFlightRequestCount()).toBe(0);
+
+  let rejectSignOut!: (err: Error) => void;
+  state.signOut.mockImplementationOnce(
+    () =>
+      new Promise<void>((_resolve, reject) => {
+        rejectSignOut = reject;
+      }),
+  );
+
+  const pendingRedirect = switchInvitationAccount("inv-456");
+  await vi.waitFor(() => {
+    expect(state.signOut).toHaveBeenCalledTimes(2);
+  });
+  expect(getInFlightRequestCount()).toBe(1);
+
+  rejectSignOut(new Error("NEXT_REDIRECT"));
+  await expect(pendingRedirect).rejects.toThrow("NEXT_REDIRECT");
+  expect(getInFlightRequestCount()).toBe(0);
 });

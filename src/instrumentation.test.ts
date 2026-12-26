@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   dbDisconnect: vi.fn<() => Promise<void>>(),
   startPgListener: vi.fn(),
   stopPgListener: vi.fn<() => Promise<void>>(),
+  waitForPgListenerReady: vi.fn<(timeoutMs?: number) => Promise<boolean>>(),
   channelHandlers: new Map<string, Array<(payload: string) => void>>(),
   reconnectHandlers: [] as Array<() => void>,
   invalidateMessageOverridesCache: vi.fn(),
@@ -54,6 +55,7 @@ vi.mock("./server/db", () => ({
 vi.mock("./server/realtime/notify-bus", () => ({
   startPgListener: mocks.startPgListener,
   stopPgListener: mocks.stopPgListener,
+  waitForPgListenerReady: mocks.waitForPgListenerReady,
   subscribeNotifyChannel: (channel: string, cb: (payload: string) => void) => {
     const list = mocks.channelHandlers.get(channel) ?? [];
     list.push(cb);
@@ -84,10 +86,17 @@ import {
   setHomeCacheEnabledForTest,
 } from "./server/home/cache";
 import {
+  getEventLoopLagSnapshot,
+  resetObservabilityForTest,
+} from "./server/observability/metrics";
+import {
+  ShutdownAdmissionClosedError,
   getInFlightRequestCount,
+  isShutdownAdmissionClosed,
   isShuttingDown,
   resetShutdownStateForTest,
   trackInFlightRequest,
+  withInFlightRequest,
 } from "./server/shutdown";
 
 type ShutdownState = typeof globalThis & {
@@ -116,6 +125,7 @@ beforeEach(() => {
   mocks.stopSchoolHoursWorker.mockResolvedValue(undefined);
   mocks.dbDisconnect.mockResolvedValue(undefined);
   mocks.stopPgListener.mockResolvedValue(undefined);
+  mocks.waitForPgListenerReady.mockResolvedValue(true);
   mocks.channelHandlers.clear();
   mocks.reconnectHandlers.length = 0;
 });
@@ -844,23 +854,28 @@ it("keeps workers enabled in dev by default, honors SHBS_DISABLE_DEV_WORKERS=1 o
   }
 });
 
-it("automatically drains partially started workers if a later worker throws and skips resources after shutdown", async () => {
+it("automatically drains partially started workers and rolls back PG listener if a later worker throws and skips resources after shutdown", async () => {
   vi.stubEnv("NEXT_RUNTIME", "nodejs");
   vi.stubEnv("NODE_ENV", "development");
   vi.stubEnv("SHBS_DISABLE_DEV_WORKERS", "");
 
-  // Simulate worker #2 throwing after worker #1 started.
+  // Simulate worker #2 throwing after PG listener and worker #1 started.
   mocks.startScheduledRefreshWorker.mockImplementationOnce(() => {
     throw new Error("boom");
   });
   await expect(register()).rejects.toThrow("boom");
+  expect(mocks.startPgListener).toHaveBeenCalledOnce();
   expect(mocks.startStudentDeadlineWorker).toHaveBeenCalledOnce();
+  expect(mocks.startSchoolHoursWorker).not.toHaveBeenCalled();
+  expect(mocks.startSessionPlanningWorker).not.toHaveBeenCalled();
   expect(mocks.startNotificationWorker).not.toHaveBeenCalled();
   // Cleanup MUST have already happened automatically without calling gracefulShutdown().
   expect(mocks.stopStudentDeadlineWorker).toHaveBeenCalledOnce();
   expect(mocks.stopScheduledRefreshWorker).toHaveBeenCalledOnce();
+  expect(mocks.stopPgListener).toHaveBeenCalledOnce();
+  expect(mocks.stopSchoolHoursWorker).not.toHaveBeenCalled();
+  expect(mocks.stopSessionPlanningWorker).not.toHaveBeenCalled();
   expect(mocks.stopNotificationWorker).not.toHaveBeenCalled();
-  expect(mocks.startPgListener).not.toHaveBeenCalled();
 
   await gracefulShutdown("SIGTERM");
 
@@ -881,6 +896,40 @@ it("automatically drains partially started workers if a later worker throws and 
   expect(mocks.startPgListener).not.toHaveBeenCalled();
 });
 
+it("does not stop previously started PG listener or event loop monitor when a later worker registration fails", async () => {
+  resetObservabilityForTest();
+  vi.stubEnv("NEXT_RUNTIME", "nodejs");
+  vi.stubEnv("NODE_ENV", "development");
+  vi.stubEnv("SHBS_DISABLE_DEV_WORKERS", "1");
+
+  let pgListenerRunning = false;
+  mocks.startPgListener.mockImplementation(() => {
+    if (pgListenerRunning) return false;
+    pgListenerRunning = true;
+    return true;
+  });
+
+  // Registration #1 starts the real event loop monitor and PG listener with workers disabled.
+  await register();
+  expect(pgListenerRunning).toBe(true);
+  expect(getEventLoopLagSnapshot().enabled).toBe(true);
+
+  // Registration #2 enables workers; worker #2 throws. Rollback must stop worker #1
+  // without tearing down the pre-existing PG listener or event loop monitor.
+  vi.stubEnv("SHBS_DISABLE_DEV_WORKERS", "");
+  mocks.startScheduledRefreshWorker.mockImplementationOnce(() => {
+    throw new Error("worker-2-failed");
+  });
+
+  await expect(register()).rejects.toThrow("worker-2-failed");
+  expect(mocks.stopStudentDeadlineWorker).toHaveBeenCalledOnce();
+  expect(mocks.stopScheduledRefreshWorker).toHaveBeenCalledOnce();
+  expect(mocks.stopPgListener).not.toHaveBeenCalled();
+  expect(getEventLoopLagSnapshot().enabled).toBe(true);
+
+  resetObservabilityForTest();
+});
+
 it("does not start workers or PG LISTEN when shutdown begins while register() awaits imports", async () => {
   vi.stubEnv("NEXT_RUNTIME", "nodejs");
   vi.stubEnv("NODE_ENV", "development");
@@ -895,4 +944,247 @@ it("does not start workers or PG LISTEN when shutdown begins while register() aw
     expect(start).not.toHaveBeenCalled();
   }
   expect(mocks.startPgListener).not.toHaveBeenCalled();
+});
+
+it("wires PG listener and awaits waitForPgListenerReady before starting workers with staggered initialDelayMs", async () => {
+  vi.stubEnv("NEXT_RUNTIME", "nodejs");
+  vi.stubEnv("NODE_ENV", "production");
+
+  const order: string[] = [];
+  let resolveReady!: (ready: boolean) => void;
+  mocks.startPgListener.mockImplementation(() => {
+    order.push("startPgListener");
+  });
+  mocks.waitForPgListenerReady.mockImplementation(
+    (timeoutMs?: number) => {
+      order.push(`waitForPgListenerReady:${timeoutMs}`);
+      return new Promise<boolean>((resolve) => {
+        resolveReady = resolve;
+      });
+    },
+  );
+  mocks.startStudentDeadlineWorker.mockImplementation(() => {
+    order.push("startStudentDeadlineWorker");
+  });
+  mocks.startScheduledRefreshWorker.mockImplementation(() => {
+    order.push("startScheduledRefreshWorker");
+  });
+  mocks.startSchoolHoursWorker.mockImplementation(() => {
+    order.push("startSchoolHoursWorker");
+  });
+  mocks.startSessionPlanningWorker.mockImplementation(() => {
+    order.push("startSessionPlanningWorker");
+  });
+  mocks.startNotificationWorker.mockImplementation(() => {
+    order.push("startNotificationWorker");
+  });
+
+  const regPromise = register();
+  await vi.waitFor(() => {
+    expect(mocks.waitForPgListenerReady).toHaveBeenCalledWith(1_000);
+  });
+
+  // No worker starts until the PG listener readiness wait settles.
+  for (const start of allStarts()) {
+    expect(start).not.toHaveBeenCalled();
+  }
+
+  resolveReady(true);
+  await regPromise;
+
+  expect(order).toEqual([
+    "startPgListener",
+    "waitForPgListenerReady:1000",
+    "startStudentDeadlineWorker",
+    "startScheduledRefreshWorker",
+    "startSchoolHoursWorker",
+    "startSessionPlanningWorker",
+    "startNotificationWorker",
+  ]);
+  expect(mocks.startStudentDeadlineWorker).toHaveBeenCalledWith({
+    initialDelayMs: 500,
+  });
+  expect(mocks.startScheduledRefreshWorker).toHaveBeenCalledWith({
+    initialDelayMs: 1_500,
+  });
+  expect(mocks.startSchoolHoursWorker).toHaveBeenCalledWith({
+    initialDelayMs: 2_500,
+  });
+  expect(mocks.startSessionPlanningWorker).toHaveBeenCalledWith({
+    initialDelayMs: 3_500,
+  });
+  expect(mocks.startNotificationWorker).toHaveBeenCalledWith({
+    initialDelayMs: 4_500,
+  });
+});
+
+it("registers SIGTERM before awaiting PG listener readiness and bails out cleanly if SIGTERM arrives mid-register", async () => {
+  vi.stubEnv("NEXT_RUNTIME", "nodejs");
+  vi.stubEnv("NODE_ENV", "production");
+  vi.stubEnv("NEXT_MANUAL_SIG_HANDLE", "1");
+
+  const exitSpy = vi
+    .spyOn(process, "exit")
+    .mockImplementation((() => undefined) as never);
+
+  let resolveReady!: (ready: boolean) => void;
+  mocks.waitForPgListenerReady.mockImplementation(
+    () =>
+      new Promise<boolean>((resolve) => {
+        resolveReady = resolve;
+      }),
+  );
+
+  const regPromise = register();
+  await vi.waitFor(() => {
+    expect(mocks.waitForPgListenerReady).toHaveBeenCalledOnce();
+  });
+
+  // SIGTERM arrives while register() is still waiting on PG listener readiness.
+  process.emit("SIGTERM", "SIGTERM");
+  await vi.waitFor(() => {
+    expect(exitSpy).toHaveBeenCalledWith(143);
+  });
+
+  resolveReady(false);
+  await regPromise;
+
+  for (const start of allStarts()) {
+    expect(start).not.toHaveBeenCalled();
+  }
+});
+
+it("closes PG listener and DB pool in parallel during teardown and closes request admission synchronously beforehand", async () => {
+  vi.stubEnv("NEXT_RUNTIME", "nodejs");
+  vi.stubEnv("NODE_ENV", "production");
+  vi.stubEnv("NEXT_MANUAL_SIG_HANDLE", "1");
+
+  const exitSpy = vi
+    .spyOn(process, "exit")
+    .mockImplementation((() => undefined) as never);
+
+  let admissionClosedAtTransportClose = false;
+  let admissionClosedAtPgStop = false;
+  let admissionClosedAtDbDisconnect = false;
+  let releasePg!: () => void;
+  let releaseDb!: () => void;
+  mocks.closeTransports.mockImplementation(() => {
+    admissionClosedAtTransportClose = isShutdownAdmissionClosed();
+  });
+  mocks.stopPgListener.mockImplementation(() => {
+    admissionClosedAtPgStop = isShutdownAdmissionClosed();
+    return new Promise<void>((resolve) => {
+      releasePg = resolve;
+    });
+  });
+  mocks.dbDisconnect.mockImplementation(() => {
+    admissionClosedAtDbDisconnect = isShutdownAdmissionClosed();
+    return new Promise<void>((resolve) => {
+      releaseDb = resolve;
+    });
+  });
+
+  await register();
+  const shutdownPromise = gracefulShutdown("SIGTERM");
+
+  await vi.waitFor(() => {
+    expect(mocks.stopPgListener).toHaveBeenCalledOnce();
+    expect(mocks.dbDisconnect).toHaveBeenCalledOnce();
+  });
+  // Admission was closed synchronously before any shared resource teardown began.
+  expect(admissionClosedAtTransportClose).toBe(true);
+  expect(admissionClosedAtPgStop).toBe(true);
+  expect(admissionClosedAtDbDisconnect).toBe(true);
+  await expect(withInFlightRequest(() => "late")).rejects.toBeInstanceOf(
+    ShutdownAdmissionClosedError,
+  );
+  expect(getInFlightRequestCount()).toBe(0);
+  // Both teardowns were launched concurrently before either finished.
+  expect(exitSpy).not.toHaveBeenCalled();
+
+  releasePg();
+  releaseDb();
+  await shutdownPromise;
+
+  expect(exitSpy).toHaveBeenCalledWith(143);
+});
+
+it("honors SHUTDOWN_PRE_DRAIN_MS in parallel with drain, catches late requests, clamps >5000ms, and ignores invalid values", async () => {
+  vi.useFakeTimers();
+  vi.stubEnv("NEXT_RUNTIME", "nodejs");
+  vi.stubEnv("NODE_ENV", "production");
+  vi.stubEnv("NEXT_MANUAL_SIG_HANDLE", "1");
+  vi.stubEnv("SHUTDOWN_PRE_DRAIN_MS", "2000");
+
+  const exitSpy = vi
+    .spyOn(process, "exit")
+    .mockImplementation((() => undefined) as never);
+
+  await register();
+  const shutdownPromise = gracefulShutdown("SIGTERM");
+
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(mocks.closeTransports).not.toHaveBeenCalled();
+  expect(mocks.dbDisconnect).not.toHaveBeenCalled();
+
+  // Late request arrives mid-pre-drain window.
+  const releaseLate = trackInFlightRequest();
+  try {
+    await vi.advanceTimersByTimeAsync(1_000);
+    // Pre-drain window elapsed at 2s, but late request keeps drain open.
+    expect(mocks.dbDisconnect).not.toHaveBeenCalled();
+    expect(exitSpy).not.toHaveBeenCalled();
+
+    releaseLate();
+    await shutdownPromise;
+    expect(mocks.dbDisconnect).toHaveBeenCalledOnce();
+    expect(exitSpy).toHaveBeenCalledWith(143);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    releaseLate();
+  }
+});
+
+it("clamps SHUTDOWN_PRE_DRAIN_MS at 5000ms and treats non-numeric values as 0", async () => {
+  vi.useFakeTimers();
+  vi.stubEnv("NEXT_RUNTIME", "nodejs");
+  vi.stubEnv("NODE_ENV", "production");
+  vi.stubEnv("NEXT_MANUAL_SIG_HANDLE", "1");
+  vi.stubEnv("SHUTDOWN_PRE_DRAIN_MS", "25000");
+
+  const exitSpy = vi
+    .spyOn(process, "exit")
+    .mockImplementation((() => undefined) as never);
+
+  await register();
+  const clampedPromise = gracefulShutdown("SIGTERM");
+
+  await vi.advanceTimersByTimeAsync(4_999);
+  expect(mocks.dbDisconnect).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  await clampedPromise;
+  expect(mocks.dbDisconnect).toHaveBeenCalledOnce();
+  expect(exitSpy).toHaveBeenCalledWith(143);
+  expect(vi.getTimerCount()).toBe(0);
+
+  // Reset global state and verify invalid env value falls back to 0ms.
+  const shutdownState = globalThis as ShutdownState;
+  delete shutdownState.shbsShuttingDown;
+  delete shutdownState.shbsShutdownPromise;
+  delete shutdownState.shbsResourcesClosed;
+  resetShutdownStateForTest();
+  vi.clearAllMocks();
+  mocks.stopStudentDeadlineWorker.mockResolvedValue(undefined);
+  mocks.stopScheduledRefreshWorker.mockResolvedValue(undefined);
+  mocks.stopNotificationWorker.mockResolvedValue(undefined);
+  mocks.stopSessionPlanningWorker.mockResolvedValue(undefined);
+  mocks.stopSchoolHoursWorker.mockResolvedValue(undefined);
+  mocks.stopPgListener.mockResolvedValue(undefined);
+  mocks.dbDisconnect.mockResolvedValue(undefined);
+
+  vi.stubEnv("SHUTDOWN_PRE_DRAIN_MS", "invalid");
+  await gracefulShutdown("SIGTERM");
+  expect(mocks.dbDisconnect).toHaveBeenCalledOnce();
+  expect(exitSpy).toHaveBeenCalledWith(143);
+  expect(vi.getTimerCount()).toBe(0);
 });

@@ -19,6 +19,7 @@ import { setPgListenerConnectedForTest } from "./realtime/notify-bus";
 
 const state = globalThis as typeof globalThis & {
   schoolHoursWorker?: ReturnType<typeof setInterval>;
+  schoolHoursWorkerToken?: symbol;
   schoolHoursShutdown?: boolean;
   schoolHoursActiveTick?: Promise<void>;
   schoolHoursRunning?: boolean;
@@ -26,21 +27,27 @@ const state = globalThis as typeof globalThis & {
   schoolHoursWakeGeneration?: number;
   schoolHoursWakePending?: boolean;
   schoolHoursFollowUpTimer?: ReturnType<typeof setTimeout>;
+  schoolHoursInitialTimer?: ReturnType<typeof setTimeout>;
   schoolHoursRunNow?: () => void;
 };
 afterEach(async () => {
   await stopSchoolHoursWorker();
   if (state.schoolHoursWorker) clearInterval(state.schoolHoursWorker);
+  if (state.schoolHoursInitialTimer) {
+    clearTimeout(state.schoolHoursInitialTimer);
+  }
   if (state.schoolHoursFollowUpTimer) {
     clearTimeout(state.schoolHoursFollowUpTimer);
   }
   delete state.schoolHoursWorker;
+  delete state.schoolHoursWorkerToken;
   delete state.schoolHoursShutdown;
   delete state.schoolHoursActiveTick;
   delete state.schoolHoursRunning;
   delete state.schoolHoursNextAllowedAt;
   delete state.schoolHoursWakeGeneration;
   delete state.schoolHoursWakePending;
+  delete state.schoolHoursInitialTimer;
   delete state.schoolHoursFollowUpTimer;
   delete state.schoolHoursRunNow;
   setPgListenerConnectedForTest(false);
@@ -241,4 +248,47 @@ it("suppresses a pending follow-up wake when stopSchoolHoursWorker is called mid
     finishFirst?.();
     await Promise.allSettled(stopping ? [stopping] : []);
   }
+});
+
+it("defers the first tick when initialDelayMs > 0, anchors recurring cadence, cancels initialTimer on early wake without double-firing, and clears it on stop", async () => {
+  vi.useFakeTimers();
+  domain.sweep
+    .mockReset()
+    .mockResolvedValueOnce({ generated: false, blocked: "UNRECORDED_SESSIONS" })
+    .mockResolvedValue({ generated: false });
+
+  // 1. Deferred initial tick is idempotent, fires at exact initialDelayMs, and anchors recurring 60s cadence so 10m backoff fires at 10m (not 11m).
+  startSchoolHoursWorker({ initialDelayMs: 2_500 });
+  startSchoolHoursWorker({ initialDelayMs: 2_500 });
+  expect(domain.sweep).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(2_499);
+  expect(domain.sweep).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(domain.sweep).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(10 * 60_000 - 1);
+  expect(domain.sweep).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(domain.sweep).toHaveBeenCalledTimes(2);
+  await stopSchoolHoursWorker();
+  expect(vi.getTimerCount()).toBe(0);
+
+  // 2. Early immediate wake cancels pending initialTimer so it never double-fires.
+  domain.sweep.mockReset().mockResolvedValue({ generated: false });
+  startSchoolHoursWorker({ initialDelayMs: 2_500 });
+  await vi.advanceTimersByTimeAsync(500);
+  expect(domain.sweep).not.toHaveBeenCalled();
+  wakeSchoolHoursWorker({ immediate: true });
+  await Promise.resolve();
+  expect(domain.sweep).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(2_500);
+  expect(domain.sweep).toHaveBeenCalledTimes(1);
+  await stopSchoolHoursWorker();
+
+  // 3. stopSchoolHoursWorker cancels pending initialTimer with zero timers left.
+  domain.sweep.mockReset().mockResolvedValue({ generated: false });
+  startSchoolHoursWorker({ initialDelayMs: 2_500 });
+  await stopSchoolHoursWorker();
+  expect(vi.getTimerCount()).toBe(0);
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(domain.sweep).not.toHaveBeenCalled();
 });

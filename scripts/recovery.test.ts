@@ -30,9 +30,15 @@ import {
   executeRecoveryTool,
   inspectLogicalBackup,
   compareCheckpoints,
+  type OperatorSql,
   type SiteDependencies,
   type ToolRequest,
 } from "../src/server/recovery/operator-site";
+import {
+  readReconciliationSnapshot,
+  reconcileSecuritySnapshot,
+  type OverlaySnapshot,
+} from "../src/server/recovery/operator-reconcile";
 import {
   extractProvenanceCandidatesFromFiles,
   extractProvenanceCandidatesFromPath,
@@ -492,6 +498,7 @@ function fixture(
     failFence?: boolean;
     unsafeRole?: boolean;
     invalidEvidence?: boolean;
+    tables?: string[];
   } = {},
 ) {
   const queries: string[] = [];
@@ -500,7 +507,7 @@ function fixture(
     async connect(url) {
       const database = decodeURIComponent(new URL(url).pathname.slice(1));
       return {
-        async query(query) {
+        async query(query, values) {
           queries.push(query);
           if (query.includes("pg_database"))
             return { rows: overrides.targetExists ? [{ exists: 1 }] : [] };
@@ -522,7 +529,22 @@ function fixture(
           if (query.includes("current_database"))
             return { rows: [{ database, version: "18.0" }] };
           if (query.includes("pg_catalog.pg_tables"))
-            return { rows: [{ name: "User" }] };
+            return {
+              rows: (overrides.tables ?? ["User"]).map((name) => ({ name })),
+            };
+          if (query.startsWith("SELECT table_name, count_text FROM (")) {
+            const names = (values ?? []) as string[];
+            return {
+              rows: names.map((table_name, idx) => ({
+                table_name,
+                count_text: overrides.tables
+                  ? String(idx + 1)
+                  : database.startsWith("shbs_recovery_")
+                    ? "2"
+                    : "3",
+              })),
+            };
+          }
           if (query.startsWith("SELECT count"))
             return {
               rows: [
@@ -1236,5 +1258,304 @@ void test("missing receipt returns null from readRecoveryReceipt and triggers CL
   assert.throws(
     () => operatorAssert(receipt, "RECEIPT_NOT_FOUND"),
     (error) => error instanceof OperatorError && error.code === "RECEIPT_NOT_FOUND",
+  );
+});
+
+async function loadReviewedSchemaFixture() {
+  const source = await readFile(
+    join(import.meta.dirname, "../src/server/recovery/operator-schema.ts"),
+    "utf8",
+  );
+  const colsMatch = /const REVIEWED_COLUMNS = `\r?\n([\s\S]*?)\r?\n`/.exec(source);
+  const enumsMatch = /const REVIEWED_ENUMS = `\r?\n([\s\S]*?)\r?\n`/.exec(source);
+  assert.ok(colsMatch?.[1] && enumsMatch?.[1], "Expected REVIEWED_COLUMNS and REVIEWED_ENUMS in operator-schema.ts");
+  const schemaRows = colsMatch[1]
+    .trim()
+    .split(/\r?\n/)
+    .flatMap((line) => {
+      const [table_name, fields] = line.split("|");
+      return (fields ?? "").split(",").map((field) => {
+        const [column_name, udt_name] = field.split(":");
+        return { table_name, column_name, data_type: udt_name, udt_name };
+      });
+    });
+  const enumRows = enumsMatch[1]
+    .trim()
+    .split(/\r?\n/)
+    .map((line) => {
+      const [type_name, enum_label] = line.split("|");
+      return { type_name, enum_label };
+    });
+  return { schemaRows, enumRows };
+}
+
+void test("checkpoint batches table counts into deterministic 40-table UNION ALL chunks", async (t) => {
+  const manyTables = Array.from({ length: 95 }, (_, idx) =>
+    `Table_${String(idx + 1).padStart(3, "0")}`,
+  );
+  const { plan, queries } = await planned(t, { tables: manyTables });
+  const batchQueries = queries.filter((query) =>
+    query.startsWith("SELECT table_name, count_text FROM ("),
+  );
+  assert.equal(batchQueries.length, 3, "95 tables must batch into 3 chunks (40+40+15)");
+  for (const query of batchQueries) {
+    assert.match(query, /\) AS counts ORDER BY ord$/);
+  }
+  assert.equal(plan.checkpoint.tables.length, 95);
+  assert.deepEqual(
+    plan.checkpoint.tables.map((row) => row.table),
+    manyTables,
+  );
+  assert.equal(plan.checkpoint.tables[0]?.count, "1");
+  assert.equal(plan.checkpoint.tables[39]?.count, "40");
+  assert.equal(plan.checkpoint.tables[40]?.count, "1");
+  assert.equal(plan.checkpoint.tables[94]?.count, "15");
+});
+
+void test("readReconciliationSnapshot uses single-pass bounded CTEs and rejects >10000 capability rows", async () => {
+  const { schemaRows, enumRows } = await loadReviewedSchemaFixture();
+  const emptyDigest = "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945";
+  const queries: string[] = [];
+  let overflowTable: string | null = null;
+  const db: OperatorSql = {
+    async query(sqlText) {
+      queries.push(sqlText);
+      if (sqlText.includes("information_schema.columns")) return { rows: schemaRows };
+      if (sqlText.includes("FROM pg_enum")) return { rows: enumRows };
+      if (sqlText.includes("FROM pg_trigger")) {
+        return {
+          rows: [
+            {
+              tgenabled: "O",
+              tgtype: 19,
+              proname: "advance_account_session_version",
+              definition: "CREATE TRIGGER account_session_version ...",
+              function: "CREATE FUNCTION advance_account_session_version() ...",
+            },
+          ],
+        };
+      }
+      if (sqlText.startsWith("WITH bounded AS MATERIALIZED (SELECT t AS rec FROM public.")) {
+        if (overflowTable && sqlText.includes(`public."${overflowTable}"`)) {
+          return { rows: [{ count: "10001", fingerprint: null }] };
+        }
+        return { rows: [{ count: "0", fingerprint: emptyDigest }] };
+      }
+      return { rows: [] };
+    },
+    async close() {
+      queries.push("CLOSE");
+    },
+  };
+
+  const snapshot = await readReconciliationSnapshot(db);
+  const cteQueries = queries.filter((q) =>
+    q.startsWith("WITH bounded AS MATERIALIZED (SELECT t AS rec FROM public."),
+  );
+  assert.equal(cteQueries.length, 26, "26 capability/replay tables must run as 26 MATERIALIZED bounded CTEs");
+  for (const cte of cteQueries) {
+    assert.ok(
+      cte.includes(", sizes AS (SELECT count(*) AS n FROM bounded) SELECT n::text AS count, CASE WHEN n <= 10000 THEN (SELECT "),
+      `Expected scalar-subquery short-circuit CASE WHEN n <= 10000 THEN (SELECT ...) in: ${cte}`,
+    );
+  }
+  assert.equal(
+    queries.some((q) => q.startsWith("SELECT count(*)::text AS count FROM public.")),
+    false,
+    "Must not issue separate count(*) queries for capability tables",
+  );
+  assert.equal(snapshot.capabilityFingerprints.length, 26);
+  assert.deepEqual(snapshot.capabilityFingerprints[0], {
+    table: "ViewerSignup",
+    count: "0",
+    fingerprint: emptyDigest,
+  });
+
+  // 10,001 rows returned by bounded CTE must reject with SECURITY_MANIFEST_TOO_LARGE.
+  overflowTable = "PasswordResetToken";
+  await assert.rejects(
+    readReconciliationSnapshot(db),
+    (error) => error instanceof OperatorError && error.message === "SECURITY_MANIFEST_TOO_LARGE",
+  );
+});
+
+void test("reconcileSecuritySnapshot batches replaceRows, merges User passwordHash=NULL, preserves EmailDelivery loop, and batches epochs with overflow guard", async () => {
+  const { schemaRows, enumRows } = await loadReviewedSchemaFixture();
+  const emptyDigest = "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945";
+  const triggerRow = {
+    tgenabled: "O",
+    tgtype: 19,
+    proname: "advance_account_session_version",
+    definition: "CREATE TRIGGER account_session_version ...",
+    function: "CREATE FUNCTION advance_account_session_version() ...",
+  };
+  const baseAccount = (id: string, mergedIntoId: string | null, sessionVersion: number) => ({
+    id,
+    name: `User ${id}`,
+    firstName: null,
+    lastName: null,
+    preferredName: null,
+    legacyName: null,
+    alternativeNames: null,
+    profileVersion: 0,
+    email: `${id}@example.test`,
+    username: id,
+    emailSecurity: true,
+    emailMessages: false,
+    emailInfo: false,
+    emailReviewRequests: false,
+    emailEventReminders: false,
+    emailSecondaryRecipients: false,
+    mustChangePassword: false,
+    twoFactorEnabled: false,
+    emailVerifiedAt: null,
+    role: "VIEWER",
+    tuteeMember: false,
+    tutorAccessRevoked: false,
+    canTranslate: false,
+    crewStatus: null,
+    gradeLevel: null,
+    affiliation: null,
+    suspendedAt: null,
+    suspendedReason: null,
+    recoveryVoidedAt: null,
+    mergedIntoId,
+    tutorId: null,
+    studentId: null,
+    personId: null,
+    sessionVersion,
+    refreshAuthorityRevision: 1,
+    createdAt: "2026-01-01T00:00:00.000Z",
+  });
+
+  const makeSnapshot = (sessionVersion: number, includeDeliveries = true): OverlaySnapshot => ({
+    identityVersion: 0,
+    accounts: [
+      baseAccount("u_survivor", null, sessionVersion),
+      baseAccount("u_retired", "u_survivor", sessionVersion),
+    ],
+    tables: {
+      ProgramSettings: [{ id: "default", emailNotificationsEnabled: true }],
+      ProgramFeature: [
+        { key: "CREW", enabled: true },
+        { key: "MEETINGS", enabled: false },
+      ],
+      EmailDelivery: includeDeliveries
+        ? [
+            {
+              id: "ed_child",
+              category: "school_hours",
+              schoolHoursReportId: "shr_1",
+              recipient: "office@example.test",
+              schoolHoursReminderSourceId: "ed_root",
+            },
+            {
+              id: "ed_root",
+              category: "school_hours",
+              schoolHoursReportId: "shr_1",
+              recipient: "office@example.test",
+              schoolHoursReminderSourceId: null,
+            },
+          ]
+        : [],
+    },
+    schema: schemaRows,
+    trigger: triggerRow,
+    capabilityFingerprints: [],
+    referenceIdentities: {},
+    authorityFingerprints: [],
+  });
+
+  const executed: { sql: string; values?: unknown[] }[] = [];
+  let simulatedActualEpoch = 2;
+  const target: OperatorSql = {
+    async query(sqlText, values) {
+      executed.push({ sql: sqlText, values });
+      if (sqlText.includes("to_regclass")) return { rows: [{ dirty: false, maintenance: false }] };
+      if (sqlText.includes("information_schema.columns")) return { rows: schemaRows };
+      if (sqlText.includes("FROM pg_enum")) return { rows: enumRows };
+      if (sqlText.includes("FROM pg_trigger")) return { rows: [triggerRow] };
+      if (sqlText.startsWith('SELECT id,"sessionVersion","refreshAuthorityRevision" FROM public."User"')) {
+        return {
+          rows: [
+            { id: "u_retired", sessionVersion: simulatedActualEpoch, refreshAuthorityRevision: 1 },
+            { id: "u_survivor", sessionVersion: simulatedActualEpoch, refreshAuthorityRevision: 1 },
+          ],
+        };
+      }
+      if (sqlText.startsWith("SELECT ") && sqlText.includes('FROM public."User" ORDER BY id LIMIT 10001')) {
+        return {
+          rows: [
+            baseAccount("u_retired", "u_survivor", simulatedActualEpoch + 1),
+            baseAccount("u_survivor", null, simulatedActualEpoch + 1),
+          ].map((acc) => ({ ...acc, refreshAuthorityRevision: 2 })),
+        };
+      }
+      if (sqlText.startsWith("WITH bounded AS MATERIALIZED (SELECT t AS rec FROM public.")) {
+        return { rows: [{ count: "0", fingerprint: emptyDigest }] };
+      }
+      if (sqlText.includes('WHERE "passwordHash" IS NOT NULL')) {
+        return { rows: [{ count: "0" }] };
+      }
+      return { rows: [] };
+    },
+    async close() {
+      executed.push({ sql: "CLOSE" });
+    },
+  };
+
+  await reconcileSecuritySnapshot(target, makeSnapshot(2, true), makeSnapshot(1, false));
+
+  // 1. replaceRows uses single-statement jsonb_populate_recordset for multi-row ProgramFeature.
+  const featureInserts = executed.filter((q) =>
+    q.sql.includes('INSERT INTO public."ProgramFeature"'),
+  );
+  assert.equal(featureInserts.length, 1);
+  assert.match(featureInserts[0]!.sql, /jsonb_populate_recordset\(NULL::public\."ProgramFeature",\$1::jsonb\)/);
+
+  // 2. EmailDelivery keeps per-row self-FK topological inserts (root before child), NOT recordset.
+  const deliveryInserts = executed.filter((q) =>
+    q.sql.includes('INSERT INTO public."EmailDelivery"'),
+  );
+  assert.equal(deliveryInserts.length, 2);
+  assert.match(deliveryInserts[0]!.sql, /jsonb_populate_record\(NULL::public\."EmailDelivery"/);
+  assert.ok(String(deliveryInserts[0]!.values?.[0]).includes("ed_root"));
+  assert.ok(String(deliveryInserts[1]!.values?.[0]).includes("ed_child"));
+
+  // 3. User updates merge "passwordHash"=NULL into a single UPDATE per account in credentialRetirementOrder (retired before survivor).
+  const userProfileUpdates = executed.filter((q) =>
+    q.sql.startsWith('UPDATE public."User" t SET ') && q.sql.includes('"passwordHash"=NULL'),
+  );
+  assert.equal(userProfileUpdates.length, 2);
+  assert.ok(String(userProfileUpdates[0]!.values?.[0]).includes('"id":"u_retired"'));
+  assert.ok(String(userProfileUpdates[1]!.values?.[0]).includes('"id":"u_survivor"'));
+  assert.equal(
+    executed.some((q) => q.sql === 'UPDATE public."User" SET "passwordHash"=NULL WHERE id=$1'),
+    false,
+    "Must not issue separate passwordHash=NULL UPDATE queries",
+  );
+
+  // 4. Epoch updates batch into a single unnest(...) UPDATE before trigger re-enable.
+  const epochUpdates = executed.filter((q) =>
+    q.sql.includes('FROM unnest($1::text[],$2::int[],$3::int[])'),
+  );
+  assert.equal(epochUpdates.length, 1);
+  assert.deepEqual(epochUpdates[0]!.values, [
+    ["u_retired", "u_survivor"],
+    [3, 3],
+    [2, 2],
+  ]);
+
+  // 5. Epoch overflow guard rejects before executing unnest UPDATE.
+  executed.length = 0;
+  simulatedActualEpoch = 2147483647;
+  await assert.rejects(
+    reconcileSecuritySnapshot(target, makeSnapshot(2), makeSnapshot(1)),
+    (error) => error instanceof OperatorError && error.message === "RECOVERY_SECURITY_EPOCH_EXHAUSTED",
+  );
+  assert.equal(
+    executed.some((q) => q.sql.includes("FROM unnest(")),
+    false,
+    "Overflow must throw before issuing epoch unnest UPDATE",
   );
 });

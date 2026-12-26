@@ -420,7 +420,9 @@ const timingMiddleware = t.middleware(async ({ next, path, type }) => {
     result = await next();
   } catch (error) {
     const errMs = Date.now() - start;
-    recordTrpcRequest(path, type, false, errMs / 1000);
+    if (path !== "health") {
+      recordTrpcRequest(path, type, false, errMs / 1000);
+    }
     if (
       !t._config.isDev &&
       process.env.NODE_ENV !== "test" &&
@@ -457,7 +459,9 @@ const timingMiddleware = t.middleware(async ({ next, path, type }) => {
     };
   }
 
-  recordTrpcRequest(path, type, result.ok, ms / 1000);
+  if (path !== "health") {
+    recordTrpcRequest(path, type, result.ok, ms / 1000);
+  }
 
   if (t._config.isDev) {
     console.log(

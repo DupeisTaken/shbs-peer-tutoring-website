@@ -18,6 +18,10 @@ x-app-slot: &app-slot
     # Let src/instrumentation.ts drain background workers and close DB/SMTP pools
     # on SIGTERM/SIGINT before exiting inside the 20s stop_grace_period.
     NEXT_MANUAL_SIG_HANDLE: "1"
+    # Keep Node HTTP keep-alive above Caddy's 45s upstream keepalive and below Node's 60s headersTimeout.
+    KEEP_ALIVE_TIMEOUT: "55000"
+    # Minimum shutdown settle window (within 10s drain) so Caddy's 2s x 2 active healthcheck sees 503.
+    SHUTDOWN_PRE_DRAIN_MS: ${SHUTDOWN_PRE_DRAIN_MS:-5000}
     # Migrations are applied in a one-shot pre-cutover container by scripts/deploy.sh.
     SKIP_MIGRATIONS: "1"
     # App talks to the db service over the internal network.
@@ -27,12 +31,22 @@ x-app-slot: &app-slot
     SIGNUP_TRUST_PROXY: "true"
     AUTH_URL: https://${DOMAIN}
   mem_limit: ${APP_MEM_LIMIT:-1024m}
+  oom_score_adj: 200
   expose:
     - "3000" # internal only — NOT published to the host
   healthcheck:
     test:
       [
         "CMD",
+        "env",
+        "-u",
+        "http_proxy",
+        "-u",
+        "HTTP_PROXY",
+        "-u",
+        "all_proxy",
+        "-u",
+        "ALL_PROXY",
         "wget",
         "-q",
         "-T",

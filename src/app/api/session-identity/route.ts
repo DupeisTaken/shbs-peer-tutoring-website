@@ -3,7 +3,10 @@ import { auth } from "~/server/auth";
 import { trustedClientIp } from "~/server/auth/client-ip";
 import { sessionIdentity } from "~/lib/session-identity";
 import { rateLimit } from "~/server/rate-limit";
-import { withInFlightRequest } from "~/server/shutdown";
+import {
+  ShutdownAdmissionClosedError,
+  withInFlightRequest,
+} from "~/server/shutdown";
 
 const IDENTITY_WINDOW_MS = 60_000;
 const IDENTITY_MAX_PER_IP = 240;
@@ -66,5 +69,19 @@ export async function GET(request?: Request) {
       return new Response(null, { status: 304, headers });
     }
     return Response.json({ identity }, { headers });
+  }).catch((error: unknown) => {
+    if (error instanceof ShutdownAdmissionClosedError) {
+      return Response.json(
+        { error: "Service shutting down" },
+        {
+          status: 503,
+          headers: {
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+          },
+        },
+      );
+    }
+    throw error;
   });
 }

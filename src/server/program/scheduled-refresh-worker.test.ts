@@ -1,8 +1,36 @@
+import type { EventEmitter } from "node:events";
+import type * as PgModule from "pg";
 import { afterEach, expect, it, vi } from "vitest";
 
 const domain = vi.hoisted(() => ({
   sweep: vi.fn<() => Promise<unknown>>(),
 }));
+
+const pgMock = vi.hoisted(() => ({
+  nextQueryImpl: undefined as (() => Promise<void>) | undefined,
+}));
+
+vi.mock("pg", async (importOriginal) => {
+  const actual = await importOriginal<typeof PgModule>();
+  const { EventEmitter: NodeEventEmitter } = await import("node:events");
+  class FakePgClient extends NodeEventEmitter {
+    connect = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
+    query = vi.fn<() => Promise<void>>();
+    end = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
+
+    constructor() {
+      super();
+      const queryImpl = pgMock.nextQueryImpl;
+      pgMock.nextQueryImpl = undefined;
+      this.query.mockImplementation(() => queryImpl?.() ?? Promise.resolve());
+    }
+  }
+  return {
+    ...actual,
+    Client: FakePgClient as unknown as typeof PgModule.Client &
+      (new () => EventEmitter),
+  };
+});
 
 vi.mock("~/server/db", () => ({ db: { synthetic: true } }));
 vi.mock("./scheduled-refresh", () => ({
@@ -15,16 +43,26 @@ import {
   stopScheduledRefreshWorker,
   wakeScheduledRefreshWorker,
 } from "./scheduled-refresh-worker";
-import { setPgListenerConnectedForTest } from "~/server/realtime/notify-bus";
+import {
+  isPgListenerConnected,
+  resetNotifyBusForTest,
+  setPgListenerConnectedForTest,
+  startPgListener,
+  stopPgListener,
+  subscribePgReconnect,
+  waitForPgListenerReady,
+} from "~/server/realtime/notify-bus";
 
 const state = globalThis as typeof globalThis & {
   scheduledRefreshWorker?: ReturnType<typeof setInterval>;
+  scheduledRefreshWorkerToken?: symbol;
   scheduledRefreshShutdown?: boolean;
   scheduledRefreshActiveTick?: Promise<void>;
   scheduledRefreshRunning?: boolean;
   scheduledRefreshNextAllowedAt?: number;
   scheduledRefreshWakeGeneration?: number;
   scheduledRefreshWakePending?: boolean;
+  scheduledRefreshInitialTimer?: ReturnType<typeof setTimeout>;
   scheduledRefreshFollowUpTimer?: ReturnType<typeof setTimeout>;
   scheduledRefreshRunNow?: () => void;
 };
@@ -32,19 +70,28 @@ const state = globalThis as typeof globalThis & {
 afterEach(async () => {
   await stopScheduledRefreshWorker();
   if (state.scheduledRefreshWorker) clearInterval(state.scheduledRefreshWorker);
+  if (state.scheduledRefreshInitialTimer) {
+    clearTimeout(state.scheduledRefreshInitialTimer);
+  }
   if (state.scheduledRefreshFollowUpTimer) {
     clearTimeout(state.scheduledRefreshFollowUpTimer);
   }
   delete state.scheduledRefreshWorker;
+  delete state.scheduledRefreshWorkerToken;
   delete state.scheduledRefreshShutdown;
   delete state.scheduledRefreshActiveTick;
   delete state.scheduledRefreshRunning;
   delete state.scheduledRefreshNextAllowedAt;
   delete state.scheduledRefreshWakeGeneration;
   delete state.scheduledRefreshWakePending;
+  delete state.scheduledRefreshInitialTimer;
   delete state.scheduledRefreshFollowUpTimer;
   delete state.scheduledRefreshRunNow;
+  await stopPgListener();
+  resetNotifyBusForTest();
+  pgMock.nextQueryImpl = undefined;
   setPgListenerConnectedForTest(false);
+  vi.unstubAllEnvs();
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -394,5 +441,109 @@ it("does not let a draining pre-stop tick clobber a restarted worker's running s
   } finally {
     finishTick1?.();
     finishTick2?.();
+  }
+});
+
+it("anchors recurring cadence to staggered startup, handles early wake, and clears timers on stop", async () => {
+  vi.useFakeTimers();
+  domain.sweep
+    .mockReset()
+    .mockResolvedValueOnce({ nextCheckDelayMs: 60_000 })
+    .mockResolvedValue({ nextCheckDelayMs: 60_000 });
+
+  // 1. Staggered start is idempotent and anchors 30s cadence to t=1500ms so 60s delay fires at t=61_500ms (not skipped to 90s).
+  startScheduledRefreshWorker({ initialDelayMs: 1_500 });
+  startScheduledRefreshWorker({ initialDelayMs: 1_500 });
+  expect(domain.sweep).not.toHaveBeenCalled();
+
+  await vi.advanceTimersByTimeAsync(1_500);
+  expect(domain.sweep).toHaveBeenCalledTimes(1);
+
+  await vi.advanceTimersByTimeAsync(59_999);
+  expect(domain.sweep).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(domain.sweep).toHaveBeenCalledTimes(2);
+  await stopScheduledRefreshWorker();
+  expect(vi.getTimerCount()).toBe(0);
+
+  // 2. Early immediate wake cancels initialTimer without double-firing.
+  domain.sweep.mockReset().mockResolvedValue(undefined);
+  startScheduledRefreshWorker({ initialDelayMs: 1_500 });
+  await vi.advanceTimersByTimeAsync(400);
+  wakeScheduledRefreshWorker({ immediate: true });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(domain.sweep).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(1_500);
+  expect(domain.sweep).toHaveBeenCalledTimes(1);
+  await stopScheduledRefreshWorker();
+  expect(vi.getTimerCount()).toBe(0);
+
+  // 3. Stopping before initialDelayMs fires leaves zero timers.
+  domain.sweep.mockReset().mockResolvedValue(undefined);
+  startScheduledRefreshWorker({ initialDelayMs: 1_500 });
+  await stopScheduledRefreshWorker();
+  expect(vi.getTimerCount()).toBe(0);
+  await vi.advanceTimersByTimeAsync(40_000);
+  expect(domain.sweep).not.toHaveBeenCalled();
+});
+
+it("wakes immediately instead of sleeping 1 hour when delayed initial LISTEN completes mid-first-sweep", async () => {
+  vi.useFakeTimers();
+  vi.spyOn(console, "info").mockImplementation(() => undefined);
+  vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  vi.stubEnv("VITEST", "");
+  vi.stubEnv("NODE_ENV", "production");
+
+  let resolveInitialListen!: () => void;
+  pgMock.nextQueryImpl = () =>
+    new Promise<void>((resolve) => {
+      resolveInitialListen = resolve;
+    });
+
+  let finishFirstSweep: (() => void) | undefined;
+  domain.sweep
+    .mockReset()
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishFirstSweep = () => resolve({ nextWakeAt: null });
+        }),
+    )
+    .mockResolvedValue({ nextWakeAt: null });
+
+  const unsub = subscribePgReconnect(() => {
+    wakeScheduledRefreshWorker({ immediate: true });
+  });
+  try {
+    startPgListener("postgresql://postgres:password@127.0.0.1:5432/test");
+    await Promise.resolve();
+
+    // Startup readiness wait times out before initial LISTEN settles.
+    const readyPromise = waitForPgListenerReady(50);
+    await vi.advanceTimersByTimeAsync(50);
+    await expect(readyPromise).resolves.toBe(false);
+    expect(isPgListenerConnected()).toBe(false);
+
+    // Worker starts and reads an idle snapshot while LISTEN is still connecting.
+    startScheduledRefreshWorker();
+    expect(domain.sweep).toHaveBeenCalledTimes(1);
+
+    // Initial LISTEN finishes BEFORE sweep #1 returns (making isPgListenerConnected() true).
+    resolveInitialListen();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(isPgListenerConnected()).toBe(true);
+
+    // Sweep #1 returns idle — without the catch-up wake it would sleep for 3,600s.
+    finishFirstSweep?.();
+    finishFirstSweep = undefined;
+    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Catch-up wake triggers an immediate follow-up sweep instead of sleeping an hour.
+    expect(domain.sweep).toHaveBeenCalledTimes(2);
+  } finally {
+    finishFirstSweep?.();
+    unsub();
   }
 });

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TRPCError } from "@trpc/server";
+import type * as ShutdownModule from "~/server/shutdown";
 import {
   peekRateLimit,
   resetRateLimitsForTest,
@@ -18,9 +19,13 @@ vi.mock("~/server/auth/request-token", () => ({
   readRequestSessionToken: mocks.readRequestSessionToken,
 }));
 vi.mock("~/server/db", () => ({ db: { synthetic: true } }));
-vi.mock("~/server/shutdown", () => ({
-  withInFlightRequest: <T,>(fn: () => Promise<T>) => fn(),
-}));
+vi.mock("~/server/shutdown", async (importOriginal) => {
+  const actual = await importOriginal<typeof ShutdownModule>();
+  return {
+    ...actual,
+    withInFlightRequest: <T,>(fn: () => Promise<T>) => fn(),
+  };
+});
 vi.mock("~/server/session-planning/poll-fingerprint", () => ({
   readSchedulePollFingerprint: mocks.readSchedulePollFingerprint,
 }));

@@ -6,7 +6,10 @@ import { toResponseBytes } from "~/server/binary-body";
 import { db } from "~/server/db";
 import { readHomeImageWithCache } from "~/server/home/image-cache";
 import { rateLimit } from "~/server/rate-limit";
-import { withInFlightRequest } from "~/server/shutdown";
+import {
+  ShutdownAdmissionClosedError,
+  withInFlightRequest,
+} from "~/server/shutdown";
 
 const IMAGE_WINDOW_MS = 60_000;
 const IMAGE_MAX_PER_IP = 120;
@@ -134,5 +137,10 @@ export async function GET(
         ETag: etag,
       },
     });
+  }).catch((error: unknown) => {
+    if (error instanceof ShutdownAdmissionClosedError) {
+      return serviceUnavailableResponse();
+    }
+    throw error;
   });
 }

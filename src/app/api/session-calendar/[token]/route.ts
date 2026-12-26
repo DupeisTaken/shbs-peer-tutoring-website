@@ -3,7 +3,10 @@ import { trustedClientIp } from "~/server/auth/client-ip";
 import { db } from "~/server/db";
 import { peekRateLimit, rateLimit } from "~/server/rate-limit";
 import { sessionCalendarFeed } from "~/server/session-planning-calendar";
-import { withInFlightRequest } from "~/server/shutdown";
+import {
+  ShutdownAdmissionClosedError,
+  withInFlightRequest,
+} from "~/server/shutdown";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -111,5 +114,13 @@ export async function GET(
       // Never log/reflect a capability, roster identity, database or configuration exception.
       return new Response("Calendar temporarily unavailable.", { status: 503, headers });
     }
+  }).catch((error: unknown) => {
+    if (error instanceof ShutdownAdmissionClosedError) {
+      return new Response("Calendar temporarily unavailable.", {
+        status: 503,
+        headers,
+      });
+    }
+    throw error;
   });
 }

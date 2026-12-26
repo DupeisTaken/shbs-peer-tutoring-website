@@ -17,6 +17,13 @@ import type {
   ReceiptTable,
 } from "./receipt-guard-metadata";
 
+const EMPTY_CAPABILITY_FINGERPRINT =
+  "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945";
+
+const isReadOnlySnapshotQuery = (sql: string) =>
+  /^(?:SELECT|WITH)\b/.test(sql) &&
+  !/\b(?:INSERT|UPDATE|DELETE|ALTER|DROP|TRUNCATE)\b/i.test(sql);
+
 function fixture(
   options: { restriction?: Date; tooLarge?: boolean; fail?: boolean } = {},
 ) {
@@ -85,14 +92,12 @@ describe("operator security reconciliation evidence", () => {
                 },
               ],
             };
-          if (sql.includes("SELECT count(*)::text AS count"))
-            return { rows: [{ count: "0" }] };
-          if (sql.includes("SELECT encode(sha256("))
+          if (sql.includes("WITH bounded AS MATERIALIZED"))
             return {
               rows: [
                 {
-                  fingerprint:
-                    "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+                  count: "0",
+                  fingerprint: EMPTY_CAPABILITY_FINGERPRINT,
                 },
               ],
             };
@@ -181,6 +186,10 @@ describe("operator security reconciliation evidence", () => {
             };
           if (sql.includes('FROM public."ImportedRecordProvenance"'))
             return { rows: records.map((row) => ({ row })) };
+          if (sql.includes("WITH bounded AS MATERIALIZED"))
+            return {
+              rows: [{ count: "0", fingerprint: EMPTY_CAPABILITY_FINGERPRINT }],
+            };
           if (sql.includes("count(*)")) return { rows: [{ count: "0" }] };
           return { rows: [] };
         },
@@ -247,6 +256,10 @@ describe("operator security reconciliation evidence", () => {
             };
           if (sql.includes('FROM public."ArchiveProvenanceReceipt"'))
             return { rows: records.map((row) => ({ row })) };
+          if (sql.includes("WITH bounded AS MATERIALIZED"))
+            return {
+              rows: [{ count: "0", fingerprint: EMPTY_CAPABILITY_FINGERPRINT }],
+            };
           if (sql.includes("count(*)")) return { rows: [{ count: "0" }] };
           return { rows: [] };
         },
@@ -336,6 +349,10 @@ describe("operator security reconciliation evidence", () => {
                   },
                 },
               ],
+            };
+          if (sql.includes("WITH bounded AS MATERIALIZED"))
+            return {
+              rows: [{ count: "0", fingerprint: EMPTY_CAPABILITY_FINGERPRINT }],
             };
           if (sql.includes("count(*)")) return { rows: [{ count: "0" }] };
           return { rows: [] };
@@ -612,9 +629,9 @@ function translationReceiptDatabase(
       }
       if (sql.includes("to_regclass"))
         return { rows: [{ dirty: false, maintenance: false }] };
+      if (sql.includes("WITH bounded AS MATERIALIZED"))
+        return { rows: [{ count: "0", fingerprint: "0".repeat(64) }] };
       if (sql.includes("count(*)")) return { rows: [{ count: "0" }] };
-      if (sql.includes("AS fingerprint"))
-        return { rows: [{ fingerprint: "0".repeat(64) }] };
       return { rows: [] };
     },
     async close() {
@@ -673,7 +690,7 @@ describe("translation terminal evidence in whole-site reconciliation", () => {
                 sql.includes('"TranslationIntentReceipt"'),
               ),
             ).toBe(false);
-          expect(mock.queries.every((sql) => /^SELECT\b/.test(sql))).toBe(true);
+          expect(mock.queries.every(isReadOnlySnapshotQuery)).toBe(true);
         }
   });
 
@@ -800,7 +817,7 @@ describe("translation terminal evidence in whole-site reconciliation", () => {
           "UNREVIEWED_RECEIPT_GUARD_METADATA",
         );
         for (const mock of fixtures)
-          expect(mock.queries.every((sql) => /^SELECT\b/.test(sql))).toBe(true);
+          expect(mock.queries.every(isReadOnlySnapshotQuery)).toBe(true);
       }
     }
   });
@@ -1062,9 +1079,9 @@ function excuseReconcileDatabase(
           throw new Error("SessionTuteeExcuse must only be read during snapshot");
         return { rows: (options.excuses ?? []).map((row) => ({ row })) };
       }
+      if (sql.includes("WITH bounded AS MATERIALIZED"))
+        return { rows: [{ count: "0", fingerprint: "0".repeat(64) }] };
       if (sql.includes("count(*)")) return { rows: [{ count: "0" }] };
-      if (sql.includes("AS fingerprint"))
-        return { rows: [{ fingerprint: "0".repeat(64) }] };
       return { rows: [] };
     },
     async close() {
@@ -1124,7 +1141,7 @@ describe("SessionTuteeExcuse authority in whole-site reconciliation (#1394)", ()
       expect(JSON.stringify(upgradedSnapshot)).not.toContain(
         sampleExcuse.reviewNote,
       );
-      expect(upgraded.queries.every((sql) => /^SELECT\b/.test(sql))).toBe(true);
+      expect(upgraded.queries.every(isReadOnlySnapshotQuery)).toBe(true);
     }
   });
 
@@ -1217,6 +1234,43 @@ describe("SessionTuteeExcuse authority in whole-site reconciliation (#1394)", ()
       })),
     });
     await expect(readReconciliationSnapshot(oversized.db)).rejects.toThrow(
+      "SECURITY_MANIFEST_TOO_LARGE",
+    );
+  });
+
+  it("rejects capability tables exceeding 10000 rows from the single-pass bounded CTE", async () => {
+    const metadata = reviewedRecoverySchemaMetadata;
+    const db: OperatorSql = {
+      async query(sql) {
+        if (sql.includes("information_schema"))
+          return { rows: metadata.identityLegacyDeclineColumns };
+        if (sql.includes("pg_enum")) return { rows: metadata.enums };
+        if (sql.includes("pg_trigger"))
+          return {
+            rows: [
+              {
+                tgenabled: "O",
+                tgtype: 19,
+                proname: "advance_account_session_version",
+                definition: "synthetic-reviewed-trigger",
+                function: "synthetic-reviewed-function",
+              },
+            ],
+          };
+        if (sql.includes("WITH bounded AS MATERIALIZED")) {
+          if (sql.includes('FROM public."PasswordResetToken"'))
+            return { rows: [{ count: "10001", fingerprint: null }] };
+          return {
+            rows: [{ count: "0", fingerprint: EMPTY_CAPABILITY_FINGERPRINT }],
+          };
+        }
+        return { rows: [] };
+      },
+      async close() {
+        throw new Error("Caller owns the synthetic SQL connection");
+      },
+    };
+    await expect(readReconciliationSnapshot(db)).rejects.toThrow(
       "SECURITY_MANIFEST_TOO_LARGE",
     );
   });

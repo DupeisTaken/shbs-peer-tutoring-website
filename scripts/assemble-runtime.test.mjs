@@ -4,6 +4,7 @@ import {
   chmodSync,
   existsSync,
   lstatSync,
+  lutimesSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -12,6 +13,7 @@ import {
   realpathSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { createServer } from "node:net";
@@ -916,4 +918,106 @@ test("consolidated --app-root mode prunes build/studio/non-Postgres bloat and de
   assert.equal(isAllowlistedRemovedRuntimePath("node_modules/next/dist/server/index.js"), false);
   assert.equal(isAllowlistedRemovedRuntimePath("node_modules/"), false);
   assert.equal(isAllowlistedRemovedRuntimePath("server.js"), false);
+});
+
+test("consolidated --app-root mode normalizes dependency mtimes to epoch across rebuilds without mutating sources", (t) => {
+  const buildRun = (label, timestampMs) => {
+    const f = fixture(t);
+    const appRoot = path.join(f.directory, `app-root-${label}`);
+    mkdirSync(appRoot);
+    put(f.standalone, "server.js", "server");
+    put(f.standalone, "node_modules/next/dist/server/index.js", "slim next runtime");
+    put(f.production, "tsx/package.json", JSON.stringify({ name: "tsx" }));
+    put(f.production, "tsx/dist/cli.mjs", "tsx cli");
+    put(f.production, "pg/package.json", JSON.stringify({ name: "pg" }));
+    put(f.production, "pg/lib/nested/client.js", "pg client");
+    mkdirSync(path.join(f.production, ".bin"), { recursive: true });
+    let hasSymlink = true;
+    try {
+      symlinkSync(
+        "../tsx/dist/cli.mjs",
+        path.join(f.production, ".bin", "tsx"),
+        "file",
+      );
+    } catch (error) {
+      if (!["EPERM", "EACCES", "ENOSYS"].includes(error.code)) throw error;
+      hasSymlink = false;
+    }
+
+    put(
+      appRoot,
+      "package.json",
+      JSON.stringify({
+        scripts: {
+          "admin:create": "tsx scripts/cli.ts",
+          "identity:reconcile": "tsx scripts/cli.ts",
+          recovery: "tsx scripts/cli.ts",
+        },
+        dependencies: { tsx: "1", pg: "1" },
+      }),
+    );
+    put(appRoot, "tsconfig.json", "{}");
+    put(appRoot, "prisma.config.ts", "export default {};\n");
+    put(appRoot, "entrypoint.sh", "#!/bin/sh\nexec node server.js\n");
+    put(appRoot, ".next/static/chunks/main.js", "static chunk");
+    put(appRoot, "public/icon.png", "icon");
+    put(appRoot, "generated/prisma/index.js", "generated client");
+    put(appRoot, "prisma/schema.prisma", "datasource db {}\n");
+    put(appRoot, "scripts/cli.ts", 'import "pg";\n');
+
+    // Stamp distinct wall-clock timestamps across every source file, symlink, and nested directory.
+    const stamp = new Date(timestampMs);
+    const stampTree = (rootDir) => {
+      const dirs = [];
+      const walk = (dir) => {
+        dirs.push(dir);
+        for (const name of readdirSync(dir)) {
+          const full = path.join(dir, name);
+          const meta = lstatSync(full);
+          if (meta.isDirectory()) {
+            walk(full);
+          } else if (meta.isSymbolicLink()) {
+            lutimesSync(full, stamp, stamp);
+          } else {
+            utimesSync(full, stamp, stamp);
+          }
+        }
+      };
+      walk(rootDir);
+      for (const dir of dirs.reverse()) {
+        utimesSync(dir, stamp, stamp);
+      }
+    };
+    stampTree(f.standalone);
+    stampTree(f.production);
+
+    const standaloneBefore = inventory(f.standalone);
+    const productionBefore = inventory(f.production);
+    const result = assembleRuntime(f.standalone, f.production, f.output, { appRoot });
+
+    // Source metadata must remain completely untouched (no linkSync or source utimes).
+    assert.deepEqual(inventory(f.standalone), standaloneBefore);
+    assert.deepEqual(inventory(f.production), productionBefore);
+    return { depsInventory: inventory(result.dependenciesPath), hasSymlink };
+  };
+
+  const first = buildRun("a", 1_700_000_000_000);
+  const second = buildRun("b", 1_750_000_000_000);
+  assert.deepEqual(first.depsInventory, second.depsInventory);
+  assert.ok(first.depsInventory.length > 0);
+  for (const entry of first.depsInventory) {
+    assert.equal(
+      entry.mtime,
+      0,
+      `Expected epoch mtime=0 on ${entry.relative || "<root>"} (${entry.type}), got ${entry.mtime}`,
+    );
+  }
+  if (first.hasSymlink) {
+    const binLink = first.depsInventory.find(
+      (entry) => entry.relative === path.join(".bin", "tsx"),
+    );
+    assert.equal(binLink?.type, "symlink");
+    assert.equal(binLink?.value.replace(/\\/g, "/"), "../tsx/dist/cli.mjs");
+    assert.equal(binLink?.mtime, 0);
+  }
 });

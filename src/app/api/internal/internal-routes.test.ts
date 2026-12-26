@@ -345,4 +345,27 @@ describe("internal observability routes", () => {
       expect(authedProxied.status, `${label} authed proxied`).toBe(200);
     }
   });
+
+  it("serves GET /api/internal/metrics from in-memory registry with zero SQL during shutdown while keeping auth first", async () => {
+    vi.stubEnv("OPS_METRICS_TOKEN", "ops-shutdown-token");
+    markShuttingDown();
+
+    const unauth = await getMetrics(
+      new Request("http://localhost/api/internal/metrics"),
+    );
+    expect(unauth.status).toBe(401);
+    expect(mocks.queryRaw).not.toHaveBeenCalled();
+
+    const res = await getMetrics(
+      new Request("http://localhost/api/internal/metrics", {
+        headers: { authorization: "Bearer ops-shutdown-token" },
+      }),
+    );
+    expect(res.status).toBe(200);
+    expect(mocks.queryRaw).not.toHaveBeenCalled();
+    expect(getInFlightRequestCount()).toBe(0);
+    const body = await res.text();
+    expect(body).toContain("# TYPE shbs_db_pool_connections gauge");
+    expect(body).toContain("# TYPE shbs_nodejs_memory_bytes gauge");
+  });
 });

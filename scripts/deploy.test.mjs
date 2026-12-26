@@ -36,6 +36,10 @@ function fixture(t, options = {}) {
     path.join(root, "scripts/deploy.sh"),
     path.join(directory, "scripts/deploy.sh"),
   );
+  writeFileSync(
+    path.join(directory, "scripts/check-migration-state.mjs"),
+    "// stubbed migration-state checker piped via stdin to stubbed docker\n",
+  );
   writeFileSync(path.join(directory, "docker-compose.yml"), "services: {}\n");
   writeFileSync(path.join(directory, "docker-compose.bluegreen.yml"), "services: {}\n");
   writeFileSync(path.join(directory, "Caddyfile"), "reverse_proxy app:3000\n");
@@ -74,8 +78,15 @@ target_dir="\${BACKUP_DIR:-$PWD/backups}"
 mkdir -p "$target_dir"
 archive="$target_dir/fixture-daily-20261103-030000-AAAAAAAAAA.sql.gz"
 printf 'fake-gzip-backup' > "$archive"
-sha="0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-printf '[backup] Published validated local backup: %s (sha256:%s)\\n' "$archive" "$sha"
+sha="$(/usr/bin/sha256sum "$archive" | awk '{print $1}')"
+if [[ "$SCENARIO" = backup-missing-sha256 ]]; then
+  printf '[backup] Published validated local backup: %s\\n' "$archive"
+else
+  printf '[backup] Published validated local backup: %s (sha256:%s)\\n' "$archive" "$sha"
+fi
+if [[ "$SCENARIO" = backup-corrupted-before-ddl ]]; then
+  printf 'tampered-gzip-backup' > "$archive"
+fi
 if [[ "$SCENARIO" = lock-before-ddl ]]; then
   mkdir -p "$target_dir/.backup.lock"
 fi
@@ -96,11 +107,31 @@ fi
   );
 
   const stubs = {};
-  for (const cmd of ["bash", "dirname", "mkdir", "rm", "rmdir", "chmod", "date", "sleep"]) {
+  for (const cmd of ["bash", "dirname", "mkdir", "rm", "rmdir", "chmod", "date", "sleep", "sha256sum", "awk"]) {
     stubs[cmd] = `#!/bin/bash\nexec /usr/bin/${cmd} "$@"\n`;
   }
+  stubs.sync = `#!/bin/bash
+printf 'sync %s\\n' "$*" >> calls.log
+if [[ "$SCENARIO" = sync-ledger-fail && "$*" == *"release-state.env"* ]]; then
+  echo "sync: ledger fsync I/O error" >&2
+  exit 1
+fi
+if [[ "$SCENARIO" = sync-upstream-dir-fail && "$*" == *".caddy-state"* && "$*" != *"upstream.caddy.tmp."* ]]; then
+  echo "sync: dir fsync I/O error" >&2
+  exit 1
+fi
+if [[ "$SCENARIO" = sync-hold-fail && "$*" == *".hold"* ]]; then
+  echo "sync: hold fsync I/O error" >&2
+  exit 1
+fi
+exit 0
+`;
 
   stubs.mv = `#!/bin/bash
+if [[ "$SCENARIO" = ledger-rename-fail && "$*" == *"release-state.env"* ]]; then
+  echo "mv: cannot move release-state.env: No space left on device" >&2
+  exit 1
+fi
 if [[ "$SCENARIO" = rollback-write-fail && "$*" == *"upstream.caddy"* ]]; then
   live="$(/usr/bin/cat caddy-live-upstream.txt 2>/dev/null || true)"
   if [[ "$live" = "app-green" ]]; then
@@ -141,8 +172,15 @@ if [[ "$1" = image ]]; then
   shift 2
   case "$sub" in
     inspect)
-      if [[ "$SCENARIO" = prune-inspect-fail ]]; then
+      if [[ "$SCENARIO" = rollback-missing-image || "$SCENARIO" = image-inspect-fail ]]; then
         exit 1
+      fi
+      if [[ "$SCENARIO" = prune-inspect-fail && -f caddy-reloaded.flag ]]; then
+        exit 1
+      fi
+      if [[ "$SCENARIO" = image-inspect-empty ]]; then
+        printf '\\n'
+        exit 0
       fi
       if [[ "$*" == *"{{.Created}}"* ]]; then
         target_img="\${@: -1}"
@@ -157,7 +195,16 @@ if [[ "$1" = image ]]; then
         fi
         exit 0
       fi
-      printf '%s\\n' "\${STUB_CURRENT_IMAGE_ID:-sha256:1111111111111111111111111111111111111111111111111111111111111111}"
+      last_arg="\${!#}"
+      if [[ "$last_arg" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+        printf '%s\\n' "$last_arg"
+      elif [[ -n "\${STUB_CURRENT_IMAGE_ID:-}" ]]; then
+        printf '%s\\n' "$STUB_CURRENT_IMAGE_ID"
+      elif [[ -n "\${STUB_IMAGE_ID:-}" ]]; then
+        printf 'sha256:%s\\n' "$STUB_IMAGE_ID"
+      else
+        printf '%s\\n' "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+      fi
       exit 0
       ;;
     rm)
@@ -179,6 +226,32 @@ if [[ "$1" = image ]]; then
   esac
 fi
 if [[ "$1" = inspect ]]; then
+  if [[ "$*" == *"State.OOMKilled"* ]]; then
+    case "$SCENARIO" in
+      slot-oom-killed)
+        printf 'false false true 137 0\\n'
+        exit 0
+        ;;
+      slot-crash-loop)
+        printf 'true true false 1 2\\n'
+        exit 0
+        ;;
+      slot-exited)
+        printf 'false false false 1 0\\n'
+        exit 0
+        ;;
+      *)
+        printf 'true false false 0 0\\n'
+        exit 0
+        ;;
+    esac
+  fi
+  if [[ "$*" == *"{{.Config.Image}}"* ]]; then
+    if [[ -n "\${STUB_PREVIOUS_IMAGE_REF:-}" ]]; then
+      printf '%s\\n' "$STUB_PREVIOUS_IMAGE_REF"
+    fi
+    exit 0
+  fi
   if [[ "$*" == *"{{.Image}}"* ]]; then
     target_cid="\${@: -1}"
     if [[ "$SCENARIO" = prune-container-inspect-fail && "$target_cid" = cid-current ]]; then
@@ -191,6 +264,21 @@ if [[ "$1" = inspect ]]; then
       cid-stopped) printf '%s\\n' "\${STUB_STOPPED_IMAGE_ID:-sha256:4444444444444444444444444444444444444444444444444444444444444444}" ;;
       cid-current) printf '%s\\n' "\${STUB_CURRENT_IMAGE_ID:-sha256:1111111111111111111111111111111111111111111111111111111111111111}" ;;
       cid-bad) exit 1 ;;
+      slot-cid-*)
+        if [[ "$SCENARIO" = active-inspect-fail ]]; then
+          exit 1
+        fi
+        slot_from_cid="\${target_cid#slot-cid-}"
+        if [[ -n "\${STUB_PREVIOUS_IMAGE_ID:-}" ]]; then
+          printf 'sha256:%s\\n' "$STUB_PREVIOUS_IMAGE_ID"
+        elif [[ -n "\${STUB_PREV_IMAGE_ID:-}" ]]; then
+          printf '%s\\n' "$STUB_PREV_IMAGE_ID"
+        elif [[ -f "slot-image-\${slot_from_cid}.txt" ]]; then
+          /usr/bin/cat "slot-image-\${slot_from_cid}.txt"
+        else
+          printf 'sha256:2222222222222222222222222222222222222222222222222222222222222222\\n'
+        fi
+        ;;
       *) exit 1 ;;
     esac
     exit 0
@@ -239,7 +327,14 @@ if [[ "$1" = compose ]]; then
         printf 'caddy-cid-123\\n'
         exit 0
       fi
-      if [[ "$*" == *"-a"* && "$*" == *"-q"* ]]; then
+      if [[ "$*" == *"--all -q"* ]]; then
+        if [[ "$SCENARIO" = slot-missing ]]; then
+          exit 0
+        fi
+        printf 'slot-cid-456\\n'
+        exit 0
+      fi
+      if [[ "$*" == *"-a -q"* ]]; then
         if [[ "$SCENARIO" = prune-slot-ps-fail ]]; then
           exit 1
         fi
@@ -253,6 +348,15 @@ if [[ "$1" = compose ]]; then
         fi
         exit 0
       fi
+      if [[ "$*" == *"-q"* ]]; then
+        if [[ "$SCENARIO" = active-inspect-multi-cid ]]; then
+          printf 'slot-cid-1\\nslot-cid-2\\n'
+          exit 0
+        fi
+        slot_arg="\${!#}"
+        printf 'slot-cid-%s\\n' "$slot_arg"
+        exit 0
+      fi
       if (( has_bluegreen == 0 )); then
         printf '%s\\n' "\${STUB_LEGACY_RUNNING_SERVICES-}"
       else
@@ -261,35 +365,64 @@ if [[ "$1" = compose ]]; then
       exit 0
       ;;
     run)
-      if [[ "$*" == *"migrate status"* ]]; then
+      if [[ "$*" == *"--input-type=module -"* ]]; then
+        if [[ -f ddl-applied.flag ]]; then
+          printf '{"status":"UP_TO_DATE","stateHash":"2222222222222222222222222222222222222222222222222222222222222222"}\\n'
+          exit 0
+        fi
+        if [[ "$SCENARIO" = advisory-hash-mutated-during-backoff && -f advisory-mutated.flag ]]; then
+          printf '{"status":"PENDING","stateHash":"9999999999999999999999999999999999999999999999999999999999999999","pendingMigrations":["20261103000000_add_ops"]}\\n'
+          exit 10
+        fi
         case "$SCENARIO" in
-          pending-migrations|migrate-fail|post-cutover-fail|lock-before-ddl)
-            echo "Following migration have not yet been applied:"
-            echo "20261103000000_add_ops"
-            exit 1
+          pending-migrations|migrate-fail|post-cutover-fail|lock-before-ddl|advisory-lock-retry|generic-p1002-no-retry|advisory-hash-mutated-during-backoff|backup-missing-sha256|backup-corrupted-before-ddl|sync-hold-fail)
+            printf '{"status":"PENDING","stateHash":"1111111111111111111111111111111111111111111111111111111111111111","pendingMigrations":["20261103000000_add_ops"]}\\n'
+            exit 10
             ;;
           failed-migration)
-            echo "Following migration have failed:"
-            echo "20261102000000_broken"
+            printf '{"status":"BLOCKED_FAILED","stateHash":"3333333333333333333333333333333333333333333333333333333333333333","failedMigrations":["20261102000000_broken"]}\\n'
             exit 1
             ;;
           diverged-migration)
-            echo "Your local migration history and the migrations table from your database are different:"
-            echo "The migrations from the database are not found locally in prisma/migrations:"
+            printf '{"status":"BLOCKED_DIVERGED","stateHash":"4444444444444444444444444444444444444444444444444444444444444444"}\\n'
             exit 1
             ;;
+          schema-ahead)
+            printf '{"status":"SCHEMA_AHEAD","stateHash":"5555555555555555555555555555555555555555555555555555555555555555","extraDbMigrations":["20261104000000_newer"]}\\n'
+            exit 20
+            ;;
+          mig-mismatched-rc)
+            printf '{"status":"UP_TO_DATE","stateHash":"1111111111111111111111111111111111111111111111111111111111111111"}\\n'
+            exit 1
+            ;;
+          mig-truncated-json)
+            printf '{"status":"UP_TO_DATE","stateHash":"1111111111111111111111111111111111111111111111111111111111111111"'
+            exit 0
+            ;;
+          mig-missing-hash)
+            printf '{"status":"PENDING"}\\n'
+            exit 10
+            ;;
+          mig-nested-status)
+            printf '{"nested":{"status":"UP_TO_DATE","stateHash":"1111111111111111111111111111111111111111111111111111111111111111"},"status":"BLOCKED_FAILED"}\\n'
+            exit 0
+            ;;
           status-error)
-            echo "Error: P1001 Can't reach database server"
+            echo "Error: P1001 Can't reach database server" >&2
             exit 1
             ;;
         esac
-        echo "Database schema is up to date!"
+        printf '{"status":"UP_TO_DATE","stateHash":"0000000000000000000000000000000000000000000000000000000000000000"}\\n'
         exit 0
       fi
       if [[ "$*" == *"migrate deploy"* ]]; then
-        if [[ "$*" != *"PRISMA_MIGRATE_PGOPTIONS=-c lock_timeout=5000 -c statement_timeout=60000"* ]]; then
-          echo "Missing PRISMA_MIGRATE_PGOPTIONS lock_timeout/statement_timeout" >&2
+        if [[ "$*" != *"PRISMA_MIGRATE_PGOPTIONS=-c lock_timeout=2000 -c statement_timeout=60000 -c idle_in_transaction_session_timeout=30000"* ]]; then
+          echo "Missing PRISMA_MIGRATE_PGOPTIONS lock_timeout/statement_timeout/idle_tx_timeout" >&2
           exit 92
+        fi
+        if [[ "$*" == *"PGOPTIONS=-c"* && "$*" != *"PRISMA_MIGRATE_PGOPTIONS="* ]]; then
+          echo "Unexpected dead PGOPTIONS env passed" >&2
+          exit 98
         fi
         # Verify both .deploy.lock and .backup.lock are held during DDL migration.
         if [[ ! -d "$PWD/.deploy.lock" ]]; then
@@ -302,19 +435,47 @@ if [[ "$1" = compose ]]; then
           exit 97
         fi
         printf 'ddl-locks-held\\n' >> calls.log
+        if [[ "$SCENARIO" = generic-p1002-no-retry ]]; then
+          echo "Error: P1002 The database server was reached but timed out." >&2
+          exit 1
+        fi
+        if [[ "$SCENARIO" = advisory-hash-mutated-during-backoff ]]; then
+          : > advisory-mutated.flag
+          echo "Error: P1002 pg_advisory_lock(72707369) timed out" >&2
+          exit 1
+        fi
+        if [[ "$SCENARIO" = advisory-lock-retry && ! -f advisory-retried.flag ]]; then
+          : > advisory-retried.flag
+          echo "Error: P1002 pg_advisory_lock(72707369) timed out" >&2
+          exit 1
+        fi
         if [[ "$SCENARIO" = migrate-fail ]]; then
           echo "Error: lock timeout exceeded" >&2
           exit 1
         fi
+        : > ddl-applied.flag
         echo "All migrations have been successfully applied."
         exit 0
       fi
       exit 0
       ;;
     up)
+      slot_arg="\${!#}"
+      if [[ "$slot_arg" == "app-blue" && -n "\${APP_BLUE_IMAGE:-}" ]]; then
+        printf '%s\\n' "$APP_BLUE_IMAGE" > "slot-image-app-blue.txt"
+      elif [[ "$slot_arg" == "app-green" && -n "\${APP_GREEN_IMAGE:-}" ]]; then
+        printf '%s\\n' "$APP_GREEN_IMAGE" > "slot-image-app-green.txt"
+      elif [[ "$slot_arg" == "app" && -n "\${APP_IMAGE:-}" ]]; then
+        printf '%s\\n' "$APP_IMAGE" > "slot-image-app.txt"
+      fi
       exit 0
       ;;
     exec)
+      if [[ "$*" == *"pg_stat_activity"* || "$*" == *"pg_index"* ]]; then
+        printf 'invalid_index|public|idx_broken|false\\n'
+        printf 'RAW_PSQL_STDERR_SHOULD_BE_SUPPRESSED\\n' >&2
+        exit 0
+      fi
       if [[ "$*" == *"caddy reload"* ]]; then
         active="$(/usr/bin/cat .caddy-state/upstream.caddy 2>/dev/null || true)"
         live="$(/usr/bin/cat caddy-live-upstream.txt 2>/dev/null || true)"
@@ -351,6 +512,10 @@ if [[ "$1" = compose ]]; then
         fi
         if [[ "$SCENARIO" = rollback-admin-unreachable && "$live" = "app-blue" && -f caddy-reloaded.flag ]]; then
           exit 1
+        fi
+        if [[ "$SCENARIO" = caddy-live-static-route ]]; then
+          printf '{"servers":{"srv0":{"routes":[{"handle":[{"handler":"static_response","body":"maintenance"}]}]}}}\\n'
+          exit 0
         fi
         printf '{"servers":{"srv0":{"routes":[{"handle":[{"handler":"reverse_proxy","upstreams":[{"dial":"%s:3000"}]}]}]}}}\\n' "$live"
         exit 0
@@ -395,11 +560,36 @@ printf 'curl %s [live=%s]\\n' "$*" "$live" >> calls.log
 if [[ "$SCENARIO" = rollback-health-fail ]]; then
   exit 22
 fi
+if [[ "$SCENARIO" = post-cutover-redirect ]]; then
+  printf '<html>Redirecting</html>\\n307'
+  exit 0
+fi
+if [[ "$SCENARIO" = post-cutover-bad-body ]]; then
+  printf '<html>200 Error Page</html>\\n200'
+  exit 0
+fi
+if [[ "$SCENARIO" = post-cutover-truncated-json ]]; then
+  printf '{"result":{"data":{"json":{"ok":true\\n200'
+  exit 0
+fi
+if [[ "$SCENARIO" = post-cutover-nested-ok ]]; then
+  printf '{"result":{"data":{"json":{"ok":false,"other":{"ok":true}}}}}\\n200'
+  exit 0
+fi
+if [[ "$SCENARIO" = post-cutover-string-ok ]]; then
+  printf '{"result":{"data":{"json":{"ok":"true"}}}}\\n200'
+  exit 0
+fi
+if [[ "$SCENARIO" = post-cutover-false-ok ]]; then
+  printf '{"result":{"data":{"json":{"ok":false}}}}\\n200'
+  exit 0
+fi
 if [[ "$SCENARIO" = post-cutover-fail || "$SCENARIO" = rollback-reload-fail || "$SCENARIO" = rollback-write-fail || "$SCENARIO" = rollback-upstream-mismatch || "$SCENARIO" = rollback-admin-unreachable ]]; then
   if [[ "$live" = "\${STUB_FAIL_LIVE_SLOT:-app-green}" ]]; then
     exit 22
   fi
 fi
+printf '{"result":{"data":{"json":{"ok":true}}}}\\n200'
 exit 0
 `;
 
@@ -434,6 +624,9 @@ exit 0
           DEPLOY_HEALTH_INTERVAL: "0",
           DEPLOY_VERIFY_RETRIES: "2",
           DEPLOY_VERIFY_INTERVAL: "0",
+          DEPLOY_DRAIN_DELAY: "0",
+          DEPLOY_MIN_AVAIL_RAM_MIB: "0",
+          DEPLOY_MIGRATE_RETRY_DELAY: "0",
           STUB_CADDY_MOUNTS: options.caddyMounts ?? "bluegreen",
           ...extraEnv,
         },
@@ -496,7 +689,7 @@ for (const scenario of ["failed-migration", "diverged-migration"]) {
     const f = fixture(t, { activeUpstream: "app-blue" });
     const res = f.run([immutableShaRef], scenario);
     assert.notEqual(res.status, 0);
-    assert.match(res.stderr, /Failed or diverged Prisma migration history/);
+    assert.match(res.stderr, /Failed, checksum-mismatched, or diverged Prisma migration history/);
     const calls = f.calls();
     assert.equal(calls.includes("backup"), false);
     assert.equal(calls.some((c) => c.includes("migrate deploy")), false);
@@ -524,6 +717,12 @@ test("migration failure aborts before cutover with zero downtime (active blue sl
   assert.match(res.stderr, /Migration failed before cutover/);
   const calls = f.calls();
   assert.ok(calls.includes("backup"), "must take pre-deploy backup before DDL");
+  assert.match(res.stderr, /invalid_index\|public\|idx_broken\|false/);
+  assert.equal(
+    res.stderr.includes("RAW_PSQL_STDERR_SHOULD_BE_SUPPRESSED"),
+    false,
+    "must keep raw psql stderr suppressed while forwarding sanitized stdout rows to stderr (M5)",
+  );
   assert.ok(
     existsSync(
       path.join(
@@ -537,7 +736,7 @@ test("migration failure aborts before cutover with zero downtime (active blue sl
     calls.some(
       (c) =>
         c.includes("migrate deploy") &&
-        c.includes("PRISMA_MIGRATE_PGOPTIONS=-c lock_timeout=5000 -c statement_timeout=60000"),
+        c.includes("PRISMA_MIGRATE_PGOPTIONS=-c lock_timeout=2000 -c statement_timeout=60000 -c idle_in_transaction_session_timeout=30000"),
     ),
   );
   assert.equal(calls.some((c) => c.includes(" up -d ")), false);
@@ -554,15 +753,16 @@ test("performs full blue->green cutover with persisted .caddy-state/upstream.cad
   const calls = f.calls();
   const storageIdx = calls.findIndex((c) => c.startsWith("storage "));
   const pullIdx = calls.findIndex((c) => c === `docker pull -- ${immutableDigestRef}`);
-  const statusIdx = calls.findIndex((c) => c.includes("migrate status"));
+  const statusIdx = calls.findIndex((c) => c.includes("run --rm -T --pull never") && c.includes("--input-type=module -"));
   const backupIdx = calls.findIndex((c) => c === "backup");
   const migrateIdx = calls.findIndex(
     (c) =>
+      c.includes("run --rm --pull never") &&
       c.includes("migrate deploy") &&
-      c.includes("PRISMA_MIGRATE_PGOPTIONS=-c lock_timeout=5000 -c statement_timeout=60000"),
+      c.includes("PRISMA_MIGRATE_PGOPTIONS=-c lock_timeout=2000 -c statement_timeout=60000 -c idle_in_transaction_session_timeout=30000"),
   );
   const upIdx = calls.findIndex(
-    (c) => c.includes(" up -d --no-deps --force-recreate app-green"),
+    (c) => c.includes(" up -d --pull never --no-deps --no-build --force-recreate app-green"),
   );
   const healthIdx = calls.findIndex(
     (c) => c.includes("exec -T app-green") && c.includes("/api/trpc/health"),
@@ -574,7 +774,7 @@ test("performs full blue->green cutover with persisted .caddy-state/upstream.cad
     (c) => c === "caddy-reload-target:reverse_proxy app-green:3000 {",
   );
   const verifyIdx = calls.findIndex(
-    (c) => c.startsWith("curl -fsS --max-time 10 -- https://tutoring.invalid/api/trpc/health"),
+    (c) => c.startsWith("curl -sS --max-time 10 -w") && c.includes("https://tutoring.invalid/api/trpc/health"),
   );
   const stopIdx = calls.findIndex((c) => c.includes(" stop --timeout 20 app-blue"));
 
@@ -635,7 +835,8 @@ test("post-cutover verification failure automatically rolls back .caddy-state/up
   const rollbackHealthVerify = calls.findIndex(
     (c, idx) =>
       idx > rollbackAdminVerify &&
-      c.startsWith("curl -fsS --max-time 10 -- https://tutoring.invalid/api/trpc/health") &&
+      c.startsWith("curl -sS --max-time 10 -w") &&
+      c.includes("https://tutoring.invalid/api/trpc/health") &&
       c.includes("[live=app-blue]"),
   );
   const stopGreen = calls.findIndex((c) => c.includes(" stop --timeout 20 app-green"));
@@ -989,17 +1190,25 @@ test("inline status probe accepts ready:true even when degraded:true (business q
   assert.ok(probeMatch, "expected inline /api/internal/status node probe in deploy.sh");
   assert.match(probeMatch[1], /AbortSignal\.timeout\(10000\)/);
 
-  const evaluatePayload = (status, payload) => {
-    const script = probeMatch[1].replace(
-      "fetch('http://127.0.0.1:3000/api/internal/status', { headers: h, signal: AbortSignal.timeout(10000) })",
-      `Promise.resolve({ status: ${status}, json: async () => (${JSON.stringify(payload)}) })`,
-    );
+  const evaluatePayload = (status, payload, signinStatus = 200) => {
+    const script = probeMatch[1]
+      .replace(
+        "fetch('http://127.0.0.1:3000/api/internal/status', { headers: h, signal: AbortSignal.timeout(10000) })",
+        `Promise.resolve({ status: ${status}, json: async () => (${JSON.stringify(payload)}) })`,
+      )
+      .replace(
+        "fetch('http://127.0.0.1:3000/signin', { redirect: 'manual', signal: AbortSignal.timeout(10000) })",
+        `Promise.resolve({ status: ${signinStatus}, text: async () => '<html>ok</html>' })`,
+      );
     return spawnSync(process.execPath, ["-e", script], { encoding: "utf8" }).status;
   };
 
   assert.equal(evaluatePayload(200, { ok: true, ready: true, degraded: false, shuttingDown: false }), 0);
   // Business-queue alert (ready: true, degraded: true) must NOT block blue/green cutover.
   assert.equal(evaluatePayload(200, { ok: false, ready: true, degraded: true, shuttingDown: false }), 0);
+  // 500 on /signin SSR warm-up MUST block cutover; 307 redirect passes.
+  assert.equal(evaluatePayload(200, { ok: true, ready: true, degraded: false, shuttingDown: false }, 500), 1);
+  assert.equal(evaluatePayload(200, { ok: true, ready: true, degraded: false, shuttingDown: false }, 307), 0);
   // Process/DB/worker readiness fault (ready: false) MUST block cutover.
   assert.equal(evaluatePayload(200, { ok: false, ready: false, degraded: true, shuttingDown: false }), 1);
   // Shutting down MUST block cutover even if HTTP 200.
@@ -1290,4 +1499,491 @@ test("preserves prior distinct tested release on same-image redeployment and fai
       `${label}: must skip pruning`,
     );
   }
+});
+
+test("skips old image pruning on --rollback even when unreferenced older repo images exist", (t) => {
+  const oldId = "sha256:" + "e".repeat(64);
+  const f = fixture(t, { activeUpstream: "app-blue" });
+  const deploy1 = f.run([immutableShaRef, "--skip-storage-check"], "normal");
+  assert.equal(deploy1.status, 0, deploy1.stderr);
+
+  const rb = f.run(["--rollback"], "normal", {
+    STUB_ALL_CONTAINER_IDS: "cid-current\n",
+    STUB_REPO_IMAGE_IDS: `${oldId}\n`,
+  });
+  assert.equal(rb.status, 0, rb.stderr);
+  assert.equal(
+    f.calls().some((c) => c.startsWith("docker image rm ")),
+    false,
+    "--rollback must never run post-cutover image pruning",
+  );
+});
+
+test("rejects blank OPS_METRICS_TOKEN, low physical MemAvailable, 3xx/non-health public verify, and OOM-killed slots; supports advisory retry and --rollback", (t) => {
+  // 1. Blank OPS_METRICS_TOKEN fails closed unless DEPLOY_ALLOW_BLANK_METRICS_TOKEN=1.
+  const fBlank = fixture(t, { activeUpstream: "app-blue" });
+  writeFileSync(path.join(fBlank.directory, ".env"), "DOMAIN='tutoring.invalid'\nPOSTGRES_DB='fixture'\nOPS_METRICS_TOKEN=''\n");
+  const blankRes = fBlank.run([immutableShaRef]);
+  assert.notEqual(blankRes.status, 0);
+  assert.match(blankRes.stderr, /OPS_METRICS_TOKEN must be configured/);
+
+  // 2. Low physical MemAvailable aborts fail-closed even when SwapFree is large.
+  const fLowMem = fixture(t, { activeUpstream: "app-blue" });
+  const meminfo = path.join(fLowMem.directory, "meminfo");
+  writeFileSync(meminfo, "MemTotal: 2097152 kB\nMemAvailable: 65536 kB\nSwapFree: 2097152 kB\n");
+  const lowMemRes = fLowMem.run([immutableShaRef], "normal", {
+    DEPLOY_MIN_AVAIL_RAM_MIB: "256",
+    DEPLOY_MEMINFO_FILE: meminfo,
+  });
+  assert.notEqual(lowMemRes.status, 0);
+  assert.match(lowMemRes.stderr, /Insufficient physical RAM/);
+
+  // 3. 3xx redirect and HTML 200 fail post-cutover verification and roll back.
+  for (const scenario of ["post-cutover-redirect", "post-cutover-bad-body"]) {
+    const fVerify = fixture(t, { activeUpstream: "app-blue" });
+    const vRes = fVerify.run([immutableShaRef], scenario);
+    assert.notEqual(vRes.status, 0, scenario);
+    assert.match(vRes.stderr, /Post-cutover health verification failed/, scenario);
+  }
+
+  // 4. OOM-killed target slot aborts fast.
+  const fOom = fixture(t, { activeUpstream: "app-blue" });
+  const oomRes = fOom.run([immutableShaRef], "slot-oom-killed");
+  assert.notEqual(oomRes.status, 0);
+  assert.match(oomRes.stderr, /was OOM-killed/);
+
+  // 5. Advisory lock timeout retries when _prisma_migrations hash is unchanged.
+  const fAdv = fixture(t, { activeUpstream: "app-blue" });
+  const advRes = fAdv.run([immutableShaRef], "advisory-lock-retry");
+  assert.equal(advRes.status, 0, advRes.stderr);
+  assert.match(advRes.stderr, /Advisory lock contention on attempt 1\/3/);
+
+  // 6. SCHEMA_AHEAD blocks by default and succeeds with --allow-schema-ahead.
+  const fAhead = fixture(t, { activeUpstream: "app-blue" });
+  const aheadBlocked = fAhead.run([immutableShaRef], "schema-ahead");
+  assert.notEqual(aheadBlocked.status, 0);
+  assert.match(aheadBlocked.stderr, /SCHEMA_AHEAD/);
+  const aheadAllowed = fAhead.run([immutableShaRef, "--allow-schema-ahead"], "schema-ahead");
+  assert.equal(aheadAllowed.status, 0, aheadAllowed.stderr);
+
+  // 7. --rollback uses local image ledger without pulling and refuses across migrations by default.
+  const fRb = fixture(t, { activeUpstream: "app-blue" });
+  const deploy1 = fRb.run([immutableShaRef], "normal");
+  assert.equal(deploy1.status, 0, deploy1.stderr);
+  const rbOk = fRb.run(["--rollback"], "normal");
+  assert.equal(rbOk.status, 0, rbOk.stderr);
+  assert.equal(fRb.upstreamCaddy(), "reverse_proxy app-blue:3000 {\n\timport proxy_common\n}\n");
+  assert.equal(fRb.calls().filter((c) => c.startsWith("docker pull")).length, 1, "rollback must never run docker pull");
+});
+
+test("rejects malformed rollback ledger where PREVIOUS_SLOT == ACTIVE_SLOT with zero Compose mutations (H2)", (t) => {
+  const f = fixture(t, { activeUpstream: "app-blue", liveUpstream: "app-blue" });
+  writeFileSync(
+    path.join(f.directory, ".caddy-state", "release-state.env"),
+    [
+      "CURRENT_SLOT=app-blue",
+      `CURRENT_IMAGE=${immutableShaRef}`,
+      `CURRENT_IMAGE_ID=sha256:${"b".repeat(64)}`,
+      "PREVIOUS_SLOT=app-blue",
+      `PREVIOUS_IMAGE=${immutableShaRef}`,
+      `PREVIOUS_IMAGE_ID=sha256:${"c".repeat(64)}`,
+      "LAST_DEPLOY_APPLIED_MIGRATIONS=0",
+      "LAST_DEPLOY_BACKUP_HOLD=",
+      "",
+    ].join("\n"),
+  );
+  const res = f.run(["--rollback"], "normal", {
+    STUB_PREVIOUS_IMAGE_ID: "b".repeat(64),
+  });
+  assert.notEqual(res.status, 0);
+  assert.match(res.stderr, /PREVIOUS_SLOT \(app-blue\) equals active slot \(app-blue\)/);
+  const calls = f.calls();
+  assert.equal(calls.some((c) => c.includes(" run ")), false);
+  assert.equal(calls.some((c) => c.includes(" up -d ")), false);
+  assert.equal(calls.some((c) => c.includes("caddy reload")), false);
+  assert.equal(calls.some((c) => c.includes(" stop ")), false);
+});
+
+test("fails explicitly and keeps both slots running on ledger persistence failure, then next deploy inspects actual live container image ID (H3, M4)", (t) => {
+  const f = fixture(t, { activeUpstream: "app-blue", liveUpstream: "app-blue" });
+  // Seed an older ledger pointing at stale image dddd...
+  const staleId = `sha256:${"d".repeat(64)}`;
+  const deploy1Id = `sha256:${"1".repeat(64)}`;
+  const deploy2Id = `sha256:${"2".repeat(64)}`;
+  writeFileSync(
+    path.join(f.directory, ".caddy-state", "release-state.env"),
+    [
+      "CURRENT_SLOT=app-blue",
+      "CURRENT_IMAGE=ghcr.io/owner/shbs-peer-tutoring-website:sha-0000001",
+      `CURRENT_IMAGE_ID=${staleId}`,
+      "PREVIOUS_SLOT=app-green",
+      "PREVIOUS_IMAGE=ghcr.io/owner/shbs-peer-tutoring-website:sha-0000000",
+      `PREVIOUS_IMAGE_ID=sha256:${"e".repeat(64)}`,
+      "LAST_DEPLOY_APPLIED_MIGRATIONS=0",
+      "LAST_DEPLOY_BACKUP_HOLD=",
+      "",
+    ].join("\n"),
+  );
+
+  // Deploy 1 cuts over to app-green (deploy1Id) but ledger rename fails -> MUST fail non-zero and keep BOTH slots running!
+  const res1 = f.run([immutableShaRef], "ledger-rename-fail", {
+    STUB_IMAGE_ID: "1".repeat(64),
+    STUB_PREVIOUS_IMAGE_ID: "d".repeat(64),
+  });
+  assert.notEqual(res1.status, 0);
+  assert.match(res1.stderr, /persisting release ledger .* failed/i);
+  assert.match(res1.stderr, /Keeping both app-blue and app-green running/);
+  assert.equal(
+    f.calls().some((c) => c.includes(" stop --timeout 20 ")),
+    false,
+    "must keep both slots running when ledger write fails",
+  );
+
+  // Deploy 2 runs against live app-green (whose real container image is deploy1Id, while stale ledger still says app-blue/staleId).
+  const res2 = f.run([immutableDigestRef], "normal", {
+    STUB_IMAGE_ID: "2".repeat(64),
+    STUB_PREVIOUS_IMAGE_ID: "1".repeat(64),
+  });
+  assert.equal(res2.status, 0, res2.stderr);
+  const ledgerAfter2 = readFileSync(
+    path.join(f.directory, ".caddy-state", "release-state.env"),
+    "utf8",
+  );
+  assert.match(ledgerAfter2, new RegExp(`CURRENT_SLOT=app-blue`));
+  assert.match(ledgerAfter2, new RegExp(`CURRENT_IMAGE_ID=${deploy2Id}`));
+  assert.match(ledgerAfter2, new RegExp(`PREVIOUS_SLOT=app-green`));
+  assert.match(
+    ledgerAfter2,
+    new RegExp(`PREVIOUS_IMAGE_ID=${deploy1Id}`),
+    "must record actual active container image ID rather than stale ledger value",
+  );
+  assert.equal(ledgerAfter2.includes(staleId), false);
+});
+
+test("fails closed on strict migration checker (status, rc) mismatch, truncated JSON, missing stateHash, and nested misleading status (H4)", (t) => {
+  for (const [label, scenario] of [
+    ["mismatched UP_TO_DATE + exit 1", "mig-mismatched-rc"],
+    ["truncated JSON", "mig-truncated-json"],
+    ["missing stateHash on PENDING", "mig-missing-hash"],
+    ["nested misleading UP_TO_DATE status", "mig-nested-status"],
+  ]) {
+    const f = fixture(t, { activeUpstream: "app-blue" });
+    const res = f.run([immutableShaRef], scenario);
+    assert.notEqual(res.status, 0, `expected failure for ${label}`);
+    const calls = f.calls();
+    assert.equal(calls.includes("backup"), false, `${label}: must abort before backup`);
+    assert.equal(calls.some((c) => c.includes("migrate deploy")), false, `${label}: must abort before DDL`);
+    assert.equal(calls.some((c) => c.includes(" up -d ")), false, `${label}: must abort before starting slot`);
+  }
+});
+
+test("strictly validates complete public health JSON result.data.json.ok === true and rolls back malformed/nested/false payloads (H5)", (t) => {
+  for (const [label, scenario] of [
+    ["truncated JSON", "post-cutover-truncated-json"],
+    ["nested sibling ok:true with real ok:false", "post-cutover-nested-ok"],
+    ["string ok:'true'", "post-cutover-string-ok"],
+    ["boolean ok:false", "post-cutover-false-ok"],
+  ]) {
+    const f = fixture(t, { activeUpstream: "app-blue" });
+    const res = f.run([immutableShaRef], scenario);
+    assert.notEqual(res.status, 0, `expected rollback failure for ${label}`);
+    assert.match(res.stderr, /Post-cutover health verification failed/, label);
+  }
+});
+
+test("fails closed if local immutable image ID cannot be inspected after docker pull (M1)", (t) => {
+  for (const scenario of ["image-inspect-empty", "image-inspect-fail"]) {
+    const f = fixture(t, { activeUpstream: "app-blue" });
+    const res = f.run([immutableShaRef], scenario);
+    assert.notEqual(res.status, 0, scenario);
+    assert.match(res.stderr, /Failed to resolve local immutable image ID/, scenario);
+    const calls = f.calls();
+    assert.equal(calls.some((c) => c.includes(" run ")), false);
+    assert.equal(calls.some((c) => c.includes(" up -d ")), false);
+  }
+});
+
+test("retries ONLY explicit advisory-lock contention and aborts retry if _prisma_migrations hash changes during backoff (M2)", (t) => {
+  // (a) Generic P1002 without advisory-lock context must NOT retry.
+  const fGeneric = fixture(t, { activeUpstream: "app-blue" });
+  const genericRes = fGeneric.run([immutableShaRef], "generic-p1002-no-retry");
+  assert.notEqual(genericRes.status, 0);
+  assert.equal(
+    fGeneric.calls().filter((c) => c.includes("migrate deploy")).length,
+    1,
+    "generic P1002 without advisory-lock context must not be retried",
+  );
+
+  // (b) Hash mutation detected immediately after backoff sleep aborts retry fail-closed.
+  const fMutated = fixture(t, { activeUpstream: "app-blue" });
+  const mutatedRes = fMutated.run([immutableShaRef], "advisory-hash-mutated-during-backoff");
+  assert.notEqual(mutatedRes.status, 0);
+  assert.match(mutatedRes.stderr, /_prisma_migrations changed or became non-retryable during advisory-lock backoff/);
+  assert.equal(
+    fMutated.calls().filter((c) => c.includes("migrate deploy")).length,
+    1,
+    "mutated hash during backoff must prevent second migrate deploy attempt",
+  );
+});
+
+test("requires exact published backup (sha256:...) digest and re-verifies digest & fsync under .backup.lock before DDL (M3, M4)", (t) => {
+  for (const [label, scenario, errPattern] of [
+    ["missing (sha256:...) digest in backup output", "backup-missing-sha256", /did not emit a verifiable published archive path and sha256 digest/],
+    ["tampered backup archive before DDL", "backup-corrupted-before-ddl", /SHA-256 mismatch under \.backup\.lock/],
+    ["fsync failure on .hold marker", "sync-hold-fail", /Failed to fsync recovery hold marker/],
+  ]) {
+    const f = fixture(t, { activeUpstream: "app-blue" });
+    const res = f.run([immutableShaRef], scenario);
+    assert.notEqual(res.status, 0, label);
+    assert.match(res.stderr, errPattern, label);
+    assert.equal(
+      f.calls().some((c) => c.includes("migrate deploy")),
+      false,
+      `${label}: must abort before DDL`,
+    );
+  }
+});
+
+test("propagates sync durability failures on upstream directory and ledger while preserving both slots (M4)", (t) => {
+  const fDir = fixture(t, { activeUpstream: "app-blue" });
+  const dirRes = fDir.run([immutableShaRef], "sync-upstream-dir-fail");
+  assert.notEqual(dirRes.status, 0);
+  assert.match(dirRes.stderr, /UNCERTAIN ROUTING STATE/);
+  assert.equal(fDir.calls().some((c) => c.includes(" stop --timeout 20 ")), false);
+
+  const fLedger = fixture(t, { activeUpstream: "app-blue" });
+  const ledgerRes = fLedger.run([immutableShaRef], "sync-ledger-fail");
+  assert.notEqual(ledgerRes.status, 0);
+  assert.match(ledgerRes.stderr, /persisting release ledger .* failed/i);
+  assert.equal(fLedger.calls().some((c) => c.includes(" stop --timeout 20 ")), false);
+});
+
+test("detects exited and missing candidate containers immediately via ps --all -q (M6)", (t) => {
+  const fExited = fixture(t, { activeUpstream: "app-blue" });
+  const exitedRes = fExited.run([immutableShaRef], "slot-exited");
+  assert.notEqual(exitedRes.status, 0);
+  assert.match(exitedRes.stderr, /exited or is crash-looping \(running=false/);
+  assert.ok(fExited.calls().some((c) => c.includes(" ps --all -q app-green")));
+
+  const fMissing = fixture(t, { activeUpstream: "app-blue" });
+  const missingRes = fMissing.run([immutableShaRef], "slot-missing");
+  assert.notEqual(missingRes.status, 0);
+  assert.match(missingRes.stderr, /container is missing \(docker compose ps --all -q returned empty\)/);
+});
+
+test("rejects blank OPS_METRICS_TOKEN in .env even when host shell exports OPS_METRICS_TOKEN (M8)", (t) => {
+  const f = fixture(t, { activeUpstream: "app-blue" });
+  writeFileSync(
+    path.join(f.directory, ".env"),
+    "DOMAIN='tutoring.invalid'\nPOSTGRES_DB='fixture'\nBACKUP_DIR='backups'\nOPS_METRICS_TOKEN=''\n",
+  );
+  const res = f.run([immutableShaRef], "pending-migrations", {
+    OPS_METRICS_TOKEN: "host-only-shell-token-not-in-dotenv",
+  });
+  assert.notEqual(res.status, 0);
+  assert.match(res.stderr, /OPS_METRICS_TOKEN must be configured in \.env/);
+  assert.deepEqual(f.calls(), []);
+});
+
+test("fails closed on forward deploy when active-slot image inspection fails or returns multiple containers (never trusts stale ledger)", (t) => {
+  for (const [label, scenario] of [
+    ["docker inspect failure on active slot", "active-inspect-fail"],
+    ["multiple running container IDs for active slot", "active-inspect-multi-cid"],
+  ]) {
+    const f = fixture(t, { activeUpstream: "app-blue", liveUpstream: "app-blue" });
+    writeFileSync(
+      path.join(f.directory, ".caddy-state", "release-state.env"),
+      [
+        "CURRENT_SLOT=app-blue",
+        "CURRENT_IMAGE=ghcr.io/owner/shbs-peer-tutoring-website:sha-0000001",
+        `CURRENT_IMAGE_ID=sha256:${"d".repeat(64)}`,
+        "PREVIOUS_SLOT=app-green",
+        "PREVIOUS_IMAGE=ghcr.io/owner/shbs-peer-tutoring-website:sha-0000000",
+        `PREVIOUS_IMAGE_ID=sha256:${"e".repeat(64)}`,
+        "LAST_DEPLOY_APPLIED_MIGRATIONS=0",
+        "LAST_DEPLOY_BACKUP_HOLD=",
+        "",
+      ].join("\n"),
+    );
+    const res = f.run([immutableShaRef], scenario);
+    assert.notEqual(res.status, 0, label);
+    assert.match(res.stderr, /Failed to inspect unambiguous immutable image ID for active slot app-blue/, label);
+    const calls = f.calls();
+    assert.equal(calls.some((c) => c.startsWith("docker pull")), false, `${label}: must abort before pull`);
+    assert.equal(calls.some((c) => c.includes(" up -d ")), false, `${label}: must abort before starting candidate`);
+    assert.equal(calls.some((c) => c.includes("caddy reload")), false, `${label}: must abort before cutover`);
+  }
+});
+
+test("fails closed on --rollback when live active slot image ID disagrees with ledger CURRENT_IMAGE_ID", (t) => {
+  const f = fixture(t, { activeUpstream: "app-green", liveUpstream: "app-green" });
+  writeFileSync(
+    path.join(f.directory, ".caddy-state", "release-state.env"),
+    [
+      "CURRENT_SLOT=app-green",
+      `CURRENT_IMAGE=${immutableShaRef}`,
+      `CURRENT_IMAGE_ID=sha256:${"b".repeat(64)}`,
+      "PREVIOUS_SLOT=app-blue",
+      `PREVIOUS_IMAGE=${immutableDigestRef}`,
+      `PREVIOUS_IMAGE_ID=sha256:${"c".repeat(64)}`,
+      "LAST_DEPLOY_APPLIED_MIGRATIONS=0",
+      "LAST_DEPLOY_BACKUP_HOLD=",
+      "",
+    ].join("\n"),
+  );
+  const res = f.run(["--rollback"], "normal", {
+    STUB_PREVIOUS_IMAGE_ID: "f".repeat(64),
+  });
+  assert.notEqual(res.status, 0);
+  assert.match(res.stderr, /CURRENT_IMAGE_ID .* disagrees with live app-green image ID/);
+  const calls = f.calls();
+  assert.equal(calls.some((c) => c.includes(" run ")), false);
+  assert.equal(calls.some((c) => c.includes(" up -d ")), false);
+  assert.equal(calls.some((c) => c.includes("caddy reload")), false);
+  assert.equal(calls.some((c) => c.includes(" stop ")), false);
+});
+
+test("fails closed before cutover when .caddy-state/release-state.env or upstream.caddy is a directory", (t) => {
+  const fLedgerDir = fixture(t, { activeUpstream: "app-blue", liveUpstream: "app-blue" });
+  mkdirSync(path.join(fLedgerDir.directory, ".caddy-state", "release-state.env"));
+  const res1 = fLedgerDir.run([immutableShaRef], "normal");
+  assert.notEqual(res1.status, 0);
+  assert.match(res1.stderr, /Refusing directory or symlink state file destination .*release-state\.env/);
+  assert.deepEqual(fLedgerDir.calls(), []);
+
+  const fUpstreamDir = fixture(t, { liveUpstream: "app-blue" });
+  mkdirSync(path.join(fUpstreamDir.directory, ".caddy-state", "upstream.caddy"), { recursive: true });
+  const res2 = fUpstreamDir.run([immutableShaRef], "normal");
+  assert.notEqual(res2.status, 0);
+  assert.match(res2.stderr, /Refusing directory or symlink state file destination .*upstream\.caddy/);
+  assert.deepEqual(fUpstreamDir.calls(), []);
+});
+
+test("parses Compose .env inline comments and quotes strictly for OPS_METRICS_TOKEN", (t) => {
+  for (const [label, tokenLine] of [
+    ["empty double-quoted with inline comment", 'OPS_METRICS_TOKEN="" # provision later'],
+    ["empty single-quoted with inline comment", "OPS_METRICS_TOKEN='' # later"],
+    ["empty unquoted with inline comment", "OPS_METRICS_TOKEN= # comment"],
+    ["unclosed double quote with inline comment", 'OPS_METRICS_TOKEN="unclosed # comment'],
+    ["unclosed single quote", "OPS_METRICS_TOKEN='unclosed"],
+  ]) {
+    const f = fixture(t, { activeUpstream: "app-blue" });
+    writeFileSync(
+      path.join(f.directory, ".env"),
+      `DOMAIN='tutoring.invalid'\nPOSTGRES_DB='fixture'\nBACKUP_DIR='backups'\n${tokenLine}\n`,
+    );
+    const res = f.run([immutableShaRef], "normal");
+    assert.notEqual(res.status, 0, `expected rejection for ${label}`);
+    assert.match(res.stderr, /OPS_METRICS_TOKEN must be configured in \.env/, label);
+    assert.deepEqual(f.calls(), []);
+  }
+
+  const fValid = fixture(t, { activeUpstream: "app-blue" });
+  writeFileSync(
+    path.join(fValid.directory, ".env"),
+    `DOMAIN='tutoring.invalid'\nPOSTGRES_DB='fixture'\nBACKUP_DIR='backups'\nOPS_METRICS_TOKEN="valid-token" # ok\n`,
+  );
+  const okRes = fValid.run([immutableShaRef], "normal");
+  assert.equal(okRes.status, 0, okRes.stderr);
+});
+
+test("fails closed on --rollback when ledger PREVIOUS_IMAGE_ID is missing even if PREVIOUS_IMAGE is set", (t) => {
+  const f = fixture(t, { activeUpstream: "app-green", liveUpstream: "app-green" });
+  writeFileSync(
+    path.join(f.directory, ".caddy-state", "release-state.env"),
+    [
+      "CURRENT_SLOT=app-green",
+      `CURRENT_IMAGE=${immutableShaRef}`,
+      `CURRENT_IMAGE_ID=sha256:${"b".repeat(64)}`,
+      "PREVIOUS_SLOT=app-blue",
+      "PREVIOUS_IMAGE=ghcr.io/org/app:latest",
+      "PREVIOUS_IMAGE_ID=",
+      "LAST_DEPLOY_APPLIED_MIGRATIONS=0",
+      "LAST_DEPLOY_BACKUP_HOLD=",
+      "",
+    ].join("\n"),
+  );
+  const res = f.run(["--rollback"], "normal", {
+    STUB_PREVIOUS_IMAGE_ID: "b".repeat(64),
+  });
+  assert.notEqual(res.status, 0);
+  assert.match(res.stderr, /does not record a valid immutable PREVIOUS_IMAGE_ID/);
+  const calls = f.calls();
+  assert.equal(calls.some((c) => c.includes(" run ")), false);
+  assert.equal(calls.some((c) => c.includes(" up -d ")), false);
+  assert.equal(calls.some((c) => c.includes("caddy reload")), false);
+  assert.equal(calls.some((c) => c.includes(" stop ")), false);
+});
+
+test("normalizes leading-zero decimal integer env vars (08/09) cleanly without Bash octal arithmetic errors", (t) => {
+  const f = fixture(t, { activeUpstream: "app-blue" });
+  const res = f.run([immutableShaRef], "normal", {
+    DEPLOY_HEALTH_TIMEOUT: "08",
+    DEPLOY_VERIFY_RETRIES: "02",
+    DEPLOY_STORAGE_PEAK_GIB: "08",
+  });
+  assert.equal(res.status, 0, res.stderr);
+  assert.ok(
+    f.calls().some((c) => c.startsWith("storage ") && c.endsWith(" 8")),
+    `expected normalized base-10 storage peak GiB '8' in calls:\n${f.calls().join("\n")}`,
+  );
+});
+
+test("rejects unescaped Compose variable interpolation in .env OPS_METRICS_TOKEN while allowing single-quoted and $$-escaped literals", (t) => {
+  for (const [label, tokenLine] of [
+    ["unquoted ${VAR:-} interpolation", "OPS_METRICS_TOKEN=${REVIEW_ABSENT_TOKEN:-}"],
+    ["double-quoted ${VAR:-} interpolation", 'OPS_METRICS_TOKEN="${REVIEW_ABSENT_TOKEN:-}"'],
+    ["unquoted $VAR interpolation", "OPS_METRICS_TOKEN=$MISSING_VAR"],
+  ]) {
+    const f = fixture(t, { activeUpstream: "app-blue" });
+    writeFileSync(
+      path.join(f.directory, ".env"),
+      `DOMAIN='tutoring.invalid'\nPOSTGRES_DB='fixture'\nBACKUP_DIR='backups'\n${tokenLine}\n`,
+    );
+    const res = f.run([immutableShaRef], "pending-migrations");
+    assert.notEqual(res.status, 0, `expected rejection for ${label}`);
+    assert.match(res.stderr, /do not use \$VAR\/\$\{\.\.\.\} interpolation in \.env for OPS_METRICS_TOKEN/, label);
+    assert.deepEqual(f.calls(), [], `${label}: must fail before pull or migrations`);
+  }
+
+  for (const [label, tokenLine] of [
+    ["single-quoted literal with ${...}", "OPS_METRICS_TOKEN='${LITERAL_SINGLE_QUOTED}'"],
+    ["double-quoted escaped $$ literal", 'OPS_METRICS_TOKEN="tok$$en"'],
+  ]) {
+    const f = fixture(t, { activeUpstream: "app-blue" });
+    writeFileSync(
+      path.join(f.directory, ".env"),
+      `DOMAIN='tutoring.invalid'\nPOSTGRES_DB='fixture'\nBACKUP_DIR='backups'\n${tokenLine}\n`,
+    );
+    const res = f.run([immutableShaRef], "normal");
+    assert.equal(res.status, 0, `${label}: ${res.stderr}`);
+  }
+});
+
+test("fails closed on --rollback when Caddy live config has no recognized app upstream (static-response route) instead of inferring from upstream.caddy", (t) => {
+  const f = fixture(t, { activeUpstream: "app-blue", liveUpstream: "app-blue" });
+  writeFileSync(
+    path.join(f.directory, ".caddy-state", "release-state.env"),
+    [
+      "CURRENT_SLOT=app-blue",
+      `CURRENT_IMAGE=${immutableShaRef}`,
+      `CURRENT_IMAGE_ID=sha256:${"b".repeat(64)}`,
+      "PREVIOUS_SLOT=app-green",
+      `PREVIOUS_IMAGE=${immutableDigestRef}`,
+      `PREVIOUS_IMAGE_ID=sha256:${"c".repeat(64)}`,
+      "LAST_DEPLOY_APPLIED_MIGRATIONS=0",
+      "LAST_DEPLOY_BACKUP_HOLD=",
+      "",
+    ].join("\n"),
+  );
+  const res = f.run(["--rollback"], "caddy-live-static-route", {
+    STUB_PREVIOUS_IMAGE_ID: "b".repeat(64),
+  });
+  assert.equal(res.status, 1);
+  assert.match(res.stderr, /Caddy live config has no recognized active app upstream/);
+  const calls = f.calls();
+  assert.equal(calls.some((c) => c.includes(" run ")), false, "must not run docker compose run");
+  assert.equal(calls.some((c) => c.includes(" up -d ")), false, "must not run docker compose up");
+  assert.equal(calls.some((c) => c.includes("caddy reload")), false, "must not reload Caddy");
+  assert.equal(calls.some((c) => c.includes(" stop ")), false, "must not stop any slot");
 });

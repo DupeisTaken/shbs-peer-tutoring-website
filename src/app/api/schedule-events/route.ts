@@ -15,7 +15,11 @@ import {
   SSE_READY_FRAME,
   admitSseClient,
 } from "~/server/realtime/sse-hub";
-import { isShuttingDown, withInFlightRequest } from "~/server/shutdown";
+import {
+  ShutdownAdmissionClosedError,
+  isShuttingDown,
+  withInFlightRequest,
+} from "~/server/shutdown";
 
 export const dynamic = "force-dynamic";
 
@@ -80,7 +84,9 @@ export async function GET(request: Request) {
       }
     | { status: Exclude<ScheduleEventsAccessStatus, "ok"> };
 
-  const authResult: SseAuthOutcome = await withInFlightRequest(async () => {
+  let authResult: SseAuthOutcome;
+  try {
+    authResult = await withInFlightRequest(async () => {
     if (hasSessionCookie(request)) {
       const token = await readRequestSessionToken(request);
       if (!token?.sub || !Number.isSafeInteger(token.sessionVersion)) {
@@ -123,7 +129,19 @@ export async function GET(request: Request) {
       historyAccessRevision: session.historyAccessRevision,
       requireSessionVersion,
     };
-  });
+    });
+  } catch (error) {
+    if (error instanceof ShutdownAdmissionClosedError) {
+      return new Response(null, {
+        status: 503,
+        headers: {
+          "Cache-Control": "private, no-store",
+          "Retry-After": "30",
+        },
+      });
+    }
+    throw error;
+  }
   if (authResult.status !== "ok") {
     return new Response(null, {
       status: authResult.status === "forbidden" ? 403 : 401,

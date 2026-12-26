@@ -3,6 +3,7 @@ import type * as MetricsModule from "~/server/observability/metrics";
 import type * as NotifyBusModule from "~/server/realtime/notify-bus";
 import { resetQueueBacklogCacheForTest } from "~/server/observability/queue-backlog";
 import {
+  getInFlightRequestCount,
   markShuttingDown,
   resetShutdownStateForTest,
 } from "~/server/shutdown";
@@ -236,5 +237,111 @@ describe("GET /api/internal/status", () => {
     expect(shuttingBody.ready).toBe(false);
     expect(shuttingBody.shuttingDown).toBe(true);
     expect(shuttingBody.readinessReasons).toContain("shutting_down");
+  });
+
+  it("enforces auth first and skips SQL and in-flight tracking on the shutdown fast path", async () => {
+    vi.stubEnv("OPS_METRICS_TOKEN", "ops-secret-token");
+    markShuttingDown();
+
+    // Auth is still enforced before shutdown fast-path.
+    const unauth = await GET(
+      new Request("http://127.0.0.1:3000/api/internal/status"),
+    );
+    expect(unauth.status).toBe(401);
+    expect(mocks.queryRaw).not.toHaveBeenCalled();
+
+    // Cold cache during shutdown returns 503 with full schema and 0 SQL queries.
+    const coldRes = await GET(
+      new Request("http://127.0.0.1:3000/api/internal/status", {
+        headers: { authorization: "Bearer ops-secret-token" },
+      }),
+    );
+    expect(coldRes.status).toBe(503);
+    expect(mocks.queryRaw).not.toHaveBeenCalled();
+    expect(getInFlightRequestCount()).toBe(0);
+    const coldBody = (await coldRes.json()) as {
+      ok: boolean;
+      ready: boolean;
+      degraded: boolean;
+      shuttingDown: boolean;
+      reasons: string[];
+      readinessReasons: string[];
+      queueReasons: string[];
+      queues: { available: boolean; fetchedAt: number };
+      dbPool: unknown;
+      pgListener: unknown;
+      workers: unknown;
+      sse: unknown;
+      ingress: unknown;
+      runtime: unknown;
+    };
+    expect(coldBody.ok).toBe(false);
+    expect(coldBody.ready).toBe(false);
+    expect(coldBody.shuttingDown).toBe(true);
+    expect(coldBody.readinessReasons).toContain("shutting_down");
+    expect(coldBody.queues.available).toBe(false);
+    expect(typeof coldBody.queues.fetchedAt).toBe("number");
+    expect(coldBody.dbPool).toBeDefined();
+    expect(coldBody.workers).toBeDefined();
+    expect(coldBody.runtime).toBeDefined();
+
+    // Warm cache before shutdown is reused with 0 fresh SQL queries during shutdown.
+    resetShutdownStateForTest();
+    const warmRes = await GET(
+      new Request("http://127.0.0.1:3000/api/internal/status", {
+        headers: { authorization: "Bearer ops-secret-token" },
+      }),
+    );
+    expect(warmRes.status).toBe(200);
+    expect(mocks.queryRaw).toHaveBeenCalledTimes(1);
+
+    markShuttingDown();
+    const cachedShutdownRes = await GET(
+      new Request("http://127.0.0.1:3000/api/internal/status", {
+        headers: { authorization: "Bearer ops-secret-token" },
+      }),
+    );
+    expect(cachedShutdownRes.status).toBe(503);
+    expect(mocks.queryRaw).toHaveBeenCalledTimes(1);
+    expect(getInFlightRequestCount()).toBe(0);
+    const cachedBody = (await cachedShutdownRes.json()) as {
+      shuttingDown: boolean;
+      queues: { available: boolean };
+    };
+    expect(cachedBody.shuttingDown).toBe(true);
+    expect(cachedBody.queues.available).toBe(true);
+  });
+
+  it("returns 503 with ready:false when shutdown begins while the queue backlog query is in flight", async () => {
+    let resolveQuery!: (rows: unknown[]) => void;
+    mocks.queryRaw.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveQuery = resolve;
+        }),
+    );
+
+    const pending = GET(new Request("http://127.0.0.1:3000/api/internal/status"));
+    await vi.waitFor(() => {
+      expect(mocks.queryRaw).toHaveBeenCalledTimes(1);
+    });
+    expect(getInFlightRequestCount()).toBe(1);
+
+    markShuttingDown();
+    resolveQuery([baseBacklogRow()]);
+
+    const res = await pending;
+    expect(res.status).toBe(503);
+    expect(getInFlightRequestCount()).toBe(0);
+    const body = (await res.json()) as {
+      ok: boolean;
+      ready: boolean;
+      shuttingDown: boolean;
+      readinessReasons: string[];
+    };
+    expect(body.ok).toBe(false);
+    expect(body.ready).toBe(false);
+    expect(body.shuttingDown).toBe(true);
+    expect(body.readinessReasons).toContain("shutting_down");
   });
 });

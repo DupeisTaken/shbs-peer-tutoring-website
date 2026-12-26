@@ -15,7 +15,10 @@ import {
   isAllowedImageType,
 } from "~/server/home/images";
 import { rateLimit } from "~/server/rate-limit";
-import { withInFlightRequest } from "~/server/shutdown";
+import {
+  ShutdownAdmissionClosedError,
+  withInFlightRequest,
+} from "~/server/shutdown";
 import { safeErrorMeta } from "~/server/transactions";
 
 /** Allow a small amount of multipart/form-data framing overhead above MAX_IMAGE_BYTES. */
@@ -67,7 +70,8 @@ class HomeUploadForbiddenError extends Error {
  * entry, and returns the served URL. Node runtime (Prisma + Buffer).
  */
 export async function POST(req: NextRequest) {
-  return withInFlightRequest(async () => {
+  try {
+    return await withInFlightRequest(async () => {
     let expectedOrigin: string;
     try {
       expectedOrigin = emailOrigin();
@@ -273,4 +277,10 @@ export async function POST(req: NextRequest) {
       return jsonResponse({ error: "unavailable" }, { status: 503 });
     }
   });
+  } catch (error) {
+    if (error instanceof ShutdownAdmissionClosedError) {
+      return jsonResponse({ error: "Service shutting down" }, { status: 503 });
+    }
+    throw error;
+  }
 }

@@ -10,14 +10,34 @@ generated
 npm-debug.log*
 *.log
 .env*
-!.env.example
+.env.example
 outputs
 local-operations
 README.md
+AGENTS.md
+LICENSE
+.gitignore
+.gitattributes
+Caddyfile
+Caddyfile.bluegreen
+docker-compose.yml
+docker-compose.bluegreen.yml
+start-database.sh
+eslint.config.js
+prettier.config.js
+.prettierignore
+vitest.config.ts
+Dockerfile
+.dockerignore
 docs/deployment.md
 docs/reports
 docs/contributing
 docs/reference
+docs/guides/*.md
+docs/guides/policies/
+docs/guides/help/*.md
+docs/guides/help/coverage.json
+docs/guides/help/source-fingerprints.json
 # GitHub-only annotated derivatives; web/PDF render reviewed raw JPEGs with vectors.
 docs/guides/help/assets/annotated/
 # Test suites, fixtures, and benchmark harnesses are never needed for production builds.

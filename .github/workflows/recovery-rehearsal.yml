@@ -53,7 +53,7 @@ jobs:
       SHBS_RECOVERY_TEST_STAGING_ADMIN_URL: postgresql://postgres:synthetic-staging-only@127.0.0.1:55432/shbs_recovery_staging_admin_test
       SHBS_RECOVERY_TEST_ARTIFACT_DIR: .validation/recovery-rehearsal
       AUTH_SECRET: synthetic-recovery-build-secret-only-493-minimum-32
-      SHBS_BUILD_CPUS: '1'
+      SHBS_BUILD_CPUS: '2'
       NEXT_TELEMETRY_DISABLED: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -65,11 +65,26 @@ jobs:
           cache: npm
       - name: Install native PostgreSQL 16 client tools
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install --no-install-recommends -y postgresql-client-16
+          if [ -x /usr/lib/postgresql/16/bin/pg_dump ] && \
+             [ -x /usr/lib/postgresql/16/bin/psql ] && \
+             /usr/lib/postgresql/16/bin/pg_dump --version | grep -Eq '\(PostgreSQL\) 16(\.[0-9]+)?($|[^0-9])' && \
+             /usr/lib/postgresql/16/bin/psql --version | grep -Eq '\(PostgreSQL\) 16(\.[0-9]+)?($|[^0-9])'; then
+            echo "PostgreSQL 16 client tools already installed; skipping apt-get."
+          else
+            sudo apt-get update -qq
+            sudo apt-get install --no-install-recommends -y postgresql-client-16
+          fi
           echo /usr/lib/postgresql/16/bin >> "$GITHUB_PATH"
       - name: Install locked dependencies
         run: npm ci
+      - name: Cache Next.js build cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .next/cache
+          key: ${{ runner.os }}-recovery-nextjs-${{ hashFiles('package-lock.json', 'next.config.*', 'prisma/schema.prisma') }}-${{ hashFiles('src/**') }}
+          restore-keys: |
+            ${{ runner.os }}-recovery-nextjs-${{ hashFiles('package-lock.json', 'next.config.*', 'prisma/schema.prisma') }}-
+            ${{ runner.os }}-recovery-nextjs-
       - name: Verify committed transfer journals and actual admission CLI lifecycle
         run: node --import tsx --import ./scripts/scheduling-profile/register-server-runtime.mjs --test --test-concurrency=1 scripts/recovery-transfer-journal-postgres.test.ts
       - name: Build matching genuine Next runtime against job-owned synthetic database

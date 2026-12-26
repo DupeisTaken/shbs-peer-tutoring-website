@@ -6,7 +6,10 @@ import {
   type ClientI18nTier,
 } from "~/server/i18n/client-bundle";
 import { rateLimit } from "~/server/rate-limit";
-import { withInFlightRequest } from "~/server/shutdown";
+import {
+  ShutdownAdmissionClosedError,
+  withInFlightRequest,
+} from "~/server/shutdown";
 
 const VALID_TIERS = new Set<ClientI18nTier>([
   "public",
@@ -123,5 +126,16 @@ export async function GET(
         "Cache-Control": cacheControl,
       },
     });
+  }).catch((error: unknown) => {
+    if (error instanceof ShutdownAdmissionClosedError) {
+      return new Response("Service shutting down", {
+        status: 503,
+        headers: {
+          "Cache-Control": "private, no-store",
+          "X-Content-Type-Options": "nosniff",
+        },
+      });
+    }
+    throw error;
   });
 }

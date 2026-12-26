@@ -47,8 +47,10 @@ fi
 
 BACKUP_DUMP_TIMEOUT="${BACKUP_DUMP_TIMEOUT:-3600}"
 BACKUP_UPLOAD_TIMEOUT="${BACKUP_UPLOAD_TIMEOUT:-1800}"
+BACKUP_UPLOAD_RETRIES="${BACKUP_UPLOAD_RETRIES:-3}"
+BACKUP_UPLOAD_RETRY_DELAY="${BACKUP_UPLOAD_RETRY_DELAY:-5}"
 BACKUP_LOCK_WAIT_TIMEOUT="${BACKUP_LOCK_WAIT_TIMEOUT:-60000}"
-BACKUP_GZIP_LEVEL="${BACKUP_GZIP_LEVEL:-9}"
+BACKUP_GZIP_LEVEL="${BACKUP_GZIP_LEVEL:-6}"
 BACKUP_MIN_FREE_MIB="${BACKUP_MIN_FREE_MIB:-512}"
 BACKUP_RETENTION_DAYS="${BACKUP_RETENTION_DAYS:-14}"
 BACKUP_MAX_LOCAL_MIB="${BACKUP_MAX_LOCAL_MIB:-0}"
@@ -63,6 +65,8 @@ require_uint() {
 
 require_uint BACKUP_DUMP_TIMEOUT "$BACKUP_DUMP_TIMEOUT" 1 86400
 require_uint BACKUP_UPLOAD_TIMEOUT "$BACKUP_UPLOAD_TIMEOUT" 1 86400
+require_uint BACKUP_UPLOAD_RETRIES "$BACKUP_UPLOAD_RETRIES" 1 5
+require_uint BACKUP_UPLOAD_RETRY_DELAY "$BACKUP_UPLOAD_RETRY_DELAY" 0 300
 require_uint BACKUP_LOCK_WAIT_TIMEOUT "$BACKUP_LOCK_WAIT_TIMEOUT" 1000 3600000
 require_uint BACKUP_GZIP_LEVEL "$BACKUP_GZIP_LEVEL" 1 9
 require_uint BACKUP_MIN_FREE_MIB "$BACKUP_MIN_FREE_MIB" 0 1048576
@@ -126,9 +130,30 @@ read_prior_last_success() {
   printf '0'
 }
 
-write_status_file() {
+fsync_paths_strict() {
+  (( $# > 0 )) || return 0
+  if ! command -v sync >/dev/null 2>&1; then
+    echo "[backup] sync is required to guarantee durable backup publication." >&2
+    return 1
+  fi
+  if ! sync -- "$@"; then
+    echo "[backup] Failed to fsync backup publication path(s)." >&2
+    return 1
+  fi
+  return 0
+}
+
+fsync_paths_best_effort() {
+  (( $# > 0 )) || return 0
+  if command -v sync >/dev/null 2>&1; then
+    sync -- "$@" >/dev/null 2>&1 || true
+  fi
+  return 0
+}
+
+write_status_file_unlocked() {
   local exit_code="$1" lock_blocked="$2" size_bytes="$3"
-  local end_epoch duration last_success status_tmp
+  local end_epoch duration last_success status_tmp mv_attempt mv_ok=0
   end_epoch="$(date +%s)"
   if [[ ! "$end_epoch" =~ ^[0-9]+$ ]]; then
     end_epoch=0
@@ -142,7 +167,7 @@ write_status_file() {
   else
     last_success="$(read_prior_last_success)"
   fi
-  status_tmp="$BACKUP_DIR/.backup-status.prom.tmp.$$"
+  status_tmp="$BACKUP_DIR/.backup-status.prom.tmp.$$.${RANDOM:-0}"
   if ! printf '%s\n' \
     "# HELP shbs_backup_last_attempt_timestamp_seconds Unix timestamp of the last backup attempt." \
     "# TYPE shbs_backup_last_attempt_timestamp_seconds gauge" \
@@ -168,18 +193,56 @@ write_status_file() {
     echo "[backup] Warning: could not write backup status file." >&2
     return 0
   fi
-  if ! mv -f -- "$status_tmp" "$STATUS_FILE"; then
+  fsync_paths_best_effort "$status_tmp"
+  for ((mv_attempt = 1; mv_attempt <= 3; mv_attempt++)); do
+    if mv -f -- "$status_tmp" "$STATUS_FILE"; then
+      mv_ok=1
+      break
+    fi
+  done
+  if (( mv_ok == 0 )); then
     rm -f -- "$status_tmp" || true
     echo "[backup] Warning: could not publish backup status file." >&2
   fi
   return 0
 }
 
+write_status_file() {
+  local status_lock="$BACKUP_DIR/.backup-status.lock"
+  if command -v flock >/dev/null 2>&1; then
+    if [[ -L "$status_lock" ]]; then
+      echo "[backup] Warning: refusing symlinked status lock; skipping status file update to avoid race." >&2
+      return 0
+    fi
+    local lock_rc=0
+    (
+      flock -w 5 9 2>/dev/null || exit 99
+      write_status_file_unlocked "$@"
+    ) 9>>"$status_lock" || lock_rc=$?
+    if (( lock_rc != 0 )); then
+      echo "[backup] Warning: could not acquire status lock; skipping status file update to avoid race." >&2
+    fi
+    return 0
+  fi
+  write_status_file_unlocked "$@"
+}
+
 # Keep ownership for the entire dump/upload/rotation lifecycle. A mkdir lock also
 # fails closed after SIGKILL or power loss; never guess that a PID/lock is stale.
 LOCK_DIR="$BACKUP_DIR/.backup.lock"
+OWNER_FILE="$LOCK_DIR/owner"
 if ! mkdir -m 700 -- "$LOCK_DIR"; then
-  echo "[backup] Backup lock exists or cannot be created: $LOCK_DIR. Inspect the owner before retrying." >&2
+  owner_summary=""
+  if [[ -f "$OWNER_FILE" && ! -L "$OWNER_FILE" && -r "$OWNER_FILE" ]]; then
+    owner_raw=""
+    IFS= read -r -n 256 owner_raw < "$OWNER_FILE" || true
+    owner_summary="$(printf '%s' "$owner_raw" | LC_ALL=C awk '{ gsub(/[^[:print:]]/, " "); gsub(/[[:space:]]+/, " "); sub(/^ /, ""); sub(/ $/, ""); print substr($0, 1, 200); exit }')"
+  fi
+  if [[ -n "$owner_summary" ]]; then
+    echo "[backup] Backup lock exists or cannot be created: $LOCK_DIR (${owner_summary}). Inspect the owner before retrying." >&2
+  else
+    echo "[backup] Backup lock exists or cannot be created: $LOCK_DIR. Inspect the owner before retrying." >&2
+  fi
   write_status_file 1 1 0
   send_heartbeat "/fail"
   exit 1
@@ -194,7 +257,7 @@ cleanup() {
   # These exact paths belong to this invocation. Never sweep other partials.
   if [[ -n "$TEMP_FILE" ]]; then rm -f -- "$TEMP_FILE" || status=1; fi
   if [[ -n "$TEMP_SHA_FILE" ]]; then rm -f -- "$TEMP_SHA_FILE" || status=1; fi
-  rm -f -- "$RETENTION_LIST" "$BUDGET_LIST" || status=1
+  rm -f -- "$OWNER_FILE" "$RETENTION_LIST" "$BUDGET_LIST" || status=1
   rmdir -- "$LOCK_DIR" || status=1
   write_status_file "$status" 0 "$BACKUP_SIZE_BYTES"
   if (( status == 0 )); then
@@ -208,6 +271,14 @@ trap cleanup EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
+
+boot_id="unknown"
+if [[ -r /proc/sys/kernel/random/boot_id ]]; then
+  IFS= read -r boot_id < /proc/sys/kernel/random/boot_id || boot_id="unknown"
+  boot_id="${boot_id%$'\r'}"
+  [[ -n "$boot_id" ]] || boot_id="unknown"
+fi
+printf 'owner=backup pid=%s boot_id=%s started_epoch=%s\n' "$$" "$boot_id" "$START_EPOCH" > "$OWNER_FILE"
 
 send_heartbeat "/start"
 
@@ -224,6 +295,31 @@ if ((10#$BACKUP_MIN_FREE_MIB > 0)); then
     exit 1
   fi
   required_kib=$((10#$BACKUP_MIN_FREE_MIB * 1024))
+  latest_archive=""
+  latest_suffix=""
+  find "$BACKUP_DIR" -maxdepth 1 -type f -name '*.sql.gz' -print0 > "$RETENTION_LIST"
+  while IFS= read -r -d '' candidate; do
+    name="${candidate##*/}"
+    [[ "$name" == "${POSTGRES_DB}-daily-"* ]] || continue
+    suffix="${name#"${POSTGRES_DB}-daily-"}"
+    [[ "$suffix" =~ ^[0-9]{8}-[0-9]{6}-[A-Za-z0-9]{10}\.sql\.gz$ ]] || continue
+    if [[ -z "$latest_archive" || "$candidate" -nt "$latest_archive" ]] || \
+       { [[ ! "$latest_archive" -nt "$candidate" ]] && [[ "$suffix" > "$latest_suffix" ]]; }; then
+      latest_archive="$candidate"
+      latest_suffix="$suffix"
+    fi
+  done < "$RETENTION_LIST"
+  rm -f -- "$RETENTION_LIST"
+  if [[ -n "$latest_archive" ]]; then
+    latest_bytes="$(wc -c < "$latest_archive" | awk '{ print $1 }')"
+    if [[ "$latest_bytes" =~ ^[0-9]+$ ]]; then
+      latest_kib=$(( (10#$latest_bytes + 1023) / 1024 ))
+      dynamic_kib=$(( (latest_kib * 5 + 3) / 4 + 65536 ))
+      if (( dynamic_kib > required_kib )); then
+        required_kib=$dynamic_kib
+      fi
+    fi
+  fi
   if ((10#$avail_kib < required_kib)); then
     echo "[backup] Insufficient free space in $BACKUP_DIR (${avail_kib} KiB available, ${required_kib} KiB required)." >&2
     exit 1
@@ -254,7 +350,7 @@ SHA_FILE="${FILE}.sha256"
 # Exclude purely ephemeral rate-limit, lease, and short-lived CAPTCHA token DATA
 # (schema DDL stays intact; operator-reconcile already clears these on restore).
 echo "[backup] Dumping ${POSTGRES_DB} into private staging."
-timeout -- "$BACKUP_DUMP_TIMEOUT" docker compose exec -T db pg_dump \
+timeout -k 10 -- "$BACKUP_DUMP_TIMEOUT" docker compose exec -T db pg_dump \
   --encoding=UTF8 \
   --no-owner \
   --no-privileges \
@@ -266,10 +362,11 @@ timeout -- "$BACKUP_DUMP_TIMEOUT" docker compose exec -T db pg_dump \
   --exclude-table-data='public."PublicApplicationRateLimit"' \
   -U "$POSTGRES_USER" "$POSTGRES_DB" | gzip "-$BACKUP_GZIP_LEVEL" > "$TEMP_FILE"
 
-gzip -t -- "$TEMP_FILE"
-# CRC integrity alone accepts an empty gzip. Require the plain pg_dump framing,
-# consuming the whole stream so pipefail also catches decompression errors.
-if ! gzip -cd -- "$TEMP_FILE" | awk '
+# Single-read full decompression + plain pg_dump framing validation.
+# Consuming the whole stream to EOF under pipefail catches gzip CRC,
+# truncation, and trailing-garbage errors without a redundant gzip -t pass.
+if ! gzip -cd -- "$TEMP_FILE" | LC_ALL=C awk '
+  !/^-- / { next }
   /^-- PostgreSQL database dump$/ { header = 1 }
   /^-- PostgreSQL database dump complete$/ { if (header) complete = 1 }
   END { exit !(header && complete) }
@@ -293,34 +390,76 @@ printf '%s  %s\n' "$archive_sha256" "${FILE##*/}" > "$TEMP_SHA_FILE"
 
 # Same-filesystem hard-link publication is atomic and refuses an existing name.
 # A failed publication cannot overwrite a prior recovery point.
+fsync_paths_strict "$TEMP_FILE" "$TEMP_SHA_FILE"
 ln -T -- "$TEMP_FILE" "$FILE"
 rm -- "$TEMP_FILE"
 TEMP_FILE=""
 ln -T -- "$TEMP_SHA_FILE" "$SHA_FILE"
 rm -- "$TEMP_SHA_FILE"
 TEMP_SHA_FILE=""
+fsync_paths_strict "$BACKUP_DIR"
 BACKUP_SIZE_BYTES="$(wc -c < "$FILE" | awk '{print $1}')"
 if [[ ! "$BACKUP_SIZE_BYTES" =~ ^[0-9]+$ ]]; then
   BACKUP_SIZE_BYTES=0
 fi
 echo "[backup] Published validated local backup: ${FILE} (sha256:${archive_sha256})"
 
+run_upload_with_retry() {
+  local label="$1"
+  shift
+  local start_sec="$SECONDS" elapsed remaining attempt rc sleep_secs
+  for ((attempt = 1; attempt <= 10#$BACKUP_UPLOAD_RETRIES; attempt++)); do
+    elapsed=$(( SECONDS - start_sec ))
+    remaining=$(( 10#$BACKUP_UPLOAD_TIMEOUT - elapsed ))
+    if (( remaining <= 0 )); then
+      echo "[backup] ${label} upload exceeded total timeout (${BACKUP_UPLOAD_TIMEOUT}s)." >&2
+      return 124
+    fi
+    rc=0
+    timeout -k 5 -- "$remaining" "$@" || rc=$?
+    if (( rc == 0 )); then
+      return 0
+    fi
+    if (( attempt >= 10#$BACKUP_UPLOAD_RETRIES )); then
+      return "$rc"
+    fi
+    elapsed=$(( SECONDS - start_sec ))
+    remaining=$(( 10#$BACKUP_UPLOAD_TIMEOUT - elapsed ))
+    if (( remaining <= 0 )); then
+      echo "[backup] ${label} upload exhausted total timeout (${BACKUP_UPLOAD_TIMEOUT}s) before retry." >&2
+      return 124
+    fi
+    sleep_secs=$((10#$BACKUP_UPLOAD_RETRY_DELAY))
+    if (( sleep_secs > 0 )); then
+      if (( sleep_secs >= remaining )); then
+        echo "[backup] ${label} upload has insufficient remaining timeout (${remaining}s) for retry delay (${sleep_secs}s)." >&2
+        return 124
+      fi
+      echo "[backup] Warning: ${label} upload failed (attempt ${attempt}/${BACKUP_UPLOAD_RETRIES}, exit ${rc}); retrying in ${sleep_secs}s." >&2
+      sleep "$sleep_secs"
+    else
+      echo "[backup] Warning: ${label} upload failed (attempt ${attempt}/${BACKUP_UPLOAD_RETRIES}, exit ${rc}); retrying immediately." >&2
+    fi
+  done
+  return 1
+}
+
 upload_file() {
   local target_file="$1"
   if [ -n "${BACKUP_RCLONE_REMOTE:-}" ]; then
     echo "[backup] Copying ${target_file} to rclone remote ${BACKUP_RCLONE_REMOTE}"
-    timeout -- "$BACKUP_UPLOAD_TIMEOUT" rclone copy "$target_file" "$BACKUP_RCLONE_REMOTE"
+    run_upload_with_retry "rclone" rclone copy "$target_file" "$BACKUP_RCLONE_REMOTE"
   fi
 
   if [ -n "${BACKUP_S3_URI:-}" ]; then
     local s3_target="${BACKUP_S3_URI%/}/${target_file##*/}"
     echo "[backup] Copying ${target_file} to S3 URI ${s3_target}"
-    timeout -- "$BACKUP_UPLOAD_TIMEOUT" aws s3 cp "$target_file" "$s3_target"
+    run_upload_with_retry "S3" aws s3 cp "$target_file" "$s3_target"
   fi
 
   if [ -n "${BACKUP_SCP_DEST:-}" ]; then
     echo "[backup] Copying ${target_file} to SCP destination ${BACKUP_SCP_DEST}"
-    timeout -- "$BACKUP_UPLOAD_TIMEOUT" scp -o BatchMode=yes -o ConnectTimeout=30 -- "$target_file" "$BACKUP_SCP_DEST"
+    run_upload_with_retry "SCP" scp -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -- "$target_file" "$BACKUP_SCP_DEST"
   fi
 }
 

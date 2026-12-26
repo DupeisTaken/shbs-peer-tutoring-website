@@ -515,7 +515,10 @@ function pruneEmptyDirectories(entries, scopePrefixPosix = null) {
   return result;
 }
 
-function materialize(entries, destination) {
+const DETERMINISTIC_DEPENDENCY_EPOCH = new Date(0);
+
+function materialize(entries, destination, options = {}) {
+  const fixedTimestamp = options.fixedTimestamp ?? null;
   const directories = [];
   // Parents precede children in both source inventories. Every winning entry is
   // written once, so an output symlink can never become a traversal directory.
@@ -524,23 +527,30 @@ function materialize(entries, destination) {
   );
   for (const [relative, entry] of ordered) {
     const target = path.join(destination, relative);
+    const atime = fixedTimestamp ?? entry.metadata.atime;
+    const mtime = fixedTimestamp ?? entry.metadata.mtime;
     if (entry.type === "directory") {
       mkdirSync(target);
       directories.push([target, entry.metadata]);
     } else if (entry.type === "symlink") {
       symlinkSync(readlinkSync(entry.source), target);
-      lutimesSync(target, entry.metadata.atime, entry.metadata.mtime);
+      lutimesSync(target, atime, mtime);
     } else {
       copyFileSync(entry.source, target, constants.COPYFILE_EXCL);
       chmodSync(target, (entry.modeOverride ?? entry.metadata.mode) & 0o7777);
-      utimesSync(target, entry.metadata.atime, entry.metadata.mtime);
+      utimesSync(target, atime, mtime);
     }
   }
   // Apply directory permissions last: read-only input modes must not prevent
-  // child creation. Source timestamps also keep unchanged dependency trees stable.
+  // child creation. Source timestamps (or a fixed constant epoch for
+  // consolidated dependencies) keep unchanged dependency trees stable.
   for (const [target, metadata] of directories.reverse()) {
     chmodSync(target, metadata.mode & 0o7777);
-    utimesSync(target, metadata.atime, metadata.mtime);
+    utimesSync(
+      target,
+      fixedTimestamp ?? metadata.atime,
+      fixedTimestamp ?? metadata.mtime,
+    );
   }
 }
 
@@ -742,7 +752,11 @@ export function assembleRuntime(
   const dependenciesPath = path.join(output, "dependencies", "node_modules");
   mkdirSync(path.dirname(dependenciesPath));
   materialize(plan.app, appPath);
-  materialize(plan.dependencies, dependenciesPath);
+  materialize(
+    plan.dependencies,
+    dependenciesPath,
+    appRoot ? { fixedTimestamp: DETERMINISTIC_DEPENDENCY_EPOCH } : undefined,
+  );
   return { appPath, dependenciesPath, selectedPackages: plan.selectedPackages };
 }
 

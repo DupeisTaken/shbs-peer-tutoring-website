@@ -6,17 +6,19 @@ image="${1:?Pass the built image tag}"
 case "$DATABASE_URL" in */shbs_boot_test) ;; *) echo 'Use the isolated shbs_boot_test database.' >&2; exit 1;; esac
 name="shbs-smoke-${RANDOM}-$$"
 health_file="$(mktemp)"
+status_file="$(mktemp)"
 reconciliation_file="$(mktemp)"
 recovery_file="$(mktemp)"
 cleanup() {
   docker rm -f "$name" >/dev/null 2>&1 || true
-  rm -f "$health_file" "$reconciliation_file" "$recovery_file"
+  rm -f "$health_file" "$status_file" "$reconciliation_file" "$recovery_file"
 }
 trap cleanup EXIT
 # Synthetic server-only sentinels must never appear in HTML, React payloads or client JS.
 export SMTP_PASSWORD='smoke-private-smtp-sentinel'
 export EMAIL_FROM='smoke-private-sender@example.test'
 export EMAIL_FROM_NAME='Smoke Private Mail Sender'
+export OPS_METRICS_TOKEN='smoke-internal-status-token'
 export TEST_BASE_URL='http://127.0.0.1:3100'
 # Public exports must encode the configured HTTPS origin, never the test host.
 export AUTH_URL='https://tutoring.example.test'
@@ -25,18 +27,60 @@ unset APP_TITLE TEAM_TITLE ORG_NAME SUPPORT_EMAIL PROGRAM_TERM_LABEL
 start_app() {
   docker run --detach --network host --name "$name" \
     -e DATABASE_URL -e AUTH_SECRET -e AUTH_TRUST_HOST=true \
-    -e SMTP_PASSWORD -e EMAIL_FROM -e EMAIL_FROM_NAME \
+    -e SMTP_PASSWORD -e EMAIL_FROM -e EMAIL_FROM_NAME -e OPS_METRICS_TOKEN \
     -e APP_TITLE -e TEAM_TITLE -e ORG_NAME -e SUPPORT_EMAIL -e PROGRAM_TERM_LABEL \
     -e AUTH_URL -e PORT=3100 "$image" >/dev/null
   local ready=false
-  for attempt in $(seq 1 60); do
-    if curl --fail --silent "$TEST_BASE_URL/api/trpc/health" > "$health_file"; then ready=true; break; fi
-    sleep 2
+  local deadline=$((SECONDS + 120))
+  while true; do
+    if curl --fail --silent --max-time 5 "$TEST_BASE_URL/api/trpc/health" > "$health_file"; then ready=true; break; fi
+    if [ "$SECONDS" -ge "$deadline" ]; then break; fi
+    sleep 0.5
   done
   if [ "$ready" != true ]; then docker logs "$name"; exit 1; fi
   node -e 'const fs=require("fs"); const r=JSON.parse(fs.readFileSync(process.argv[1]));if(r.result?.data?.json?.ok!==true)process.exit(1)' "$health_file"
 }
+verify_internal_health_and_status() {
+  # Verify BusyBox proxy-stripped wget healthcheck works inside the Alpine runtime image.
+  docker exec "$name" env \
+    http_proxy=http://127.0.0.1:9 HTTP_PROXY=http://127.0.0.1:9 \
+    all_proxy=http://127.0.0.1:9 ALL_PROXY=http://127.0.0.1:9 \
+    env -u http_proxy -u HTTP_PROXY -u all_proxy -u ALL_PROXY \
+    wget -q -T 4 -O /dev/null http://127.0.0.1:3100/api/trpc/health
+  # Unauthenticated /api/internal/status must be rejected (401/404) when OPS_METRICS_TOKEN is set.
+  local unauth_status
+  unauth_status="$(curl --silent --max-time 5 --output /dev/null --write-out '%{http_code}' "$TEST_BASE_URL/api/internal/status")"
+  if [ "$unauth_status" != "401" ] && [ "$unauth_status" != "404" ]; then
+    echo "Expected unauthenticated /api/internal/status to return 401 or 404, got ${unauth_status:-<empty>}" >&2
+    exit 1
+  fi
+  # Authenticated /api/internal/status must return HTTP 200 with ready: true.
+  local status_ready=false
+  local deadline=$((SECONDS + 15))
+  while true; do
+    local http_status
+    if http_status="$(curl --silent --max-time 5 \
+        -H "Authorization: Bearer $OPS_METRICS_TOKEN" \
+        --output "$status_file" \
+        --write-out '%{http_code}' \
+        "$TEST_BASE_URL/api/internal/status")" &&
+       [ "$http_status" = "200" ] &&
+       node -e 'const fs=require("fs"); const r=JSON.parse(fs.readFileSync(process.argv[1],"utf8")); if(r.ready!==true)process.exit(1)' "$status_file" 2>/dev/null; then
+      status_ready=true
+      break
+    fi
+    if [ "$SECONDS" -ge "$deadline" ]; then break; fi
+    sleep 0.5
+  done
+  if [ "$status_ready" != true ]; then
+    echo "Expected authenticated /api/internal/status to return HTTP 200 with ready: true" >&2
+    cat "$status_file" >&2 || true
+    docker logs "$name" >&2 || true
+    exit 1
+  fi
+}
 start_app
+verify_internal_health_and_status
 node --test scripts/test-runtime-branding.mjs scripts/test-tab-icon.mjs scripts/test-public-qr.mjs scripts/test-public-signup-urls.mjs
 # Running twice is deliberate: recovery must preserve the singleton HEAD and initial period.
 for attempt in 1 2; do
@@ -99,7 +143,7 @@ const { rows: [r] } = await c.query(`SELECT
 if (r.heads !== '1' || r.periods !== '1' || r.tutors !== '0' || r.tutees !== '0') throw Error('Clean bootstrap invariant failed');
 await c.end();
 JS
-curl --fail --silent http://127.0.0.1:3100/signin >/dev/null
+curl --fail --silent --max-time 5 http://127.0.0.1:3100/signin >/dev/null
 # Persist an overdue unverified assignment, then restart the exact image. Its Node
 # instrumentation must resume deadline enforcement without a browser or an API mutation.
 docker exec -i "$name" node --input-type=module <<'JS'
@@ -155,7 +199,8 @@ import pg from 'pg';
 const c = new pg.Client({ connectionString: process.env.DATABASE_URL });
 await c.connect();
 let passed = false;
-for (let attempt = 0; attempt < 45; attempt++) {
+const deadline = Date.now() + 90_000;
+while (true) {
   const { rows: [r] } = await c.query(`SELECT s.state, s."submittedAt", t.status,
     t."personId" AS "tuteePersonId",
     (SELECT "personId" FROM "Tutor" WHERE id='smoke-tutor') AS "tutorPersonId",
@@ -165,10 +210,11 @@ for (let attempt = 0; attempt < 45; attempt++) {
     (SELECT count(*) FROM "PairingTutee" WHERE "tuteeId"='smoke-tutee') AS memberships
     FROM "StudentSurvey" s JOIN "Tutee" t ON t.id=s."tuteeId" WHERE s.id='smoke-overdue'`);
   if (r.heads === '1' && r.periods === '1' && r.persons === '1' && r.tutorPersonId === null && r.tuteePersonId === null && r.state === 'DISQUALIFIED' && r.status === 'INACTIVE' && r.memberships === '0' && r.submittedAt.toISOString().startsWith('2026-01-01')) { passed = true; break; }
-  await new Promise(resolve => setTimeout(resolve, 2000));
+  if (Date.now() >= deadline) break;
+  await new Promise(resolve => setTimeout(resolve, 500));
 }
 await c.end();
 if (!passed) throw Error('Deadline worker did not resume safely after image restart');
 JS
-curl --fail --silent http://127.0.0.1:3100/api/trpc/health >/dev/null
+curl --fail --silent --max-time 5 http://127.0.0.1:3100/api/trpc/health >/dev/null
 echo 'Image boot, runtime branding, metadata, icon, secret exclusion, migrations, repeat bootstrap, read-only reconciliation, recovery CLI metadata and record preservation after recreation passed.'

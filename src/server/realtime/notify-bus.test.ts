@@ -66,6 +66,8 @@ import {
   startPgListener,
   stopPgListener,
   subscribeNotifyChannel,
+  subscribePgReconnect,
+  waitForPgListenerReady,
 } from "./notify-bus";
 import {
   renderPrometheusMetrics,
@@ -488,6 +490,259 @@ describe("realtime notify bus", () => {
       expect(received).toEqual([]);
     } finally {
       unsub();
+    }
+  });
+
+  it("waitForPgListenerReady resolves with zero timers when idle/connected and settles on initial LISTEN, error, stop, or timeout", async () => {
+    vi.spyOn(console, "info").mockImplementation(() => undefined);
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    // 1. Not started -> immediate false with zero timers.
+    vi.useFakeTimers();
+    await expect(waitForPgListenerReady(1_000)).resolves.toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+
+    // Already connected -> immediate true with zero timers.
+    setPgListenerConnectedForTest(true);
+    await expect(waitForPgListenerReady(1_000)).resolves.toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+    resetNotifyBusForTest();
+
+    // 2. Resolves true right after initial LISTEN succeeds (even though reconnect listeners do not fire).
+    vi.stubEnv("VITEST", "");
+    vi.stubEnv("NODE_ENV", "production");
+    let resolveListen!: () => void;
+    pgMock.nextBehavior = {
+      queryImpl: () =>
+        new Promise<void>((resolve) => {
+          resolveListen = resolve;
+        }),
+    };
+    const reconnectSpy = vi.fn();
+    const unsubReconnect = subscribePgReconnect(reconnectSpy);
+    try {
+      startPgListener("postgresql://postgres:password@127.0.0.1:5432/test");
+      await Promise.resolve();
+      const readyPromise = waitForPgListenerReady(1_000);
+      expect(vi.getTimerCount()).toBe(1);
+
+      resolveListen();
+      await expect(readyPromise).resolves.toBe(true);
+      expect(reconnectSpy).not.toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      unsubReconnect();
+    }
+
+    // 3. Initial connect failure settles waiter immediately with false and subsequent waits use zero timers.
+    await stopPgListener();
+    resetNotifyBusForTest();
+    pgMock.clients.length = 0;
+    let rejectConnect!: (err: Error) => void;
+    pgMock.nextBehavior = {
+      connectImpl: () =>
+        new Promise<void>((_resolve, reject) => {
+          rejectConnect = reject;
+        }),
+    };
+    startPgListener("postgresql://postgres:password@127.0.0.1:5432/test");
+    const failWait = waitForPgListenerReady(1_000);
+    rejectConnect(new Error("ECONNREFUSED"));
+    await expect(failWait).resolves.toBe(false);
+    await expect(waitForPgListenerReady(1_000)).resolves.toBe(false);
+    await stopPgListener();
+    expect(vi.getTimerCount()).toBe(0);
+
+    // 4. stopPgListener during in-flight connect resolves waiter false with zero timers.
+    resetNotifyBusForTest();
+    pgMock.clients.length = 0;
+    pgMock.nextBehavior = {
+      connectImpl: () => new Promise<void>(() => undefined),
+    };
+    startPgListener("postgresql://postgres:password@127.0.0.1:5432/test");
+    const stopWait = waitForPgListenerReady(1_000);
+    await stopPgListener();
+    await expect(stopWait).resolves.toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+
+    // 5. Timeout bounds a stalled initial connect cleanly.
+    resetNotifyBusForTest();
+    pgMock.clients.length = 0;
+    pgMock.nextBehavior = {
+      connectImpl: () => new Promise<void>(() => undefined),
+    };
+    startPgListener("postgresql://postgres:password@127.0.0.1:5432/test");
+    const timeoutWait = waitForPgListenerReady(500);
+    await vi.advanceTimersByTimeAsync(500);
+    await expect(timeoutWait).resolves.toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+
+    await stopPgListener();
+    vi.useRealTimers();
+  });
+
+  it("never lets a stale client settling after restart resolve a replacement listener's waitForPgListenerReady", async () => {
+    vi.spyOn(console, "info").mockImplementation(() => undefined);
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    vi.stubEnv("VITEST", "");
+    vi.stubEnv("NODE_ENV", "production");
+
+    // 1. Stale client A's connect() resolves after stopPgListener() + startPgListener() for client B.
+    let resolveConnectA!: () => void;
+    pgMock.nextBehavior = {
+      connectImpl: () =>
+        new Promise<void>((resolve) => {
+          resolveConnectA = resolve;
+        }),
+    };
+    startPgListener("postgresql://postgres:password@127.0.0.1:5432/test");
+    await vi.waitFor(() => expect(pgMock.clients.length).toBe(1));
+    await stopPgListener();
+
+    let resolveListenB!: () => void;
+    pgMock.nextBehavior = {
+      queryImpl: () =>
+        new Promise<void>((resolve) => {
+          resolveListenB = resolve;
+        }),
+    };
+    startPgListener("postgresql://postgres:password@127.0.0.1:5432/test");
+    await vi.waitFor(() => expect(pgMock.clients.length).toBe(2));
+
+    let settledB: boolean | null = null;
+    const readyB = waitForPgListenerReady(5_000).then((val) => {
+      settledB = val;
+      return val;
+    });
+
+    resolveConnectA();
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(settledB).toBeNull();
+    expect(isPgListenerConnected()).toBe(false);
+
+    resolveListenB();
+    await expect(readyB).resolves.toBe(true);
+    expect(isPgListenerConnected()).toBe(true);
+
+    // 2. Stale client C's connect() rejects after stopPgListener() + startPgListener() for client D.
+    await stopPgListener();
+    resetNotifyBusForTest();
+    pgMock.clients.length = 0;
+
+    let rejectConnectC!: (err: Error) => void;
+    pgMock.nextBehavior = {
+      connectImpl: () =>
+        new Promise<void>((_resolve, reject) => {
+          rejectConnectC = reject;
+        }),
+    };
+    startPgListener("postgresql://postgres:password@127.0.0.1:5432/test");
+    await vi.waitFor(() => expect(pgMock.clients.length).toBe(1));
+    await stopPgListener();
+
+    let resolveListenD!: () => void;
+    pgMock.nextBehavior = {
+      queryImpl: () =>
+        new Promise<void>((resolve) => {
+          resolveListenD = resolve;
+        }),
+    };
+    startPgListener("postgresql://postgres:password@127.0.0.1:5432/test");
+    await vi.waitFor(() => expect(pgMock.clients.length).toBe(2));
+
+    let settledD: boolean | null = null;
+    const readyD = waitForPgListenerReady(5_000).then((val) => {
+      settledD = val;
+      return val;
+    });
+
+    rejectConnectC(new Error("stale ECONNREFUSED"));
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(settledD).toBeNull();
+    expect(isPgListenerConnected()).toBe(false);
+
+    resolveListenD();
+    await expect(readyD).resolves.toBe(true);
+    expect(isPgListenerConnected()).toBe(true);
+  });
+
+  it("dispatches catch-up reconnect listeners once when initial LISTEN finishes after waitForPgListenerReady times out or initial connect retries", async () => {
+    vi.useFakeTimers();
+    const infoSpy = vi.spyOn(console, "info").mockImplementation(() => undefined);
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    vi.stubEnv("VITEST", "");
+    vi.stubEnv("NODE_ENV", "production");
+
+    // 1. waitForPgListenerReady(50) times out before first LISTEN finishes ->
+    //    late first connect logs "connected" and fires catch-up callback once.
+    let resolveLateListen!: () => void;
+    pgMock.nextBehavior = {
+      queryImpl: () =>
+        new Promise<void>((resolve) => {
+          resolveLateListen = resolve;
+        }),
+    };
+    const reconnectSpy = vi.fn();
+    const unsub = subscribePgReconnect(reconnectSpy);
+    try {
+      startPgListener("postgresql://postgres:password@127.0.0.1:5432/test");
+      await Promise.resolve();
+      const readyPromise = waitForPgListenerReady(50);
+
+      await vi.advanceTimersByTimeAsync(50);
+      await expect(readyPromise).resolves.toBe(false);
+      expect(isPgListenerConnected()).toBe(false);
+      expect(reconnectSpy).not.toHaveBeenCalled();
+
+      resolveLateListen();
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(isPgListenerConnected()).toBe(true);
+      expect(reconnectSpy).toHaveBeenCalledTimes(1);
+      expect(infoSpy).toHaveBeenCalledWith(
+        expect.stringContaining('"event":"connected"'),
+      );
+      expect(infoSpy).not.toHaveBeenCalledWith(
+        expect.stringContaining('"event":"reconnected"'),
+      );
+    } finally {
+      unsub();
+    }
+
+    // 2. Initial connect failure followed by successful retry also triggers catch-up once
+    //    on that first successful LISTEN with "connected" log.
+    await stopPgListener();
+    resetNotifyBusForTest();
+    pgMock.clients.length = 0;
+    infoSpy.mockClear();
+
+    pgMock.nextBehavior = {
+      connectImpl: () => Promise.reject(new Error("ECONNREFUSED")),
+    };
+    const retryCatchUpSpy = vi.fn();
+    const unsubRetry = subscribePgReconnect(retryCatchUpSpy);
+    try {
+      startPgListener("postgresql://postgres:password@127.0.0.1:5432/test");
+      const failReady = waitForPgListenerReady(1_000);
+      await expect(failReady).resolves.toBe(false);
+      expect(retryCatchUpSpy).not.toHaveBeenCalled();
+
+      // Advance past the 1s initial reconnect backoff so retry connects cleanly.
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(isPgListenerConnected()).toBe(true);
+      expect(retryCatchUpSpy).toHaveBeenCalledTimes(1);
+      expect(infoSpy).toHaveBeenCalledWith(
+        expect.stringContaining('"event":"connected"'),
+      );
+    } finally {
+      unsubRetry();
+      await stopPgListener();
+      vi.useRealTimers();
     }
   });
 });

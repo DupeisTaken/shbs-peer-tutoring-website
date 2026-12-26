@@ -15,7 +15,7 @@ parse_env_file() {
   while IFS= read -r line || [[ -n "$line" ]]; do
     line="${line%$'\r'}"
     [[ "$line" =~ ^[[:space:]]*($|#) ]] && continue
-    if [[ "$line" =~ ^[[:space:]]*(export[[:space:]]+)?(BACKUP_DIR|OPS_[A-Z0-9_]+)=(.*)$ ]]; then
+    if [[ "$line" =~ ^[[:space:]]*(export[[:space:]]+)?(BACKUP_DIR|DEPLOY_LOCK_DIR|OPS_[A-Z0-9_]+)=(.*)$ ]]; then
       key="${BASH_REMATCH[2]}"
       raw="${BASH_REMATCH[3]}"
       if [[ "$raw" =~ ^\$\'(.*)\'[[:space:]]*$ ]]; then
@@ -58,8 +58,23 @@ OPS_ALERT_COOLDOWN_SECONDS="${OPS_ALERT_COOLDOWN_SECONDS:-1800}"  # 30 minutes
 OPS_STATUS_TIMEOUT_SECONDS="${OPS_STATUS_TIMEOUT_SECONDS:-10}"
 OPS_COMPOSE_EXEC_TIMEOUT_SECONDS="${OPS_COMPOSE_EXEC_TIMEOUT_SECONDS:-15}"
 OPS_CHECK_BACKUP="${OPS_CHECK_BACKUP:-1}"
+OPS_CHECK_DISK="${OPS_CHECK_DISK:-1}"
+OPS_CHECK_LOCKS="${OPS_CHECK_LOCKS:-1}"
+OPS_CHECK_CADDY_SPLIT_BRAIN="${OPS_CHECK_CADDY_SPLIT_BRAIN:-0}"
+OPS_CHECK_CONTAINERS="${OPS_CHECK_CONTAINERS:-0}"
+OPS_CHECK_RESTORE_REHEARSAL="${OPS_CHECK_RESTORE_REHEARSAL:-auto}"
+OPS_DISK_WARN_PCT="${OPS_DISK_WARN_PCT:-85}"
+OPS_INODE_WARN_PCT="${OPS_INODE_WARN_PCT:-85}"
+OPS_DEPLOY_LOCK_MAX_AGE_SECONDS="${OPS_DEPLOY_LOCK_MAX_AGE_SECONDS:-1800}"
+OPS_BACKUP_LOCK_MAX_AGE_SECONDS="${OPS_BACKUP_LOCK_MAX_AGE_SECONDS:-7200}"
+OPS_RESTORE_REHEARSAL_MAX_AGE_SECONDS="${OPS_RESTORE_REHEARSAL_MAX_AGE_SECONDS:-691200}"
+OPS_WEBHOOK_RETRIES="${OPS_WEBHOOK_RETRIES:-2}"
+OPS_WEBHOOK_RETRY_DELAY_SECONDS="${OPS_WEBHOOK_RETRY_DELAY_SECONDS:-2}"
 OPS_WATCHDOG_STATE_FILE="${OPS_WATCHDOG_STATE_FILE:-$BACKUP_DIR/.ops-watchdog-state}"
+OPS_WATCHDOG_LOCK_FILE="${OPS_WATCHDOG_LOCK_FILE:-$BACKUP_DIR/.ops-watchdog.lock}"
 UPSTREAM_CADDY="$PROJECT_DIR/.caddy-state/upstream.caddy"
+DEPLOY_LOCK_DIR="${DEPLOY_LOCK_DIR:-$PROJECT_DIR/.deploy.lock}"
+BACKUP_LOCK_DIR="$BACKUP_DIR/.backup.lock"
 
 validate_http_url() {
   local LC_ALL=C
@@ -105,6 +120,25 @@ validate_positive_int "OPS_BACKUP_HOLD_SCAN_LIMIT" "$OPS_BACKUP_HOLD_SCAN_LIMIT"
 validate_non_negative_int "OPS_ALERT_COOLDOWN_SECONDS" "$OPS_ALERT_COOLDOWN_SECONDS"
 validate_positive_int "OPS_STATUS_TIMEOUT_SECONDS" "$OPS_STATUS_TIMEOUT_SECONDS"
 validate_positive_int "OPS_COMPOSE_EXEC_TIMEOUT_SECONDS" "$OPS_COMPOSE_EXEC_TIMEOUT_SECONDS"
+validate_non_negative_int "OPS_DISK_WARN_PCT" "$OPS_DISK_WARN_PCT"
+validate_non_negative_int "OPS_INODE_WARN_PCT" "$OPS_INODE_WARN_PCT"
+validate_non_negative_int "OPS_DEPLOY_LOCK_MAX_AGE_SECONDS" "$OPS_DEPLOY_LOCK_MAX_AGE_SECONDS"
+validate_non_negative_int "OPS_BACKUP_LOCK_MAX_AGE_SECONDS" "$OPS_BACKUP_LOCK_MAX_AGE_SECONDS"
+validate_non_negative_int "OPS_RESTORE_REHEARSAL_MAX_AGE_SECONDS" "$OPS_RESTORE_REHEARSAL_MAX_AGE_SECONDS"
+validate_positive_int "OPS_WEBHOOK_RETRIES" "$OPS_WEBHOOK_RETRIES"
+validate_non_negative_int "OPS_WEBHOOK_RETRY_DELAY_SECONDS" "$OPS_WEBHOOK_RETRY_DELAY_SECONDS"
+
+# Serialize overlapping cron/timer invocations when flock is available on the host.
+if command -v flock >/dev/null 2>&1; then
+  watchdog_lock_dir="$(dirname -- "$OPS_WATCHDOG_LOCK_FILE")"
+  mkdir -p -m 700 -- "$watchdog_lock_dir" 2>/dev/null || true
+  if { exec 9>"$OPS_WATCHDOG_LOCK_FILE"; } 2>/dev/null; then
+    if ! flock -n 9; then
+      echo "[ops-watchdog] Previous watchdog invocation is still running; skipping overlapping tick." >&2
+      exit 0
+    fi
+  fi
+fi
 
 NOW_EPOCH="$(date +%s)"
 if [[ ! "$NOW_EPOCH" =~ ^[0-9]+$ ]]; then
@@ -1108,6 +1142,127 @@ if [[ "$OPS_CHECK_BACKUP" != "0" ]]; then
   fi
 fi
 
+# 2b. Evaluate optional restore-rehearsal Prometheus telemetry (.restore-rehearsal-status.prom).
+RESTORE_PROM="$BACKUP_DIR/.restore-rehearsal-status.prom"
+if [[ "$OPS_CHECK_RESTORE_REHEARSAL" == "1" ]] || [[ "$OPS_CHECK_RESTORE_REHEARSAL" == "auto" && -f "$RESTORE_PROM" ]]; then
+  if [[ ! -f "$RESTORE_PROM" || ! -r "$RESTORE_PROM" ]]; then
+    add_alert "restore_rehearsal_status_missing"
+  else
+    rr_last_success=0
+    rr_exit_code=-1
+    found_rr_exit=0
+    while IFS= read -r line || [[ -n "$line" ]]; do
+      line="${line%$'\r'}"
+      if [[ "$line" =~ ^shbs_restore_rehearsal_last_success_timestamp_seconds[[:space:]]+([0-9]+)$ ]]; then
+        rr_last_success="${BASH_REMATCH[1]}"
+      elif [[ "$line" =~ ^shbs_restore_rehearsal_last_exit_code[[:space:]]+([0-9]+)$ ]]; then
+        rr_exit_code="${BASH_REMATCH[1]}"
+        found_rr_exit=1
+      fi
+    done < "$RESTORE_PROM"
+    if (( found_rr_exit == 1 && 10#$rr_exit_code > 0 )); then
+      add_alert "restore_rehearsal_failed"
+    fi
+    if (( 10#$rr_last_success <= 0 )) || (( 10#$NOW_EPOCH - 10#$rr_last_success > 10#$OPS_RESTORE_REHEARSAL_MAX_AGE_SECONDS )); then
+      add_alert "restore_rehearsal_stale"
+    fi
+  fi
+fi
+
+# 2c. Monitor disk & inode headroom continuously (when df is available).
+if [[ "$OPS_CHECK_DISK" != "0" ]] && command -v df >/dev/null 2>&1; then
+  check_fs_usage() {
+    local dir="$1" df_out pct
+    [[ -d "$dir" ]] || return 0
+    if (( 10#$OPS_DISK_WARN_PCT > 0 )); then
+      df_out="$(df -Pk -- "$dir" 2>/dev/null | awk 'NR==2 { gsub(/%/, "", $5); print $5 }')" || df_out=""
+      if [[ "$df_out" =~ ^[0-9]+$ ]] && (( 10#$df_out >= 10#$OPS_DISK_WARN_PCT )); then
+        add_alert "disk_space_low"
+      fi
+    fi
+    if (( 10#$OPS_INODE_WARN_PCT > 0 )); then
+      df_out="$(df -Pi -- "$dir" 2>/dev/null | awk 'NR==2 { gsub(/%/, "", $5); print $5 }')" || df_out=""
+      if [[ "$df_out" =~ ^[0-9]+$ ]] && (( 10#$df_out >= 10#$OPS_INODE_WARN_PCT )); then
+        add_alert "disk_inodes_low"
+      fi
+    fi
+  }
+  check_fs_usage "$PROJECT_DIR"
+  if [[ "$BACKUP_DIR" != "$PROJECT_DIR" && -d "$BACKUP_DIR" ]]; then
+    check_fs_usage "$BACKUP_DIR"
+  fi
+fi
+
+# 2d. Detect stale fail-closed deploy/backup locks (alert-only; never auto-removes locks).
+if [[ "$OPS_CHECK_LOCKS" != "0" ]]; then
+  if [[ -e "$DEPLOY_LOCK_DIR" || -L "$DEPLOY_LOCK_DIR" ]] && (( 10#$OPS_DEPLOY_LOCK_MAX_AGE_SECONDS > 0 )); then
+    lock_mtime="$(get_file_mtime_epoch "$DEPLOY_LOCK_DIR" || true)"
+    if [[ -n "$lock_mtime" ]] && (( 10#$NOW_EPOCH - 10#$lock_mtime >= 10#$OPS_DEPLOY_LOCK_MAX_AGE_SECONDS )); then
+      add_alert "deploy_lock_stale"
+    fi
+  fi
+  if [[ -e "$BACKUP_LOCK_DIR" || -L "$BACKUP_LOCK_DIR" ]] && (( 10#$OPS_BACKUP_LOCK_MAX_AGE_SECONDS > 0 )); then
+    lock_mtime="$(get_file_mtime_epoch "$BACKUP_LOCK_DIR" || true)"
+    if [[ -n "$lock_mtime" ]] && (( 10#$NOW_EPOCH - 10#$lock_mtime >= 10#$OPS_BACKUP_LOCK_MAX_AGE_SECONDS )); then
+      add_alert "backup_lock_stale"
+    fi
+  fi
+fi
+
+# 2e. Optional blue/green Caddy split-brain & dual-slot container checks (skip during active deploy).
+if [[ "$OPS_CHECK_CADDY_SPLIT_BRAIN" == "1" && -f "$UPSTREAM_CADDY" && ! -e "$DEPLOY_LOCK_DIR" ]]; then
+  file_slot="$(detect_compose_target)"
+  caddy_json=""
+  caddy_rc=0
+  local_caddy_cmd=(docker compose -f "$PROJECT_DIR/docker-compose.yml" -f "$PROJECT_DIR/docker-compose.bluegreen.yml" exec -T caddy wget -qO- -T 5 http://127.0.0.1:2019/config/apps/http)
+  if command -v timeout >/dev/null 2>&1; then
+    local_caddy_cmd=(timeout "$OPS_COMPOSE_EXEC_TIMEOUT_SECONDS" "${local_caddy_cmd[@]}")
+  fi
+  caddy_json="$("${local_caddy_cmd[@]}" 2>/dev/null)" || caddy_rc=$?
+  if (( caddy_rc != 0 )) || [[ -z "$caddy_json" ]]; then
+    add_alert "caddy_admin_unreachable"
+  else
+    flat_caddy="${caddy_json//$'\r'/ }"
+    flat_caddy="${flat_caddy//$'\n'/ }"
+    live_match=""
+    for c_slot in app app-blue app-green; do
+      c_re="\"dial\"[[:space:]]*:[[:space:]]*\"${c_slot}:3000\""
+      if [[ "$flat_caddy" =~ $c_re ]]; then
+        live_match="${live_match:+${live_match},}${c_slot}"
+      fi
+    done
+    if [[ -z "$live_match" || "$live_match" != "$file_slot" ]]; then
+      add_alert "caddy_split_brain"
+    fi
+  fi
+fi
+
+if [[ "$OPS_CHECK_CONTAINERS" == "1" && ! -e "$DEPLOY_LOCK_DIR" ]]; then
+  bg_running=""
+  if [[ -f "$UPSTREAM_CADDY" ]]; then
+    ps_rc=0
+    local_ps_cmd=(docker compose -f "$PROJECT_DIR/docker-compose.yml" -f "$PROJECT_DIR/docker-compose.bluegreen.yml" ps --status running --services)
+    if command -v timeout >/dev/null 2>&1; then
+      local_ps_cmd=(timeout "$OPS_COMPOSE_EXEC_TIMEOUT_SECONDS" "${local_ps_cmd[@]}")
+    fi
+    bg_running="$("${local_ps_cmd[@]}" 2>/dev/null)" || ps_rc=$?
+    if (( ps_rc != 0 )); then
+      add_alert "container_check_failed"
+    else
+      has_bg_blue=0
+      has_bg_green=0
+      while IFS= read -r svc; do
+        svc="${svc%$'\r'}"
+        [[ "$svc" == "app-blue" ]] && has_bg_blue=1
+        [[ "$svc" == "app-green" ]] && has_bg_green=1
+      done <<< "$bg_running"
+      if (( has_bg_blue == 1 && has_bg_green == 1 )); then
+        add_alert "dual_app_slots_running"
+      fi
+    fi
+  fi
+fi
+
 # 3. Deterministically sort active alerts (pure Bash insertion sort) and build signature + JSON array.
 n="${#ALERTS[@]}"
 for (( i = 1; i < n; i++ )); do
@@ -1159,7 +1314,7 @@ write_state() {
 
 emit_webhook() {
   local status_label="$1"
-  local payload
+  local payload attempt http_code curl_rc
   payload="{\"service\":\"shbs-peer-tutoring\",\"status\":\"${status_label}\",\"timestamp\":${NOW_EPOCH},\"alerts\":[${ALERTS_JSON}],\"backup_age_seconds\":${BACKUP_AGE_SECONDS},\"backup_exit_code\":${BACKUP_EXIT_CODE},\"backup_lock_blocked\":${BACKUP_LOCK_BLOCKED},\"backup_hold_count\":${BACKUP_HOLD_COUNT},\"backup_hold_oldest_age_seconds\":${BACKUP_HOLD_OLDEST_AGE_SECONDS}}"
   if [[ -z "$OPS_ALERT_WEBHOOK_URL" ]]; then
     return 0
@@ -1168,11 +1323,20 @@ emit_webhook() {
     echo "[ops-watchdog] Warning: OPS_ALERT_WEBHOOK_URL is set but curl is not installed." >&2
     return 1
   fi
-  if ! curl -fsS --max-time 10 -X POST -H "Content-Type: application/json" -d "$payload" -- "$OPS_ALERT_WEBHOOK_URL" >/dev/null 2>&1; then
-    echo "[ops-watchdog] Warning: failed to deliver ${status_label} webhook." >&2
-    return 1
-  fi
-  return 0
+  for (( attempt = 1; attempt <= OPS_WEBHOOK_RETRIES; attempt++ )); do
+    http_code=""
+    curl_rc=0
+    http_code="$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' -X POST -H "Content-Type: application/json" -d "$payload" -- "$OPS_ALERT_WEBHOOK_URL" 2>/dev/null)" || curl_rc=$?
+    http_code="${http_code%$'\r'}"
+    if (( curl_rc == 0 )) && [[ "$http_code" =~ ^2[0-9][0-9]$ ]]; then
+      return 0
+    fi
+    if (( attempt < OPS_WEBHOOK_RETRIES && 10#$OPS_WEBHOOK_RETRY_DELAY_SECONDS > 0 )); then
+      sleep "$OPS_WEBHOOK_RETRY_DELAY_SECONDS" 2>/dev/null || true
+    fi
+  done
+  echo "[ops-watchdog] Warning: failed to deliver ${status_label} webhook." >&2
+  return 1
 }
 
 if (( n > 0 )); then

@@ -224,9 +224,9 @@ Keep production secrets strictly in VPS `.env` (never Git, build args, or
 | `DATABASE_URL`, `AUTH_URL`, `AUTH_TRUST_HOST`, `SIGNUP_TRUST_PROXY`, `NODE_ENV`, `NEXT_MANUAL_SIG_HANDLE` | Derived by `docker-compose.yml` (`https://${DOMAIN}`, `true`, `true`, `production`, `"1"`) | Do not override in `.env` (non-Compose defaults `SIGNUP_TRUST_PROXY=false`; unsetting `NEXT_MANUAL_SIG_HANDLE` restores Next.js default signal handling) |
 | `DOMAIN` | VPS `.env` (real DNS hostname) | Update DNS; recreate `app` **and** `caddy` |
 | `APP_IMAGE` | VPS `.env` (`ghcr.io/<owner>/shbs-peer-tutoring-website:latest`) | Pull and recreate `app` |
-| `OPS_METRICS_TOKEN` | VPS `.env` (read directly from `process.env` outside `src/env.js`; optional bearer token for `/api/internal/metrics` and `/api/internal/status`) | Recreate `app` (also read by `ops-watchdog.sh` and `deploy.sh`) |
+| `OPS_METRICS_TOKEN` | VPS `.env` (read directly from `process.env` outside `src/env.js`; required in production for `/api/internal/metrics` and `/api/internal/status`) | Recreate `app` (also read by `ops-watchdog.sh` and `deploy.sh`) |
 | `OPS_ALERT_WEBHOOK_URL` | Host `.env` (optional webhook for `scripts/ops-watchdog.sh` sanitized JSON alerts; optional `OPS_BACKUP_MAX_AGE_SECONDS` defaults to `93600` s and `OPS_ALERT_COOLDOWN_SECONDS` to `1800` s) | Next `ops-watchdog.sh` run |
-| `BACKUP_DIR`, `BACKUP_DUMP_TIMEOUT`, `BACKUP_UPLOAD_TIMEOUT`, `BACKUP_LOCK_WAIT_TIMEOUT`, `BACKUP_GZIP_LEVEL`, `BACKUP_MIN_FREE_MIB`, `BACKUP_RETENTION_DAYS`, `BACKUP_MAX_LOCAL_MIB`, `BACKUP_RCLONE_REMOTE`, `BACKUP_S3_URI`, `BACKUP_SCP_DEST`, `BACKUP_HEARTBEAT_URL` | Host `.env` (`BACKUP_DIR` defaults to `backups/`; `3600` s dump / `1800` s upload / `60000` ms lock wait; gzip `9`; `512` MiB free headroom; `14`-day age rotation; optional local MiB cap and dead-man's-switch URL) | Next `backup.sh` run |
+| `BACKUP_DIR`, `BACKUP_DUMP_TIMEOUT`, `BACKUP_UPLOAD_TIMEOUT`, `BACKUP_UPLOAD_RETRIES`, `BACKUP_LOCK_WAIT_TIMEOUT`, `BACKUP_GZIP_LEVEL`, `BACKUP_MIN_FREE_MIB`, `BACKUP_RETENTION_DAYS`, `BACKUP_MAX_LOCAL_MIB`, `BACKUP_RCLONE_REMOTE`, `BACKUP_S3_URI`, `BACKUP_SCP_DEST`, `BACKUP_HEARTBEAT_URL` | Host `.env` (`BACKUP_DIR` defaults to `backups/`; `3600` s dump / `1800` s upload / `3` upload retries / `60000` ms lock wait; gzip `6` configurable `1..9`; `512` MiB minimum free headroom scaled dynamically against the newest owned archive; `14`-day age rotation; optional local MiB cap and dead-man's-switch URL) | Next `backup.sh` run |
 
 - Leave `SKIP_ENV_VALIDATION` unset in production (any non-empty string disables validation).
 - Leave `SKIP_MIGRATIONS` unset (default `0`) for standard single-slot `docker-compose.yml` stacks so `entrypoint.sh` runs `prisma migrate deploy` on boot. `docker-compose.bluegreen.yml` sets `SKIP_MIGRATIONS=1` on `app-blue`/`app-green` because `scripts/deploy.sh` applies pending migrations in a pre-cutover one-shot container.
@@ -298,10 +298,10 @@ image artifact by exact ID to `:sha-<7-char>` and `:latest` (rechecking
 attestation** (`actions/attest-build-provenance`) for the published digest to
 GHCR.
 
-- `image` imports BuildKit cache read-only (`cache-from` GHCR `:buildcache` and
-  `type=gha`) with **no `cache-to` export** on the required build path; after
-  `publish` promotes the image on `main`, a best-effort post-publish step warms
-  `ghcr.io/<owner>/<repo>:buildcache` (`--target runtime-files`, `mode=max`).
+- `image` imports BuildKit cache read-only (`cache-from` GHCR `:buildcache`)
+  with **no `cache-to` export** on the required build path; after `publish`
+  promotes the image on `main`, a best-effort post-publish step warms
+  `ghcr.io/<owner>/<repo>:buildcache` (`--target build-cache-anchor`, `mode=max`).
 - Automated Dependabot version-update PRs are disabled; instead,
   [`.github/workflows/dependency-review-issue.yml`](../../.github/workflows/dependency-review-issue.yml)
   runs monthly (and on manual `workflow_dispatch`) to open or refresh a single
@@ -420,45 +420,71 @@ bash scripts/deploy.sh ghcr.io/<owner>/shbs-peer-tutoring-website:sha-<7-char>
 ```
 
 - **Immutable pin, locks & preflights:** Rejects mutable tags (such as `:latest`)
-  unless `--allow-mutable` is explicitly passed. Acquires an atomic
-  `.deploy.lock` mutex across slot selection, migrations, and cutover (cleaned up
-  on exit/signal), refuses to deploy while `$BACKUP_DIR/.backup.lock` exists, and
-  verifies that the running `caddy` container mounts `Caddyfile.bluegreen` at
+  unless `--allow-mutable` is explicitly passed. Requires a nonblank
+  `OPS_METRICS_TOKEN` in `.env` for authenticated internal readiness verification
+  (override only with `DEPLOY_ALLOW_BLANK_METRICS_TOKEN=1`). Acquires an atomic
+  fail-closed `.deploy.lock` mutex (with `owner` provenance including PID, boot
+  ID, start ticks, and phase; cleaned up on exit/signal, never auto-broken after
+  `SIGKILL`/power loss), refuses to deploy while `$BACKUP_DIR/.backup.lock`
+  exists, verifies host physical `MemAvailable` headroom
+  (`DEPLOY_MIN_AVAIL_RAM_MIB`, default `256` MiB, skip with
+  `--skip-memory-check`) before migrations and slot startup, and verifies that
+  the running `caddy` container mounts `Caddyfile.bluegreen` at
   `/etc/caddy/Caddyfile` and `.caddy-state` at `/etc/caddy/state` before pulling
   or running migrations.
   Runs `scripts/check-storage-capacity.sh` (default `4` GiB peak budget via
-  `--storage-peak-gib`, skip with `--skip-storage-check`), pulls the image, and
-  targets the inactive slot (`app-blue` vs `app-green`, or `app` → `app-blue`
-  during the first transition, persisted in `.caddy-state/upstream.caddy` and
-  imported by [`Caddyfile.bluegreen`](../../Caddyfile.bluegreen)). Caller-supplied
+  `--storage-peak-gib`, skip with `--skip-storage-check`), pulls the image and
+  pins its local image ID, and targets the inactive slot (`app-blue` vs
+  `app-green`, or `app` → `app-blue` during the first transition, persisted in
+  `.caddy-state/upstream.caddy` with `fsync` and imported by
+  [`Caddyfile.bluegreen`](../../Caddyfile.bluegreen)). Caller-supplied
   environment overrides take precedence over `.env` in `deploy.sh`, `backup.sh`,
   `restore-rehearsal.sh`, and `ops-watchdog.sh`.
-- **Pre-deploy backup & bounded-lock migration:** Checks `prisma migrate status`
-  in a one-shot container (aborting immediately on failed or diverged history);
-  when pending migrations exist, runs `scripts/backup.sh` and writes a
-  `<archive>.hold` marker on the exact published archive (skip with
-  `--skip-backup`), acquires `$BACKUP_DIR/.backup.lock` to block concurrent
-  `pg_dump` runs during DDL, then runs `prisma migrate deploy` in a one-shot
-  container with
-  `PRISMA_MIGRATE_PGOPTIONS="-c lock_timeout=5000 -c statement_timeout=60000"`
-  (merged into `DATABASE_URL` options by `prisma.config.ts`) before releasing
-  `.backup.lock`. Any migration failure aborts before cutover with zero downtime
-  on the active slot.
-- **Cutover & safe automatic rollback:** Starts the target slot with
-  `SKIP_MIGRATIONS=1`, waits for internal `/api/trpc/health` and slot readiness
-  (`/api/internal/status` HTTP 200 with `ready: true` and `shuttingDown !== true`,
-  default 60 s — decoupled from historical or transient business-queue alerts),
-  atomically writes `.caddy-state/upstream.caddy`, reloads Caddy
-  (`Caddyfile.bluegreen`), confirms Caddy's live in-memory HTTP config
-  (`http://127.0.0.1:2019/config/apps/http`) routes exclusively to the selected
-  slot, and verifies live HTTPS health (`https://${DOMAIN}/api/trpc/health`). If
-  reload, live upstream verification, or post-cutover health verification fails,
-  `deploy.sh` restores `.caddy-state/upstream.caddy`, reloads Caddy, and verifies
-  both Caddy's live upstream and live health on the previous slot before stopping
-  the failed slot. If rollback write, reload, or verification cannot be
-  confirmed, `deploy.sh` keeps **both** slots running and prints explicit
-  recovery commands instead of stopping a slot that may still serve live traffic;
-  on confirmed cutover it gracefully stops the previous slot (`--timeout 20`).
+- **Pre-deploy backup & bounded-lock migration:** Runs the zero-engine
+  [`scripts/check-migration-state.mjs`](../../scripts/check-migration-state.mjs)
+  checker inside the candidate image (aborting immediately before backup on
+  failed, checksum-edited, diverged, or `SCHEMA_AHEAD` history unless
+  `--allow-schema-ahead` is passed); when pending migrations exist, runs
+  `scripts/backup.sh` and fails closed unless an exact published archive path is
+  returned, writes a `<archive>.hold` marker (skip with `--skip-backup`),
+  acquires `$BACKUP_DIR/.backup.lock`, re-verifies migration state under the
+  lock, and runs `prisma migrate deploy` with
+  `PRISMA_MIGRATE_PGOPTIONS="-c lock_timeout=2000 -c statement_timeout=60000 -c idle_in_transaction_session_timeout=30000"`
+  and `PRISMA_MIGRATE_APPLICATION_NAME=shbs-deploy-migrate` (retrying up to 3
+  attempts **strictly** on Prisma's pre-migration advisory lock when
+  `_prisma_migrations` is proven unchanged, never auto-resolving failed DDL).
+  Any migration failure aborts before cutover without switching the active slot
+  and prints sanitized lock/invalid-index diagnostics.
+- **Cutover, drain settle, release ledger & safe rollback:** Starts the target
+  slot with `SKIP_MIGRATIONS=1` and `--pull never`, monitors container liveness
+  (via `docker compose ps --all -q`, fast-failing on missing containers,
+  `OOMKilled`, `Restarting`, or crash loops), polls BusyBox `wget`
+  `/api/trpc/health` followed by a single capped Node check for
+  `/api/internal/status` (`ready: true`, `shuttingDown !== true`) + `/signin`
+  SSR warm-up, atomically persists `.caddy-state/upstream.caddy` with `fsync`,
+  reloads Caddy, confirms Caddy's live in-memory HTTP config
+  (`http://127.0.0.1:2019/config/apps/http`) routes exclusively to the target
+  slot, and strictly validates exact HTTP `200` + `result.data.json.ok === true`
+  at `https://${DOMAIN}/api/trpc/health`. If cutover reload, upstream
+  confirmation, or live health verification fails, `deploy.sh` performs an
+  **automatic routing rollback** back to the still-running previous slot before
+  stopping the candidate slot; if rollback write, reload, or verification cannot
+  be confirmed, it keeps **both** slots running and prints explicit recovery
+  commands. On confirmed cutover, it durably writes
+  `.caddy-state/release-state.env` (if ledger persistence fails, `deploy.sh`
+  exits non-zero, keeps **both** slots running, and prints ledger reconciliation
+  steps rather than silently stopping the previous slot), waits
+  `DEPLOY_DRAIN_DELAY` (default `3` s) for untracked SSR/keep-alive drain, and
+  gracefully stops the previous slot (`--timeout 20`, paired with
+  `SHUTDOWN_PRE_DRAIN_MS=5000` inside the app). For fast post-cutover **image
+  rollback** without pulling from GHCR, run `bash scripts/deploy.sh --rollback`
+  (recreates the previous slot from the local image ID recorded in
+  `.caddy-state/release-state.env` with `--pull never`, blocking automatically if
+  the last deploy applied migrations unless `--force-across-migrations` is
+  passed). Only pass `--allow-schema-ahead` or `--force-across-migrations` when
+  the older image is verified backward-compatible with the live database schema
+  (expand-only/additive changes; never across destructive migrations or
+  pre-carry downgrades).
 
 ### Retain current and previous tested images
 
@@ -536,19 +562,24 @@ bash scripts/backup.sh         # validated private daily dump + configured offlo
 ```
 
 - **Preflight headroom, atomic validation & SHA-256 sidecars:** Holds
-  `BACKUP_DIR/.backup.lock`, verifies at least `BACKUP_MIN_FREE_MIB` (default
-  `512` MiB) free space before dumping, writes mode-600
+  `BACKUP_DIR/.backup.lock` (recording fail-closed `owner` diagnostics), verifies
+  at least `BACKUP_MIN_FREE_MIB` (default `512` MiB, scaled dynamically against
+  the newest owned local archive) free space before dumping, writes mode-600
   `pg_dump --encoding=UTF8 --no-owner --no-privileges --lock-wait-timeout=...`
   (excluding purely ephemeral rate-limit/lease/CAPTCHA table data while keeping
-  schema intact) through `gzip -9` inside the mode-700 lock dir (bounded by
-  `BACKUP_DUMP_TIMEOUT`, default `3600` s), verifies `gzip -t` and plain SQL
-  header/footer markers, computes a SHA-256 digest, and atomically hard-links
-  both `<db>-daily-YYYYMMDD-HHMMSS-<10chars>.sql.gz` and its `.sha256` sidecar.
+  schema intact) through `gzip -6` (configurable via `BACKUP_GZIP_LEVEL=1..9`)
+  inside the mode-700 lock dir (bounded by `BACKUP_DUMP_TIMEOUT`, default
+  `3600` s), validates gzip integrity and plain SQL header/footer markers in a
+  single full-stream `gzip -cd | LC_ALL=C awk` pass under `pipefail`, computes a
+  SHA-256 digest, `fsync`s staged files and `$BACKUP_DIR`, and atomically
+  hard-links both `<db>-daily-YYYYMMDD-HHMMSS-<10chars>.sql.gz` and its
+  `.sha256` sidecar.
 - **Off-host copy:** Optional `BACKUP_RCLONE_REMOTE`, `BACKUP_S3_URI`, or
-  `BACKUP_SCP_DEST` in `.env` (host CLI required; each upload is bounded by
-  `BACKUP_UPLOAD_TIMEOUT`, default `1800` s). Both the `.sql.gz` archive and its
-  `.sha256` sidecar are uploaded; all configured transfers must succeed before
-  local rotation runs.
+  `BACKUP_SCP_DEST` in `.env` (host CLI required; bounded transient retries via
+  `BACKUP_UPLOAD_RETRIES`, default `3`, within shared `BACKUP_UPLOAD_TIMEOUT`,
+  default `1800` s; `scp` sets `ServerAliveInterval=30`/`ServerAliveCountMax=3`).
+  Both the `.sql.gz` archive (first) and its `.sha256` sidecar (second) are
+  uploaded; all configured transfers must succeed before local rotation runs.
 - **Retention, byte budget & `.hold` markers:** Rotates only top-level daily
   files (and paired `.sha256` sidecars) for the current DB older than
   `find -mtime +$BACKUP_RETENTION_DAYS` (default `14`, i.e. 15 completed 24-hour
@@ -585,12 +616,16 @@ bash scripts/backup.sh         # validated private daily dump + configured offlo
   `request_service`, report deliveries, appeals, and recovery-tracked rows).
 
 **Rehearse restore into a disposable database** (never overlay live DB;
-`scripts/restore-rehearsal.sh` verifies `.sha256`, gzip/SQL framing, disk
-headroom, applied migrations, and core tables, and always drops the disposable
-database on exit):
+`scripts/restore-rehearsal.sh` verifies `.sha256`, single-pass gzip/SQL framing
+and dynamic PGDATA headroom, restores with session-scoped
+`synchronous_commit=off`, checks applied migrations and core tables, retries
+cleanup `dropdb` on exit, and supports `--latest` / `--write-status` for weekly
+Prometheus telemetry in `.restore-rehearsal-status.prom`):
 
 ```bash
 bash scripts/restore-rehearsal.sh backups/<file>.sql.gz
+# Or weekly cron rehearsal of the latest verified daily archive:
+# bash scripts/restore-rehearsal.sh --latest
 ```
 
 ## Observability & watchdog alerting
@@ -613,9 +648,10 @@ bash scripts/restore-rehearsal.sh backups/<file>.sql.gz
     `queues.historical` without permanently degrading status or blocking
     blue/green deploys (`ready: true`).
   - Both return `Cache-Control: private, no-store`. Set `OPS_METRICS_TOKEN` in
-    `.env` to require `Authorization: Bearer <token>` (constant-time SHA-256
-    check; `401` on mismatch); leave unset when relying solely on internal
-    network isolation.
+    `.env` (required in production because Next.js standalone sets
+    `x-forwarded-for` on loopback sockets; constant-time SHA-256 check for
+    `Authorization: Bearer <token>`, `401` on mismatch). During graceful
+    shutdown, both endpoints bypass fresh DB queries so teardown finishes cleanly.
 - **PostgreSQL diagnostics & 2 GiB RAM budget:** `docker-compose.yml` budgets
   explicit container and runtime memory ceilings (`app: 1024m` with
   `NODE_OPTIONS=--max-old-space-size=640`, `DATABASE_POOL_MAX=15`, Next.js
@@ -641,23 +677,29 @@ bash scripts/restore-rehearsal.sh backups/<file>.sql.gz
   Probes `/api/internal/status` inside the active Compose app container
   (detecting `app-blue`/`app-green` from `.caddy-state/upstream.caddy` —
   matching `scripts/deploy.sh` and `Caddyfile.bluegreen` — and falling back
-  directly to `app`; override with `OPS_STATUS_URL`) and inspects
-  `$BACKUP_DIR/.backup-status.prom` for missing status, lock-blocked runs,
-  non-zero exit codes, or stale backups older than `OPS_BACKUP_MAX_AGE_SECONDS`
-  (default `93600` s / 26 h; set `OPS_CHECK_BACKUP=0` to skip). It also runs a
-  bounded, read-only scan of `$BACKUP_DIR/*.hold` (up to
-  `OPS_BACKUP_HOLD_SCAN_LIMIT`, default `100` entries) and alerts on excess
-  hold count (`OPS_BACKUP_HOLD_MAX_COUNT`, default `3` ->
-  `backup_hold_count_high`), scan truncation (`backup_hold_scan_truncated`),
-  scan unavailability/failure (`backup_hold_scan_unavailable` /
-  `backup_hold_scan_failed`), or
-  stale holds (`OPS_BACKUP_HOLD_MAX_AGE_SECONDS`, default `604800` s / 7 days ->
+  directly to `app`; override with `OPS_STATUS_URL`), serializes overlapping
+  runs via `flock`, monitors disk/inode usage (`OPS_DISK_WARN_PCT=85`,
+  `OPS_INODE_WARN_PCT=85`), stale `.deploy.lock` / `.backup.lock` age
+  (alert-only, never auto-removing fail-closed locks), optional Caddy
+  split-brain/dual-slot checks (`OPS_CHECK_CADDY_SPLIT_BRAIN=1`,
+  `OPS_CHECK_CONTAINERS=1`), `.restore-rehearsal-status.prom` staleness when
+  present, and `$BACKUP_DIR/.backup-status.prom` for missing status,
+  lock-blocked runs, non-zero exit codes, or stale backups older than
+  `OPS_BACKUP_MAX_AGE_SECONDS` (default `93600` s / 26 h; set
+  `OPS_CHECK_BACKUP=0` to skip). It also runs a bounded, read-only scan of
+  `$BACKUP_DIR/*.hold` (up to `OPS_BACKUP_HOLD_SCAN_LIMIT`, default `100`
+  entries) and alerts on excess hold count (`OPS_BACKUP_HOLD_MAX_COUNT`,
+  default `3` -> `backup_hold_count_high`), scan truncation
+  (`backup_hold_scan_truncated`), scan unavailability/failure
+  (`backup_hold_scan_unavailable` / `backup_hold_scan_failed`), or stale holds
+  (`OPS_BACKUP_HOLD_MAX_AGE_SECONDS`, default `604800` s / 7 days ->
   `backup_hold_stale`) without ever auto-deleting holds or exposing filenames or
-  file contents. Exits non-zero
-  while any alert is active, deduplicates identical alert signatures in
-  `$BACKUP_DIR/.ops-watchdog-state` for `OPS_ALERT_COOLDOWN_SECONDS` (default
-  `1800` s / 30 m), and posts sanitized JSON `alert` / `resolved` payloads (zero
-  secrets or PII) to optional `OPS_ALERT_WEBHOOK_URL`.
+  file contents. Exits non-zero while any alert is active, deduplicates
+  identical alert signatures in `$BACKUP_DIR/.ops-watchdog-state` for
+  `OPS_ALERT_COOLDOWN_SECONDS` (default `1800` s / 30 m), and posts sanitized
+  JSON `alert` / `resolved` payloads (zero secrets or PII, with bounded retries
+  committing dedupe state only after delivery) to optional
+  `OPS_ALERT_WEBHOOK_URL`.
 
 ## Troubleshooting
 

@@ -4,6 +4,7 @@ import { Auth } from "@auth/core";
 import { NextRequest, type NextFetchEvent } from "next/server";
 import type * as ShutdownModule from "~/server/shutdown";
 import {
+  closeShutdownAdmission,
   getInFlightRequestCount,
   resetShutdownStateForTest,
 } from "~/server/shutdown";
@@ -561,4 +562,44 @@ it("enforces per-request nonce CSP, overwrites client-spoofed x-nonce, and sets 
   expect(report?.headers.get("referrer-policy")).toBeNull();
   expect(report?.headers.get("x-content-type-options")).toBe("nosniff");
   expect(report?.headers.get("permissions-policy")).toContain("camera=()");
+});
+
+it("translates closed shutdown admission to 503 with boundary headers while keeping health and internal probes exempt", async () => {
+  closeShutdownAdmission();
+
+  const apiRes = await proxy(
+    pageRequest("https://school.example/api/trpc/ping"),
+    event,
+  );
+  expect(apiRes?.status).toBe(503);
+  expect(apiRes?.headers.get("cache-control")).toBe("private, no-store");
+  expect(apiRes?.headers.get("x-content-type-options")).toBe("nosniff");
+  expect(apiRes?.headers.get("content-security-policy")).toBe(
+    "default-src 'none'; frame-ancestors 'none'",
+  );
+  expect(await apiRes?.json()).toEqual({ error: "Service shutting down" });
+
+  const pageRes = await proxy(pageRequest("https://school.example/"), event);
+  expect(pageRes?.status).toBe(503);
+  expect(pageRes?.headers.get("cache-control")).toBe("private, no-store");
+  expect(pageRes?.headers.get("x-content-type-options")).toBe("nosniff");
+  expect(pageRes?.headers.get("content-security-policy")).toContain(
+    "frame-ancestors 'none'",
+  );
+  expect(await pageRes?.text()).toBe("Service shutting down");
+
+  // Health, internal probes, and report routes bypass proxy admission gating.
+  for (const exemptPath of [
+    "/api/trpc/health",
+    "/api/internal/status",
+    "/api/internal/metrics",
+    "/reports/service-hours/sample-token",
+  ]) {
+    const exemptRes = await proxy(
+      pageRequest(`https://school.example${exemptPath}`),
+      event,
+    );
+    expect(exemptRes?.status, exemptPath).not.toBe(503);
+  }
+  expect(getInFlightRequestCount()).toBe(0);
 });
