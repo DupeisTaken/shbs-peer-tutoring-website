@@ -1,5 +1,5 @@
 import { enforceAssignmentQualification } from "./assignment-qualification";
-import { shCount } from "~/lib/service-hours";
+import { slotEditChangesRecordedAttendance } from "~/lib/attendance-submission";
 import { approvalNotificationDetail } from "~/lib/approval-notification-detail";
 import { notificationInAppEvent } from "~/lib/notification-details";
 import { discretionarySignupChange } from "./student-signup-management";
@@ -148,11 +148,19 @@ async function slotAttendance(client: TransactionDb, slotId: string) {
         },
         select: {
           id: true,
+          mergeGroupId: true,
           tutorId: true,
           startMin: true,
           endMin: true,
           shFactor: true,
           shCount: true,
+          flags: {
+            select: {
+              state: true,
+              expected: true,
+              observed: true,
+            },
+          },
         },
         orderBy: { id: "asc" },
       })
@@ -415,26 +423,22 @@ export async function proposalAuthority(
       : null;
   if (slot?.active === false && input.active === true)
     restoresArchivedRecord = true;
-  const nextSlotDuration =
-    typeof input.startMin === "number" && typeof input.endMin === "number"
-      ? input.endMin - input.startMin
-      : null;
+  const nextSlotStart =
+    typeof input.startMin === "number" ? input.startMin : null;
+  const nextSlotEnd = typeof input.endMin === "number" ? input.endMin : null;
   const changesRecordedSlotAttendance =
     input.preserveHistory !== true &&
     !!slot &&
     (slot.startMin !== input.startMin || slot.endMin !== input.endMin) &&
-    (await slotAttendance(client, String(input.id))).some((session) => {
-      if (session.startMin === 0 && session.endMin === 0) {
-        return (
-          nextSlotDuration !== null &&
-          nextSlotDuration > 0 &&
-          session.shFactor > 0 &&
-          shCount(nextSlotDuration, session.shFactor) !== session.shCount
-        );
-      }
-      return (
-        session.startMin !== input.startMin || session.endMin !== input.endMin
-      );
+    slotEditChangesRecordedAttendance({
+      sessions: (await slotAttendance(client, String(input.id))).map(
+        (session) => ({
+          ...session,
+          flags: session.flags ?? [],
+        }),
+      ),
+      startMin: nextSlotStart,
+      endMin: nextSlotEnd,
     });
   const code =
     operation === "admin.revokeRegistrationCode" && typeof input.id === "string"

@@ -462,6 +462,12 @@ async function resolveCohortExcuseIdForTutee(
   return excuse?.id ?? null;
 }
 
+export const IMPORTED_PENDING_WARNING_BLOCKER =
+  "Review the imported attendance warning before correcting this session.";
+
+export const IMPORTED_DECIDED_WARNING_BLOCKER =
+  "A decided imported attendance warning keeps this session's hours frozen and cannot be cleared by a correction.";
+
 /** Recovery previews and the writer must agree on whether a correction can
  * release a warning. A fresh patrol comparison alone never approves it. */
 export async function attendanceCorrectionReview(
@@ -470,17 +476,18 @@ export async function attendanceCorrectionReview(
     id: string;
     mergeGroupId: string | null;
     tutorId: string;
+  },
+  before: readonly {
+    id: string;
+    mergeGroupId: string | null;
+    pairingId: string | null;
+    tutees: readonly AttendanceTuteeStatusSnapshot[];
     flags: readonly {
       id: string;
       state: string;
       expected: number;
       observed: number;
     }[];
-  },
-  before: readonly {
-    id: string;
-    pairingId: string | null;
-    tutees: readonly AttendanceTuteeStatusSnapshot[];
   }[],
   primaryCohortId: string | null,
   next: AttendanceEvidenceSnapshot & {
@@ -492,8 +499,13 @@ export async function attendanceCorrectionReview(
     beforeSessions: before,
     next,
   });
-  const hold = primary.flags.find(holdsSubmissionCredit);
-  const releasingSubmissionHold = !!hold && evidenceChanged;
+  const holds = before.flatMap((session) =>
+    session.flags
+      .filter(holdsSubmissionCredit)
+      .map((flag) => ({ session, flag })),
+  );
+  const hasSubmissionHold = holds.length > 0;
+  const releasingSubmissionHold = hasSubmissionHold && evidenceChanged;
   const timeChanged =
     primary.date.getTime() !== next.date.getTime() ||
     primary.startMin !== next.startMin ||
@@ -519,14 +531,24 @@ export async function attendanceCorrectionReview(
     if (where && (await tx.session.findFirst({ where, select: { id: true } })))
       blocker =
         "This correction overlaps another saved attendance block for the tutor.";
-    else if (hold && (await frozenFlagEvidence(tx, primary, hold)))
-      blocker =
-        "Review the imported attendance warning before correcting this session.";
+    else if (releasingSubmissionHold) {
+      const frozenHolds: typeof holds = [];
+      for (const entry of holds) {
+        if (await frozenFlagEvidence(tx, entry.session, entry.flag)) {
+          frozenHolds.push(entry);
+        }
+      }
+      if (frozenHolds.length > 0) {
+        blocker = frozenHolds.some(({ flag }) => flag.state !== "PENDING")
+          ? IMPORTED_DECIDED_WARNING_BLOCKER
+          : IMPORTED_PENDING_WARNING_BLOCKER;
+      }
+    }
   }
   return {
     evidenceChanged,
     releasingSubmissionHold,
-    creditPrimary: !hold || evidenceChanged,
+    creditPrimary: !hasSubmissionHold || evidenceChanged,
     blocker,
   };
 }
@@ -684,7 +706,24 @@ export async function correctAttendance(
       lockTutees.add(coTuteeId);
     }
     await lockTuteeReviewsInOrder(tx, [...lockTutees]);
-    await lockEntity(tx, `session-flag:${primaryId}`);
+    const sortedSessionIds = before.map((session) => session.id).sort();
+    for (const sessionId of sortedSessionIds) {
+      await lockEntity(tx, `session-flag:${sessionId}`);
+    }
+    if (typeof tx.sessionFlag?.findMany === "function") {
+      const liveFlags = await tx.sessionFlag.findMany({
+        where: { sessionId: { in: sortedSessionIds } },
+      });
+      const flagsBySession = new Map<string, typeof liveFlags>();
+      for (const flag of liveFlags) {
+        const list = flagsBySession.get(flag.sessionId) ?? [];
+        list.push(flag);
+        flagsBySession.set(flag.sessionId, list);
+      }
+      for (const session of before) {
+        session.flags = flagsBySession.get(session.id) ?? [];
+      }
+    }
     const review = await attendanceCorrectionReview(
       tx,
       primary,
@@ -851,9 +890,23 @@ export async function correctAttendance(
             prelockedProfiles: true,
           });
         }
-        if (review.evidenceChanged) await reconsiderSessionFlag(tx, primaryId);
-        else if (options?.refreshPatrol)
+        const flaggedSiblingIds = before
+          .filter(
+            (session) => session.id !== primaryId && session.flags.length > 0,
+          )
+          .map((session) => session.id)
+          .sort();
+        if (review.evidenceChanged) {
+          await reconsiderSessionFlag(tx, primaryId);
+          for (const siblingId of flaggedSiblingIds) {
+            await reconsiderSessionFlag(tx, siblingId);
+          }
+        } else if (options?.refreshPatrol) {
           await reconsiderSessionFlag(tx, primaryId, { source: "patrol" });
+          for (const siblingId of flaggedSiblingIds) {
+            await reconsiderSessionFlag(tx, siblingId, { source: "patrol" });
+          }
+        }
         const scopedActor = auditActorScope.getStore();
         const actorName =
           liveActor.name !== undefined || liveActor.username !== undefined

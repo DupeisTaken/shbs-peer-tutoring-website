@@ -1438,4 +1438,54 @@ describe("Round-6 admin tutee/pairing/session-flag lock-DAG invariants (#1460, #
       { prelockedProfiles: true },
     );
   });
+
+  it("admin.decideSessionFlag(DISMISS) locks all merged-block session-flag:* keys in ascending order and withholds credit/cards while another member still holds submission credit", async () => {
+    const { tx, raw } = makeFixtureTx({
+      tutees: [
+        {
+          id: "tutee-absent",
+          englishName: "Absent Learner",
+          status: "ACTIVE",
+        },
+      ],
+      sessionFlag: {
+        flagId: "flag-primary-pending",
+        sessionId: "session-z-primary",
+        mergeGroupId: "session-z-primary",
+        tutorId: "tutor-1",
+        expected: -1,
+        observed: -1,
+        tutees: [{ tuteeId: "tutee-absent", status: "UNEXCUSED_ABSENT" }],
+      },
+    });
+    (raw.session as Record<string, unknown>).findMany = vi.fn(async () => [
+      { id: "session-z-primary" },
+      { id: "session-a-sibling" },
+      { id: "session-m-sibling" },
+    ]);
+    (raw.sessionFlag as Record<string, unknown>).findMany = vi.fn(async () => [
+      { state: "WARNED", expected: -1, observed: -1 },
+    ]);
+
+    const caller = createCaller({
+      db: tx,
+      headers: new Headers(),
+      session: adminSession("user-m-actor"),
+    });
+    await caller.admin.decideSessionFlag({
+      flagId: "flag-primary-pending",
+      action: "DISMISS",
+    });
+
+    expect(
+      events.filter((e) => e.startsWith("entity:session-flag:")),
+    ).toEqual([
+      "entity:session-flag:session-a-sibling",
+      "entity:session-flag:session-m-sibling",
+      "entity:session-flag:session-z-primary",
+    ]);
+    expect(raw.session.update).not.toHaveBeenCalled();
+    expect(raw.disciplinaryCard.createMany).not.toHaveBeenCalled();
+    expect(mocks.syncPunishmentRemoval).not.toHaveBeenCalled();
+  });
 });

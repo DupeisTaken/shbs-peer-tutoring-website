@@ -253,6 +253,20 @@ async function reconcileFlag(
   const isPrimary =
     session.mergeGroupId == null || session.mergeGroupId === session.id;
   if (!isPrimary) return clearFlag();
+  // Never raise a crew patrol flag on a merged block while any sibling still
+  // holds submission credit (keeps the block under its submission hold first).
+  if (
+    session.mergeGroupId &&
+    typeof db.sessionFlag?.findMany === "function"
+  ) {
+    const siblingFlags = await db.sessionFlag.findMany({
+      where: {
+        session: { mergeGroupId: session.id, id: { not: session.id } },
+      },
+      select: { state: true, expected: true, observed: true },
+    });
+    if (siblingFlags.some(holdsSubmissionCredit)) return clearFlag();
+  }
   if (
     session.tutorStatus === "TUTOR_ABSENT" ||
     session.online ||

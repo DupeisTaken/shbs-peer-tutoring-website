@@ -468,6 +468,90 @@ it("recovering a comment edit preserves the submission warning and zero credit",
   });
 });
 
+it("previews terminal imported sibling warning blockers and preserves sibling holds across comment recovery", async () => {
+  const original = await attendance();
+  await db.session.update({
+    where: { id: original.id },
+    data: { mergeGroupId: original.id, shFactor: 0, shCount: 0 },
+  });
+  const sibling = await db.session.create({
+    data: {
+      ...original,
+      id: "sibling-hold",
+      mergeGroupId: original.id,
+      shFactor: 0,
+      shCount: 0,
+      tutees: { create: { tuteeId: "learner", status: "PRESENT" } },
+    },
+  });
+
+  // 1. Frozen terminal (WARNED) imported warning on sibling blocks time recovery with terminal copy.
+  const timeCheckpoint = await captureRecoveryCheckpoint(
+    db,
+    { adapter: "ATTENDANCE", sourceId: original.id },
+    actor,
+  );
+  await db.session.updateMany({
+    where: { OR: [{ id: original.id }, { mergeGroupId: original.id }] },
+    data: { endMin: 1080, durationMin: 180, shFactor: 0, shCount: 0 },
+  });
+  const siblingFlag = await db.sessionFlag.create({
+    data: {
+      sessionId: sibling.id,
+      tutorId: original.tutorId,
+      expected: -1,
+      observed: -1,
+      state: "WARNED",
+      resolvedAt: new Date(),
+      resolvedById: actor.id,
+      decisionNote: "Imported terminal sibling warning",
+    },
+  });
+  await db.importedRecordProvenance.create({
+    data: { entity: "SessionFlag", recordId: siblingFlag.id },
+  });
+  const blockedPlan = await inspectRecoveryCheckpoint(db, timeCheckpoint);
+  expect(blockedPlan.blockers).toContain(
+    "A decided imported attendance warning keeps this session's hours frozen and cannot be cleared by a correction.",
+  );
+
+  // 2. Native pending sibling warning is preserved (along with zero credit) when recovering a comment edit.
+  await db.importedRecordProvenance.deleteMany({
+    where: { entity: "SessionFlag", recordId: siblingFlag.id },
+  });
+  await db.sessionFlag.update({
+    where: { id: siblingFlag.id },
+    data: { state: "PENDING", resolvedAt: null, resolvedById: null },
+  });
+  const live = await db.session.findUniqueOrThrow({ where: { id: original.id } });
+  await correctAttendance(
+    db,
+    {
+      ...live,
+      expectedUpdatedAt: live.updatedAt,
+      comments: "Edited merged comment",
+      reason: "Clarify merged notes",
+      tutees: [{ tuteeId: "learner", status: "PRESENT", absenceReason: null }],
+    },
+    actor,
+  );
+  const commentCheckpoint = await db.recoveryCheckpoint.findFirstOrThrow({
+    where: { adapter: "ATTENDANCE", id: { not: timeCheckpoint.checkpointId } },
+    orderBy: { createdAt: "desc" },
+  });
+  const commentPlan = await inspectRecoveryCheckpoint(db, {
+    checkpointId: commentCheckpoint.id,
+  });
+  expect(commentPlan.blockers).toEqual([]);
+  await applyRecoveryCheckpoint(db, intent(commentPlan), actor);
+  expect(
+    await db.session.findUniqueOrThrow({ where: { id: original.id } }),
+  ).toMatchObject({ comments: live.comments, shFactor: 0, shCount: 0 });
+  expect(
+    await db.sessionFlag.findUniqueOrThrow({ where: { id: siblingFlag.id } }),
+  ).toMatchObject({ state: "PENDING" });
+});
+
 it("ordinary attendance correction captures before-state atomically and recovery recomputes merged credit", async () => {
   const original = await attendance();
   await db.session.create({
