@@ -740,22 +740,31 @@ dismiss of the old flag cannot close it. Patrol corrections reconsider only
 in-person sessions whose window (±15 minutes) overlaps an old or new
 observation. Neither patrol corrections nor catalogue time changes clear
 submission warnings or their deductions. Editing only notes or ratings leaves
-the hold intact, including on merged blocks. A changed catalogue window
+the hold intact, including on merged blocks where a submission warning sits on
+any sibling row. A changed catalogue window
 renews a pending warning's ID while keeping its reasons and queue age, so a
 stale decision cannot approve different hours. This includes a no-show whose
-window stays at midnight but whose baseline credit uses the slot duration.
+window stays at midnight but whose baseline credit uses the slot duration,
+while already-resolved zero-credit holds remain no-ops unless leaked credit
+must be zeroed.
 If a native block has a frozen imported pending warning, the slot change rolls
-back because the warning cannot be renewed. For future-only edits and imported
-blocks, resolve pending legacy no-show warnings before changing the rounded
-credit they would award. Preserved history cannot renew those decisions.
+back because the warning cannot be renewed. For future-only edits, imported
+blocks, and legacy zero-window no-shows with neither a cohort nor a stamped
+slot whose confirmed pairing unit is moved by the slot edit, resolve pending
+no-show warnings before changing the rounded credit they would award.
+Preserved history cannot renew those decisions.
 Dismissal uses the latest saved
-window and credits only the primary row. Restoring a checkpoint follows the
+window, credits only the primary row, and restores hours or withheld automatic
+absence cards only when no other member in the block still holds submission
+credit. Restoring a checkpoint follows the
 same evidence rule, even when refreshing the patrol comparison. A correction
 that changes attendance evidence must clear any overlap before releasing the
-hold. It then clears the warning, recalculates
-credit and catches up on withheld automatic absence cards under the same policy
-as dismissal. Any prior automatic card for that learner in the block, including
-a manually invalidated one, prevents duplicate issuance on release.
+hold, rejects frozen pending or already-decided imported warnings across every
+block member, and clears native submission warnings on primary and sibling rows
+before recalculating credit and catching up on withheld automatic absence cards
+under the same policy as dismissal. Any prior automatic card for that learner
+in the block, including a manually invalidated one, prevents duplicate issuance
+on release.
 Extra and rescheduled
 provenance still comes from planning, while tutor/tutee attendance outcomes
 remain explicit. A cohort-based immutable receipt still prevents changed clocks

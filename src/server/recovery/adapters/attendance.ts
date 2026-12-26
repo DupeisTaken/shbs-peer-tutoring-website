@@ -292,7 +292,9 @@ export const attendanceCheckpointAdapter: CheckpointAdapter = {
       ...resolvedBaseTuteeIds,
     ]);
     await lockCorrectionTutees(tx, [...baseTuteeIds, ...coTuteeIds]);
-    await lockEntity(tx, `session-flag:${primaryId}`);
+    for (const sessionId of sessions.map((row) => row.id).sort()) {
+      await lockEntity(tx, `session-flag:${sessionId}`);
+    }
   },
   async capture(tx, id) {
     const current = await state(tx, id);

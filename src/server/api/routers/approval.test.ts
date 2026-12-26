@@ -9,6 +9,7 @@ import {
   ApprovalQueued,
   parseProposal,
   fingerprint,
+  proposalAuthority,
   proposalTargets,
   queueProposal,
 } from "~/server/approvals";
@@ -248,6 +249,164 @@ it("allows initial slot edits but queues propagation into recorded attendance fo
   await expect(trainee().approval.decide({ id: request.id, approve: true, note: "Coordinator cannot review recorded hours" })).rejects.toMatchObject({ code: "FORBIDDEN" });
   await head().approval.decide({ id: request.id, approve: true, note: "Recorded time and hours checked" });
   expect(await db.session.findUniqueOrThrow({ where: { id: attendance.id } })).toMatchObject({ endMin: 990, durationMin: 90, shCount: 3 });
+});
+
+it("classifies historical slot edits affecting pending or credit-leaking held zero-window blocks as REVERSAL while keeping closed zero-credit holds DAILY_OPERATION", async () => {
+  const tutor = await db.tutor.create({ data: { englishName: "Zero Hold Tutor" } });
+  const slot = await db.timeSlot.create({
+    data: { label: "Zero Slot", dayOfWeek: 1, startMin: 900, endMin: 960 },
+  });
+  const pairing = await db.pairing.create({
+    data: {
+      tutorId: tutor.id,
+      termId: "approval-term",
+      subject: "Physics",
+      timeSlotId: slot.id,
+      scheduleConfirmed: true,
+      dayOfWeek: 1,
+      startMin: 900,
+      endMin: 960,
+    },
+  });
+  const zeroPrimary = await db.session.create({
+    data: {
+      id: "zero-approval-primary",
+      mergeGroupId: "zero-approval-primary",
+      pairingId: pairing.id,
+      tutorId: tutor.id,
+      timeSlotId: slot.id,
+      date: new Date("2026-10-05"),
+      month: "2026-10",
+      schoolYear: "26-27",
+      quarter: "Q1",
+      startMin: 0,
+      endMin: 0,
+      durationMin: 0,
+      shFactor: 0,
+      shCount: 0,
+    },
+  });
+  const zeroSibling = await db.session.create({
+    data: {
+      id: "zero-approval-sibling",
+      mergeGroupId: "zero-approval-primary",
+      pairingId: pairing.id,
+      tutorId: tutor.id,
+      timeSlotId: null,
+      date: new Date("2026-10-05"),
+      month: "2026-10",
+      schoolYear: "26-27",
+      quarter: "Q1",
+      startMin: 0,
+      endMin: 0,
+      durationMin: 0,
+      shFactor: 0,
+      shCount: 0,
+    },
+  });
+  const edit = (endMin: number) => ({
+    id: slot.id,
+    label: "Zero Slot",
+    dayOfWeek: 1,
+    startMin: 900,
+    endMin,
+    active: true,
+  });
+
+  // 1. Closed WARNED hold already at zero credit -> DAILY_OPERATION (Admin applies directly).
+  const flag = await db.sessionFlag.create({
+    data: {
+      sessionId: zeroSibling.id,
+      tutorId: tutor.id,
+      expected: -1,
+      observed: -1,
+      state: "WARNED",
+      resolvedAt: new Date(),
+      resolvedById: "approval-head",
+    },
+  });
+  expect(
+    (await proposalAuthority(db, "admin.updateTimeSlot", edit(990)))?.category,
+  ).toBe("DAILY_OPERATION");
+  await admin().admin.updateTimeSlot(edit(990));
+  expect(await db.approvalRequest.count()).toBe(0);
+  expect(await db.timeSlot.findUniqueOrThrow({ where: { id: slot.id } })).toMatchObject({ endMin: 990 });
+
+  // 2. Closed WARNED hold with leaked credit -> REVERSAL (queued for Admin/Head review).
+  await db.session.update({
+    where: { id: zeroPrimary.id },
+    data: { shFactor: 1, shCount: 1 },
+  });
+  expect(
+    (await proposalAuthority(db, "admin.updateTimeSlot", edit(1020)))?.category,
+  ).toBe("REVERSAL");
+  expect(
+    (
+      await proposalAuthority(db, "admin.updateTimeSlot", {
+        ...edit(1020),
+        preserveHistory: true,
+      })
+    )?.category,
+  ).toBe("DAILY_OPERATION");
+  const leakedReq = await queued(() => trainee().admin.updateTimeSlot(edit(1020)));
+  expect(leakedReq).toMatchObject({
+    operation: "admin.updateTimeSlot",
+    state: "PENDING",
+  });
+  await expect(
+    trainee().approval.decide({
+      id: leakedReq.id,
+      approve: true,
+      note: "Coordinator cannot review held credit repair",
+    }),
+  ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  await head().approval.decide({
+    id: leakedReq.id,
+    approve: true,
+    note: "Repair leaked credit on held block",
+  });
+  expect(
+    await db.session.findUniqueOrThrow({ where: { id: zeroPrimary.id } }),
+  ).toMatchObject({ shFactor: 0, shCount: 0 });
+
+  // 3. PENDING submission hold on sibling -> REVERSAL (queued even when shFactor/shCount are 0).
+  await db.sessionFlag.update({
+    where: { id: flag.id },
+    data: { state: "PENDING", resolvedAt: null, resolvedById: null },
+  });
+  expect(
+    (await proposalAuthority(db, "admin.updateTimeSlot", edit(1050)))?.category,
+  ).toBe("REVERSAL");
+  expect(
+    (
+      await proposalAuthority(db, "admin.updateTimeSlot", {
+        ...edit(1050),
+        preserveHistory: true,
+      })
+    )?.category,
+  ).toBe("DAILY_OPERATION");
+  const pendingReq = await queued(() => trainee().admin.updateTimeSlot(edit(1050)));
+  expect(pendingReq).toMatchObject({
+    operation: "admin.updateTimeSlot",
+    state: "PENDING",
+  });
+  await expect(
+    trainee().approval.decide({
+      id: pendingReq.id,
+      approve: true,
+      note: "Coordinator cannot review pending warning renewal",
+    }),
+  ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  await head().approval.decide({
+    id: pendingReq.id,
+    approve: true,
+    note: "Renew pending sibling warning",
+  });
+  const renewed = await db.sessionFlag.findUniqueOrThrow({
+    where: { sessionId: zeroSibling.id },
+  });
+  expect(renewed.id).not.toBe(flag.id);
+  expect(renewed.state).toBe("PENDING");
 });
 
 it("keeps qualification grants until Admin reviews their removal", async () => {

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { DomainDb } from "~/server/transactions";
 
 const {
+  frozenFlagEvidenceMock,
   reconsiderSessionFlagMock,
   syncPunishmentRemovalMock,
   getFeaturesMock,
@@ -12,6 +13,7 @@ const {
   maybeAwardExcuseRedCardMock,
   reconcileExcuseAutoRedCardOnRevocationMock,
 } = vi.hoisted(() => ({
+  frozenFlagEvidenceMock: vi.fn(async () => false),
   reconsiderSessionFlagMock: vi.fn(async () => undefined),
   syncPunishmentRemovalMock: vi.fn(async () => undefined),
   getFeaturesMock: vi.fn(async () => ({
@@ -43,6 +45,7 @@ const {
 }));
 
 vi.mock("~/server/crew/flags", () => ({
+  frozenFlagEvidence: frozenFlagEvidenceMock,
   reconsiderSessionFlag: reconsiderSessionFlagMock,
 }));
 
@@ -74,6 +77,8 @@ vi.mock("~/server/session-planning/tutee-excuse", () => ({
 }));
 
 import {
+  IMPORTED_DECIDED_WARNING_BLOCKER,
+  IMPORTED_PENDING_WARNING_BLOCKER,
   buildAttendanceCorrectionOverlapWhere,
   correctAttendance,
   planAttendanceAutoCardReconciliation,
@@ -118,7 +123,12 @@ type SessionFixture = {
     tutee: { englishName: string };
   }[];
   cards: CardFixture[];
-  flags: { id: string }[];
+  flags: {
+    id: string;
+    state: string;
+    expected: number;
+    observed: number;
+  }[];
   planningCohort?: { startMin: number; endMin: number } | null;
   timeSlot?: { startMin: number; endMin: number } | null;
   pairing?: { startMin: number; endMin: number; subject?: string } | null;
@@ -1547,5 +1557,179 @@ describe("correctAttendance 00:00–00:00 overlap symmetry (#1386)", () => {
       { id: "admin-1" },
     );
     expect(tx.session.findFirst).not.toHaveBeenCalled();
+  });
+
+  it("evaluates sibling submission holds, locks session-flag:* in sorted order, reconsiders flagged siblings, and distinguishes pending vs decided imported blockers", async () => {
+    const primary = makeSessionFixture({
+      id: "sess-b-primary",
+      mergeGroupId: "sess-b-primary",
+      tutees: [
+        {
+          tuteeId: "tutee-1",
+          status: "PRESENT",
+          absenceReason: null,
+          tutee: { englishName: "Alice Tutee" },
+        },
+      ],
+      flags: [],
+    });
+    const sibling = makeSessionFixture({
+      id: "sess-a-sibling",
+      mergeGroupId: "sess-b-primary",
+      tutees: [
+        {
+          tuteeId: "tutee-2",
+          status: "PRESENT",
+          absenceReason: null,
+          tutee: { englishName: "Bob Tutee" },
+        },
+      ],
+      flags: [
+        {
+          id: "flag-sibling-hold",
+          state: "PENDING",
+          expected: -1,
+          observed: -1,
+        },
+      ],
+    });
+    const baseInput = {
+      id: "sess-b-primary",
+      expectedUpdatedAt,
+      reason: "Clarify notes",
+      date: baseDate,
+      startMin: 900,
+      endMin: 960,
+      tutorStatus: "PRESENT" as const,
+      tutorAbsentReason: null,
+      comments: "Note only",
+      online: false,
+      actualRoomId: "room-1",
+      ratingPreparedness: 5,
+      ratingParticipation: 5,
+      ratingUnderstanding: 5,
+      ratingBehavior: 5,
+      ratingProgress: 5,
+      tutees: [
+        { tuteeId: "tutee-1", status: "PRESENT" as const, absenceReason: null },
+        { tuteeId: "tutee-2", status: "PRESENT" as const, absenceReason: null },
+      ],
+    };
+
+    // 1. Comment-only edit with refreshPatrol keeps primary at 0 credit, locks both
+    // session-flag:* keys in canonical sorted order, and refreshes sibling with source:"patrol".
+    const h1 = makeHarness([primary, sibling]);
+    await correctAttendance(h1.db, baseInput, { id: "admin-1" }, { refreshPatrol: true });
+    const lockKeys = h1.tx.$executeRaw.mock.calls
+      .map((call) => {
+        const key = (call as unknown[])[1];
+        return typeof key === "string" ? key : "";
+      })
+      .filter((key) => key.startsWith("session-flag:"));
+    expect(lockKeys).toEqual([
+      "session-flag:sess-a-sibling",
+      "session-flag:sess-b-primary",
+    ]);
+    const primaryUpdate = h1.tx.session.update.mock.calls.find(
+      (call) =>
+        ((call as unknown[])[0] as { where: { id: string } }).where.id ===
+        "sess-b-primary",
+    );
+    expect(
+      (
+        (primaryUpdate as unknown[] | undefined)?.[0] as
+          | { data: { shFactor: number; shCount: number } }
+          | undefined
+      )?.data,
+    ).toMatchObject({ shFactor: 0, shCount: 0 });
+    expect(reconsiderSessionFlagMock).toHaveBeenNthCalledWith(
+      1,
+      h1.tx,
+      "sess-b-primary",
+      { source: "patrol" },
+    );
+    expect(reconsiderSessionFlagMock).toHaveBeenNthCalledWith(
+      2,
+      h1.tx,
+      "sess-a-sibling",
+      { source: "patrol" },
+    );
+
+    // 2. Evidence-changing edit with native sibling hold clears both primary and sibling flags.
+    vi.clearAllMocks();
+    frozenFlagEvidenceMock.mockResolvedValue(false);
+    const h2 = makeHarness([primary, sibling]);
+    await correctAttendance(
+      h2.db,
+      { ...baseInput, endMin: 990 },
+      { id: "admin-1" },
+    );
+    expect(reconsiderSessionFlagMock).toHaveBeenNthCalledWith(
+      1,
+      h2.tx,
+      "sess-b-primary",
+    );
+    expect(reconsiderSessionFlagMock).toHaveBeenNthCalledWith(
+      2,
+      h2.tx,
+      "sess-a-sibling",
+    );
+
+    // 3. Frozen pending sibling warning uses pending blocker copy; frozen decided
+    // sibling warning uses terminal blocker copy.
+    vi.clearAllMocks();
+    frozenFlagEvidenceMock.mockResolvedValue(true);
+    const h3 = makeHarness([primary, sibling]);
+    await expect(
+      correctAttendance(h3.db, { ...baseInput, endMin: 990 }, { id: "admin-1" }),
+    ).rejects.toThrow(IMPORTED_PENDING_WARNING_BLOCKER);
+
+    const decidedSibling = {
+      ...sibling,
+      flags: [
+        {
+          id: "flag-sibling-warned",
+          state: "WARNED",
+          expected: -1,
+          observed: -1,
+        },
+      ],
+    };
+    const h4 = makeHarness([primary, decidedSibling]);
+    await expect(
+      correctAttendance(h4.db, { ...baseInput, endMin: 990 }, { id: "admin-1" }),
+    ).rejects.toThrow(IMPORTED_DECIDED_WARNING_BLOCKER);
+
+    // 4. Post-lock sessionFlag.findMany refresh overwrites stale pre-lock before[].flags.
+    vi.clearAllMocks();
+    frozenFlagEvidenceMock.mockResolvedValue(false);
+    const staleSibling = { ...sibling, flags: [] };
+    const h5 = makeHarness([primary, staleSibling]);
+    (
+      h5.tx as Record<string, unknown>
+    ).sessionFlag = {
+      findMany: vi.fn(async () => [
+        {
+          id: "flag-live-post-lock",
+          sessionId: "sess-a-sibling",
+          state: "PENDING",
+          expected: -1,
+          observed: -1,
+        },
+      ]),
+    };
+    await correctAttendance(h5.db, baseInput, { id: "admin-1" });
+    const postLockPrimaryUpdate = h5.tx.session.update.mock.calls.find(
+      (call) =>
+        ((call as unknown[])[0] as { where: { id: string } }).where.id ===
+        "sess-b-primary",
+    );
+    expect(
+      (
+        (postLockPrimaryUpdate as unknown[] | undefined)?.[0] as
+          | { data: { shFactor: number; shCount: number } }
+          | undefined
+      )?.data,
+    ).toMatchObject({ shFactor: 0, shCount: 0 });
   });
 });

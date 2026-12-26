@@ -4,49 +4,38 @@ import type { Prisma } from "../../generated/prisma";
 import {
   sessionFactor,
   shCount,
+  type SessionTutorStatus,
   type TuteeAttendanceStatus,
 } from "~/lib/service-hours";
-import { holdsSubmissionCredit } from "~/lib/attendance-submission";
+import {
+  holdsSubmissionCredit,
+  pairingIdsChangingFallbackCredit,
+  zeroWindowBlockNeedsSlotUpdate,
+} from "~/lib/attendance-submission";
 import { reconsiderSessionFlag } from "~/server/crew/flags";
 import { lockEntity, type TransactionDb } from "~/server/transactions";
 import { importedRecordKey } from "~/server/imported-records";
+import { supersededPairingIds } from "~/server/participant-execution";
+import {
+  roomUnitInclude,
+  roomUnitMembers,
+  type RoomUnitMember,
+} from "~/server/room-allocation";
 
 export { lockAttendanceSchedule } from "~/server/attendance-schedule-lock";
 
-/** Preserved history cannot renew an approval target. Dismissal still reads
- * the live slot for a legacy no-show, so finish those decisions before a
- * slot edit would change the amount being approved. */
-export async function assertPreservedNoShowCredit(
+async function assertPendingNoShowFactorNotOne(
   tx: TransactionDb,
-  slotId: string,
-  preservedBlockIds?: string[],
+  pending: readonly {
+    id: string;
+    mergeGroupId: string | null;
+    tutorStatus: SessionTutorStatus;
+  }[],
 ) {
-  const pending = await tx.session.findMany({
-    where: {
-      timeSlotId: slotId,
-      ...(preservedBlockIds && {
-        OR: [
-          { id: { in: preservedBlockIds } },
-          { mergeGroupId: { in: preservedBlockIds } },
-        ],
-      }),
-      planningCohortId: null,
-      startMin: 0,
-      endMin: 0,
-      tutorStatus: { not: "TUTOR_ABSENT" },
-      flags: {
-        some: {
-          state: "PENDING",
-          OR: [{ expected: { lt: 0 } }, { observed: { lt: 0 } }],
-        },
-      },
-    },
-    select: { id: true, mergeGroupId: true, tutorStatus: true },
-  });
   if (!pending.length) return;
   // Use the same block roster and factor as dismissal. Imported warnings
   // can belong to a sibling, and only factor one uses the slot duration.
-  const ids = pending.map((row) => row.mergeGroupId ?? row.id);
+  const ids = [...new Set(pending.map((row) => row.mergeGroupId ?? row.id))];
   const attendance = await tx.sessionTutee.findMany({
     where: {
       OR: [
@@ -80,6 +69,96 @@ export async function assertPreservedNoShowCredit(
           "Review pending no-show warnings before changing this slot's service hours.",
       });
   }
+}
+
+/** Preserved history cannot renew an approval target. Dismissal still reads
+ * the live slot for a legacy no-show, so finish those decisions before a
+ * slot edit would change the amount being approved. */
+export async function assertPreservedNoShowCredit(
+  tx: TransactionDb,
+  slotId: string,
+  preservedBlockIds?: string[],
+) {
+  const pending = await tx.session.findMany({
+    where: {
+      timeSlotId: slotId,
+      ...(preservedBlockIds && {
+        OR: [
+          { id: { in: preservedBlockIds } },
+          { mergeGroupId: { in: preservedBlockIds } },
+        ],
+      }),
+      planningCohortId: null,
+      startMin: 0,
+      endMin: 0,
+      tutorStatus: { not: "TUTOR_ABSENT" },
+      flags: {
+        some: {
+          state: "PENDING",
+          OR: [{ expected: { lt: 0 } }, { observed: { lt: 0 } }],
+        },
+      },
+    },
+    select: { id: true, mergeGroupId: true, tutorStatus: true },
+  });
+  await assertPendingNoShowFactorNotOne(tx, pending);
+}
+
+/** A zero-window no-show with neither a cohort nor a stamped slot falls back to
+ * its pairing's copied window on dismissal. Block slot edits that would change
+ * that rounded credit for any confirmed pairing unit `allocateSlotCohort` updates,
+ * without treating unrelated historical sessions as catalogue-owned. */
+export async function assertPairingFallbackNoShowCredit(
+  tx: TransactionDb,
+  slotId: string,
+  nextDurationMin: number,
+  options: { activeOnly?: boolean } = {},
+) {
+  const linked = await tx.pairing.findMany({
+    where: {
+      AND: [{ id: { notIn: await supersededPairingIds(tx) } }],
+      timeSlotId: slotId,
+      scheduleConfirmed: true,
+      ...(options.activeOnly ? { term: { active: true } } : {}),
+    },
+    include: roomUnitInclude,
+    orderBy: { id: "asc" },
+  });
+  if (!linked.length) return;
+  const affected: RoomUnitMember[] = [];
+  const seen = new Set<string>();
+  for (const member of linked) {
+    if (seen.has(member.id)) continue;
+    const unit = await roomUnitMembers(tx, member);
+    for (const row of unit) {
+      if (seen.has(row.id)) continue;
+      seen.add(row.id);
+      affected.push(row);
+    }
+  }
+  const pairingIds = pairingIdsChangingFallbackCredit(
+    affected,
+    nextDurationMin,
+  );
+  if (!pairingIds.length) return;
+  const pending = await tx.session.findMany({
+    where: {
+      pairingId: { in: pairingIds },
+      timeSlotId: null,
+      planningCohortId: null,
+      startMin: 0,
+      endMin: 0,
+      tutorStatus: { not: "TUTOR_ABSENT" },
+      flags: {
+        some: {
+          state: "PENDING",
+          OR: [{ expected: { lt: 0 } }, { observed: { lt: 0 } }],
+        },
+      },
+    },
+    select: { id: true, mergeGroupId: true, tutorStatus: true },
+  });
+  await assertPendingNoShowFactorNotOne(tx, pending);
 }
 
 /** Called while holding the exclusive attendance barrier, in the same transaction as the
@@ -209,22 +288,42 @@ export async function propagateSlotAttendance(
     ),
   );
   // A pending no-show still depends on the slot for its eventual credit.
-  // Look up holds before comparing rounded hours. An older correction may
-  // have given a held record a positive factor even when the total matches.
+  // Look up holds across every member of each block before comparing rounded
+  // hours; resolved zero-credit holds stay no-ops unless credit leaked.
   const affectedIds = nativeSessions.map((session) => session.id);
   const nativeFlags = await tx.sessionFlag.findMany({
     where: { sessionId: { in: affectedIds } },
   });
-  const heldIds = new Set(
+  const flagsBySessionId = new Map<string, typeof nativeFlags>();
+  for (const flag of nativeFlags) {
+    const list = flagsBySessionId.get(flag.sessionId) ?? [];
+    list.push(flag);
+    flagsBySessionId.set(flag.sessionId, list);
+  }
+  const heldSessionIds = new Set(
     nativeFlags.filter(holdsSubmissionCredit).map((flag) => flag.sessionId),
   );
-  const changedZeroCredit = blocks.filter(
-    (block) =>
-      isZeroNoSessionBlock(block) &&
-      (heldIds.has(block.id) ||
-        (block.primary.shFactor > 0 &&
-          shCount(durationMin, block.primary.shFactor) !==
-            block.primary.shCount)),
+  const pendingHoldSessionIds = new Set(
+    nativeFlags
+      .filter((flag) => flag.state === "PENDING" && holdsSubmissionCredit(flag))
+      .map((flag) => flag.sessionId),
+  );
+  const heldBlockIds = new Set(
+    blocks
+      .filter((block) =>
+        block.members.some((row) => heldSessionIds.has(row.id)),
+      )
+      .map((block) => block.id),
+  );
+  const changedZeroCredit = blocks.filter((block) =>
+    zeroWindowBlockNeedsSlotUpdate({
+      primary: block.primary,
+      members: block.members.map((row) => ({
+        ...row,
+        flags: flagsBySessionId.get(row.id) ?? [],
+      })),
+      durationMin,
+    }),
   );
   const changed = [...changedTimed, ...changedZeroCredit];
   if (!changed.length) return nativeSessions.length;
@@ -302,7 +401,7 @@ export async function propagateSlotAttendance(
   }
   const primaryCredits = new Map<number, string[]>();
   for (const block of changed) {
-    if (heldIds.has(block.id)) continue;
+    if (heldBlockIds.has(block.id)) continue;
     const credit = shCount(durationMin, block.primary.shFactor);
     const ids = primaryCredits.get(credit) ?? [];
     ids.push(block.id);
@@ -316,7 +415,7 @@ export async function propagateSlotAttendance(
     });
   const zeroCreditIds = changed.flatMap((block) =>
     block.members
-      .filter((row) => row.id !== block.id || heldIds.has(row.id))
+      .filter((row) => row.id !== block.id || heldBlockIds.has(block.id))
       .map((row) => row.id),
   );
   if (zeroCreditIds.length)
@@ -326,14 +425,18 @@ export async function propagateSlotAttendance(
     });
   const flaggedIds = new Set(flags.map((flag) => flag.sessionId));
   for (const block of changedZeroCredit) {
-    if (heldIds.has(block.id))
-      await reconsiderSessionFlag(tx, block.id, { source: "catalogue" });
+    for (const row of block.members)
+      if (pendingHoldSessionIds.has(row.id))
+        await reconsiderSessionFlag(tx, row.id, { source: "catalogue" });
   }
   for (const block of changedTimed) {
-    // Roomless/online records cannot gain discrepancy evidence; legacy flags still need clearing.
+    // Roomless/online records and blocks still held by a submission warning
+    // cannot gain crew discrepancy evidence; existing flags still need clearing/renewal.
     if (
       flaggedIds.has(block.id) ||
-      (!block.primary.online && block.primary.actualRoomId)
+      (!heldBlockIds.has(block.id) &&
+        !block.primary.online &&
+        block.primary.actualRoomId)
     )
       await reconsiderSessionFlag(tx, block.id, { source: "catalogue" });
     for (const row of block.members)

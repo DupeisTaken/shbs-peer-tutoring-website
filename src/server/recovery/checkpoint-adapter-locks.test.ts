@@ -912,8 +912,9 @@ describe("#1309 checkpoint adapter canonical lock ordering", () => {
       "row:UPDATE:Tutee:tutee-b",
       "row:UPDATE:Tutee:tutee-y",
       "row:UPDATE:Tutee:tutee-z",
-      // Phase 3: session-flag strictly after all tutee locks
+      // Phase 3: session-flag strictly after all tutee locks (canonical sorted order across merged block)
       "advisory:exclusive:session-flag:sess-1",
+      "advisory:exclusive:session-flag:sess-2",
     ]);
 
     // Proves syncPunishmentRemoval (running tutee-b -> tutee-y then tutee-z -> tutee-a)

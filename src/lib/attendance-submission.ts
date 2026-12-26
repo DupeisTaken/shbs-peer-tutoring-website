@@ -1,18 +1,123 @@
 import { z } from "zod";
 import { PLANNED_SESSION_MINUTES } from "./session-planning";
-import type {
-  SessionTutorStatus,
-  TuteeAttendanceStatus,
+import {
+  roundToHalfHour,
+  shCount,
+  type SessionTutorStatus,
+  type TuteeAttendanceStatus,
 } from "./service-hours";
+
+export type SubmissionCreditFlag = {
+  state: string;
+  expected: number;
+  observed: number;
+};
 
 /** A negative headcount identifies a submission warning. Only dismissal
  * approves it for credit, even if another decision closed the review. */
-export function holdsSubmissionCredit(flag: {
-  expected: number;
-  observed: number;
-  state: string;
-}): boolean {
+export function holdsSubmissionCredit(flag: SubmissionCreditFlag): boolean {
   return flag.state !== "DISMISSED" && (flag.expected < 0 || flag.observed < 0);
+}
+
+export type ZeroWindowCreditBlockMember = {
+  id: string;
+  startMin: number;
+  endMin: number;
+  shFactor: number;
+  shCount: number;
+  flags: readonly SubmissionCreditFlag[];
+};
+
+/** Whether a 00:00–00:00 attendance block needs a slot-propagation write:
+ * - Held blocks (any member carrying a non-DISMISSED submission warning) only
+ *   change when a member has a PENDING warning (flag ID renewal) or leaked
+ *   non-zero credit on any row. Already-resolved zero-credit holds stay no-ops.
+ * - Unheld blocks change when the primary row's positive credit changes under
+ *   the new slot duration. */
+export function zeroWindowBlockNeedsSlotUpdate(args: {
+  primary: Pick<ZeroWindowCreditBlockMember, "shFactor" | "shCount">;
+  members: readonly ZeroWindowCreditBlockMember[];
+  durationMin: number;
+}): boolean {
+  if (
+    !args.members.every((row) => row.startMin === 0 && row.endMin === 0)
+  ) {
+    return false;
+  }
+  const hasHold = args.members.some((row) =>
+    row.flags.some(holdsSubmissionCredit),
+  );
+  if (hasHold) {
+    return (
+      args.members.some((row) =>
+        row.flags.some(
+          (flag) => flag.state === "PENDING" && holdsSubmissionCredit(flag),
+        ),
+      ) || args.members.some((row) => row.shFactor !== 0 || row.shCount !== 0)
+    );
+  }
+  return (
+    args.durationMin > 0 &&
+    args.primary.shFactor > 0 &&
+    shCount(args.durationMin, args.primary.shFactor) !== args.primary.shCount
+  );
+}
+
+/** Return IDs of confirmed pairings whose fallback planned duration changes in
+ * rounded half-hour steps when moved to `nextDurationMin`. */
+export function pairingIdsChangingFallbackCredit(
+  pairings: readonly { id: string; startMin: number; endMin: number }[],
+  nextDurationMin: number,
+): string[] {
+  const nextRounded = roundToHalfHour(nextDurationMin);
+  return pairings
+    .filter(
+      (pairing) =>
+        roundToHalfHour(resolvePlannedSessionDurationMin({ pairing })) !==
+        nextRounded,
+    )
+    .map((pairing) => pairing.id);
+}
+
+/** Whether editing a slot's clock window mutates at least one linked block of
+ * recorded attendance (used by approval classification so held zero-window
+ * blocks needing renewal or credit repair classify as REVERSAL). */
+export function slotEditChangesRecordedAttendance(args: {
+  sessions: readonly (ZeroWindowCreditBlockMember & {
+    mergeGroupId: string | null;
+  })[];
+  startMin: number | null;
+  endMin: number | null;
+}): boolean {
+  const durationMin =
+    args.startMin !== null && args.endMin !== null
+      ? args.endMin - args.startMin
+      : 0;
+  const blocks = new Map<string, ZeroWindowCreditBlockMember[]>();
+  for (const session of args.sessions) {
+    const blockId = session.mergeGroupId ?? session.id;
+    const list = blocks.get(blockId) ?? [];
+    list.push(session);
+    blocks.set(blockId, list);
+  }
+  for (const [blockId, members] of blocks) {
+    if (members.every((row) => row.startMin === 0 && row.endMin === 0)) {
+      const primary = members.find((row) => row.id === blockId) ?? members[0]!;
+      if (
+        durationMin > 0 &&
+        zeroWindowBlockNeedsSlotUpdate({ primary, members, durationMin })
+      ) {
+        return true;
+      }
+    } else if (
+      members.some(
+        (row) => row.startMin !== args.startMin || row.endMin !== args.endMin,
+      )
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**

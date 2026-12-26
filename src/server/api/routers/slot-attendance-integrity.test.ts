@@ -1482,3 +1482,1012 @@ it.each([
     );
   },
 );
+
+it("merged-block sibling submission holds keep primary at zero credit during slot propagation without resetting sibling patrol decisions", async () => {
+  const otherTutee = await db.tutee.create({
+    data: { englishName: "Merged Sibling Learner", status: "ACTIVE" },
+  });
+  // 1. Timed merged block: sibling holds a WARNED submission warning, primary has leaked credit.
+  await db.session.create({
+    data: {
+      ...sessionData("timed-primary", 900, 960, slotId),
+      mergeGroupId: "timed-primary",
+      shFactor: 2,
+      shCount: 2,
+    },
+  });
+  await db.session.create({
+    data: {
+      ...sessionData("timed-sibling", 900, 960, otherSlotId),
+      mergeGroupId: "timed-primary",
+      shFactor: 0,
+      shCount: 0,
+      tutees: { create: { tuteeId: otherTutee.id, status: "PRESENT" } },
+      flags: {
+        create: {
+          tutorId,
+          expected: -1,
+          observed: -1,
+          state: "WARNED",
+          resolvedAt: new Date(),
+          resolvedById: "integrity-head",
+          decisionNote: "Sibling submission warning decided",
+        },
+      },
+    },
+  });
+
+  // 2. Zero-window merged block: primary has a PENALIZED patrol flag + deduction,
+  //    sibling has a PENDING submission warning.
+  const otherDate = new Date("2026-01-12T00:00:00Z");
+  await db.session.create({
+    data: {
+      ...sessionData("zero-primary", 0, 0, slotId),
+      date: otherDate,
+      mergeGroupId: "zero-primary",
+      shFactor: 0,
+      shCount: 0,
+      tutees: { create: { tuteeId, status: "UNEXCUSED_ABSENT" } },
+    },
+  });
+  const patrolFlag = await db.sessionFlag.create({
+    data: {
+      sessionId: "zero-primary",
+      tutorId,
+      expected: 2,
+      observed: 1,
+      state: "PENALIZED",
+      resolvedAt: new Date(),
+      resolvedById: "integrity-head",
+      decisionNote: "Reviewed patrol discrepancy",
+    },
+  });
+  await db.serviceHourAdjustment.create({
+    data: {
+      id: `flag:${patrolFlag.id}`,
+      tutorId,
+      type: "PUNISHMENT",
+      amount: 0.5,
+      month: "2026-01",
+      schoolYear: "26-27",
+      quarter: "Q1",
+      reason: "Reviewed patrol deduction",
+    },
+  });
+  await db.session.create({
+    data: {
+      ...sessionData("zero-sibling", 0, 0, otherSlotId),
+      date: otherDate,
+      mergeGroupId: "zero-primary",
+      shFactor: 0,
+      shCount: 0,
+      tutees: { create: { tuteeId: otherTutee.id, status: "UNEXCUSED_ABSENT" } },
+    },
+  });
+  const pendingSiblingFlag = await db.sessionFlag.create({
+    data: {
+      sessionId: "zero-sibling",
+      tutorId,
+      expected: -1,
+      observed: -1,
+      state: "PENDING",
+      decisionNote: "Sibling no-show overlap",
+    },
+  });
+
+  await editSlot(900, 990);
+
+  // Timed merged block kept primary at zero credit despite the window edit.
+  expect(
+    await db.session.findUniqueOrThrow({ where: { id: "timed-primary" } }),
+  ).toMatchObject({ startMin: 900, endMin: 990, shFactor: 0, shCount: 0 });
+  expect(
+    await db.session.findUniqueOrThrow({ where: { id: "timed-sibling" } }),
+  ).toMatchObject({ startMin: 900, endMin: 990, shFactor: 0, shCount: 0 });
+
+  // Zero-window merged block renewed sibling's PENDING warning ID, kept primary at 0,
+  // and left primary's PENALIZED patrol flag + adjustment completely intact.
+  const renewedSiblingFlag = await db.sessionFlag.findUniqueOrThrow({
+    where: { sessionId: "zero-sibling" },
+  });
+  expect(renewedSiblingFlag.id).not.toBe(pendingSiblingFlag.id);
+  expect(renewedSiblingFlag).toMatchObject({
+    state: "PENDING",
+    createdAt: pendingSiblingFlag.createdAt,
+    decisionNote: "Sibling no-show overlap",
+  });
+  expect(
+    await db.sessionFlag.findUniqueOrThrow({ where: { id: patrolFlag.id } }),
+  ).toMatchObject({
+    state: "PENALIZED",
+    decisionNote: "Reviewed patrol discrepancy",
+  });
+  expect(
+    await db.serviceHourAdjustment.findUnique({
+      where: { id: `flag:${patrolFlag.id}` },
+    }),
+  ).not.toBeNull();
+  expect(
+    await db.session.findUniqueOrThrow({ where: { id: "zero-primary" } }),
+  ).toMatchObject({ shFactor: 0, shCount: 0 });
+});
+
+it("decideSessionFlag(DISMISS) withholds credit and AUTO red cards while another merged sibling holds submission credit", async () => {
+  const otherTutee = await db.tutee.create({
+    data: { englishName: "Sibling Absent Learner", status: "ACTIVE" },
+  });
+  // Case A: Pending primary + terminal imported sibling warning.
+  await db.session.create({
+    data: {
+      ...sessionData("dismiss-primary", 0, 0, slotId),
+      mergeGroupId: "dismiss-primary",
+      shFactor: 0,
+      shCount: 0,
+      tutees: { create: { tuteeId, status: "UNEXCUSED_ABSENT" } },
+    },
+  });
+  await db.session.create({
+    data: {
+      ...sessionData("dismiss-sibling", 0, 0, otherSlotId),
+      mergeGroupId: "dismiss-primary",
+      shFactor: 0,
+      shCount: 0,
+      tutees: { create: { tuteeId: otherTutee.id, status: "UNEXCUSED_ABSENT" } },
+    },
+  });
+  const primaryFlag = await db.sessionFlag.create({
+    data: {
+      sessionId: "dismiss-primary",
+      tutorId,
+      expected: -1,
+      observed: -1,
+      state: "PENDING",
+      decisionNote: "Primary pending hold",
+    },
+  });
+  const siblingFlag = await db.sessionFlag.create({
+    data: {
+      sessionId: "dismiss-sibling",
+      tutorId,
+      expected: -1,
+      observed: -1,
+      state: "WARNED",
+      resolvedAt: new Date(),
+      resolvedById: "integrity-head",
+      decisionNote: "Imported terminal warning",
+    },
+  });
+  await db.importedRecordProvenance.create({
+    data: { entity: "SessionFlag", recordId: siblingFlag.id },
+  });
+
+  await caller().admin.decideSessionFlag({
+    flagId: primaryFlag.id,
+    action: "DISMISS",
+  });
+  expect(
+    await db.sessionFlag.findUniqueOrThrow({ where: { id: primaryFlag.id } }),
+  ).toMatchObject({ state: "DISMISSED" });
+  expect(
+    await db.session.findUniqueOrThrow({ where: { id: "dismiss-primary" } }),
+  ).toMatchObject({ shFactor: 0, shCount: 0 });
+  expect(
+    await db.disciplinaryCard.count({
+      where: { sessionId: "dismiss-primary", source: "AUTO" },
+    }),
+  ).toBe(0);
+
+  // Case B: Two pending flags on a merged block — only the second dismissal
+  // releases credit and issues withheld AUTO red cards once.
+  const secondDate = new Date("2026-01-19T00:00:00Z");
+  await db.session.create({
+    data: {
+      ...sessionData("dual-primary", 0, 0, slotId),
+      date: secondDate,
+      mergeGroupId: "dual-primary",
+      shFactor: 0,
+      shCount: 0,
+      tutees: { create: { tuteeId, status: "UNEXCUSED_ABSENT" } },
+    },
+  });
+  await db.session.create({
+    data: {
+      ...sessionData("dual-sibling", 0, 0, otherSlotId),
+      date: secondDate,
+      mergeGroupId: "dual-primary",
+      shFactor: 0,
+      shCount: 0,
+      tutees: { create: { tuteeId: otherTutee.id, status: "UNEXCUSED_ABSENT" } },
+    },
+  });
+  const dualPrimaryFlag = await db.sessionFlag.create({
+    data: {
+      sessionId: "dual-primary",
+      tutorId,
+      expected: -1,
+      observed: -1,
+      state: "PENDING",
+    },
+  });
+  const dualSiblingFlag = await db.sessionFlag.create({
+    data: {
+      sessionId: "dual-sibling",
+      tutorId,
+      expected: -1,
+      observed: -1,
+      state: "PENDING",
+    },
+  });
+
+  await caller().admin.decideSessionFlag({
+    flagId: dualPrimaryFlag.id,
+    action: "DISMISS",
+  });
+  expect(
+    await db.session.findUniqueOrThrow({ where: { id: "dual-primary" } }),
+  ).toMatchObject({ shFactor: 0, shCount: 0 });
+  expect(
+    await db.disciplinaryCard.count({ where: { sessionId: "dual-primary" } }),
+  ).toBe(0);
+
+  await caller().admin.decideSessionFlag({
+    flagId: dualSiblingFlag.id,
+    action: "DISMISS",
+  });
+  expect(
+    await db.session.findUniqueOrThrow({ where: { id: "dual-primary" } }),
+  ).toMatchObject({ shFactor: 1, shCount: 1 });
+  expect(
+    await db.disciplinaryCard.findMany({
+      where: { sessionId: "dual-primary", source: "AUTO" },
+      orderBy: { tuteeId: "asc" },
+    }),
+  ).toHaveLength(2);
+});
+
+it("correctAttendance respects sibling submission holds and distinguishes terminal vs pending imported warning blockers", async () => {
+  const otherTutee = await db.tutee.create({
+    data: { englishName: "Sibling Correction Learner", status: "ACTIVE" },
+  });
+  await db.session.create({
+    data: {
+      ...sessionData("corr-primary", 900, 960, slotId),
+      mergeGroupId: "corr-primary",
+      shFactor: 0,
+      shCount: 0,
+    },
+  });
+  await db.session.create({
+    data: {
+      ...sessionData("corr-sibling", 900, 960, otherSlotId),
+      mergeGroupId: "corr-primary",
+      shFactor: 0,
+      shCount: 0,
+      tutees: { create: { tuteeId: otherTutee.id, status: "UNEXCUSED_ABSENT" } },
+    },
+  });
+  const siblingFlag = await db.sessionFlag.create({
+    data: {
+      sessionId: "corr-sibling",
+      tutorId,
+      expected: -1,
+      observed: -1,
+      state: "WARNED",
+      resolvedAt: new Date(),
+      resolvedById: "integrity-head",
+      decisionNote: "Archived terminal warning",
+    },
+  });
+  await db.importedRecordProvenance.create({
+    data: { entity: "SessionFlag", recordId: siblingFlag.id },
+  });
+
+  const baseInput = async () => {
+    const saved = await db.session.findUniqueOrThrow({
+      where: { id: "corr-primary" },
+    });
+    return {
+      id: "corr-primary",
+      expectedUpdatedAt: saved.updatedAt,
+      reason: "Clarify notes",
+      date: saved.date,
+      startMin: saved.startMin,
+      endMin: saved.endMin,
+      tutorStatus: saved.tutorStatus,
+      tutorAbsentReason: saved.tutorAbsentReason,
+      comments: "Notes updated",
+      online: saved.online,
+      actualRoomId: saved.actualRoomId,
+      ratingPreparedness: 4,
+      ratingParticipation: 4,
+      ratingUnderstanding: 4,
+      ratingBehavior: 4,
+      ratingProgress: 4,
+      tutees: [
+        { tuteeId, status: "PRESENT" as const, absenceReason: null },
+        {
+          tuteeId: otherTutee.id,
+          status: "UNEXCUSED_ABSENT" as const,
+          absenceReason: null,
+        },
+      ],
+    };
+  };
+
+  // Comment-only edit succeeds while keeping primary at 0 credit and sibling warning intact.
+  await caller().corrections.correctAttendance(await baseInput());
+  expect(
+    await db.session.findUniqueOrThrow({ where: { id: "corr-primary" } }),
+  ).toMatchObject({ comments: "Notes updated", shFactor: 0, shCount: 0 });
+  expect(
+    await db.sessionFlag.findUnique({ where: { id: siblingFlag.id } }),
+  ).not.toBeNull();
+
+  // Evidence-changing edit fails closed with terminal imported warning copy (not "Review...").
+  await expect(
+    caller().corrections.correctAttendance({
+      ...(await baseInput()),
+      endMin: 990,
+    }),
+  ).rejects.toThrow(
+    "A decided imported attendance warning keeps this session's hours frozen and cannot be cleared by a correction.",
+  );
+
+  // Removing provenance turns it into a native hold: evidence-changing edit clears sibling warning
+  // and restores credit + deferred AUTO card.
+  await db.importedRecordProvenance.deleteMany({
+    where: { entity: "SessionFlag", recordId: siblingFlag.id },
+  });
+  await caller().corrections.correctAttendance({
+    ...(await baseInput()),
+    endMin: 990,
+  });
+  expect(
+    await db.sessionFlag.findUnique({ where: { id: siblingFlag.id } }),
+  ).toBeNull();
+  expect(
+    await db.session.findUniqueOrThrow({ where: { id: "corr-primary" } }),
+  ).toMatchObject({ endMin: 990, shFactor: 2, shCount: 3 });
+  expect(
+    await db.disciplinaryCard.findMany({
+      where: { sessionId: "corr-primary", tuteeId: otherTutee.id, source: "AUTO" },
+    }),
+  ).toHaveLength(1);
+});
+
+it("guards pairing-fallback zero-window no-shows when session.timeSlotId is null without treating them as catalogue-owned", async () => {
+  // Pending zero-window no-show with timeSlotId: null, planningCohortId: null on confirmed active pairing.
+  const fallback = await db.session.create({
+    data: {
+      ...sessionData("fallback-no-show", 0, 0, null),
+      shFactor: 0,
+      shCount: 0,
+      tutees: { create: { tuteeId, status: "UNEXCUSED_ABSENT" } },
+      flags: {
+        create: {
+          tutorId,
+          expected: -1,
+          observed: -1,
+          state: "PENDING",
+          decisionNote: "Legacy pairing-fallback no-show",
+        },
+      },
+    },
+  });
+  const before = await snapshot();
+
+  // Both historical and future-only edits changing rounded credit (60 -> 90 min) reject and roll back.
+  for (const preserveHistory of [false, true]) {
+    await expect(
+      caller().admin.updateTimeSlot({
+        id: slotId,
+        label: "Updated slot",
+        dayOfWeek: 1,
+        startMin: 900,
+        endMin: 990,
+        active: true,
+        preserveHistory,
+      }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(await snapshot()).toEqual(before);
+  }
+
+  // Same rounded duration (60 -> 65 min) succeeds without treating the timeSlotId:null row as catalogue-owned.
+  await caller().admin.updateTimeSlot({
+    id: slotId,
+    label: "Updated slot",
+    dayOfWeek: 1,
+    startMin: 900,
+    endMin: 965,
+    active: true,
+  });
+  expect(
+    await db.sessionFlag.findUniqueOrThrow({ where: { sessionId: fallback.id } }),
+  ).toMatchObject({ id: before.flags[0]!.id, state: "PENDING" });
+
+  // Reset slot to 900..960 and move pairing to an inactive term:
+  // preserveHistory: true (activeOnly) does NOT block, while preserveHistory: false DOES block.
+  await db.timeSlot.update({ where: { id: slotId }, data: { endMin: 960 } });
+  await db.pairing.update({ where: { id: pairingId }, data: { endMin: 960 } });
+  const inactiveTerm = await db.term.create({
+    data: {
+      id: "inactive-fallback-term",
+      schoolYear: "25-26",
+      quarter: "Q4",
+      name: "Prior term",
+      active: false,
+    },
+  });
+  await db.pairing.update({
+    where: { id: pairingId },
+    data: { termId: inactiveTerm.id },
+  });
+  await expect(
+    caller().admin.updateTimeSlot({
+      id: slotId,
+      label: "Historical edit",
+      dayOfWeek: 1,
+      startMin: 900,
+      endMin: 990,
+      active: true,
+      preserveHistory: false,
+    }),
+  ).rejects.toMatchObject({ code: "CONFLICT" });
+
+  await caller().admin.updateTimeSlot({
+    id: slotId,
+    label: "Future-only edit",
+    dayOfWeek: 1,
+    startMin: 900,
+    endMin: 990,
+    active: true,
+    preserveHistory: true,
+  });
+  expect(
+    await db.pairing.findUniqueOrThrow({ where: { id: pairingId } }),
+  ).toMatchObject({ endMin: 960 });
+
+  // Reset slot to 900..960; verify exemptions (superseded pairing, cohort precedence,
+  // other timeSlot precedence, factor !== 1) do NOT block.
+  await db.timeSlot.update({ where: { id: slotId }, data: { endMin: 960 } });
+  await db.pairing.update({
+    where: { id: pairingId },
+    data: { termId: "integrity-term", endMin: 960 },
+  });
+
+  // Factor !== 1 (PRESENT tutee -> factor 2) does not block.
+  await db.sessionTutee.update({
+    where: { sessionId_tuteeId: { sessionId: fallback.id, tuteeId } },
+    data: { status: "PRESENT" },
+  });
+  await editSlot(900, 990);
+  expect(
+    await db.sessionFlag.findUniqueOrThrow({ where: { sessionId: fallback.id } }),
+  ).toMatchObject({ id: before.flags[0]!.id });
+
+  // Restore to UNEXCUSED_ABSENT and 900..960, then test timeSlotId: otherSlotId precedence.
+  await db.timeSlot.update({ where: { id: slotId }, data: { endMin: 960 } });
+  await db.pairing.update({ where: { id: pairingId }, data: { endMin: 960 } });
+  await db.sessionTutee.update({
+    where: { sessionId_tuteeId: { sessionId: fallback.id, tuteeId } },
+    data: { status: "UNEXCUSED_ABSENT" },
+  });
+  await db.session.update({
+    where: { id: fallback.id },
+    data: { timeSlotId: otherSlotId },
+  });
+  await editSlot(900, 990);
+
+  // Verify cohort precedence (planningCohortId !== null) does NOT block.
+  await db.timeSlot.update({ where: { id: slotId }, data: { endMin: 960 } });
+  await db.pairing.update({ where: { id: pairingId }, data: { endMin: 960 } });
+  await db.session.update({
+    where: { id: fallback.id },
+    data: { timeSlotId: null },
+  });
+  await db.sessionPlan.create({
+    data: {
+      id: "fallback-plan",
+      generationKey: "fallback-plan-key",
+      tutorId,
+      termId: "integrity-term",
+      originalDate: "2026-01-05",
+      timeZone: "Asia/Shanghai",
+      sourceFingerprint: "fp-fallback",
+      cohorts: {
+        create: {
+          id: "fallback-cohort",
+          date: "2026-01-05",
+          startMin: 900,
+          endMin: 945,
+          startsAt: new Date("2026-01-05T07:00:00Z"),
+          endsAt: new Date("2026-01-05T07:45:00Z"),
+          online: true,
+        },
+      },
+    },
+  });
+  await db.session.update({
+    where: { id: fallback.id },
+    data: { planningCohortId: "fallback-cohort" },
+  });
+  await editSlot(900, 990);
+
+  // Combined PairingGroup unit expansion: archived grouped sibling pairing with timeSlotId: null is
+  // expanded by roomUnitMembers alongside its slot-linked group mate, so its pending zero-window no-show blocks.
+  await db.timeSlot.update({ where: { id: slotId }, data: { endMin: 960 } });
+  await db.pairing.update({
+    where: { id: pairingId },
+    data: { termId: inactiveTerm.id, endMin: 960 },
+  });
+  const group = await db.pairingGroup.create({
+    data: {
+      id: "fallback-group",
+      tutorId,
+      termId: inactiveTerm.id,
+      primaryPairingId: pairingId,
+    },
+  });
+  await db.pairing.update({
+    where: { id: pairingId },
+    data: { groupId: group.id },
+  });
+  const groupSibling = await db.pairing.create({
+    data: {
+      id: "fallback-group-sibling",
+      tutorId,
+      termId: inactiveTerm.id,
+      groupId: group.id,
+      subject: "Grouped Chemistry",
+      timeSlotId: null,
+      scheduleConfirmed: true,
+      dayOfWeek: 1,
+      startMin: 900,
+      endMin: 960,
+      tutees: { create: { tuteeId } },
+    },
+  });
+  await db.session.update({
+    where: { id: fallback.id },
+    data: {
+      planningCohortId: null,
+      timeSlotId: null,
+      pairingId: groupSibling.id,
+    },
+  });
+  await expect(editSlot(900, 990)).rejects.toMatchObject({ code: "CONFLICT" });
+  expect(
+    await db.pairing.findUniqueOrThrow({ where: { id: groupSibling.id } }),
+  ).toMatchObject({ endMin: 960 });
+
+  // Clean up grouped sibling and verify continuation detachment: an active confirmed pairing detached
+  // to timeSlotId: null for a signed continuation commitment is NOT moved by allocateSlotCohort, so
+  // its pending timeSlotId: null no-show does not block a preserveHistory: false slot edit.
+  await db.session.update({
+    where: { id: fallback.id },
+    data: { pairingId },
+  });
+  await db.pairing.update({
+    where: { id: pairingId },
+    data: { groupId: null, termId: "integrity-term" },
+  });
+  await db.pairing.delete({ where: { id: groupSibling.id } });
+  await db.pairingGroup.delete({ where: { id: group.id } });
+  await db.studentContinuationAssignment.create({
+    data: {
+      surveyId: "fallback-continuation-survey",
+      sourcePairingId: pairingId,
+      sourceTuteeId: tuteeId,
+      targetTermId: "integrity-term",
+      targetPairingId: pairingId,
+      tuteeId,
+      tutorId,
+      status: "ASSIGNED",
+      snapshot: {
+        tutorId,
+        subject: "Integrity subject",
+        dayOfWeek: 1,
+        startMin: 900,
+        endMin: 960,
+      },
+    },
+  });
+  await editSlot(900, 990);
+  expect(
+    await db.pairing.findUniqueOrThrow({ where: { id: pairingId } }),
+  ).toMatchObject({ timeSlotId: null, endMin: 960 });
+});
+
+it("does not block pairing-fallback zero-window no-shows on a superseded pairing", async () => {
+  await db.session.create({
+    data: {
+      ...sessionData("superseded-fallback", 0, 0, null),
+      shFactor: 0,
+      shCount: 0,
+      tutees: { create: { tuteeId, status: "UNEXCUSED_ABSENT" } },
+      flags: {
+        create: {
+          tutorId,
+          expected: -1,
+          observed: -1,
+          state: "PENDING",
+          decisionNote: "Superseded pairing no-show",
+        },
+      },
+    },
+  });
+  const successor = await db.pairing.create({
+    data: {
+      id: "successor-pairing",
+      tutorId,
+      termId: "integrity-term",
+      subject: "Integrity subject",
+      timeSlotId: otherSlotId,
+      scheduleConfirmed: true,
+      dayOfWeek: 1,
+      startMin: 960,
+      endMin: 1020,
+    },
+  });
+  await db.pairingExecutionSuccessor.create({
+    data: {
+      sourcePairingId: pairingId,
+      targetPairingId: successor.id,
+      receiptId: "transfer-receipt",
+      effectiveAt: new Date("2026-01-01T00:00:00Z"),
+    },
+  });
+  await editSlot(900, 990);
+  expect(
+    await db.pairing.findUniqueOrThrow({ where: { id: pairingId } }),
+  ).toMatchObject({ endMin: 960 });
+});
+
+it.each(["WARNED", "PENALIZED", "ESCALATED"] as const)(
+  "closed %s zero-window submission warnings cause no phantom writes or notifications at zero credit, while still repairing leaked credit",
+  async (state) => {
+    const zero = await db.session.create({
+      data: {
+        ...sessionData("closed-zero", 0, 0, slotId),
+        shFactor: 0,
+        shCount: 0,
+        tutees: { create: { tuteeId, status: "UNEXCUSED_ABSENT" } },
+      },
+    });
+    const flag = await db.sessionFlag.create({
+      data: {
+        sessionId: zero.id,
+        tutorId,
+        expected: -1,
+        observed: -1,
+        state,
+        resolvedAt: new Date(),
+        resolvedById: "integrity-head",
+        decisionNote: `Closed as ${state}`,
+      },
+    });
+    if (state === "PENALIZED") {
+      await db.serviceHourAdjustment.create({
+        data: {
+          id: `flag:${flag.id}`,
+          tutorId,
+          type: "PUNISHMENT",
+          amount: 0.5,
+          month: "2026-01",
+          schoolYear: "26-27",
+          quarter: "Q1",
+          reason: "Penalty from closed warning",
+        },
+      });
+    }
+
+    // 1. Already at zero credit -> no session write, no audit log, no notification.
+    const beforeZero = await db.session.findUniqueOrThrow({
+      where: { id: zero.id },
+    });
+    await editSlot(900, 990);
+    expect(
+      await db.session.findUniqueOrThrow({ where: { id: zero.id } }),
+    ).toEqual(beforeZero);
+    expect(
+      await db.auditLog.count({
+        where: {
+          entity: "TimeSlot",
+          entityId: slotId,
+          action: "Updated historical attendance through catalogue slot change",
+        },
+      }),
+    ).toBe(0);
+    expect(
+      await db.notification.count({
+        where: { title: "Catalogue change updated historical attendance" },
+      }),
+    ).toBe(0);
+
+    // 2. Leaked positive credit on the closed hold -> repaired back to 0, audit & notification written,
+    //    closed flag and any adjustment preserved.
+    await db.session.update({
+      where: { id: zero.id },
+      data: { shFactor: 1, shCount: 1 },
+    });
+    await editSlot(900, 1020);
+    expect(
+      await db.session.findUniqueOrThrow({ where: { id: zero.id } }),
+    ).toMatchObject({ startMin: 0, endMin: 0, shFactor: 0, shCount: 0 });
+    expect(
+      await db.sessionFlag.findUniqueOrThrow({ where: { id: flag.id } }),
+    ).toMatchObject({ state, decisionNote: `Closed as ${state}` });
+    if (state === "PENALIZED") {
+      expect(
+        await db.serviceHourAdjustment.findUnique({
+          where: { id: `flag:${flag.id}` },
+        }),
+      ).not.toBeNull();
+    }
+    expect(
+      await db.auditLog.count({
+        where: {
+          entity: "TimeSlot",
+          entityId: slotId,
+          action: "Updated historical attendance through catalogue slot change",
+        },
+      }),
+    ).toBe(1);
+    expect(
+      await db.notification.count({
+        where: { title: "Catalogue change updated historical attendance" },
+      }),
+    ).toBe(1);
+  },
+);
+
+it("in-person merged blocks with a sibling submission hold do not raise a crew patrol flag until all submission holds are released", async () => {
+  const room = await db.room.create({ data: { name: "Held Block Room" } });
+  const otherTutee = await db.tutee.create({
+    data: { englishName: "In-Person Sibling Learner", status: "ACTIVE" },
+  });
+  await db.session.create({
+    data: {
+      ...sessionData("ip-primary", 900, 960, slotId),
+      mergeGroupId: "ip-primary",
+      online: false,
+      actualRoomId: room.id,
+      shFactor: 0,
+      shCount: 0,
+    },
+  });
+  await db.session.create({
+    data: {
+      ...sessionData("ip-sibling", 900, 960, otherSlotId),
+      mergeGroupId: "ip-primary",
+      online: false,
+      actualRoomId: room.id,
+      shFactor: 0,
+      shCount: 0,
+      tutees: { create: { tuteeId: otherTutee.id, status: "PRESENT" } },
+    },
+  });
+  await db.patrol.create({
+    data: {
+      crewUserId: "integrity-head",
+      hours: 0.5,
+      observations: {
+        create: {
+          roomId: room.id,
+          headcount: "ONE",
+          observedAt: new Date("2026-01-05T15:30:00+08:00"),
+        },
+      },
+    },
+  });
+  const siblingFlag = await db.sessionFlag.create({
+    data: {
+      sessionId: "ip-sibling",
+      tutorId,
+      expected: -1,
+      observed: -1,
+      state: "PENDING",
+      decisionNote: "Sibling submission hold",
+    },
+  });
+
+  // 1. Slot propagation keeps primary at 0 hours and does NOT create a crew flag on primary.
+  await editSlot(900, 990);
+  expect(
+    await db.sessionFlag.findUnique({ where: { sessionId: "ip-primary" } }),
+  ).toBeNull();
+  const renewedSibling = await db.sessionFlag.findUniqueOrThrow({
+    where: { sessionId: "ip-sibling" },
+  });
+  expect(renewedSibling.id).not.toBe(siblingFlag.id);
+
+  // 2. Dismissing primary's pending warning while sibling still holds credit keeps no crew flag.
+  const primaryWarning = await db.sessionFlag.create({
+    data: {
+      sessionId: "ip-primary",
+      tutorId,
+      expected: -1,
+      observed: -1,
+      state: "PENDING",
+      decisionNote: "Primary submission hold",
+    },
+  });
+  await caller().admin.decideSessionFlag({
+    flagId: primaryWarning.id,
+    action: "DISMISS",
+  });
+  expect(
+    await db.sessionFlag.findUniqueOrThrow({ where: { id: primaryWarning.id } }),
+  ).toMatchObject({ state: "DISMISSED", expected: -1, observed: -1 });
+  expect(
+    await db.session.findUniqueOrThrow({ where: { id: "ip-primary" } }),
+  ).toMatchObject({ shFactor: 0, shCount: 0 });
+
+  // 3. Dismissing the final sibling hold restores hours and runs the crew check, raising a PENDING crew flag on primary.
+  await caller().admin.decideSessionFlag({
+    flagId: renewedSibling.id,
+    action: "DISMISS",
+  });
+  expect(
+    await db.session.findUniqueOrThrow({ where: { id: "ip-primary" } }),
+  ).toMatchObject({ shFactor: 3, shCount: 4.5 });
+  expect(
+    await db.sessionFlag.findUniqueOrThrow({ where: { sessionId: "ip-primary" } }),
+  ).toMatchObject({ state: "PENDING", expected: 2, observed: 1 });
+});
+
+it("handles SessionFlag-only imported zero-window warnings, pre-existing INVALID auto cards on release, unchanged-window overlaps, and drifted-pairing weekday edits", async () => {
+  // 1. SessionFlag-only imported PENDING warning on a zero-window native block rolls back editSlot;
+  //    once closed (WARNED), it stays a no-op at zero credit and repairs leaked credit without throwing.
+  const zero = await db.session.create({
+    data: {
+      ...sessionData("imported-zero-flag", 0, 0, slotId),
+      shFactor: 0,
+      shCount: 0,
+      tutees: { create: { tuteeId, status: "UNEXCUSED_ABSENT" } },
+    },
+  });
+  const importedFlag = await db.sessionFlag.create({
+    data: {
+      sessionId: zero.id,
+      tutorId,
+      expected: -1,
+      observed: -1,
+      state: "PENDING",
+      decisionNote: "Imported zero-window warning",
+    },
+  });
+  await db.importedRecordProvenance.create({
+    data: { entity: "SessionFlag", recordId: importedFlag.id },
+  });
+  const beforeImported = await snapshot();
+  await expect(editSlot(900, 990)).rejects.toMatchObject({ code: "CONFLICT" });
+  expect(await snapshot()).toEqual(beforeImported);
+
+  await db.sessionFlag.update({
+    where: { id: importedFlag.id },
+    data: { state: "WARNED", resolvedAt: new Date(), resolvedById: "integrity-head" },
+  });
+  const beforeWarned = await db.session.findUniqueOrThrow({ where: { id: zero.id } });
+  await editSlot(900, 990);
+  expect(await db.session.findUniqueOrThrow({ where: { id: zero.id } })).toEqual(beforeWarned);
+
+  await db.session.update({
+    where: { id: zero.id },
+    data: { shFactor: 1, shCount: 1 },
+  });
+  await editSlot(900, 1020);
+  expect(
+    await db.session.findUniqueOrThrow({ where: { id: zero.id } }),
+  ).toMatchObject({ shFactor: 0, shCount: 0 });
+  await db.session.delete({ where: { id: zero.id } });
+
+  // 2. Weekday-only edit with a drifted pairing duration still guards pairing-fallback no-shows.
+  await db.timeSlot.update({ where: { id: slotId }, data: { startMin: 900, endMin: 960 } });
+  await db.pairing.update({ where: { id: pairingId }, data: { startMin: 900, endMin: 990 } });
+  const driftedFallback = await db.session.create({
+    data: {
+      ...sessionData("drifted-fallback", 0, 0, null),
+      shFactor: 0,
+      shCount: 0,
+      tutees: { create: { tuteeId, status: "UNEXCUSED_ABSENT" } },
+      flags: { create: { tutorId, expected: -1, observed: -1, state: "PENDING" } },
+    },
+  });
+  await expect(
+    caller().admin.updateTimeSlot({
+      id: slotId,
+      label: "Tuesday drifted",
+      dayOfWeek: 2,
+      startMin: 900,
+      endMin: 960,
+      active: true,
+    }),
+  ).rejects.toMatchObject({ code: "CONFLICT" });
+  await db.session.delete({ where: { id: driftedFallback.id } });
+  await db.pairing.update({ where: { id: pairingId }, data: { startMin: 900, endMin: 960 } });
+
+  // 3. Releasing a sibling hold with an unchanged-window evidence edit checks overlap first,
+  //    and respects a pre-existing INVALID AUTO card (no duplicate AUTO card issued).
+  const secondTutee = await db.tutee.create({
+    data: { englishName: "Pre-invalidated Learner", status: "ACTIVE" },
+  });
+  await db.session.create({
+    data: {
+      ...sessionData("rel-primary", 900, 960, slotId),
+      mergeGroupId: "rel-primary",
+      shFactor: 0,
+      shCount: 0,
+      tutees: { create: { tuteeId, status: "UNEXCUSED_ABSENT" } },
+      cards: {
+        create: {
+          tuteeId,
+          color: "RED",
+          source: "AUTO",
+          reason: "Earlier auto card",
+          reviewStatus: "INVALID",
+          reviewNote: "Appeal upheld",
+          issuedByTutorId: tutorId,
+        },
+      },
+    },
+  });
+  await db.session.create({
+    data: {
+      ...sessionData("rel-sibling", 900, 960, otherSlotId),
+      mergeGroupId: "rel-primary",
+      shFactor: 0,
+      shCount: 0,
+      tutees: { create: { tuteeId: secondTutee.id, status: "PRESENT" } },
+      flags: { create: { tutorId, expected: -1, observed: -1, state: "PENDING" } },
+    },
+  });
+  const blockerSession = await db.session.create({
+    data: {
+      ...sessionData("rel-overlap", 900, 960, null),
+      tutees: { create: { tuteeId: secondTutee.id, status: "PRESENT" } },
+    },
+  });
+  const readPrimary = () =>
+    db.session.findUniqueOrThrow({ where: { id: "rel-primary" } });
+  const corrInput = async () => {
+    const saved = await readPrimary();
+    return {
+      id: "rel-primary",
+      expectedUpdatedAt: saved.updatedAt,
+      reason: "Switch status on unchanged window",
+      date: saved.date,
+      startMin: saved.startMin,
+      endMin: saved.endMin,
+      tutorStatus: "RESCHEDULED" as const,
+      tutorAbsentReason: null,
+      comments: saved.comments,
+      online: saved.online,
+      actualRoomId: saved.actualRoomId,
+      ratingPreparedness: 4,
+      ratingParticipation: 4,
+      ratingUnderstanding: 4,
+      ratingBehavior: 4,
+      ratingProgress: 4,
+      tutees: [
+        { tuteeId, status: "UNEXCUSED_ABSENT" as const, absenceReason: null },
+        { tuteeId: secondTutee.id, status: "PRESENT" as const, absenceReason: null },
+      ],
+    };
+  };
+  await expect(
+    caller().corrections.correctAttendance(await corrInput()),
+  ).rejects.toMatchObject({ code: "CONFLICT" });
+
+  await db.session.delete({ where: { id: blockerSession.id } });
+  await caller().corrections.correctAttendance(await corrInput());
+  expect(
+    await db.sessionFlag.findUnique({ where: { sessionId: "rel-sibling" } }),
+  ).toBeNull();
+  expect(await readPrimary()).toMatchObject({ shFactor: 2, shCount: 2 });
+  expect(
+    await db.disciplinaryCard.findMany({
+      where: { sessionId: "rel-primary", tuteeId, source: "AUTO" },
+    }),
+  ).toMatchObject([{ reviewStatus: "INVALID", reviewNote: "Appeal upheld" }]);
+});

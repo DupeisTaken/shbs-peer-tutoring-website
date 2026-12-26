@@ -230,6 +230,7 @@ import {
 } from "~/server/period-report-helpers";
 import { lockAdjustmentDeletion } from "~/server/interview-adjustment-source";
 import {
+  assertPairingFallbackNoShowCredit,
   assertPreservedNoShowCredit,
   lockAttendanceSchedule,
   propagateSlotAttendance,
@@ -280,6 +281,7 @@ import {
 import { standingFromCounts } from "~/lib/discipline";
 import {
   autoAbsenceCardTuteeIds,
+  holdsSubmissionCredit,
   resolvePlannedSessionDurationMin,
 } from "~/lib/attendance-submission";
 import { resolveMergedSurvivorId, syncSessionFlag } from "~/server/crew/flags";
@@ -4706,6 +4708,14 @@ export const adminRouter = createTRPCRouter({
           // recorded attendance or completed periods. Move current assignments
           // before ending old continuation ownership: reconciling their signed
           // old interval first would remove learners from the live roster.
+          // Guard pending zero-window no-shows on active confirmed pairing units
+          // whose fallback planned credit would change under this slot edit.
+          await assertPairingFallbackNoShowCredit(
+            tx,
+            id,
+            data.endMin - data.startMin,
+            { activeOnly: true },
+          );
           const pairingCount = await allocateSlotCohort(
             tx,
             { id, ...data },
@@ -4780,6 +4790,12 @@ export const adminRouter = createTRPCRouter({
             });
         }
 
+        await assertPairingFallbackNoShowCredit(
+          tx,
+          id,
+          data.endMin - data.startMin,
+          { activeOnly: false },
+        );
         const pairingCount = await allocateSlotCohort(tx, { id, ...data });
 
         // A weekday-only change does not alter a submitted session's actual calendar date. Clock
@@ -7107,9 +7123,16 @@ export const adminRouter = createTRPCRouter({
           // before locking session-flag:* and calling syncPunishmentRemoval.
           const refPrimaryId =
             reference.session.mergeGroupId ?? reference.session.id;
-          const refBlockWhere = reference.session.mergeGroupId
-            ? { OR: [{ id: refPrimaryId }, { mergeGroupId: refPrimaryId }] }
-            : { id: refPrimaryId };
+          const refBlockWhere = {
+            OR: [{ id: refPrimaryId }, { mergeGroupId: refPrimaryId }],
+          };
+          const refBlockSessions =
+            typeof tx.session?.findMany === "function"
+              ? await tx.session.findMany({
+                  where: refBlockWhere,
+                  select: { id: true },
+                })
+              : [];
           // Pre-lock all UNEXCUSED_ABSENT tutees regardless of pre-lock tutorStatus
           // so a concurrent TUTOR_ABSENT -> PRESENT correction cannot bypass pre-locking.
           const refBlockTutees = await tx.sessionTutee.findMany({
@@ -7190,7 +7213,11 @@ export const adminRouter = createTRPCRouter({
           ].sort();
           await lockStudentRequestsInCanonicalOrder(tx, lockTuteeIds);
           for (const sessionId of [
-            ...new Set([reference.sessionId, refPrimaryId]),
+            ...new Set([
+              reference.sessionId,
+              refPrimaryId,
+              ...refBlockSessions.map((row) => row.id),
+            ]),
           ].sort()) {
             await lockEntity(tx, `session-flag:${sessionId}`);
           }
@@ -7267,110 +7294,129 @@ export const adminRouter = createTRPCRouter({
         // issue any withheld AUTO RED absence cards under canonical locks, and run crew
         // patrol reconciliation so the approved entry is checked against patrol headcounts.
         let restoredHours: number | null = null;
+        let remainingBlockHold = false;
         if (isSubmissionWarning && input.action === "DISMISS") {
           const primaryId = flag.session.mergeGroupId ?? flag.session.id;
-          const blockSessionWhere = flag.session.mergeGroupId
-            ? { OR: [{ id: primaryId }, { mergeGroupId: primaryId }] }
-            : { id: primaryId };
-          const blockTutees = await tx.sessionTutee.findMany({
-            where: { session: blockSessionWhere },
-            select: { tuteeId: true, status: true },
-          });
-          const statusByTutee = new Map(
-            blockTutees.map((row) => [row.tuteeId, row.status]),
-          );
-          const restored = computeSessionHours({
-            tutorStatus: flag.session.tutorStatus,
-            tuteeStatuses: [...statusByTutee.values()],
-            startMin: flag.session.startMin,
-            endMin: flag.session.endMin,
-            date: flag.session.date,
-            plannedDurationMin: resolvePlannedSessionDurationMin({
-              planningCohort: flag.session.planningCohort,
-              timeSlot: flag.session.timeSlot,
-              pairing: flag.session.pairing,
-            }),
-          });
-          await tx.session.update({
-            where: { id: primaryId },
-            data: {
-              shFactor: restored.shFactor,
-              shCount: restored.shCount,
-            },
-          });
-          restoredHours = restored.shCount;
-
-          const features = await getFeatures(tx);
-          const autoRed = autoAbsenceCardTuteeIds({
-            tutorStatus: flag.session.tutorStatus,
-            tutees: blockTutees,
-            overlappingReviewHold: false,
-          }).sort();
-          if (features.DISCIPLINE && autoRed.length > 0) {
-            const existingAuto = await tx.disciplinaryCard.findMany({
-              where: {
-                session: blockSessionWhere,
-                source: "AUTO",
-                tuteeId: { in: autoRed },
-              },
-              select: { tuteeId: true },
+          const blockSessionWhere = {
+            OR: [{ id: primaryId }, { mergeGroupId: primaryId }],
+          };
+          remainingBlockHold =
+            typeof tx.sessionFlag?.findMany === "function"
+              ? (
+                  await tx.sessionFlag.findMany({
+                    where: {
+                      id: { not: flag.id },
+                      session: blockSessionWhere,
+                    },
+                    select: {
+                      state: true,
+                      expected: true,
+                      observed: true,
+                    },
+                  })
+                ).some(holdsSubmissionCredit)
+              : false;
+          if (!remainingBlockHold) {
+            const blockTutees = await tx.sessionTutee.findMany({
+              where: { session: blockSessionWhere },
+              select: { tuteeId: true, status: true },
             });
-            const alreadyIssued = new Set(
-              existingAuto.map((row) => row.tuteeId),
+            const statusByTutee = new Map(
+              blockTutees.map((row) => [row.tuteeId, row.status]),
             );
-            const missingAutoRed = autoRed.filter(
-              (tuteeId) => !alreadyIssued.has(tuteeId),
-            );
-            if (missingAutoRed.length > 0) {
-              await tx.disciplinaryCard.createMany({
-                data: missingAutoRed.map((tuteeId) => ({
-                  tuteeId,
-                  color: "RED" as const,
-                  source: "AUTO" as const,
-                  reason: "Unexcused absence (auto-issued).",
-                  reviewStatus: "VALID" as const,
-                  issuedByTutorId: flag.tutorId,
-                  sessionId: primaryId,
-                })),
+            const restored = computeSessionHours({
+              tutorStatus: flag.session.tutorStatus,
+              tuteeStatuses: [...statusByTutee.values()],
+              startMin: flag.session.startMin,
+              endMin: flag.session.endMin,
+              date: flag.session.date,
+              plannedDurationMin: resolvePlannedSessionDurationMin({
+                planningCohort: flag.session.planningCohort,
+                timeSlot: flag.session.timeSlot,
+                pairing: flag.session.pairing,
+              }),
+            });
+            await tx.session.update({
+              where: { id: primaryId },
+              data: {
+                shFactor: restored.shFactor,
+                shCount: restored.shCount,
+              },
+            });
+            restoredHours = restored.shCount;
+
+            const features = await getFeatures(tx);
+            const autoRed = autoAbsenceCardTuteeIds({
+              tutorStatus: flag.session.tutorStatus,
+              tutees: blockTutees,
+              overlappingReviewHold: false,
+            }).sort();
+            if (features.DISCIPLINE && autoRed.length > 0) {
+              const existingAuto = await tx.disciplinaryCard.findMany({
+                where: {
+                  session: blockSessionWhere,
+                  source: "AUTO",
+                  tuteeId: { in: autoRed },
+                },
+                select: { tuteeId: true },
               });
-              // Deduplicate and sort by canonical execution tuteeId before invoking
-              // syncPunishmentRemoval so consolidated multi-tutee blocks never lock
-              // consolidated Tutee rows in descending execution-ID order (#1425).
-              const syncExecutionByRaw =
-                typeof tx.participantConsolidation?.findMany === "function"
-                  ? await executionParticipantIdsBatch(
-                      tx,
-                      "TUTEE",
-                      missingAutoRed,
-                    )
-                  : null;
-              const resolvedSyncByRaw = new Map<string, string>();
-              if (syncExecutionByRaw) {
-                for (const [rawId, targetId] of syncExecutionByRaw) {
-                  resolvedSyncByRaw.set(rawId, targetId);
-                }
-              } else if (
-                typeof tx.participantConsolidation?.findUnique === "function"
-              ) {
-                for (const tuteeId of missingAutoRed) {
-                  resolvedSyncByRaw.set(
+              const alreadyIssued = new Set(
+                existingAuto.map((row) => row.tuteeId),
+              );
+              const missingAutoRed = autoRed.filter(
+                (tuteeId) => !alreadyIssued.has(tuteeId),
+              );
+              if (missingAutoRed.length > 0) {
+                await tx.disciplinaryCard.createMany({
+                  data: missingAutoRed.map((tuteeId) => ({
                     tuteeId,
-                    await executionParticipantId(tx, "TUTEE", tuteeId),
-                  );
-                }
-              }
-              for (const tuteeId of planCanonicalExecutionTargets(
-                missingAutoRed,
-                resolvedSyncByRaw,
-              )) {
-                await syncPunishmentRemoval(tx, tuteeId, {
-                  prelockedProfiles: true,
+                    color: "RED" as const,
+                    source: "AUTO" as const,
+                    reason: "Unexcused absence (auto-issued).",
+                    reviewStatus: "VALID" as const,
+                    issuedByTutorId: flag.tutorId,
+                    sessionId: primaryId,
+                  })),
                 });
+                // Deduplicate and sort by canonical execution tuteeId before invoking
+                // syncPunishmentRemoval so consolidated multi-tutee blocks never lock
+                // consolidated Tutee rows in descending execution-ID order (#1425).
+                const syncExecutionByRaw =
+                  typeof tx.participantConsolidation?.findMany === "function"
+                    ? await executionParticipantIdsBatch(
+                        tx,
+                        "TUTEE",
+                        missingAutoRed,
+                      )
+                    : null;
+                const resolvedSyncByRaw = new Map<string, string>();
+                if (syncExecutionByRaw) {
+                  for (const [rawId, targetId] of syncExecutionByRaw) {
+                    resolvedSyncByRaw.set(rawId, targetId);
+                  }
+                } else if (
+                  typeof tx.participantConsolidation?.findUnique === "function"
+                ) {
+                  for (const tuteeId of missingAutoRed) {
+                    resolvedSyncByRaw.set(
+                      tuteeId,
+                      await executionParticipantId(tx, "TUTEE", tuteeId),
+                    );
+                  }
+                }
+                for (const tuteeId of planCanonicalExecutionTargets(
+                  missingAutoRed,
+                  resolvedSyncByRaw,
+                )) {
+                  await syncPunishmentRemoval(tx, tuteeId, {
+                    prelockedProfiles: true,
+                  });
+                }
               }
             }
-          }
 
-          await syncSessionFlag(tx, primaryId);
+            await syncSessionFlag(tx, primaryId);
+          }
         }
 
         if (input.action === "PENALIZE") {
@@ -7397,7 +7443,9 @@ export const adminRouter = createTRPCRouter({
             : "a crew check";
           const body =
             input.action === "DISMISS"
-              ? `Your flagged attendance entry was approved — ${restoredHours ?? 0} service hours were restored.`
+              ? remainingBlockHold
+                ? "This attendance warning was approved, while service hours remain held by another warning on the combined block."
+                : `Your flagged attendance entry was approved — ${restoredHours ?? 0} service hours were restored.`
               : input.action === "WARN"
                 ? `An attendance entry was flagged after ${sourceLabel} — a warning was recorded.`
                 : input.action === "PENALIZE"
@@ -7417,8 +7465,8 @@ export const adminRouter = createTRPCRouter({
                     : "attendance_review_warning",
                 undefined,
                 {
-                  en: `Your ${flag.session.pairing.subject} session on ${flag.session.date.toISOString().slice(0, 10)}: ${input.action === "DISMISS" ? `approved after review (${restoredHours ?? 0} service hours restored)` : input.action === "WARN" ? "a warning was recorded" : input.action === "PENALIZE" ? `${input.penaltyHours ?? 0.5} service hours were deducted` : "flagged for further review"}.`,
-                  zh: `你 ${flag.session.date.toISOString().slice(0, 10)} 的 ${flag.session.pairing.subject} 辅导：${input.action === "DISMISS" ? `审核已通过（已恢复 ${restoredHours ?? 0} 服务时数）` : input.action === "WARN" ? "已记录警告" : input.action === "PENALIZE" ? `已扣减 ${input.penaltyHours ?? 0.5} 服务时数` : "已提交进一步审核"}。`,
+                  en: `Your ${flag.session.pairing.subject} session on ${flag.session.date.toISOString().slice(0, 10)}: ${input.action === "DISMISS" ? (remainingBlockHold ? "warning approved (service hours remain held by another warning on this combined block)" : `approved after review (${restoredHours ?? 0} service hours restored)`) : input.action === "WARN" ? "a warning was recorded" : input.action === "PENALIZE" ? `${input.penaltyHours ?? 0.5} service hours were deducted` : "flagged for further review"}.`,
+                  zh: `你 ${flag.session.date.toISOString().slice(0, 10)} 的 ${flag.session.pairing.subject} 辅导：${input.action === "DISMISS" ? (remainingBlockHold ? "该提示已通过审核（该合并时段仍有其他标记暂扣服务时数）" : `审核已通过（已恢复 ${restoredHours ?? 0} 服务时数）`) : input.action === "WARN" ? "已记录警告" : input.action === "PENALIZE" ? `已扣减 ${input.penaltyHours ?? 0.5} 服务时数` : "已提交进一步审核"}。`,
                 },
               ),
             },

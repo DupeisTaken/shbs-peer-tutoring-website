@@ -100,10 +100,20 @@ import {
   type AutoExcuseCardSnapshot,
   type TuteeExcuseCountRecord,
 } from "~/lib/tutee-excuse";
-import type {
-  SessionTutorStatus,
-  TuteeAttendanceStatus,
+import {
+  roundToHalfHour,
+  shCount,
+  type SessionTutorStatus,
+  type TuteeAttendanceStatus,
 } from "~/lib/service-hours";
+import {
+  holdsSubmissionCredit,
+  pairingIdsChangingFallbackCredit,
+  resolvePlannedSessionDurationMin,
+  slotEditChangesRecordedAttendance,
+  zeroWindowBlockNeedsSlotUpdate,
+  type SubmissionCreditFlag,
+} from "~/lib/attendance-submission";
 import {
   attendanceEvidenceChanged,
   buildAttendanceCorrectionOverlapWhere,
@@ -2565,6 +2575,124 @@ describe("Cluster 5: Discipline card escalation (8561a93ce)", () => {
                   : !hadHeldUnexcused && !hasValidAuto),
             );
           }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("zeroWindowBlockNeedsSlotUpdate, slotEditChangesRecordedAttendance, and pairingIdsChangingFallbackCredit enforce block-level submission holds, no-op closed holds, and rounded fallback duration invariants", () => {
+    const flagStateArb = fc.constantFrom(
+      "PENDING",
+      "DISMISSED",
+      "WARNED",
+      "PENALIZED",
+      "ESCALATED",
+    );
+    const flagArb: fc.Arbitrary<SubmissionCreditFlag> = fc.record({
+      state: flagStateArb,
+      expected: fc.constantFrom(-1, 0, 1, 2),
+      observed: fc.constantFrom(-1, 0, 1, 2),
+    });
+    const memberArb = fc.record({
+      shFactor: fc.constantFrom(0, 1, 2),
+      shCount: fc.constantFrom(0, 0.5, 1, 1.5, 2, 3),
+      flags: fc.array(flagArb, { maxLength: 2 }),
+    });
+
+    fc.assert(
+      fc.property(
+        fc.array(memberArb, { minLength: 1, maxLength: 4 }),
+        fc.integer({ min: 15, max: 180 }),
+        fc.array(fc.integer({ min: 0, max: 1000 }), {
+          minLength: 4,
+          maxLength: 4,
+        }),
+        (rawMembers, durationMin, permKeys) => {
+          const primaryId = "block-primary";
+          const members = rawMembers.map((m, i) => ({
+            id: i === 0 ? primaryId : `block-sib-${i}`,
+            mergeGroupId: rawMembers.length > 1 ? primaryId : null,
+            startMin: 0,
+            endMin: 0,
+            ...m,
+          }));
+          const primary = members[0]!;
+          const result = zeroWindowBlockNeedsSlotUpdate({
+            primary,
+            members,
+            durationMin,
+          });
+
+          // Permutation invariance across merged-block members.
+          const permutedMembers = permuteWithKeys(members, permKeys);
+          expect(
+            zeroWindowBlockNeedsSlotUpdate({
+              primary,
+              members: permutedMembers,
+              durationMin,
+            }),
+          ).toBe(result);
+          expect(
+            slotEditChangesRecordedAttendance({
+              sessions: permutedMembers,
+              startMin: 900,
+              endMin: 900 + durationMin,
+            }),
+          ).toBe(result);
+
+          const hasHold = members.some((m) =>
+            m.flags.some(holdsSubmissionCredit),
+          );
+          const hasPendingHold = members.some((m) =>
+            m.flags.some(
+              (f) => f.state === "PENDING" && holdsSubmissionCredit(f),
+            ),
+          );
+          const hasLeakedCredit = members.some(
+            (m) => m.shFactor !== 0 || m.shCount !== 0,
+          );
+          if (hasHold) {
+            expect(result).toBe(hasPendingHold || hasLeakedCredit);
+          } else {
+            expect(result).toBe(
+              primary.shFactor > 0 &&
+                shCount(durationMin, primary.shFactor) !== primary.shCount,
+            );
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    fc.assert(
+      fc.property(
+        fc.array(
+          fc.record({
+            startMin: fc.integer({ min: 0, max: 1200 }),
+            endMin: fc.integer({ min: 0, max: 1380 }),
+          }),
+          { minLength: 1, maxLength: 6 },
+        ),
+        fc.integer({ min: 15, max: 180 }),
+        (rawPairings, nextDurationMin) => {
+          const pairings = rawPairings.map((p, i) => ({
+            id: `pairing-${i}`,
+            ...p,
+          }));
+          const selected = pairingIdsChangingFallbackCredit(
+            pairings,
+            nextDurationMin,
+          );
+          const expected = pairings
+            .filter(
+              (p) =>
+                roundToHalfHour(
+                  resolvePlannedSessionDurationMin({ pairing: p }),
+                ) !== roundToHalfHour(nextDurationMin),
+            )
+            .map((p) => p.id);
+          expect(selected).toEqual(expected);
         },
       ),
       { numRuns: PROP_RUNS.standard },
