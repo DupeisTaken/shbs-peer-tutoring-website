@@ -337,3 +337,102 @@ export function assignmentRoster(
     ]),
   ];
 }
+
+/**
+ * Whether an unswept `PENDING` response has an elapsed non-explicit reply
+ * deadline and will auto-accept on settlement. Cutoff precedence and
+ * explicit-only pauses both block automatic timeout acceptance.
+ */
+export function isPendingResponseDueTimeout(
+  response: {
+    state: string;
+    deliveredAt: Date | null;
+    deadline: Date | null;
+  },
+  options: {
+    now: Date;
+    requiresExplicitAcceptance: boolean;
+    cutoffReached?: boolean;
+  },
+): boolean {
+  return (
+    response.state === "PENDING" &&
+    !options.requiresExplicitAcceptance &&
+    !options.cutoffReached &&
+    response.deliveredAt !== null &&
+    response.deadline !== null &&
+    response.deadline.getTime() <= options.now.getTime()
+  );
+}
+
+/**
+ * Deterministic priority order across an account's owned responses on one
+ * offer: open `PENDING` responses first, then due-timeout `PENDING` responses
+ * (about to auto-accept on settlement), then already-resolved responses,
+ * tie-broken lexicographically by `actorKey`.
+ */
+export function compareOwnedOfferResponses(
+  a: {
+    actorKey: string;
+    state: string;
+    deliveredAt: Date | null;
+    deadline: Date | null;
+  },
+  b: {
+    actorKey: string;
+    state: string;
+    deliveredAt: Date | null;
+    deadline: Date | null;
+  },
+  options?: {
+    now: Date;
+    requiresExplicitAcceptance: boolean;
+    cutoffReached?: boolean;
+  },
+): number {
+  const rank = (row: typeof a) => {
+    if (row.state !== "PENDING") return 2;
+    if (options && isPendingResponseDueTimeout(row, options)) return 1;
+    return 0;
+  };
+  const rankDiff = rank(a) - rank(b);
+  if (rankDiff !== 0) return rankDiff;
+  return a.actorKey < b.actorKey ? -1 : a.actorKey > b.actorKey ? 1 : 0;
+}
+
+/**
+ * Select the authorized suggestion learner for an account on a dated cohort.
+ * Mirrors agenda visibility: `pausedOnly` restricts to active paused learners;
+ * otherwise scheduled learners take precedence over paused learners regardless
+ * of lexical ID order. When `requestedTuteeId` is supplied, it must belong to
+ * the active eligible roster.
+ */
+export function selectOwnedSuggestionTutee(input: {
+  scheduledOwnedIds: readonly string[];
+  pausedOwnedIds: readonly string[];
+  policyPaused: boolean;
+  pausedOnly: boolean;
+  requestedTuteeId?: string;
+  requestedCandidateIds?: readonly string[];
+}): string | null {
+  const scheduled = [...new Set(input.scheduledOwnedIds)].sort();
+  const activePaused = input.policyPaused
+    ? [...new Set(input.pausedOwnedIds)].sort()
+    : [];
+  const eligible = input.pausedOnly
+    ? activePaused
+    : scheduled.length > 0
+      ? scheduled
+      : activePaused;
+  if (!eligible.length) return null;
+  if (input.requestedCandidateIds !== undefined) {
+    const candidates = [...new Set(input.requestedCandidateIds)].sort();
+    return candidates.find((id) => eligible.includes(id)) ?? null;
+  }
+  if (input.requestedTuteeId !== undefined) {
+    return eligible.includes(input.requestedTuteeId)
+      ? input.requestedTuteeId
+      : null;
+  }
+  return eligible[0] ?? null;
+}

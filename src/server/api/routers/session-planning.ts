@@ -214,7 +214,12 @@ export const sessionPlanningRouter = createTRPCRouter({
     }),
   ),
   suggest: protectedProcedure
-    .input(timeInput)
+    .input(
+      timeInput.extend({
+        pausedOnly: z.boolean().optional(),
+        tuteeId: entityId.optional(),
+      }),
+    )
     .mutation(({ ctx, input }) =>
       suggestSessionTime(ctx.db, { id: ctx.session.user.id }, input),
     ),
