@@ -122,7 +122,79 @@ if [[ "$1" = pull ]]; then
   [[ "$2" = -- ]] || exit 91
   exit 0
 fi
+if [[ "$1" = ps ]]; then
+  if [[ "$SCENARIO" = prune-ps-fail ]]; then
+    exit 1
+  fi
+  printf '%s' "\${STUB_ALL_CONTAINER_IDS:-}"
+  exit 0
+fi
+if [[ "$1" = images ]]; then
+  if [[ "$SCENARIO" = prune-images-fail ]]; then
+    exit 1
+  fi
+  printf '%s' "\${STUB_REPO_IMAGE_IDS:-}"
+  exit 0
+fi
+if [[ "$1" = image ]]; then
+  sub="$2"
+  shift 2
+  case "$sub" in
+    inspect)
+      if [[ "$SCENARIO" = prune-inspect-fail ]]; then
+        exit 1
+      fi
+      if [[ "$*" == *"{{.Created}}"* ]]; then
+        target_img="\${@: -1}"
+        if [[ -n "\${STUB_NEWER_IMAGE_ID:-}" && "$target_img" = "$STUB_NEWER_IMAGE_ID" ]]; then
+          printf '%s\\n' "\${STUB_NEWER_IMAGE_CREATED:-2026-12-26T12:00:00.000000000Z}"
+        elif [[ -n "\${STUB_UNCERTAIN_IMAGE_ID:-}" && "$target_img" = "$STUB_UNCERTAIN_IMAGE_ID" ]]; then
+          printf '%s\\n' "\${STUB_UNCERTAIN_IMAGE_CREATED:-0001-01-01T00:00:00Z}"
+        elif [[ "$target_img" = "\${STUB_CURRENT_IMAGE_ID:-sha256:1111111111111111111111111111111111111111111111111111111111111111}" ]]; then
+          printf '%s\\n' "\${STUB_CURRENT_IMAGE_CREATED:-2026-12-20T12:00:00.000000000Z}"
+        else
+          printf '%s\\n' "\${STUB_OLD_IMAGE_CREATED:-2026-12-10T12:00:00.000000000Z}"
+        fi
+        exit 0
+      fi
+      printf '%s\\n' "\${STUB_CURRENT_IMAGE_ID:-sha256:1111111111111111111111111111111111111111111111111111111111111111}"
+      exit 0
+      ;;
+    rm)
+      for arg in "$@"; do
+        if [[ "$arg" = -f || "$arg" = --force ]]; then
+          echo "docker image rm must NEVER use --force!" >&2
+          exit 94
+        fi
+      done
+      if [[ "$SCENARIO" = prune-rm-fail ]]; then
+        echo "Error: image in use" >&2
+        exit 1
+      fi
+      exit 0
+      ;;
+    *)
+      exit 93
+      ;;
+  esac
+fi
 if [[ "$1" = inspect ]]; then
+  if [[ "$*" == *"{{.Image}}"* ]]; then
+    target_cid="\${@: -1}"
+    if [[ "$SCENARIO" = prune-container-inspect-fail && "$target_cid" = cid-current ]]; then
+      exit 1
+    fi
+    case "$target_cid" in
+      cid-prev) printf '%s\\n' "\${STUB_PREV_IMAGE_ID:-sha256:2222222222222222222222222222222222222222222222222222222222222222}" ;;
+      cid-target-prev) printf '%s\\n' "\${STUB_TARGET_PREV_IMAGE_ID:-sha256:5555555555555555555555555555555555555555555555555555555555555555}" ;;
+      cid-legacy) printf '%s\\n' "\${STUB_LEGACY_IMAGE_ID:-sha256:3333333333333333333333333333333333333333333333333333333333333333}" ;;
+      cid-stopped) printf '%s\\n' "\${STUB_STOPPED_IMAGE_ID:-sha256:4444444444444444444444444444444444444444444444444444444444444444}" ;;
+      cid-current) printf '%s\\n' "\${STUB_CURRENT_IMAGE_ID:-sha256:1111111111111111111111111111111111111111111111111111111111111111}" ;;
+      cid-bad) exit 1 ;;
+      *) exit 1 ;;
+    esac
+    exit 0
+  fi
   case "\${STUB_CADDY_MOUNTS:-bluegreen}" in
     bluegreen)
       printf '/etc/caddy/Caddyfile=%s/Caddyfile.bluegreen\\n' "$PWD"
@@ -167,10 +239,24 @@ if [[ "$1" = compose ]]; then
         printf 'caddy-cid-123\\n'
         exit 0
       fi
+      if [[ "$*" == *"-a"* && "$*" == *"-q"* ]]; then
+        if [[ "$SCENARIO" = prune-slot-ps-fail ]]; then
+          exit 1
+        fi
+        slot_arg="\${@: -1}"
+        if [[ "$slot_arg" = "app" ]]; then
+          printf '%s' "\${STUB_LEGACY_SLOT_CID:-}"
+        elif [[ "$slot_arg" = "app-blue" ]]; then
+          printf '%s' "\${STUB_BLUE_SLOT_CID:-}"
+        elif [[ "$slot_arg" = "app-green" ]]; then
+          printf '%s' "\${STUB_GREEN_SLOT_CID:-}"
+        fi
+        exit 0
+      fi
       if (( has_bluegreen == 0 )); then
-        printf '%s\\n' "\${STUB_LEGACY_RUNNING_SERVICES:-}"
+        printf '%s\\n' "\${STUB_LEGACY_RUNNING_SERVICES-}"
       else
-        printf '%s\\n' "\${STUB_RUNNING_SERVICES:-app-blue}"
+        printf '%s\\n' "\${STUB_RUNNING_SERVICES-app-blue}"
       fi
       exit 0
       ;;
@@ -270,6 +356,10 @@ if [[ "$1" = compose ]]; then
         exit 0
       fi
       if [[ "$*" == *"/api/trpc/health"* ]]; then
+        if [[ "$*" != *"wget -q -T 4 -O /dev/null http://127.0.0.1:3000/api/trpc/health"* ]]; then
+          echo "Public health probe must use lightweight BusyBox wget!" >&2
+          exit 95
+        fi
         if [[ "$SCENARIO" = slot-unhealthy ]]; then
           exit 1
         fi
@@ -918,4 +1008,286 @@ test("inline status probe accepts ready:true even when degraded:true (business q
   // Backwards compatibility with older payloads lacking `ready`.
   assert.equal(evaluatePayload(200, { ok: true, degraded: false, shuttingDown: false }), 0);
   assert.equal(evaluatePayload(200, { ok: false, degraded: true, shuttingDown: false }), 1);
+});
+
+test("prunes only unreferenced old repo images by exact full ID without --force after confirmed cutover", (t) => {
+  const currentId = "sha256:" + "1".repeat(64);
+  const prevId = "sha256:" + "2".repeat(64);
+  const legacyId = "sha256:" + "3".repeat(64);
+  const stoppedId = "sha256:" + "4".repeat(64);
+  const oldIdA = "sha256:" + "a".repeat(64);
+  const oldIdB = "sha256:" + "b".repeat(64);
+
+  const f = fixture(t, { activeUpstream: "app-blue" });
+  const res = f.run([immutableShaRef, "--skip-storage-check"], "normal", {
+    STUB_CURRENT_IMAGE_ID: currentId,
+    STUB_PREV_IMAGE_ID: prevId,
+    STUB_LEGACY_IMAGE_ID: legacyId,
+    STUB_STOPPED_IMAGE_ID: stoppedId,
+    STUB_BLUE_SLOT_CID: "cid-prev\n",
+    STUB_LEGACY_SLOT_CID: "cid-legacy\n",
+    STUB_ALL_CONTAINER_IDS: "cid-current\ncid-stopped\n",
+    STUB_REPO_IMAGE_IDS: [
+      currentId,
+      prevId,
+      legacyId,
+      stoppedId,
+      oldIdA,
+      oldIdA, // duplicate tag pointing to same image ID must be deduplicated
+      oldIdB,
+      "",
+    ].join("\n"),
+  });
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stdout, /Pruned 2 unused old image\(s\) from ghcr\.io\/owner\/shbs-peer-tutoring-website/);
+
+  const calls = f.calls();
+  const stopIdx = calls.findIndex((c) => c.includes(" stop --timeout 20 app-blue"));
+  const listIdx = calls.findIndex(
+    (c) => c === "docker images --no-trunc --format {{.ID}} -- ghcr.io/owner/shbs-peer-tutoring-website",
+  );
+  assert.ok(stopIdx >= 0 && listIdx > stopIdx, "image pruning must run only after confirmed cutover and stop_slot");
+
+  const rmCalls = calls.filter((c) => c.startsWith("docker image rm "));
+  assert.deepEqual(rmCalls, [
+    `docker image rm -- ${oldIdA}`,
+    `docker image rm -- ${oldIdB}`,
+  ]);
+  assert.equal(calls.some((c) => c.includes("prune")), false, "must never run broad docker prune");
+});
+
+test("skips old image pruning on rollback or failed cutover, and warns without failing deploy when cleanup fails", (t) => {
+  const oldId = "sha256:" + "e".repeat(64);
+  const repoEnv = {
+    STUB_BLUE_SLOT_CID: "cid-prev\n",
+    STUB_REPO_IMAGE_IDS: `${oldId}\n`,
+    STUB_ALL_CONTAINER_IDS: "cid-current\n",
+  };
+
+  // Post-cutover rollback must NEVER prune images.
+  const rollbackFixture = fixture(t, { activeUpstream: "app-blue" });
+  const rollbackRes = rollbackFixture.run([immutableShaRef, "--skip-storage-check"], "post-cutover-fail", repoEnv);
+  assert.notEqual(rollbackRes.status, 0);
+  assert.equal(
+    rollbackFixture.calls().some((c) => c.startsWith("docker image rm ")),
+    false,
+    "must skip image pruning on rollback",
+  );
+
+  // Uncertain routing state must NEVER prune images.
+  const uncertainFixture = fixture(t, { activeUpstream: "app-blue" });
+  const uncertainRes = uncertainFixture.run([immutableShaRef, "--skip-storage-check"], "rollback-reload-fail", repoEnv);
+  assert.notEqual(uncertainRes.status, 0);
+  assert.equal(
+    uncertainFixture.calls().some((c) => c.startsWith("docker image rm ")),
+    false,
+    "must skip image pruning on uncertain routing state",
+  );
+
+  // Failure in docker image rm or container inspection logs a warning but does NOT fail a confirmed deploy.
+  for (const [scenario, expectedWarn] of [
+    ["prune-rm-fail", /Warning: failed to prune old image/],
+    ["prune-ps-fail", /Warning: unable to list containers; skipping old image cleanup/],
+    ["prune-inspect-fail", /Warning: unable to inspect deployed image ID/],
+    ["prune-container-inspect-fail", /Warning: unable to inspect container/],
+  ]) {
+    const f = fixture(t, { activeUpstream: "app-blue" });
+    const res = f.run([immutableShaRef, "--skip-storage-check"], scenario, repoEnv);
+    assert.equal(res.status, 0, `${scenario} must not fail deploy: ${res.stderr}`);
+    assert.match(res.stderr, expectedWarn, scenario);
+    if (scenario !== "prune-rm-fail") {
+      assert.equal(
+        f.calls().some((c) => c.startsWith("docker image rm ")),
+        false,
+        `${scenario} must not remove images when preservation set is incomplete`,
+      );
+    }
+  }
+});
+
+test("derives repository accurately for registry-port and digest image references during post-cutover cleanup", (t) => {
+  const oldId = "sha256:" + "d".repeat(64);
+  const f = fixture(t, { activeUpstream: "app-blue" });
+  const res = f.run(
+    ["localhost:5000/owner/shbs-app:sha-1234567", "--skip-storage-check"],
+    "normal",
+    {
+      STUB_BLUE_SLOT_CID: "cid-prev\n",
+      STUB_REPO_IMAGE_IDS: `${oldId}\n`,
+      STUB_ALL_CONTAINER_IDS: "cid-current\n",
+    },
+  );
+  assert.equal(res.status, 0, res.stderr);
+  assert.ok(
+    f.calls().includes(
+      "docker images --no-trunc --format {{.ID}} -- localhost:5000/owner/shbs-app",
+    ),
+    "must preserve registry:port when stripping :tag",
+  );
+  assert.ok(f.calls().includes(`docker image rm -- ${oldId}`));
+});
+
+test("fails closed when previous-slot container lookup returns empty, while allowing pruning on genuine first deployment", (t) => {
+  const currentId = "sha256:" + "1".repeat(64);
+  const oldId = "sha256:" + "f".repeat(64);
+
+  // PREVIOUS_SLOT=app-blue is active, yet `docker compose ps -a -q app-blue` succeeds with empty output.
+  // Must fail closed and skip cleanup instead of risking deletion of the rollback image.
+  const emptyPrevFixture = fixture(t, { activeUpstream: "app-blue" });
+  const emptyPrevRes = emptyPrevFixture.run(
+    [immutableShaRef, "--skip-storage-check"],
+    "normal",
+    {
+      STUB_CURRENT_IMAGE_ID: currentId,
+      STUB_BLUE_SLOT_CID: "",
+      STUB_ALL_CONTAINER_IDS: "cid-current\n",
+      STUB_REPO_IMAGE_IDS: `${currentId}\n${oldId}\n`,
+    },
+  );
+  assert.equal(emptyPrevRes.status, 0, emptyPrevRes.stderr);
+  assert.match(
+    emptyPrevRes.stderr,
+    /pre-cutover rollback image inspection was incomplete or ambiguous; skipping old image cleanup/,
+  );
+  assert.equal(
+    emptyPrevFixture.calls().some((c) => c.startsWith("docker image rm ")),
+    false,
+    "must not prune when active PREVIOUS_SLOT returns empty container lookup",
+  );
+
+  // Genuine first deployment (no active/previous slot): pruning still runs safely and preserves current image.
+  const firstDeployFixture = fixture(t, { liveUpstream: "" });
+  const firstDeployRes = firstDeployFixture.run(
+    [immutableShaRef, "--skip-storage-check"],
+    "normal",
+    {
+      STUB_RUNNING_SERVICES: "",
+      STUB_LEGACY_RUNNING_SERVICES: "",
+      STUB_CURRENT_IMAGE_ID: currentId,
+      STUB_ALL_CONTAINER_IDS: "cid-current\n",
+      STUB_REPO_IMAGE_IDS: `${currentId}\n${oldId}\n`,
+    },
+  );
+  assert.equal(firstDeployRes.status, 0, firstDeployRes.stderr);
+  assert.match(firstDeployRes.stdout, /Active slot: none; target slot: app-blue/);
+  assert.deepEqual(
+    firstDeployFixture.calls().filter((c) => c.startsWith("docker image rm ")),
+    [`docker image rm -- ${oldId}`],
+  );
+});
+
+test("preserves newer staged images and images with uncertain creation metadata during post-cutover cleanup", (t) => {
+  const currentId = "sha256:" + "1".repeat(64);
+  const prevId = "sha256:" + "2".repeat(64);
+  const oldId = "sha256:" + "a".repeat(64);
+  const newerStagedId = "sha256:" + "9".repeat(64);
+  const uncertainId = "sha256:" + "8".repeat(64);
+
+  const f = fixture(t, { activeUpstream: "app-blue" });
+  const res = f.run([immutableShaRef, "--skip-storage-check"], "normal", {
+    STUB_CURRENT_IMAGE_ID: currentId,
+    STUB_PREV_IMAGE_ID: prevId,
+    STUB_BLUE_SLOT_CID: "cid-prev\n",
+    STUB_ALL_CONTAINER_IDS: "cid-current\n",
+    STUB_NEWER_IMAGE_ID: newerStagedId,
+    STUB_NEWER_IMAGE_CREATED: "2026-12-26T15:00:00Z",
+    STUB_UNCERTAIN_IMAGE_ID: uncertainId,
+    STUB_UNCERTAIN_IMAGE_CREATED: "0001-01-01T00:00:00Z",
+    STUB_CURRENT_IMAGE_CREATED: "2026-12-20T12:00:00.5Z",
+    STUB_OLD_IMAGE_CREATED: "2026-12-20T12:00:00.4Z",
+    STUB_REPO_IMAGE_IDS: [
+      currentId,
+      prevId,
+      newerStagedId,
+      uncertainId,
+      oldId,
+      "",
+    ].join("\n"),
+  });
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stderr, /skipping image .* with uncertain creation metadata/);
+  assert.deepEqual(
+    f.calls().filter((c) => c.startsWith("docker image rm ")),
+    [`docker image rm -- ${oldId}`],
+    "must prune only strictly older unreferenced images, preserving newer staged and uncertain-metadata images",
+  );
+});
+
+test("preserves prior distinct tested release on same-image redeployment and fails closed on ambiguous or failed rollback inspection", (t) => {
+  const imageB = "sha256:" + "b".repeat(64);
+  const imageA = "sha256:" + "a".repeat(64);
+  const imageOld = "sha256:" + "c".repeat(64);
+
+  // Active blue=B, stopped green=A, redeploying B: both containers now hold B,
+  // so pruning must NOT delete prior distinct tested release A.
+  const sameImageFixture = fixture(t, { activeUpstream: "app-blue" });
+  const sameRes = sameImageFixture.run(
+    [immutableShaRef, "--skip-storage-check"],
+    "normal",
+    {
+      STUB_CURRENT_IMAGE_ID: imageB,
+      STUB_PREV_IMAGE_ID: imageB,
+      STUB_TARGET_PREV_IMAGE_ID: imageA,
+      STUB_BLUE_SLOT_CID: "cid-prev\n",
+      STUB_GREEN_SLOT_CID: "cid-target-prev\n",
+      STUB_ALL_CONTAINER_IDS: "cid-current\ncid-prev\n",
+      STUB_REPO_IMAGE_IDS: `${imageB}\n${imageA}\n${imageOld}\n`,
+    },
+  );
+  assert.equal(sameRes.status, 0, sameRes.stderr);
+  assert.match(sameRes.stdout, /Redeployed identical image ID; skipping old image cleanup/);
+  assert.equal(
+    sameImageFixture.calls().some((c) => c.startsWith("docker image rm ")),
+    false,
+    "must not remove prior distinct release A on same-image redeployment",
+  );
+
+  // Ambiguous (>1) container IDs returned for a slot must fail closed and skip pruning.
+  const ambiguousFixture = fixture(t, { activeUpstream: "app-blue" });
+  const ambiguousRes = ambiguousFixture.run(
+    [immutableShaRef, "--skip-storage-check"],
+    "normal",
+    {
+      STUB_CURRENT_IMAGE_ID: imageB,
+      STUB_PREV_IMAGE_ID: imageA,
+      STUB_BLUE_SLOT_CID: "cid-prev\ncid-stopped\n",
+      STUB_ALL_CONTAINER_IDS: "cid-current\n",
+      STUB_REPO_IMAGE_IDS: `${imageB}\n${imageOld}\n`,
+    },
+  );
+  assert.equal(ambiguousRes.status, 0, ambiguousRes.stderr);
+  assert.match(
+    ambiguousRes.stderr,
+    /pre-cutover rollback image inspection was incomplete or ambiguous; skipping old image cleanup/,
+  );
+  assert.equal(
+    ambiguousFixture.calls().some((c) => c.startsWith("docker image rm ")),
+    false,
+    "must fail closed when slot container IDs are ambiguous",
+  );
+
+  // Failed pre-cutover slot inspection (ps or inspect error) must also fail closed without failing deploy.
+  for (const [label, scenario, env] of [
+    ["slot ps failure", "prune-slot-ps-fail", {}],
+    ["slot inspect failure", "normal", { STUB_BLUE_SLOT_CID: "cid-bad\n" }],
+  ]) {
+    const f = fixture(t, { activeUpstream: "app-blue" });
+    const res = f.run([immutableShaRef, "--skip-storage-check"], scenario, {
+      STUB_CURRENT_IMAGE_ID: imageB,
+      STUB_ALL_CONTAINER_IDS: "cid-current\n",
+      STUB_REPO_IMAGE_IDS: `${imageB}\n${imageOld}\n`,
+      ...env,
+    });
+    assert.equal(res.status, 0, `${label}: ${res.stderr}`);
+    assert.match(
+      res.stderr,
+      /pre-cutover rollback image inspection was incomplete or ambiguous; skipping old image cleanup/,
+      label,
+    );
+    assert.equal(
+      f.calls().some((c) => c.startsWith("docker image rm ")),
+      false,
+      `${label}: must skip pruning`,
+    );
+  }
 });

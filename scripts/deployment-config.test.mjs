@@ -178,7 +178,6 @@ test("operator CLI source graphs ship completely via assemble-runtime with produ
   }
   for (const requiredRuntimePkg of [
     "prisma",
-    "@prisma/client",
     "@prisma/client-runtime-utils",
     "@prisma/adapter-pg",
     "pg",
@@ -187,6 +186,38 @@ test("operator CLI source graphs ship completely via assemble-runtime with produ
     assert.ok(
       plan.selectedPackages?.has(requiredRuntimePkg),
       `assemble-runtime must retain runtime migration package ${requiredRuntimePkg}`,
+    );
+  }
+  assert.equal(
+    plan.selectedPackages?.has("@prisma/client"),
+    false,
+    "assemble-runtime should omit @prisma/client once generated/prisma uses @prisma/client-runtime-utils directly",
+  );
+  for (const retainedGenerated of [
+    "generated/prisma/index.js",
+    "generated/prisma/runtime/client.js",
+    "generated/prisma/query_compiler_fast_bg.js",
+    "generated/prisma/query_compiler_fast_bg.wasm-base64.js",
+    "generated/prisma/package.json",
+    "generated/prisma/schema.prisma",
+  ]) {
+    const key = retainedGenerated.split("/").join(path.sep);
+    assert.ok(
+      plan.app.has(key),
+      `consolidated runtime plan must retain generated Prisma Node file ${retainedGenerated}`,
+    );
+  }
+  for (const prunedGenerated of [
+    "generated/prisma/index.d.ts",
+    "generated/prisma/query_compiler_fast_bg.wasm",
+    "generated/prisma/edge.js",
+    "generated/prisma/index-browser.js",
+  ]) {
+    const key = prunedGenerated.split("/").join(path.sep);
+    assert.equal(
+      plan.app.has(key),
+      false,
+      `consolidated runtime plan must prune non-runtime generated Prisma file ${prunedGenerated}`,
     );
   }
 });
@@ -522,12 +553,19 @@ test("production Compose publishes only the public web proxy", () => {
   assert.equal(services.db.ports, undefined);
   assert.deepEqual(services.caddy.ports, ["80:80", "443:443", "443:443/udp"]);
   assert.ok(services.app.healthcheck, "app service must declare a healthcheck");
-  assert.ok(
-    Array.isArray(services.app.healthcheck.test) &&
-      services.app.healthcheck.test.some((part) =>
-        String(part).includes("/api/trpc/health"),
-      ),
-    "app healthcheck must probe /api/trpc/health",
+  assert.deepEqual(
+    services.app.healthcheck.test,
+    [
+      "CMD",
+      "wget",
+      "-q",
+      "-T",
+      "4",
+      "-O",
+      "/dev/null",
+      "http://127.0.0.1:3000/api/trpc/health",
+    ],
+    "app healthcheck must use lightweight BusyBox wget against /api/trpc/health",
   );
   assert.equal(services.app.stop_grace_period, "20s");
   assert.equal(services.app.environment?.NEXT_MANUAL_SIG_HANDLE, "1");
@@ -604,7 +642,7 @@ test("production Compose enforces bounded log rotation and least-privilege servi
   assert.match(dbCmd, /wal_buffers=4MB/, "db must bound wal_buffers");
   assert.equal(services.app.mem_limit, "${APP_MEM_LIMIT:-1024m}");
   assert.equal(services.app.environment?.NODE_OPTIONS, "${APP_NODE_OPTIONS:---max-old-space-size=640}");
-  assert.equal(services.app.environment?.MALLOC_ARENA_MAX, "2");
+  assert.equal(services.app.environment?.MALLOC_ARENA_MAX, undefined, "musl Alpine images must not set dead glibc MALLOC_ARENA_MAX");
   assert.equal(services.app.environment?.DATABASE_POOL_MAX, "${DATABASE_POOL_MAX:-15}");
   assert.equal(services.db.mem_limit, "${DB_MEM_LIMIT:-512m}");
   assert.equal(services.db.shm_size, "128m");
@@ -615,12 +653,17 @@ test("production Compose enforces bounded log rotation and least-privilege servi
   const bluegreen = readFileSync(path.join(root, "docker-compose.bluegreen.yml"), "utf8");
   assert.match(bluegreen, /mem_limit:\s*\$\{APP_MEM_LIMIT:-1024m\}/);
   assert.match(bluegreen, /NODE_OPTIONS:\s*\$\{APP_NODE_OPTIONS:---max-old-space-size=640\}/);
-  assert.match(bluegreen, /MALLOC_ARENA_MAX:\s*"2"/);
+  assert.doesNotMatch(bluegreen, /MALLOC_ARENA_MAX/, "bluegreen overlay must not set dead glibc MALLOC_ARENA_MAX");
   assert.match(bluegreen, /DATABASE_POOL_MAX:\s*\$\{DATABASE_POOL_MAX:-15\}/);
+  assert.match(
+    bluegreen,
+    /"wget",\s*"-q",\s*"-T",\s*"4",\s*"-O",\s*"\/dev\/null",\s*"http:\/\/127\.0\.0\.1:3000\/api\/trpc\/health"/,
+    "bluegreen slot healthcheck must use lightweight BusyBox wget against /api/trpc/health",
+  );
 
   const entrypoint = readFileSync(path.join(root, "entrypoint.sh"), "utf8");
   assert.match(entrypoint, /^export NODE_OPTIONS="\$\{NODE_OPTIONS---max-old-space-size=640\}"$/m);
-  assert.match(entrypoint, /^export MALLOC_ARENA_MAX="\$\{MALLOC_ARENA_MAX-2\}"$/m);
+  assert.doesNotMatch(entrypoint, /MALLOC_ARENA_MAX/, "entrypoint.sh must not export dead glibc MALLOC_ARENA_MAX");
 
   const nextConfig = readFileSync(path.join(root, "next.config.js"), "utf8");
   assert.match(nextConfig, /cacheMaxMemorySize:\s*8 \* 1024 \* 1024/);

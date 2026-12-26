@@ -470,6 +470,62 @@ else
   export APP_GREEN_IMAGE="$IMAGE_REF"
 fi
 
+inspect_slot_image_id() {
+  local slot="$1" cid_raw="" line="" cid="" cid_count=0 img_id=""
+  if [[ "$slot" == "app" ]]; then
+    if ! cid_raw="$(docker compose -f "$PROJECT_DIR/docker-compose.yml" ps -a -q app 2>/dev/null)"; then
+      return 1
+    fi
+  else
+    if ! cid_raw="$(docker compose "${COMPOSE_ARGS[@]}" ps -a -q "$slot" 2>/dev/null)"; then
+      return 1
+    fi
+  fi
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line%$'\r'}"
+    [[ -n "$line" ]] || continue
+    cid_count=$(( cid_count + 1 ))
+    cid="$line"
+  done <<< "$cid_raw"
+  if (( cid_count == 0 )); then
+    return 0
+  fi
+  if (( cid_count > 1 )); then
+    return 1
+  fi
+  if ! img_id="$(docker inspect --format '{{.Image}}' -- "$cid" 2>/dev/null)"; then
+    return 1
+  fi
+  img_id="${img_id%$'\r'}"
+  if [[ ! "$img_id" =~ ^sha256:[0-9a-fA-F]{64}$ ]]; then
+    return 1
+  fi
+  printf '%s' "$img_id"
+  return 0
+}
+
+ROLLBACK_INSPECT_OK=1
+PREVIOUS_ROLLBACK_IMAGE_ID=""
+TARGET_PRE_DEPLOY_IMAGE_ID=""
+LEGACY_APP_IMAGE_ID=""
+if [[ -n "$PREVIOUS_SLOT" ]]; then
+  # When PREVIOUS_SLOT identifies an active upstream, require a non-empty,
+  # validated image ID so an empty/unexpected lookup can never allow pruning
+  # the rollback image or bypassing the same-image redeployment guard.
+  if ! PREVIOUS_ROLLBACK_IMAGE_ID="$(inspect_slot_image_id "$PREVIOUS_SLOT")" || [[ -z "$PREVIOUS_ROLLBACK_IMAGE_ID" ]]; then
+    ROLLBACK_INSPECT_OK=0
+    PREVIOUS_ROLLBACK_IMAGE_ID=""
+  fi
+fi
+if ! TARGET_PRE_DEPLOY_IMAGE_ID="$(inspect_slot_image_id "$TARGET_SLOT")"; then
+  ROLLBACK_INSPECT_OK=0
+  TARGET_PRE_DEPLOY_IMAGE_ID=""
+fi
+if ! LEGACY_APP_IMAGE_ID="$(inspect_slot_image_id "app")"; then
+  ROLLBACK_INSPECT_OK=0
+  LEGACY_APP_IMAGE_ID=""
+fi
+
 echo "[deploy] Active slot: ${ACTIVE_SLOT:-none}; target slot: ${TARGET_SLOT}."
 
 # 6. Pre-cutover migration check, pre-deploy backup + .hold, and bounded-lock migrate deploy.
@@ -570,7 +626,7 @@ SKIP_MIGRATIONS=1 docker compose "${COMPOSE_ARGS[@]}" up -d --no-deps --force-re
 check_slot_health() {
   local slot="$1"
   if ! docker compose "${COMPOSE_ARGS[@]}" exec -T "$slot" \
-    node -e "fetch('http://127.0.0.1:3000/api/trpc/health', { signal: AbortSignal.timeout(10000) }).then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))" >/dev/null 2>&1
+    wget -q -T 4 -O /dev/null http://127.0.0.1:3000/api/trpc/health >/dev/null 2>&1
   then
     return 1
   fi
@@ -753,5 +809,148 @@ if [[ -n "$PREVIOUS_SLOT" ]]; then
   echo "[deploy] Gracefully stopping previous slot ${PREVIOUS_SLOT} (--timeout 20)..."
   stop_slot "$PREVIOUS_SLOT"
 fi
+
+# 10. Safe post-cutover old image cleanup (repo-scoped, under deploy mutex).
+# Only runs after confirmed live cutover and never fails the deploy on cleanup errors.
+extract_image_repo() {
+  local ref="$1"
+  local no_digest="${ref%%@*}"
+  local last_segment="${no_digest##*/}"
+  if [[ "$last_segment" == *:* ]]; then
+    printf '%s' "${no_digest%:*}"
+  else
+    printf '%s' "$no_digest"
+  fi
+}
+
+normalize_utc_rfc3339() {
+  local raw="$1"
+  raw="${raw%$'\r'}"
+  if [[ "$raw" =~ ^([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(\.([0-9]{1,9}))?Z$ ]]; then
+    local base="${BASH_REMATCH[1]}"
+    local frac="${BASH_REMATCH[3]}"
+    # Reject Go/Docker zero timestamp as uncertain creation metadata.
+    if [[ "$base" == 0001-01-01T* ]]; then
+      return 1
+    fi
+    while (( ${#frac} < 9 )); do
+      frac="${frac}0"
+    done
+    printf '%s.%sZ' "$base" "$frac"
+    return 0
+  fi
+  return 1
+}
+
+prune_old_repo_images() {
+  local repo current_id current_created_raw current_created cids_raw cid img_id candidates_raw candidate_id candidate_created_raw candidate_created
+  if (( ROLLBACK_INSPECT_OK != 1 )); then
+    echo "[deploy] Warning: pre-cutover rollback image inspection was incomplete or ambiguous; skipping old image cleanup." >&2
+    return 0
+  fi
+
+  repo="$(extract_image_repo "$IMAGE_REF")"
+  if [[ -z "$repo" ]]; then
+    echo "[deploy] Warning: could not derive image repository from '${IMAGE_REF}'; skipping old image cleanup." >&2
+    return 0
+  fi
+
+  if ! current_id="$(docker image inspect --format '{{.Id}}' -- "$IMAGE_REF" 2>/dev/null)"; then
+    echo "[deploy] Warning: unable to inspect deployed image ID for '${IMAGE_REF}'; skipping old image cleanup." >&2
+    return 0
+  fi
+  current_id="${current_id%$'\r'}"
+  if [[ ! "$current_id" =~ ^sha256:[0-9a-fA-F]{64}$ ]]; then
+    echo "[deploy] Warning: unexpected image ID format for '${IMAGE_REF}'; skipping old image cleanup." >&2
+    return 0
+  fi
+
+  if ! current_created_raw="$(docker image inspect --format '{{.Created}}' -- "$current_id" 2>/dev/null)" ||
+     ! current_created="$(normalize_utc_rfc3339 "$current_created_raw")"; then
+    echo "[deploy] Warning: unable to determine valid UTC creation timestamp for deployed image ${current_id}; skipping old image cleanup." >&2
+    return 0
+  fi
+
+  # Same-image redeployment (e.g. .env/config refresh): keep the prior distinct
+  # tested release intact instead of pruning when active and incoming IDs match.
+  if [[ -n "$PREVIOUS_ROLLBACK_IMAGE_ID" && "$current_id" == "$PREVIOUS_ROLLBACK_IMAGE_ID" ]]; then
+    echo "[deploy] Redeployed identical image ID; skipping old image cleanup to preserve previous distinct release."
+    return 0
+  fi
+
+  # Preserve current release, pre-cutover slot/legacy rollback image IDs, and
+  # every image referenced by any running or stopped container on this host.
+  local preserved=" ${current_id} "
+  if [[ -n "$PREVIOUS_ROLLBACK_IMAGE_ID" ]]; then
+    preserved="${preserved}${PREVIOUS_ROLLBACK_IMAGE_ID} "
+  fi
+  if [[ -n "$TARGET_PRE_DEPLOY_IMAGE_ID" ]]; then
+    preserved="${preserved}${TARGET_PRE_DEPLOY_IMAGE_ID} "
+  fi
+  if [[ -n "$LEGACY_APP_IMAGE_ID" ]]; then
+    preserved="${preserved}${LEGACY_APP_IMAGE_ID} "
+  fi
+
+  if ! cids_raw="$(docker ps -aq 2>/dev/null)"; then
+    echo "[deploy] Warning: unable to list containers; skipping old image cleanup." >&2
+    return 0
+  fi
+  while IFS= read -r cid || [[ -n "$cid" ]]; do
+    cid="${cid%$'\r'}"
+    [[ -n "$cid" ]] || continue
+    if ! img_id="$(docker inspect --format '{{.Image}}' -- "$cid" 2>/dev/null)"; then
+      echo "[deploy] Warning: unable to inspect container '${cid}'; skipping old image cleanup." >&2
+      return 0
+    fi
+    img_id="${img_id%$'\r'}"
+    if [[ ! "$img_id" =~ ^sha256:[0-9a-fA-F]{64}$ ]]; then
+      echo "[deploy] Warning: unexpected image ID for container '${cid}'; skipping old image cleanup." >&2
+      return 0
+    fi
+    if [[ "$preserved" != *" ${img_id} "* ]]; then
+      preserved="${preserved}${img_id} "
+    fi
+  done <<< "$cids_raw"
+
+  if ! candidates_raw="$(docker images --no-trunc --format '{{.ID}}' -- "$repo" 2>/dev/null)"; then
+    echo "[deploy] Warning: unable to list images for repository '${repo}'; skipping old image cleanup." >&2
+    return 0
+  fi
+
+  local seen=" " removed=0
+  while IFS= read -r candidate_id || [[ -n "$candidate_id" ]]; do
+    candidate_id="${candidate_id%$'\r'}"
+    [[ "$candidate_id" =~ ^sha256:[0-9a-fA-F]{64}$ ]] || continue
+    if [[ "$seen" == *" ${candidate_id} "* ]]; then
+      continue
+    fi
+    seen="${seen}${candidate_id} "
+    if [[ "$preserved" == *" ${candidate_id} "* ]]; then
+      continue
+    fi
+    # Only prune images strictly older than the deployed release; skip any
+    # candidate that is newer (e.g. staged upcoming release) or has uncertain metadata.
+    if ! candidate_created_raw="$(docker image inspect --format '{{.Created}}' -- "$candidate_id" 2>/dev/null)" ||
+       ! candidate_created="$(normalize_utc_rfc3339 "$candidate_created_raw")"; then
+      echo "[deploy] Warning: skipping image ${candidate_id} with uncertain creation metadata." >&2
+      continue
+    fi
+    if [[ ! "$candidate_created" < "$current_created" ]]; then
+      continue
+    fi
+    if docker image rm -- "$candidate_id" >/dev/null 2>&1; then
+      removed=$(( removed + 1 ))
+    else
+      echo "[deploy] Warning: failed to prune old image ${candidate_id} (continuing)." >&2
+    fi
+  done <<< "$candidates_raw"
+
+  if (( removed > 0 )); then
+    echo "[deploy] Pruned ${removed} unused old image(s) from ${repo}."
+  fi
+  return 0
+}
+
+prune_old_repo_images
 
 echo "[deploy] Cutover complete: ${TARGET_SLOT} is now serving ${IMAGE_REF}."

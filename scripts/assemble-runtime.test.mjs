@@ -22,6 +22,7 @@ import {
   assembleRuntime,
   isAllowlistedRemovedRuntimePath,
   isExcludedRuntimePackage,
+  isPrunedGeneratedPrismaFile,
   isPrunedRuntimeNodeModuleFile,
 } from "./assemble-runtime.mjs";
 
@@ -674,8 +675,21 @@ test("consolidated --app-root mode prunes build/studio/non-Postgres bloat and de
   mkdirSync(appRoot);
   put(f.standalone, "server.js", "server");
   put(f.standalone, "public/fonts/qr.otf", "traced font");
+  put(f.standalone, "generated/prisma/query_compiler_fast_bg.wasm", "traced raw wasm bloat");
+  put(f.standalone, "generated/prisma/edge.js", "traced edge variant");
+  put(f.standalone, "generated/prisma/index.d.ts", "traced decl");
   put(f.standalone, "node_modules/next/dist/server/index.js", "slim next runtime");
   put(f.standalone, "node_modules/geist/dist/fonts/Geist-Regular.ttf", "traced ttf");
+  put(f.standalone, "node_modules/pdfkit/js/pdfkit.js", "pdfkit cjs");
+  put(f.standalone, "node_modules/pdfkit/js/pdfkit.node.mjs", "pdfkit esm");
+  put(f.standalone, "node_modules/pdfkit/js/standard-fonts/Helvetica.afm", "pdfkit std font");
+  put(f.standalone, "node_modules/pdfkit/js/pdfkit.browser.js", "pdfkit browser bloat");
+  put(f.standalone, "node_modules/pdfkit/js/pdfkit.standalone.js", "pdfkit standalone bloat");
+  put(f.standalone, "node_modules/pdfkit/js/pdfkit.old.js", "pdfkit old bloat");
+  put(f.standalone, "node_modules/fontkit/dist/main.cjs", "fontkit cjs");
+  put(f.standalone, "node_modules/fontkit/dist/module.mjs", "fontkit esm");
+  put(f.standalone, "node_modules/fontkit/dist/browser.cjs", "fontkit browser bloat");
+  put(f.standalone, "node_modules/fontkit/dist/browser-module.mjs", "fontkit browser esm bloat");
 
   // Production node_modules includes heavy bloat that must NOT ship.
   put(f.production, "next/package.json", JSON.stringify({ name: "next" }));
@@ -688,15 +702,28 @@ test("consolidated --app-root mode prunes build/studio/non-Postgres bloat and de
   put(f.production, "tsx/dist/cli.d.ts", "type defs");
   put(f.production, "esbuild/package.json", JSON.stringify({ name: "esbuild" }));
   put(f.production, "esbuild/lib/main.js", "esbuild main");
-  put(f.production, "prisma/package.json", JSON.stringify({ name: "prisma", dependencies: { "@prisma/dev": "1", "@prisma/studio-core": "1", mysql2: "1" } }));
+  put(f.production, "prisma/package.json", JSON.stringify({ name: "prisma", dependencies: { "@prisma/dev": "1", "@prisma/studio-core": "1", "@prisma/get-platform": "1", effect: "1", mysql2: "1" } }));
   put(f.production, "prisma/build/index.js", "prisma cli");
-  put(f.production, "prisma/build/query_compiler_fast_bg.postgresql.wasm", "pg wasm");
+  put(f.production, "prisma/build/prisma_schema_build_bg.wasm", "required schema build wasm");
+  put(f.production, "prisma/build/schema_engine_bg.wasm", "unused schema engine wasm");
+  put(f.production, "prisma/build/query_compiler_fast_bg.postgresql.wasm", "unused cli pg fast wasm");
+  put(f.production, "prisma/build/query_compiler_small_bg.postgresql.mjs", "unused cli pg small mjs");
   put(f.production, "prisma/build/query_compiler_fast_bg.mysql.wasm", "mysql wasm bloat");
   put(f.production, "prisma/build/studio.js", "studio bloat");
   put(f.production, "@prisma/client/package.json", JSON.stringify({ name: "@prisma/client" }));
-  put(f.production, "@prisma/client/runtime/query_compiler_fast_bg.postgresql.wasm-base64.mjs", "pg runtime");
+  put(f.production, "@prisma/client/default.js", "unused @prisma/client entry");
+  put(f.production, "@prisma/client/runtime/query_compiler_fast_bg.postgresql.wasm-base64.mjs", "unused @prisma/client runtime");
   put(f.production, "@prisma/client/runtime/query_compiler_fast_bg.sqlserver.wasm-base64.mjs", "sqlserver bloat");
   put(f.production, "@prisma/client/runtime/client.mjs.map", "sourcemap bloat");
+  put(f.production, "@prisma/client-runtime-utils/package.json", JSON.stringify({ name: "@prisma/client-runtime-utils" }));
+  put(f.production, "@prisma/client-runtime-utils/dist/index.js", "required runtime utils");
+  put(f.production, "@prisma/get-platform/package.json", JSON.stringify({ name: "@prisma/get-platform" }));
+  put(f.production, "@prisma/get-platform/dist/index.js", "required get-platform");
+  put(f.production, "@prisma/get-platform/dist/test-utils/getTestClient.js", "test-utils bloat");
+  put(f.production, "effect/package.json", JSON.stringify({ name: "effect" }));
+  put(f.production, "effect/dist/cjs/index.js", "required effect cjs");
+  put(f.production, "effect/dist/esm/Effect.js", "unused effect esm");
+  put(f.production, "effect/src/Effect.ts", "effect src bloat");
   put(f.production, "@prisma/dev/package.json", JSON.stringify({ name: "@prisma/dev", dependencies: { "@electric-sql/pglite": "1" } }));
   put(f.production, "@prisma/dev/dist/internal/state.cjs", "state helper");
   put(f.production, "@prisma/dev/dist/runtime-assets/pglite.wasm", "pglite bloat");
@@ -729,33 +756,70 @@ test("consolidated --app-root mode prunes build/studio/non-Postgres bloat and de
   put(appRoot, "entrypoint.sh", "#!/bin/sh\nexec node server.js\n");
   put(appRoot, ".next/static/chunks/main.js", "static chunk");
   put(appRoot, "public/fonts/qr.otf", "canonical font");
+  mkdirSync(path.join(appRoot, "public/empty-app-dir"), { recursive: true });
   put(appRoot, "generated/prisma/index.js", "generated client");
+  put(appRoot, "generated/prisma/default.js", "node default shim");
+  put(appRoot, "generated/prisma/client.js", "node client shim");
+  put(appRoot, "generated/prisma/runtime/client.js", "generated runtime client");
+  put(appRoot, "generated/prisma/query_compiler_fast_bg.js", "generated query compiler js");
+  put(appRoot, "generated/prisma/query_compiler_fast_bg.wasm-base64.js", "generated query compiler base64");
+  put(appRoot, "generated/prisma/package.json", JSON.stringify({ name: "prisma-client" }));
+  put(appRoot, "generated/prisma/schema.prisma", "datasource db {}\n");
+  put(appRoot, "generated/prisma/client.d.ts", "generated decl");
+  put(appRoot, "generated/prisma/runtime/client.d.ts", "generated runtime decl");
+  put(appRoot, "generated/prisma/query_compiler_fast_bg.wasm", "unused raw wasm");
+  put(appRoot, "generated/prisma/index-browser.js", "browser variant");
+  put(appRoot, "generated/prisma/wasm-edge-light-loader.mjs", "edge loader");
+  put(appRoot, "generated/prisma/wasm-worker-loader.mjs", "worker loader");
+  put(appRoot, "generated/prisma/runtime/index-browser.js", "runtime browser variant");
+  put(appRoot, "generated/prisma/runtime/wasm-compiler-edge.js", "runtime edge compiler");
   put(appRoot, "prisma/schema.prisma", "datasource db {}\n");
   put(appRoot, "scripts/cli.ts", 'import "../src/server/helper";\n');
   put(appRoot, "src/server/helper.ts", "export const ok = true;\n");
 
   const result = assembleRuntime(f.standalone, f.production, f.output, { appRoot });
 
-  // Traced slim next/geist retained without overlaying full webpack bloat.
+  // Traced slim next/geist/pdfkit/fontkit Node runtimes retained without bloat.
   assert.equal(existsSync(path.join(result.dependenciesPath, "next/dist/server/index.js")), true);
   assert.equal(existsSync(path.join(result.dependenciesPath, "next/dist/compiled/webpack/bundle.js")), false);
   assert.equal(existsSync(path.join(result.dependenciesPath, "geist/dist/fonts/Geist-Regular.ttf")), true);
+  assert.equal(existsSync(path.join(result.dependenciesPath, "pdfkit/js/pdfkit.js")), true);
+  assert.equal(existsSync(path.join(result.dependenciesPath, "pdfkit/js/pdfkit.node.mjs")), true);
+  assert.equal(existsSync(path.join(result.dependenciesPath, "pdfkit/js/standard-fonts/Helvetica.afm")), true);
+  assert.equal(existsSync(path.join(result.dependenciesPath, "fontkit/dist/main.cjs")), true);
+  assert.equal(existsSync(path.join(result.dependenciesPath, "fontkit/dist/module.mjs")), true);
   // Required Prisma/CLI files retained.
   assert.equal(existsSync(path.join(result.dependenciesPath, "tsx/dist/cli.mjs")), true);
   assert.equal(existsSync(path.join(result.dependenciesPath, "esbuild/lib/main.js")), true);
-  assert.equal(existsSync(path.join(result.dependenciesPath, "prisma/build/query_compiler_fast_bg.postgresql.wasm")), true);
-  assert.equal(existsSync(path.join(result.dependenciesPath, "@prisma/client/runtime/query_compiler_fast_bg.postgresql.wasm-base64.mjs")), true);
+  assert.equal(existsSync(path.join(result.dependenciesPath, "prisma/build/index.js")), true);
+  assert.equal(existsSync(path.join(result.dependenciesPath, "prisma/build/prisma_schema_build_bg.wasm")), true);
+  assert.equal(existsSync(path.join(result.dependenciesPath, "@prisma/client-runtime-utils/dist/index.js")), true);
+  assert.equal(existsSync(path.join(result.dependenciesPath, "@prisma/get-platform/dist/index.js")), true);
+  assert.equal(existsSync(path.join(result.dependenciesPath, "effect/dist/cjs/index.js")), true);
   assert.equal(existsSync(path.join(result.dependenciesPath, "@prisma/dev/dist/internal/state.cjs")), true);
   assert.equal(existsSync(path.join(result.dependenciesPath, "@prisma/studio-core/dist/data/bff/index.cjs")), true);
-  // Bloat removed.
+  // Bloat removed from dependencies.
   for (const pruned of [
     "@next/swc-linux-x64-musl/next-swc.node",
     "html-to-image/index.js",
     "tsx/dist/cli.d.ts",
+    "prisma/build/schema_engine_bg.wasm",
+    "prisma/build/query_compiler_fast_bg.postgresql.wasm",
+    "prisma/build/query_compiler_small_bg.postgresql.mjs",
     "prisma/build/query_compiler_fast_bg.mysql.wasm",
     "prisma/build/studio.js",
+    "@prisma/client/default.js",
+    "@prisma/client/runtime/query_compiler_fast_bg.postgresql.wasm-base64.mjs",
     "@prisma/client/runtime/query_compiler_fast_bg.sqlserver.wasm-base64.mjs",
     "@prisma/client/runtime/client.mjs.map",
+    "@prisma/get-platform/dist/test-utils/getTestClient.js",
+    "effect/dist/esm/Effect.js",
+    "effect/src/Effect.ts",
+    "pdfkit/js/pdfkit.browser.js",
+    "pdfkit/js/pdfkit.standalone.js",
+    "pdfkit/js/pdfkit.old.js",
+    "fontkit/dist/browser.cjs",
+    "fontkit/dist/browser-module.mjs",
     "@prisma/dev/dist/runtime-assets/pglite.wasm",
     "@electric-sql/pglite/index.js",
     "@prisma/studio-core/dist/ui/index.cjs",
@@ -765,10 +829,36 @@ test("consolidated --app-root mode prunes build/studio/non-Postgres bloat and de
   ]) {
     assert.equal(existsSync(path.join(result.dependenciesPath, pruned)), false, `Expected ${pruned} to be pruned`);
   }
-  // Consolidated app contains deduplicated public/static/generated/prisma/CLIs/entrypoint.
+  // Consolidated app retains Node generated/prisma runtime files and prunes non-runtime variants (including standalone-traced ones).
   assert.equal(readFileSync(path.join(result.appPath, "public/fonts/qr.otf"), "utf8"), "canonical font");
+  assert.equal(existsSync(path.join(result.appPath, "public/empty-app-dir")), true);
   assert.equal(existsSync(path.join(result.appPath, ".next/static/chunks/main.js")), true);
-  assert.equal(existsSync(path.join(result.appPath, "generated/prisma/index.js")), true);
+  for (const retainedGenerated of [
+    "generated/prisma/index.js",
+    "generated/prisma/default.js",
+    "generated/prisma/client.js",
+    "generated/prisma/runtime/client.js",
+    "generated/prisma/query_compiler_fast_bg.js",
+    "generated/prisma/query_compiler_fast_bg.wasm-base64.js",
+    "generated/prisma/package.json",
+    "generated/prisma/schema.prisma",
+  ]) {
+    assert.equal(existsSync(path.join(result.appPath, retainedGenerated)), true, `Expected ${retainedGenerated} to be retained`);
+  }
+  for (const prunedGenerated of [
+    "generated/prisma/index.d.ts",
+    "generated/prisma/client.d.ts",
+    "generated/prisma/runtime/client.d.ts",
+    "generated/prisma/query_compiler_fast_bg.wasm",
+    "generated/prisma/edge.js",
+    "generated/prisma/index-browser.js",
+    "generated/prisma/wasm-edge-light-loader.mjs",
+    "generated/prisma/wasm-worker-loader.mjs",
+    "generated/prisma/runtime/index-browser.js",
+    "generated/prisma/runtime/wasm-compiler-edge.js",
+  ]) {
+    assert.equal(existsSync(path.join(result.appPath, prunedGenerated)), false, `Expected ${prunedGenerated} to be pruned`);
+  }
   assert.equal(existsSync(path.join(result.appPath, "scripts/cli.ts")), true);
   assert.equal(existsSync(path.join(result.appPath, "src/server/helper.ts")), true);
   assert.equal(existsSync(path.join(result.appPath, "entrypoint.sh")), true);
@@ -778,9 +868,32 @@ test("consolidated --app-root mode prunes build/studio/non-Postgres bloat and de
 
   // Predicate checks: allow only explicitly pruned bloat, never required runtime modules.
   assert.equal(isExcludedRuntimePackage("@next/swc-linux-x64-musl"), true);
-  assert.equal(isExcludedRuntimePackage("@prisma/client"), false);
+  assert.equal(isExcludedRuntimePackage("@prisma/client"), true);
+  assert.equal(isExcludedRuntimePackage("@prisma/client-runtime-utils"), false);
+  assert.equal(isExcludedRuntimePackage("@prisma/studio-core"), false);
   assert.equal(isPrunedRuntimeNodeModuleFile("effect/src/Effect.ts"), true);
+  assert.equal(isPrunedRuntimeNodeModuleFile("effect/dist/esm/Effect.js"), true);
   assert.equal(isPrunedRuntimeNodeModuleFile("effect/dist/cjs/index.js"), false);
+  assert.equal(isPrunedRuntimeNodeModuleFile("prisma/build/schema_engine_bg.wasm"), true);
+  assert.equal(isPrunedRuntimeNodeModuleFile("prisma/build/query_compiler_fast_bg.postgresql.wasm"), true);
+  assert.equal(isPrunedRuntimeNodeModuleFile("prisma/build/prisma_schema_build_bg.wasm"), false);
+  assert.equal(isPrunedRuntimeNodeModuleFile("@prisma/get-platform/dist/test-utils/index.js"), true);
+  assert.equal(isPrunedRuntimeNodeModuleFile("@prisma/get-platform/dist/index.js"), false);
+  assert.equal(isPrunedRuntimeNodeModuleFile("pdfkit/js/pdfkit.browser.js"), true);
+  assert.equal(isPrunedRuntimeNodeModuleFile("pdfkit/js/pdfkit.js"), false);
+  assert.equal(isPrunedRuntimeNodeModuleFile("pdfkit/js/pdfkit.node.mjs"), false);
+  assert.equal(isPrunedRuntimeNodeModuleFile("pdfkit/js/standard-fonts/Helvetica.afm"), false);
+  assert.equal(isPrunedRuntimeNodeModuleFile("fontkit/dist/browser.cjs"), true);
+  assert.equal(isPrunedRuntimeNodeModuleFile("fontkit/dist/main.cjs"), false);
+  assert.equal(isPrunedRuntimeNodeModuleFile("fontkit/dist/module.mjs"), false);
+  assert.equal(isPrunedGeneratedPrismaFile("generated/prisma/index.d.ts"), true);
+  assert.equal(isPrunedGeneratedPrismaFile("generated/prisma/query_compiler_fast_bg.wasm"), true);
+  assert.equal(isPrunedGeneratedPrismaFile("generated/prisma/edge.js"), true);
+  assert.equal(isPrunedGeneratedPrismaFile("generated/prisma/index.js"), false);
+  assert.equal(isPrunedGeneratedPrismaFile("generated/prisma/runtime/client.js"), false);
+  assert.equal(isPrunedGeneratedPrismaFile("generated/prisma/query_compiler_fast_bg.wasm-base64.js"), false);
+  assert.equal(isPrunedGeneratedPrismaFile("generated/prisma/schema.prisma"), false);
+  assert.equal(isPrunedGeneratedPrismaFile("generated/other.d.ts"), false);
   assert.equal(isAllowlistedRemovedRuntimePath("node_modules/elkjs/lib/elk.js"), true);
   assert.equal(isAllowlistedRemovedRuntimePath("node_modules/@types"), true);
   assert.equal(isAllowlistedRemovedRuntimePath("node_modules/tsx/dist/cli.d.ts"), true);
@@ -788,8 +901,17 @@ test("consolidated --app-root mode prunes build/studio/non-Postgres bloat and de
     isAllowlistedRemovedRuntimePath("node_modules/@prisma/client/runtime/query_compiler_fast_bg.mysql.wasm"),
     true,
   );
+  assert.equal(isAllowlistedRemovedRuntimePath("node_modules/@prisma/client/default.js"), true);
+  assert.equal(isAllowlistedRemovedRuntimePath("node_modules/@prisma/client-runtime-utils/dist/index.js"), false);
+  assert.equal(isAllowlistedRemovedRuntimePath("generated/prisma/index.d.ts"), true);
+  assert.equal(isAllowlistedRemovedRuntimePath("generated/prisma/query_compiler_fast_bg.wasm"), true);
+  assert.equal(isAllowlistedRemovedRuntimePath("generated/prisma/runtime/wasm-compiler-edge.js"), true);
+  assert.equal(isAllowlistedRemovedRuntimePath("generated/prisma/index.js"), false);
+  assert.equal(isAllowlistedRemovedRuntimePath("generated/prisma/runtime/client.js"), false);
+  assert.equal(isAllowlistedRemovedRuntimePath("generated/prisma/query_compiler_fast_bg.wasm-base64.js"), false);
+  assert.equal(isAllowlistedRemovedRuntimePath("generated/other.d.ts"), false);
   assert.equal(isAllowlistedRemovedRuntimePath("node_modules/pg/lib/index.js"), false);
-  assert.equal(isAllowlistedRemovedRuntimePath("node_modules/@prisma/client/default.js"), false);
+  assert.equal(isAllowlistedRemovedRuntimePath("node_modules/prisma/build/prisma_schema_build_bg.wasm"), false);
   assert.equal(isAllowlistedRemovedRuntimePath("node_modules/tsx/dist/cli.mjs"), false);
   assert.equal(isAllowlistedRemovedRuntimePath("node_modules/next/dist/server/index.js"), false);
   assert.equal(isAllowlistedRemovedRuntimePath("node_modules/"), false);

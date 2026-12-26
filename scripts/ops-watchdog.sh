@@ -51,6 +51,9 @@ OPS_STATUS_URL="${OPS_STATUS_URL:-}"
 OPS_METRICS_TOKEN="${OPS_METRICS_TOKEN:-}"
 OPS_ALERT_WEBHOOK_URL="${OPS_ALERT_WEBHOOK_URL:-}"
 OPS_BACKUP_MAX_AGE_SECONDS="${OPS_BACKUP_MAX_AGE_SECONDS:-93600}" # 26 hours
+OPS_BACKUP_HOLD_MAX_COUNT="${OPS_BACKUP_HOLD_MAX_COUNT:-3}"
+OPS_BACKUP_HOLD_MAX_AGE_SECONDS="${OPS_BACKUP_HOLD_MAX_AGE_SECONDS:-604800}" # 7 days
+OPS_BACKUP_HOLD_SCAN_LIMIT="${OPS_BACKUP_HOLD_SCAN_LIMIT:-100}"
 OPS_ALERT_COOLDOWN_SECONDS="${OPS_ALERT_COOLDOWN_SECONDS:-1800}"  # 30 minutes
 OPS_STATUS_TIMEOUT_SECONDS="${OPS_STATUS_TIMEOUT_SECONDS:-10}"
 OPS_COMPOSE_EXEC_TIMEOUT_SECONDS="${OPS_COMPOSE_EXEC_TIMEOUT_SECONDS:-15}"
@@ -96,6 +99,9 @@ validate_http_url "OPS_STATUS_URL" "$OPS_STATUS_URL"
 validate_http_url "OPS_ALERT_WEBHOOK_URL" "$OPS_ALERT_WEBHOOK_URL"
 validate_header_token "OPS_METRICS_TOKEN" "$OPS_METRICS_TOKEN"
 validate_non_negative_int "OPS_BACKUP_MAX_AGE_SECONDS" "$OPS_BACKUP_MAX_AGE_SECONDS"
+validate_non_negative_int "OPS_BACKUP_HOLD_MAX_COUNT" "$OPS_BACKUP_HOLD_MAX_COUNT"
+validate_non_negative_int "OPS_BACKUP_HOLD_MAX_AGE_SECONDS" "$OPS_BACKUP_HOLD_MAX_AGE_SECONDS"
+validate_positive_int "OPS_BACKUP_HOLD_SCAN_LIMIT" "$OPS_BACKUP_HOLD_SCAN_LIMIT"
 validate_non_negative_int "OPS_ALERT_COOLDOWN_SECONDS" "$OPS_ALERT_COOLDOWN_SECONDS"
 validate_positive_int "OPS_STATUS_TIMEOUT_SECONDS" "$OPS_STATUS_TIMEOUT_SECONDS"
 validate_positive_int "OPS_COMPOSE_EXEC_TIMEOUT_SECONDS" "$OPS_COMPOSE_EXEC_TIMEOUT_SECONDS"
@@ -953,10 +959,31 @@ else
   fi
 fi
 
-# 2. Evaluate backup Prometheus textfile telemetry ($BACKUP_DIR/.backup-status.prom).
+# 2. Evaluate backup Prometheus textfile telemetry ($BACKUP_DIR/.backup-status.prom)
+# and bounded, read-only .hold backup count/age warnings (never exposing filenames/contents
+# and never auto-deleting .hold markers).
 BACKUP_AGE_SECONDS=-1
 BACKUP_EXIT_CODE=-1
 BACKUP_LOCK_BLOCKED=0
+BACKUP_HOLD_COUNT=0
+BACKUP_HOLD_OLDEST_AGE_SECONDS=-1
+BACKUP_HOLD_SCAN_CAPPED=0
+BACKUP_HOLD_STAT_FAILED=0
+
+get_file_mtime_epoch() {
+  local target="$1" out=""
+  if command -v stat >/dev/null 2>&1; then
+    if out="$(stat -c %Y -- "$target" 2>/dev/null)" && [[ "$out" =~ ^[0-9]+$ ]]; then
+      printf '%s' "$out"
+      return 0
+    fi
+    if out="$(stat -f %m -- "$target" 2>/dev/null)" && [[ "$out" =~ ^[0-9]+$ ]]; then
+      printf '%s' "$out"
+      return 0
+    fi
+  fi
+  return 1
+}
 
 if [[ "$OPS_CHECK_BACKUP" != "0" ]]; then
   STATUS_PROM="$BACKUP_DIR/.backup-status.prom"
@@ -998,6 +1025,85 @@ if [[ "$OPS_CHECK_BACKUP" != "0" ]]; then
       if (( BACKUP_AGE_SECONDS > 10#$OPS_BACKUP_MAX_AGE_SECONDS )); then
         add_alert "backup_stale"
       fi
+    fi
+  fi
+
+  if [[ ! -d "$BACKUP_DIR" || ! -r "$BACKUP_DIR" ]]; then
+    add_alert "backup_hold_scan_failed"
+  elif ! command -v find >/dev/null 2>&1; then
+    add_alert "backup_hold_scan_unavailable"
+  else
+    resolved_backup_dir=""
+    if resolved_backup_dir="$(cd -- "$BACKUP_DIR" 2>/dev/null && pwd -P)" && [[ -n "$resolved_backup_dir" ]]; then
+      find_dir="$resolved_backup_dir"
+    else
+      find_dir="$BACKUP_DIR"
+    fi
+    if [[ "$find_dir" == -* ]]; then
+      find_dir="./${find_dir}"
+    fi
+
+    hold_scanned=0
+    hold_limit=$(( 10#$OPS_BACKUP_HOLD_SCAN_LIMIT ))
+    scan_hold_entry() {
+      local entry="$1" hold_mtime="" hold_age=0
+      if (( hold_scanned >= hold_limit )); then
+        BACKUP_HOLD_SCAN_CAPPED=1
+        return 1
+      fi
+      hold_scanned=$(( hold_scanned + 1 ))
+      # Skip symlinks (including dangling symlinks) and disappeared/non-regular entries
+      # without aborting the rest of the scan.
+      if [[ -L "$entry" || ! -f "$entry" ]]; then
+        return 0
+      fi
+      BACKUP_HOLD_COUNT=$(( BACKUP_HOLD_COUNT + 1 ))
+      if hold_mtime="$(get_file_mtime_epoch "$entry")"; then
+        hold_age=$(( 10#$NOW_EPOCH - 10#$hold_mtime ))
+        if (( hold_age < 0 )); then
+          hold_age=0
+        fi
+        if (( BACKUP_HOLD_OLDEST_AGE_SECONDS < 0 || hold_age > BACKUP_HOLD_OLDEST_AGE_SECONDS )); then
+          BACKUP_HOLD_OLDEST_AGE_SECONDS="$hold_age"
+        fi
+      elif [[ -f "$entry" && ! -L "$entry" ]]; then
+        # Regular hold is still present, but its timestamp could not be read;
+        # fail closed so an active stale-hold alert is never silently cleared.
+        BACKUP_HOLD_STAT_FAILED=1
+      fi
+      return 0
+    }
+
+    # Stream NUL-delimited matches directly with `find -H` (following a symlinked
+    # BACKUP_DIR starting directory while never following individual symlink entries)
+    # and capture find's exit code so enumeration failures never silently clear alerts.
+    find_rc=0
+    exec {hold_fd}< <(find -H "$find_dir" -maxdepth 1 -mindepth 1 -name '*.hold' -print0 2>/dev/null)
+    find_pid=$!
+    while IFS= read -r -d '' -u "$hold_fd" hold_file; do
+      if ! scan_hold_entry "$hold_file"; then
+        break
+      fi
+    done
+    exec {hold_fd}<&-
+    wait "$find_pid" 2>/dev/null || find_rc=$?
+
+    if (( BACKUP_HOLD_SCAN_CAPPED == 1 )); then
+      add_alert "backup_hold_scan_truncated"
+      add_alert "backup_hold_count_high"
+    else
+      if (( find_rc != 0 )); then
+        add_alert "backup_hold_scan_failed"
+      fi
+      if (( BACKUP_HOLD_COUNT > 10#$OPS_BACKUP_HOLD_MAX_COUNT )); then
+        add_alert "backup_hold_count_high"
+      fi
+    fi
+    if (( BACKUP_HOLD_STAT_FAILED == 1 )); then
+      add_alert "backup_hold_scan_failed"
+    fi
+    if (( BACKUP_HOLD_OLDEST_AGE_SECONDS >= 0 && BACKUP_HOLD_OLDEST_AGE_SECONDS > 10#$OPS_BACKUP_HOLD_MAX_AGE_SECONDS )); then
+      add_alert "backup_hold_stale"
     fi
   fi
 fi
@@ -1054,7 +1160,7 @@ write_state() {
 emit_webhook() {
   local status_label="$1"
   local payload
-  payload="{\"service\":\"shbs-peer-tutoring\",\"status\":\"${status_label}\",\"timestamp\":${NOW_EPOCH},\"alerts\":[${ALERTS_JSON}],\"backup_age_seconds\":${BACKUP_AGE_SECONDS},\"backup_exit_code\":${BACKUP_EXIT_CODE},\"backup_lock_blocked\":${BACKUP_LOCK_BLOCKED}}"
+  payload="{\"service\":\"shbs-peer-tutoring\",\"status\":\"${status_label}\",\"timestamp\":${NOW_EPOCH},\"alerts\":[${ALERTS_JSON}],\"backup_age_seconds\":${BACKUP_AGE_SECONDS},\"backup_exit_code\":${BACKUP_EXIT_CODE},\"backup_lock_blocked\":${BACKUP_LOCK_BLOCKED},\"backup_hold_count\":${BACKUP_HOLD_COUNT},\"backup_hold_oldest_age_seconds\":${BACKUP_HOLD_OLDEST_AGE_SECONDS}}"
   if [[ -z "$OPS_ALERT_WEBHOOK_URL" ]]; then
     return 0
   fi

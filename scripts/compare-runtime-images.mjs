@@ -69,6 +69,62 @@ export function pinBase(source, digest) {
 const NEXT_BUILD_LINE_RE =
   /^RUN (?:--mount=type=cache,\S+ )?(?:NODE_OPTIONS=--max-old-space-size=\d+ )?npm run build$/gm;
 const SHARED_NEXT_LINE = "COPY --from=shared-next /.next /app/.next";
+const ASSEMBLE_RUNTIME_LINE_RE =
+  /^RUN node scripts\/assemble-runtime\.mjs\b[^\n]*$/m;
+const BASELINE_RUNTIME_SCRIPT_CANDIDATES = [
+  "scripts/assemble-runtime.mjs",
+  "scripts/runtime-cli-graph.mjs",
+];
+
+export function withBaselineRuntimeScripts(source, scriptFiles) {
+  source = source.replaceAll("\r\n", "\n");
+  const invokesAssembler = ASSEMBLE_RUNTIME_LINE_RE.test(source);
+  if (!invokesAssembler) return source;
+  assert.ok(
+    Array.isArray(scriptFiles) &&
+      scriptFiles.includes("scripts/assemble-runtime.mjs"),
+    "Baseline Dockerfile invokes scripts/assemble-runtime.mjs; historical baseline assembler script must be supplied",
+  );
+  const copyLines = scriptFiles
+    .map((file) => `COPY --from=baseline-scripts /${file} /app/${file}`)
+    .join("\n");
+  return source.replace(ASSEMBLE_RUNTIME_LINE_RE, `${copyLines}\n$&`);
+}
+
+export function materializeBaselineRuntimeScripts({
+  revision,
+  baselineScriptsDir,
+  baselineDockerfile,
+  git = (args) => run("git", args),
+}) {
+  const listed = git([
+    "ls-tree",
+    "-r",
+    "--name-only",
+    revision,
+    "--",
+    ...BASELINE_RUNTIME_SCRIPT_CANDIDATES,
+  ])
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const present = BASELINE_RUNTIME_SCRIPT_CANDIDATES.filter((rel) =>
+    listed.includes(rel),
+  );
+  if (ASSEMBLE_RUNTIME_LINE_RE.test(baselineDockerfile.replaceAll("\r\n", "\n"))) {
+    assert.ok(
+      present.includes("scripts/assemble-runtime.mjs"),
+      `Baseline revision ${revision} is missing scripts/assemble-runtime.mjs required by its Dockerfile`,
+    );
+  }
+  for (const rel of present) {
+    const content = git(["show", `${revision}:${rel}`]);
+    const target = path.join(baselineScriptsDir, rel);
+    mkdirSync(path.dirname(target), { recursive: true });
+    writeFileSync(target, content);
+  }
+  return present;
+}
 
 export function withExportNextStage(source) {
   source = source.replaceAll("\r\n", "\n");
@@ -586,16 +642,27 @@ function compare(output) {
   json(path.join(destination, "payload-normalization.json"), payloadNormalization);
   const original = pinBase(commonRuntimeOs.source, base.digest);
   const candidate = pinBase(candidateDockerfile, base.digest);
-  const sharedBaseline = withSharedNextBuild(original);
+  const baselineScriptsDir = path.join(destination, "baseline-scripts");
+  const baselineScriptFiles = materializeBaselineRuntimeScripts({
+    revision,
+    baselineScriptsDir,
+    baselineDockerfile: original,
+  });
+  const sharedBaseline = withBaselineRuntimeScripts(
+    withSharedNextBuild(original),
+    baselineScriptFiles,
+  );
   const sharedNextDir = path.join(destination, "shared-next");
   // Build candidate unmodified first so its real Next.js standalone/static build
   // (and BUILD_ID/prerender-manifest) can be shared verbatim into baseline even
   // when candidate optimizes earlier build stages (preventing false BUILD_ID drift).
+  // Baseline runs its own historical runtime assembler scripts from `revision` so
+  // candidate pruning/packaging changes are independently audited against baseline.
   const layouts = [
     { role: "candidate", tag: "shbs-storage-candidate:a", source: candidate, exportNext: true },
     { role: "candidateProbe", tag: "shbs-storage-candidate:b", source: withAppProbe(candidate) },
-    { role: "baseline", tag: "shbs-storage-baseline:a", source: sharedBaseline, useSharedNext: true },
-    { role: "baselineProbe", tag: "shbs-storage-baseline:b", source: withAppProbe(sharedBaseline), useSharedNext: true },
+    { role: "baseline", tag: "shbs-storage-baseline:a", source: sharedBaseline, useSharedNext: true, useBaselineScripts: true },
+    { role: "baselineProbe", tag: "shbs-storage-baseline:b", source: withAppProbe(sharedBaseline), useSharedNext: true, useBaselineScripts: true },
   ];
   for (const layout of layouts) {
     const file = path.join(destination, `${layout.role}.Dockerfile`);
@@ -621,6 +688,9 @@ function compare(output) {
     ];
     if (layout.useSharedNext) {
       buildArgs.push("--build-context", `shared-next=${sharedNextDir}`);
+    }
+    if (layout.useBaselineScripts && baselineScriptFiles.length > 0) {
+      buildArgs.push("--build-context", `baseline-scripts=${baselineScriptsDir}`);
     }
     buildArgs.push(".");
     run("docker", buildArgs, { stdio: "inherit", timeout: 420_000 });

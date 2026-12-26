@@ -1,10 +1,11 @@
 import "server-only";
 import PDFDocument from "pdfkit";
+import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { PassThrough } from "node:stream";
+import { PassThrough, Writable } from "node:stream";
 import { DEFAULT_TIME_ZONE } from "~/i18n/config";
 import {
   handbookArticles,
@@ -22,7 +23,10 @@ import {
 } from "~/lib/help/screenshots";
 import type { HelpLocale } from "~/lib/help/types";
 import { getStepFocus } from "~/lib/help/screenshot-copy";
-import { writeAccountSetupPdfToStream } from "./account-setup-pdf";
+import {
+  accountSetupCaptureFingerprint,
+  writeAccountSetupPdfToStream,
+} from "./account-setup-pdf";
 import { readScreenshot } from "./assets";
 import {
   annotationColors,
@@ -194,37 +198,208 @@ function loadPdfFontBuffers(): Promise<PdfFontBuffers> {
   return cachedFontBuffers;
 }
 
+type PdfKitInternalState = {
+  _font?: unknown;
+  _fontSize?: number;
+  _fillColor?: [PDFKit.Mixins.ColorValue, number | undefined];
+  _textOptions?: Record<string, unknown>;
+};
+
+const MAX_PAGE_COUNT_CACHE_ENTRIES = 64;
+const pageCountCache = new Map<string, number>();
+const pageCountInFlight = new Map<string, Promise<number>>();
+
+function setCachedPageCount(cacheKey: string, count: number): void {
+  if (pageCountCache.has(cacheKey)) {
+    pageCountCache.delete(cacheKey);
+  } else if (pageCountCache.size >= MAX_PAGE_COUNT_CACHE_ENTRIES) {
+    const oldest = pageCountCache.keys().next().value;
+    if (oldest !== undefined) pageCountCache.delete(oldest);
+  }
+  pageCountCache.set(cacheKey, count);
+}
+
+async function getOrComputeTotalPages(
+  cacheKey: string,
+  compute: () => Promise<number>,
+): Promise<number> {
+  const cached = pageCountCache.get(cacheKey);
+  if (cached !== undefined) {
+    pageCountCache.delete(cacheKey);
+    pageCountCache.set(cacheKey, cached);
+    return cached;
+  }
+  const existing = pageCountInFlight.get(cacheKey);
+  if (existing) return existing;
+  const pending = compute()
+    .then((count) => {
+      setCachedPageCount(cacheKey, count);
+      return count;
+    })
+    .finally(() => {
+      if (pageCountInFlight.get(cacheKey) === pending) {
+        pageCountInFlight.delete(cacheKey);
+      }
+    });
+  pageCountInFlight.set(cacheKey, pending);
+  return pending;
+}
+
+function createNullSink(): Writable {
+  return new Writable({
+    write(_chunk, _encoding, callback) {
+      callback();
+    },
+  });
+}
+
 /**
- * Write a rendered handbook PDF directly into `destination` so embedded JPEG bytes
- * flush straight out of PDFKit instead of accumulating in a multi-megabyte RAM buffer.
+ * Wait until a Writable stream emits `close`, rejecting immediately if an
+ * `error` occurs at any point (including late flush/fd-close failures after
+ * `finish`). Attaching this listener right after stream creation avoids using a
+ * no-op error handler that would swallow late close errors.
  */
-async function writeHelpPdfToStream(
-  destination: NodeJS.WritableStream,
+export function awaitWritableClose(stream: NodeJS.WritableStream & {
+  closed?: boolean;
+  errored?: Error | null;
+}): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    let settled = false;
+    const settle = (err?: unknown) => {
+      if (settled) return;
+      settled = true;
+      stream.off("error", onError);
+      stream.off("close", onClose);
+      if (err !== undefined) {
+        reject(
+          err instanceof Error
+            ? err
+            : new Error(typeof err === "string" ? err : "PDF stream write failed"),
+        );
+      } else {
+        resolve();
+      }
+    };
+    const onError = (err: unknown) => settle(err);
+    const onClose = () => settle(stream.errored ?? undefined);
+    if (stream.errored) {
+      settle(stream.errored);
+      return;
+    }
+    if (stream.closed) {
+      settle();
+      return;
+    }
+    stream.once("error", onError);
+    stream.once("close", onClose);
+  });
+}
+
+function computeHelpPdfCacheKey(
   audience: HelpHandbookId,
   locale: HelpLocale,
-  downloadedAt: Date = new Date(),
-  timeZone: string = DEFAULT_TIME_ZONE,
-): Promise<void> {
-  const downloadedStamp = formatDownloadTimestamp(downloadedAt, timeZone);
-  const fonts = await loadPdfFontBuffers();
+): string {
+  const hash = createHash("sha256");
+  hash.update(audience);
+  hash.update("\0");
+  hash.update(locale);
+  hash.update("\0");
+  hash.update(helpCaptureInfo.sourceRevision);
+  hash.update("\0");
+  hash.update(helpCaptureInfo.capturedAt);
+  hash.update("\0");
   if (audience === HELP_ACCOUNT_SETUP_HANDBOOK) {
-    await writeAccountSetupPdfToStream(
+    hash.update(accountSetupCaptureFingerprint(locale));
+  } else {
+    hash.update(helpAudienceTitles[audience]?.[locale] ?? "");
+    const articles = handbookArticles(audience);
+    for (const article of articles) {
+      hash.update("\0A:");
+      hash.update(article.slug);
+      hash.update("|");
+      hash.update(article.title[locale]);
+      hash.update("|");
+      hash.update(article.summary[locale]);
+      hash.update("|");
+      hash.update(String(article.prerequisites.length));
+      for (const step of article.steps) {
+        hash.update("\0S:");
+        hash.update(step.title[locale]);
+        hash.update("|");
+        hash.update(step.body[locale]);
+        hash.update("|");
+        hash.update(String(step.callouts?.length ?? -1));
+        for (const { id, view } of getStepCaptureViews(step)) {
+          const screenshot = getHelpScreenshot(id, locale);
+          hash.update("|V:");
+          hash.update(String(view));
+          hash.update(":");
+          hash.update(
+            screenshot
+              ? `${id}:${screenshot.sha256}:${screenshot.viewport.width}x${screenshot.viewport.height}:${screenshot.captureMode ?? ""}:${screenshot.callouts?.length ?? 0}`
+              : `${id}:missing`,
+          );
+        }
+      }
+    }
+  }
+  return `${audience}:${locale}:${hash.digest("hex")}`;
+}
+
+/** @internal Clear cached Help PDF page counts between tests. */
+export function resetHelpPdfPageCountCacheForTest(): void {
+  pageCountCache.clear();
+  pageCountInFlight.clear();
+}
+
+/** @internal Seed a cached page count for mismatch-regeneration tests. */
+export function setHelpPdfPageCountForTest(
+  audience: HelpHandbookId,
+  locale: HelpLocale,
+  count: number,
+): void {
+  setCachedPageCount(computeHelpPdfCacheKey(audience, locale), count);
+}
+
+/**
+ * Write a rendered handbook PDF directly into `destination` without
+ * `bufferPages: true` so completed pages and embedded JPEG bytes flush
+ * straight out of PDFKit instead of accumulating in a multi-megabyte RAM buffer.
+ */
+async function writeHelpPdfPassToStream(
+  destination: NodeJS.WritableStream,
+  fonts: PdfFontBuffers,
+  audience: HelpHandbookId,
+  locale: HelpLocale,
+  downloadedAt: Date,
+  downloadedStamp: string,
+  options: {
+    expectedTotalPages: number | null;
+    measureOnly?: boolean;
+  },
+): Promise<number> {
+  if (audience === HELP_ACCOUNT_SETUP_HANDBOOK) {
+    return writeAccountSetupPdfToStream(
       destination,
       fonts,
       locale,
       downloadedAt,
       downloadedStamp,
+      options,
     );
-    return;
   }
+  const expectedTotalPages = options.expectedTotalPages;
+  const measureOnly = options.measureOnly === true;
   const articles = handbookArticles(audience);
 
   // Pass `font: ""` to skip PDFKit's built-in Helvetica AFM lookup, then select
   // our cached Noto-SC Buffer immediately after registering all 6 bundled fonts.
+  // Use `autoFirstPage: false` and attach `pageAdded` before page 1 so footers
+  // paint inline without retaining every page in memory (`bufferPages: true`).
   const doc = new PDFDocument({
     size: "A4",
     margin: 50,
-    bufferPages: true,
+    autoFirstPage: false,
     font: "",
     info: {
       Title: `SHBS — ${helpAudienceTitles[audience][locale]}`,
@@ -256,6 +431,86 @@ async function writeHelpPdfToStream(
 
     const sources = new Map<string, ReturnType<typeof getScreenshotSource>>();
     const margin = 50;
+    let emittedPages = 0;
+    let drawingFooter = false;
+
+    const drawHairlineForWidth = (
+      y: number,
+      lineWidthPts: number,
+      color: string = palette.rule,
+    ) => {
+      doc.save();
+      doc
+        .moveTo(margin, y)
+        .lineTo(margin + lineWidthPts, y)
+        .lineWidth(0.5)
+        .stroke(color);
+      doc.restore();
+    };
+
+    doc.on("pageAdded", () => {
+      if (drawingFooter) {
+        throw new Error("Handbook footer changed the page count");
+      }
+      emittedPages += 1;
+      if (expectedTotalPages === null) return;
+
+      drawingFooter = true;
+      const internal = doc as unknown as PdfKitInternalState;
+      const savedX = doc.x;
+      const savedY = doc.y;
+      const savedBottomMargin = doc.page.margins.bottom;
+      const savedFont = internal._font;
+      const savedFontSize = internal._fontSize;
+      const savedFillColor = internal._fillColor
+        ? ([...internal._fillColor] as [
+            PDFKit.Mixins.ColorValue,
+            number | undefined,
+          ])
+        : undefined;
+      const savedTextOptions = internal._textOptions;
+      const pageWidth = doc.page.width - margin * 2;
+      try {
+        doc.save();
+        doc.page.margins.bottom = 0;
+        const footerRuleY = doc.page.height - 40;
+        if (emittedPages > 1) {
+          drawHairlineForWidth(footerRuleY, pageWidth, palette.rule);
+          const leftFooter = `SHBS Peer Tutoring · ${helpAudienceTitles[audience][locale]}`;
+          doc
+            .font(fontFor(leftFooter, "regular"))
+            .fontSize(7.5)
+            .fillColor(palette.muted)
+            .text(leftFooter, margin, doc.page.height - 32, {
+              width: pageWidth * 0.65,
+              lineBreak: false,
+              align: "left",
+            });
+        }
+        const rightFooter = `${downloadedStamp} · ${helpCaptureInfo.sourceRevision.slice(0, 8)} · ${String(emittedPages).padStart(2, "0")} / ${String(expectedTotalPages).padStart(2, "0")}`;
+        doc
+          .font("Geist-Mono")
+          .fontSize(7.5)
+          .fillColor(palette.muted)
+          .text(rightFooter, margin, doc.page.height - 32, {
+            width: pageWidth,
+            lineBreak: false,
+            align: "right",
+          });
+        doc.restore();
+      } finally {
+        doc.page.margins.bottom = savedBottomMargin;
+        internal._font = savedFont;
+        if (savedFontSize !== undefined) internal._fontSize = savedFontSize;
+        internal._fillColor = savedFillColor;
+        internal._textOptions = savedTextOptions;
+        doc.x = savedX;
+        doc.y = savedY;
+        drawingFooter = false;
+      }
+    });
+
+    doc.addPage();
     const width = doc.page.width - margin * 2;
     const captionGap = 7;
 
@@ -319,13 +574,7 @@ async function writeHelpPdfToStream(
       writeText(value, size, bodyStyle, link);
 
     const drawHairline = (y: number, color: string = palette.rule) => {
-      doc.save();
-      doc
-        .moveTo(margin, y)
-        .lineTo(margin + width, y)
-        .lineWidth(0.5)
-        .stroke(color);
-      doc.restore();
+      drawHairlineForWidth(y, width, color);
     };
 
     const sectionHeading = (value: string) => {
@@ -755,178 +1004,191 @@ async function writeHelpPdfToStream(
           const scale = imageWidth / screenshot.viewport.width;
 
           // Subtle crisp rounded frame around screenshot
-          doc.save();
-          doc.roundedRect(imageX, imageY, imageWidth, imageHeight, 4).clip();
-          doc.image(await readScreenshot(screenshot), margin, imageY, {
-            fit: [width, imageHeight],
-            align: "center",
-          });
-          doc.restore();
-          doc.save();
-          doc
-            .roundedRect(imageX, imageY, imageWidth, imageHeight, 4)
-            .lineWidth(0.5)
-            .stroke(palette.rule);
-          doc.restore();
+          if (!measureOnly) {
+            doc.save();
+            doc.roundedRect(imageX, imageY, imageWidth, imageHeight, 4).clip();
+            doc.image(await readScreenshot(screenshot), margin, imageY, {
+              fit: [width, imageHeight],
+              align: "center",
+            });
+            doc.restore();
+            doc.save();
+            doc
+              .roundedRect(imageX, imageY, imageWidth, imageHeight, 4)
+              .lineWidth(0.5)
+              .stroke(palette.rule);
+            doc.restore();
 
-          // Leaders paint below all labels, and target numbers paint above them.
-          for (const annotation of annotations) {
-            if (!annotation.leader) continue;
-            const x = (value: number) => imageX + value * scale;
-            const y = (value: number) => imageY + value * scale;
-            doc.save();
-            doc
-              .moveTo(x(annotation.leader.from.x), y(annotation.leader.from.y))
-              .lineTo(x(annotation.leader.to.x), y(annotation.leader.to.y))
-              .lineCap("round")
-              .lineWidth(Math.max(2, 4.5 * scale))
-              .stroke(annotationColors.backing);
-            doc
-              .moveTo(x(annotation.leader.from.x), y(annotation.leader.from.y))
-              .lineTo(x(annotation.leader.to.x), y(annotation.leader.to.y))
-              .lineCap("round")
-              .lineWidth(Math.max(0.9, 1.75 * scale))
-              .stroke(annotationColors.outline);
-            doc.restore();
-          }
-          for (const annotation of annotations) {
-            const x = (value: number) => imageX + value * scale;
-            const y = (value: number) => imageY + value * scale;
-            doc.save();
-            doc
-              .roundedRect(
-                x(annotation.target.x),
-                y(annotation.target.y),
-                annotation.target.width * scale,
-                annotation.target.height * scale,
-                Math.max(2, 7 * scale),
-              )
-              .fillOpacity(0.07)
-              .fill(annotationColors.outline);
-            doc.restore();
-            doc.save();
-            doc
-              .roundedRect(
-                x(annotation.target.x),
-                y(annotation.target.y),
-                annotation.target.width * scale,
-                annotation.target.height * scale,
-                Math.max(2, 7 * scale),
-              )
-              .lineWidth(Math.max(2, 4.5 * scale))
-              .stroke(annotationColors.backing);
-            doc
-              .roundedRect(
-                x(annotation.target.x),
-                y(annotation.target.y),
-                annotation.target.width * scale,
-                annotation.target.height * scale,
-                Math.max(2, 7 * scale),
-              )
-              .lineWidth(Math.max(1.2, 2.5 * scale))
-              .stroke(annotationColors.outline);
-            if (annotation.showLabel) {
+            // Leaders paint below all labels, and target numbers paint above them.
+            for (const annotation of annotations) {
+              if (!annotation.leader) continue;
+              const x = (value: number) => imageX + value * scale;
+              const y = (value: number) => imageY + value * scale;
+              doc.save();
+              doc
+                .moveTo(
+                  x(annotation.leader.from.x),
+                  y(annotation.leader.from.y),
+                )
+                .lineTo(x(annotation.leader.to.x), y(annotation.leader.to.y))
+                .lineCap("round")
+                .lineWidth(Math.max(2, 4.5 * scale))
+                .stroke(annotationColors.backing);
+              doc
+                .moveTo(
+                  x(annotation.leader.from.x),
+                  y(annotation.leader.from.y),
+                )
+                .lineTo(x(annotation.leader.to.x), y(annotation.leader.to.y))
+                .lineCap("round")
+                .lineWidth(Math.max(0.9, 1.75 * scale))
+                .stroke(annotationColors.outline);
+              doc.restore();
+            }
+            for (const annotation of annotations) {
+              const x = (value: number) => imageX + value * scale;
+              const y = (value: number) => imageY + value * scale;
+              doc.save();
               doc
                 .roundedRect(
-                  x(annotation.label.x),
-                  y(annotation.label.y),
-                  annotation.label.width * scale,
-                  annotation.label.height * scale,
-                  Math.max(3, 10 * scale),
+                  x(annotation.target.x),
+                  y(annotation.target.y),
+                  annotation.target.width * scale,
+                  annotation.target.height * scale,
+                  Math.max(2, 7 * scale),
                 )
-                .lineWidth(Math.max(1, 2 * scale))
-                .fillAndStroke(annotationColors.ink, annotationColors.backing);
-              const badgeX =
-                annotation.label.x +
-                annotation.padding +
-                annotation.badgeSize / 2;
-              const badgeY = annotation.label.y + annotation.label.height / 2;
+                .fillOpacity(0.07)
+                .fill(annotationColors.outline);
+              doc.restore();
+              doc.save();
               doc
-                .circle(x(badgeX), y(badgeY), (annotation.badgeSize / 2) * scale)
-                .fill(annotationColors.accent);
+                .roundedRect(
+                  x(annotation.target.x),
+                  y(annotation.target.y),
+                  annotation.target.width * scale,
+                  annotation.target.height * scale,
+                  Math.max(2, 7 * scale),
+                )
+                .lineWidth(Math.max(2, 4.5 * scale))
+                .stroke(annotationColors.backing);
+              doc
+                .roundedRect(
+                  x(annotation.target.x),
+                  y(annotation.target.y),
+                  annotation.target.width * scale,
+                  annotation.target.height * scale,
+                  Math.max(2, 7 * scale),
+                )
+                .lineWidth(Math.max(1.2, 2.5 * scale))
+                .stroke(annotationColors.outline);
+              if (annotation.showLabel) {
+                doc
+                  .roundedRect(
+                    x(annotation.label.x),
+                    y(annotation.label.y),
+                    annotation.label.width * scale,
+                    annotation.label.height * scale,
+                    Math.max(3, 10 * scale),
+                  )
+                  .lineWidth(Math.max(1, 2 * scale))
+                  .fillAndStroke(annotationColors.ink, annotationColors.backing);
+                const badgeX =
+                  annotation.label.x +
+                  annotation.padding +
+                  annotation.badgeSize / 2;
+                const badgeY =
+                  annotation.label.y + annotation.label.height / 2;
+                doc
+                  .circle(
+                    x(badgeX),
+                    y(badgeY),
+                    (annotation.badgeSize / 2) * scale,
+                  )
+                  .fill(annotationColors.accent);
+                doc
+                  .font("Geist-SemiBold")
+                  .fontSize(annotation.fontSize * 0.92 * scale)
+                  .fillColor(annotationColors.text)
+                  .text(
+                    String(annotation.number),
+                    x(badgeX - annotation.badgeSize / 2),
+                    y(badgeY - annotation.fontSize * 0.54),
+                    {
+                      width: annotation.badgeSize * scale,
+                      align: "center",
+                      lineBreak: false,
+                    },
+                  );
+                for (const [lineIndex, line] of annotation.lines.entries()) {
+                  doc
+                    .font(fontFor(line, "medium"))
+                    .fontSize(annotation.fontSize * scale)
+                    .fillColor(annotationColors.text)
+                    .text(
+                      line,
+                      x(
+                        annotation.label.x +
+                          annotation.padding * 2 +
+                          annotation.badgeSize,
+                      ),
+                      y(
+                        annotation.label.y +
+                          annotation.padding +
+                          lineIndex * annotation.lineHeight -
+                          annotation.fontSize * 0.14,
+                      ),
+                      { lineBreak: false },
+                    );
+                }
+              }
+              doc.restore();
+            }
+            for (const annotation of annotations) {
+              const x = (value: number) => imageX + value * scale;
+              const y = (value: number) => imageY + value * scale;
+              const badgeRadius = Math.max(
+                6.5,
+                annotation.targetBadge.radius * scale,
+              );
+              const badgeFontSize = Math.max(
+                7,
+                annotation.fontSize * 0.85 * scale,
+              );
+              const cx = Math.max(
+                imageX + badgeRadius,
+                Math.min(
+                  x(annotation.targetBadge.x),
+                  imageX + imageWidth - badgeRadius,
+                ),
+              );
+              const cy = Math.max(
+                imageY + badgeRadius,
+                Math.min(
+                  y(annotation.targetBadge.y),
+                  imageY + imageHeight - badgeRadius,
+                ),
+              );
+              doc.save();
+              doc
+                .circle(cx, cy, badgeRadius)
+                .lineWidth(Math.max(1.1, 2.25 * scale))
+                .fillAndStroke(annotationColors.accent, annotationColors.backing);
               doc
                 .font("Geist-SemiBold")
-                .fontSize(annotation.fontSize * 0.92 * scale)
+                .fontSize(badgeFontSize)
                 .fillColor(annotationColors.text)
                 .text(
                   String(annotation.number),
-                  x(badgeX - annotation.badgeSize / 2),
-                  y(badgeY - annotation.fontSize * 0.54),
+                  cx - badgeRadius,
+                  cy - badgeFontSize * 0.58,
                   {
-                    width: annotation.badgeSize * scale,
+                    width: badgeRadius * 2,
                     align: "center",
                     lineBreak: false,
                   },
                 );
-              for (const [lineIndex, line] of annotation.lines.entries()) {
-                doc
-                  .font(fontFor(line, "medium"))
-                  .fontSize(annotation.fontSize * scale)
-                  .fillColor(annotationColors.text)
-                  .text(
-                    line,
-                    x(
-                      annotation.label.x +
-                        annotation.padding * 2 +
-                        annotation.badgeSize,
-                    ),
-                    y(
-                      annotation.label.y +
-                        annotation.padding +
-                        lineIndex * annotation.lineHeight -
-                        annotation.fontSize * 0.14,
-                    ),
-                    { lineBreak: false },
-                  );
-              }
+              doc.restore();
             }
-            doc.restore();
-          }
-          for (const annotation of annotations) {
-            const x = (value: number) => imageX + value * scale;
-            const y = (value: number) => imageY + value * scale;
-            const badgeRadius = Math.max(
-              6.5,
-              annotation.targetBadge.radius * scale,
-            );
-            const badgeFontSize = Math.max(
-              7,
-              annotation.fontSize * 0.85 * scale,
-            );
-            const cx = Math.max(
-              imageX + badgeRadius,
-              Math.min(
-                x(annotation.targetBadge.x),
-                imageX + imageWidth - badgeRadius,
-              ),
-            );
-            const cy = Math.max(
-              imageY + badgeRadius,
-              Math.min(
-                y(annotation.targetBadge.y),
-                imageY + imageHeight - badgeRadius,
-              ),
-            );
-            doc.save();
-            doc
-              .circle(cx, cy, badgeRadius)
-              .lineWidth(Math.max(1.1, 2.25 * scale))
-              .fillAndStroke(annotationColors.accent, annotationColors.backing);
-            doc
-              .font("Geist-SemiBold")
-              .fontSize(badgeFontSize)
-              .fillColor(annotationColors.text)
-              .text(
-                String(annotation.number),
-                cx - badgeRadius,
-                cy - badgeFontSize * 0.58,
-                {
-                  width: badgeRadius * 2,
-                  align: "center",
-                  lineBreak: false,
-                },
-              );
-            doc.restore();
           }
 
           doc.x = margin;
@@ -993,46 +1255,36 @@ async function writeHelpPdfToStream(
       }
     }
 
-    const range = doc.bufferedPageRange();
-    for (let page = range.start; page < range.start + range.count; page++) {
-      doc.switchToPage(page);
-      const bottomMargin = doc.page.margins.bottom;
-      doc.page.margins.bottom = 0;
-      const footerRuleY = doc.page.height - 40;
-      if (page > range.start) {
-        drawHairline(footerRuleY, palette.rule);
-        const leftFooter = `SHBS Peer Tutoring · ${helpAudienceTitles[audience][locale]}`;
-        doc
-          .font(fontFor(leftFooter, "regular"))
-          .fontSize(7.5)
-          .fillColor(palette.muted)
-          .text(leftFooter, margin, doc.page.height - 32, {
-            width: width * 0.65,
-            lineBreak: false,
-            align: "left",
-          });
-      }
-      const rightFooter = `${downloadedStamp} · ${helpCaptureInfo.sourceRevision.slice(0, 8)} · ${String(page + 1).padStart(2, "0")} / ${String(range.count).padStart(2, "0")}`;
-      doc
-        .font("Geist-Mono")
-        .fontSize(7.5)
-        .fillColor(palette.muted)
-        .text(rightFooter, margin, doc.page.height - 32, {
-          width,
-          lineBreak: false,
-          align: "right",
-        });
-      doc.page.margins.bottom = bottomMargin;
-    }
-    if (doc.bufferedPageRange().count !== range.count)
-      throw new Error("Handbook footer changed the page count");
     doc.end();
     await complete;
+    return emittedPages;
   } catch (error) {
     doc.unpipe(destination);
     doc.destroy();
     throw error;
   }
+}
+
+async function resolveExpectedTotalPages(
+  fonts: PdfFontBuffers,
+  audience: HelpHandbookId,
+  locale: HelpLocale,
+  downloadedAt: Date,
+  downloadedStamp: string,
+): Promise<{ cacheKey: string; expectedTotalPages: number }> {
+  const cacheKey = computeHelpPdfCacheKey(audience, locale);
+  const expectedTotalPages = await getOrComputeTotalPages(cacheKey, () =>
+    writeHelpPdfPassToStream(
+      createNullSink(),
+      fonts,
+      audience,
+      locale,
+      downloadedAt,
+      downloadedStamp,
+      { expectedTotalPages: null, measureOnly: true },
+    ),
+  );
+  return { cacheKey, expectedTotalPages };
 }
 
 export type RenderedHelpPdfStream = {
@@ -1054,9 +1306,17 @@ export async function renderHelpPdfToStream(
   downloadedAt: Date = new Date(),
   timeZone: string = DEFAULT_TIME_ZONE,
 ): Promise<RenderedHelpPdfStream> {
-  // Preload bundled fonts before creating the temporary file/stream so font
-  // load failures never leave an unwatched fs.WriteStream emitting errors.
-  await loadPdfFontBuffers();
+  // Preload bundled fonts and resolve deterministic page count before creating
+  // the temporary file/stream so failures never leave unwatched fs.WriteStreams.
+  const downloadedStamp = formatDownloadTimestamp(downloadedAt, timeZone);
+  const fonts = await loadPdfFontBuffers();
+  const { cacheKey, expectedTotalPages } = await resolveExpectedTotalPages(
+    fonts,
+    audience,
+    locale,
+    downloadedAt,
+    downloadedStamp,
+  );
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "shbs-help-pdf-"));
   const tempFile = path.join(tempDir, "handbook.pdf");
   const removeTempDir = () => {
@@ -1069,22 +1329,45 @@ export async function renderHelpPdfToStream(
   };
 
   let writer: ReturnType<typeof createWriteStream> | null = null;
-  try {
-    writer = createWriteStream(tempFile, { mode: 0o600 });
-    // Prevent uncaught 'error' events before writeHelpPdfToStream attaches its
-    // rejecting error listener (e.g. async open failure on ENOSPC/EMFILE).
-    writer.on("error", () => undefined);
+  const writeAttempt = async (expectedPages: number): Promise<number> => {
+    const activeWriter = createWriteStream(tempFile, { mode: 0o600 });
+    writer = activeWriter;
+    // Track the full write-stream lifecycle through `close` so async open errors
+    // and late post-`finish` flush/fd-close errors always reject instead of being
+    // silently swallowed.
+    const writerClosed = awaitWritableClose(activeWriter);
+    void writerClosed.catch(() => undefined);
     try {
-      await writeHelpPdfToStream(
-        writer,
+      const emittedPages = await writeHelpPdfPassToStream(
+        activeWriter,
+        fonts,
         audience,
         locale,
         downloadedAt,
-        timeZone,
+        downloadedStamp,
+        { expectedTotalPages: expectedPages },
       );
+      await writerClosed;
+      return emittedPages;
     } catch (error) {
-      writer.destroy();
+      activeWriter.destroy();
       throw error;
+    }
+  };
+
+  try {
+    let emittedPages = await writeAttempt(expectedTotalPages);
+    if (emittedPages !== expectedTotalPages) {
+      // Cache drifted (e.g., unusual timezone stamp wrapping); regenerate safely
+      // with the observed exact page count before serving the temp file.
+      setCachedPageCount(cacheKey, emittedPages);
+      const retryExpected = emittedPages;
+      emittedPages = await writeAttempt(retryExpected);
+      if (emittedPages !== retryExpected) {
+        throw new Error(
+          `Handbook PDF page count did not converge (expected ${retryExpected}, got ${emittedPages})`,
+        );
+      }
     }
     const { size: byteLength } = await stat(tempFile);
 
@@ -1143,8 +1426,11 @@ export async function renderHelpPdfToStream(
 
     return { stream, byteLength };
   } catch (error) {
-    if (writer && !writer.closed) {
-      writer.once("close", removeTempDir);
+    if (writer && !(writer as ReturnType<typeof createWriteStream>).closed) {
+      (writer as ReturnType<typeof createWriteStream>).once(
+        "close",
+        removeTempDir,
+      );
     } else {
       removeTempDir();
     }
@@ -1160,21 +1446,50 @@ export async function renderHelpPdf(
   downloadedAt: Date = new Date(),
   timeZone: string = DEFAULT_TIME_ZONE,
 ): Promise<Buffer> {
-  const passThrough = new PassThrough();
-  const chunks: Buffer[] = [];
-  let totalBytes = 0;
-  passThrough.on("data", (chunk: Buffer) => {
-    chunks.push(chunk);
-    totalBytes += chunk.byteLength;
-  });
-  await writeHelpPdfToStream(
-    passThrough,
+  const downloadedStamp = formatDownloadTimestamp(downloadedAt, timeZone);
+  const fonts = await loadPdfFontBuffers();
+  const { cacheKey, expectedTotalPages } = await resolveExpectedTotalPages(
+    fonts,
     audience,
     locale,
     downloadedAt,
-    timeZone,
+    downloadedStamp,
   );
-  const result = Buffer.concat(chunks, totalBytes);
-  chunks.length = 0;
-  return result;
+
+  const renderAttempt = async (
+    expectedPages: number,
+  ): Promise<{ buffer: Buffer; emittedPages: number }> => {
+    const passThrough = new PassThrough();
+    const chunks: Buffer[] = [];
+    let totalBytes = 0;
+    passThrough.on("data", (chunk: Buffer) => {
+      chunks.push(chunk);
+      totalBytes += chunk.byteLength;
+    });
+    const emittedPages = await writeHelpPdfPassToStream(
+      passThrough,
+      fonts,
+      audience,
+      locale,
+      downloadedAt,
+      downloadedStamp,
+      { expectedTotalPages: expectedPages },
+    );
+    const buffer = Buffer.concat(chunks, totalBytes);
+    chunks.length = 0;
+    return { buffer, emittedPages };
+  };
+
+  let attempt = await renderAttempt(expectedTotalPages);
+  if (attempt.emittedPages !== expectedTotalPages) {
+    setCachedPageCount(cacheKey, attempt.emittedPages);
+    const retryExpected = attempt.emittedPages;
+    attempt = await renderAttempt(retryExpected);
+    if (attempt.emittedPages !== retryExpected) {
+      throw new Error(
+        `Handbook PDF page count did not converge (expected ${retryExpected}, got ${attempt.emittedPages})`,
+      );
+    }
+  }
+  return attempt.buffer;
 }

@@ -91,9 +91,40 @@ function findStepForScreenshot(id: string) {
   return undefined;
 }
 
+type PdfKitInternalState = {
+  _font?: unknown;
+  _fontSize?: number;
+  _fillColor?: [PDFKit.Mixins.ColorValue, number | undefined];
+  _textOptions?: Record<string, unknown>;
+};
+
+export function accountSetupCaptureFingerprint(locale: HelpLocale): string {
+  const parts = [
+    accountSetupHandbookTitle[locale],
+    helpCaptureInfo.sourceRevision,
+    helpCaptureInfo.capturedAt,
+  ];
+  for (const figureId of [...ALLOWED_ONBOARDING_FIGURES].sort()) {
+    const screenshot = getHelpScreenshot(figureId, locale);
+    if (!screenshot) {
+      parts.push(`${figureId}:missing`);
+      continue;
+    }
+    const calloutDigest = (screenshot.callouts ?? [])
+      .map((c) => `${c.label[locale]}`)
+      .join(",");
+    parts.push(
+      `${figureId}:${screenshot.sha256}:${screenshot.viewport.width}x${screenshot.viewport.height}:${screenshot.captureMode ?? ""}:${calloutDigest}`,
+    );
+  }
+  return parts.join("|");
+}
+
 /**
  * Render the bilingual Account Setup & Program Conventions Guide directly into
  * `destination` using the shared cached Geist + Noto Sans SC font buffers.
+ * Streams page-by-page without `bufferPages: true`, drawing footers in
+ * `pageAdded` using the caller-provided deterministic `expectedTotalPages`.
  */
 export async function writeAccountSetupPdfToStream(
   destination: NodeJS.WritableStream,
@@ -101,7 +132,13 @@ export async function writeAccountSetupPdfToStream(
   locale: HelpLocale,
   downloadedAt: Date,
   downloadedStamp: string,
-): Promise<void> {
+  options?: {
+    expectedTotalPages?: number | null;
+    measureOnly?: boolean;
+  },
+): Promise<number> {
+  const expectedTotalPages = options?.expectedTotalPages ?? null;
+  const measureOnly = options?.measureOnly === true;
   const guide = accountSetupGuideContent;
   const pick = (value: HelpText) => value[locale];
   const text = (en: string, zh: string) => (locale === "zh" ? zh : en);
@@ -111,7 +148,7 @@ export async function writeAccountSetupPdfToStream(
   const doc = new PDFDocument({
     size: "A4",
     margin: 46,
-    bufferPages: true,
+    autoFirstPage: false,
     font: "",
     info: {
       Title: `SHBS — ${accountSetupHandbookTitle[locale]}`,
@@ -138,8 +175,88 @@ export async function writeAccountSetupPdfToStream(
 
   try {
     const margin = 46;
-    const width = doc.page.width - margin * 2;
     const sources = new Map<string, ReturnType<typeof getScreenshotSource>>();
+    let emittedPages = 0;
+    let drawingFooter = false;
+
+    const drawHairlineForWidth = (
+      y: number,
+      lineWidthPts: number,
+      color: string = palette.rule,
+    ) => {
+      doc.save();
+      doc
+        .moveTo(margin, y)
+        .lineTo(margin + lineWidthPts, y)
+        .lineWidth(0.5)
+        .stroke(color);
+      doc.restore();
+    };
+
+    doc.on("pageAdded", () => {
+      if (drawingFooter) {
+        throw new Error("Account setup handbook footer changed the page count");
+      }
+      emittedPages += 1;
+      if (expectedTotalPages === null) return;
+
+      drawingFooter = true;
+      const internal = doc as unknown as PdfKitInternalState;
+      const savedX = doc.x;
+      const savedY = doc.y;
+      const savedBottomMargin = doc.page.margins.bottom;
+      const savedFont = internal._font;
+      const savedFontSize = internal._fontSize;
+      const savedFillColor = internal._fillColor
+        ? ([...internal._fillColor] as [
+            PDFKit.Mixins.ColorValue,
+            number | undefined,
+          ])
+        : undefined;
+      const savedTextOptions = internal._textOptions;
+      const pageWidth = doc.page.width - margin * 2;
+      try {
+        doc.save();
+        doc.page.margins.bottom = 0;
+        const footerRuleY = doc.page.height - 36;
+        if (emittedPages > 1) {
+          drawHairlineForWidth(footerRuleY, pageWidth, palette.rule);
+          const leftFooter = `SHBS Peer Tutoring · ${accountSetupHandbookTitle[locale]}`;
+          doc
+            .font(fontFor(leftFooter, "regular"))
+            .fontSize(7.4)
+            .fillColor(palette.muted)
+            .text(leftFooter, margin, doc.page.height - 28, {
+              width: pageWidth * 0.62,
+              lineBreak: false,
+              align: "left",
+            });
+        }
+        const rightFooter = `${downloadedStamp} · ${helpCaptureInfo.sourceRevision.slice(0, 8)} · ${String(emittedPages).padStart(2, "0")} / ${String(expectedTotalPages).padStart(2, "0")}`;
+        doc
+          .font("Geist-Mono")
+          .fontSize(7.4)
+          .fillColor(palette.muted)
+          .text(rightFooter, margin, doc.page.height - 28, {
+            width: pageWidth,
+            lineBreak: false,
+            align: "right",
+          });
+        doc.restore();
+      } finally {
+        doc.page.margins.bottom = savedBottomMargin;
+        internal._font = savedFont;
+        if (savedFontSize !== undefined) internal._fontSize = savedFontSize;
+        internal._fillColor = savedFillColor;
+        internal._textOptions = savedTextOptions;
+        doc.x = savedX;
+        doc.y = savedY;
+        drawingFooter = false;
+      }
+    });
+
+    doc.addPage();
+    const width = doc.page.width - margin * 2;
 
     const remainingHeight = () => doc.page.maxY() - doc.y;
     const pageHeight = () => doc.page.maxY() - doc.page.margins.top;
@@ -156,13 +273,7 @@ export async function writeAccountSetupPdfToStream(
     };
 
     const drawHairline = (y: number, color: string = palette.rule) => {
-      doc.save();
-      doc
-        .moveTo(margin, y)
-        .lineTo(margin + width, y)
-        .lineWidth(0.5)
-        .stroke(color);
-      doc.restore();
+      drawHairlineForWidth(y, width, color);
     };
 
     const drawSectionHeader = (
@@ -632,144 +743,146 @@ export async function writeAccountSetupPdfToStream(
       const imageY = doc.y;
       const imageX = margin + (width - imageWidth) / 2;
 
-      doc.save();
-      doc.roundedRect(imageX, imageY, imageWidth, imageHeight, 4).clip();
-      doc.image(await readScreenshot(screenshot), margin, imageY, {
-        fit: [width, imageHeight],
-        align: "center",
-      });
-      doc.restore();
-
-      doc.save();
-      doc
-        .roundedRect(imageX, imageY, imageWidth, imageHeight, 4)
-        .lineWidth(0.5)
-        .stroke(palette.rule);
-      doc.restore();
-
-      for (const ann of annotations) {
-        if (!ann.leader) continue;
-        const x = (v: number) => imageX + v * scale;
-        const y = (v: number) => imageY + v * scale;
+      if (!measureOnly) {
         doc.save();
-        doc
-          .moveTo(x(ann.leader.from.x), y(ann.leader.from.y))
-          .lineTo(x(ann.leader.to.x), y(ann.leader.to.y))
-          .lineCap("round")
-          .lineWidth(Math.max(1.8, 4 * scale))
-          .stroke(annotationColors.backing);
-        doc
-          .moveTo(x(ann.leader.from.x), y(ann.leader.from.y))
-          .lineTo(x(ann.leader.to.x), y(ann.leader.to.y))
-          .lineCap("round")
-          .lineWidth(Math.max(0.8, 1.5 * scale))
-          .stroke(annotationColors.outline);
+        doc.roundedRect(imageX, imageY, imageWidth, imageHeight, 4).clip();
+        doc.image(await readScreenshot(screenshot), margin, imageY, {
+          fit: [width, imageHeight],
+          align: "center",
+        });
         doc.restore();
-      }
-      for (const ann of annotations) {
-        const x = (v: number) => imageX + v * scale;
-        const y = (v: number) => imageY + v * scale;
+
         doc.save();
         doc
-          .roundedRect(
-            x(ann.target.x),
-            y(ann.target.y),
-            ann.target.width * scale,
-            ann.target.height * scale,
-            Math.max(2, 6 * scale),
-          )
-          .fillOpacity(0.07)
-          .fill(annotationColors.outline);
+          .roundedRect(imageX, imageY, imageWidth, imageHeight, 4)
+          .lineWidth(0.5)
+          .stroke(palette.rule);
         doc.restore();
-        doc.save();
-        doc
-          .roundedRect(
-            x(ann.target.x),
-            y(ann.target.y),
-            ann.target.width * scale,
-            ann.target.height * scale,
-            Math.max(2, 6 * scale),
-          )
-          .lineWidth(Math.max(1.1, 2.2 * scale))
-          .stroke(annotationColors.outline);
-        if (ann.showLabel) {
+
+        for (const ann of annotations) {
+          if (!ann.leader) continue;
+          const x = (v: number) => imageX + v * scale;
+          const y = (v: number) => imageY + v * scale;
+          doc.save();
+          doc
+            .moveTo(x(ann.leader.from.x), y(ann.leader.from.y))
+            .lineTo(x(ann.leader.to.x), y(ann.leader.to.y))
+            .lineCap("round")
+            .lineWidth(Math.max(1.8, 4 * scale))
+            .stroke(annotationColors.backing);
+          doc
+            .moveTo(x(ann.leader.from.x), y(ann.leader.from.y))
+            .lineTo(x(ann.leader.to.x), y(ann.leader.to.y))
+            .lineCap("round")
+            .lineWidth(Math.max(0.8, 1.5 * scale))
+            .stroke(annotationColors.outline);
+          doc.restore();
+        }
+        for (const ann of annotations) {
+          const x = (v: number) => imageX + v * scale;
+          const y = (v: number) => imageY + v * scale;
+          doc.save();
           doc
             .roundedRect(
-              x(ann.label.x),
-              y(ann.label.y),
-              ann.label.width * scale,
-              ann.label.height * scale,
-              Math.max(2.5, 9 * scale),
+              x(ann.target.x),
+              y(ann.target.y),
+              ann.target.width * scale,
+              ann.target.height * scale,
+              Math.max(2, 6 * scale),
             )
-            .lineWidth(Math.max(0.9, 1.8 * scale))
-            .fillAndStroke(annotationColors.ink, annotationColors.backing);
-          const badgeX = ann.label.x + ann.padding + ann.badgeSize / 2;
-          const badgeY = ann.label.y + ann.label.height / 2;
+            .fillOpacity(0.07)
+            .fill(annotationColors.outline);
+          doc.restore();
+          doc.save();
           doc
-            .circle(x(badgeX), y(badgeY), (ann.badgeSize / 2) * scale)
-            .fill(annotationColors.accent);
-          doc
-            .font("Geist-SemiBold")
-            .fontSize(ann.fontSize * 0.9 * scale)
-            .fillColor(annotationColors.text)
-            .text(
-              String(ann.number),
-              x(badgeX - ann.badgeSize / 2),
-              y(badgeY - ann.fontSize * 0.54),
-              {
-                width: ann.badgeSize * scale,
-                align: "center",
-                lineBreak: false,
-              },
-            );
-          for (const [lineIdx, line] of ann.lines.entries()) {
+            .roundedRect(
+              x(ann.target.x),
+              y(ann.target.y),
+              ann.target.width * scale,
+              ann.target.height * scale,
+              Math.max(2, 6 * scale),
+            )
+            .lineWidth(Math.max(1.1, 2.2 * scale))
+            .stroke(annotationColors.outline);
+          if (ann.showLabel) {
             doc
-              .font(fontFor(line, "medium"))
-              .fontSize(ann.fontSize * scale)
+              .roundedRect(
+                x(ann.label.x),
+                y(ann.label.y),
+                ann.label.width * scale,
+                ann.label.height * scale,
+                Math.max(2.5, 9 * scale),
+              )
+              .lineWidth(Math.max(0.9, 1.8 * scale))
+              .fillAndStroke(annotationColors.ink, annotationColors.backing);
+            const badgeX = ann.label.x + ann.padding + ann.badgeSize / 2;
+            const badgeY = ann.label.y + ann.label.height / 2;
+            doc
+              .circle(x(badgeX), y(badgeY), (ann.badgeSize / 2) * scale)
+              .fill(annotationColors.accent);
+            doc
+              .font("Geist-SemiBold")
+              .fontSize(ann.fontSize * 0.9 * scale)
               .fillColor(annotationColors.text)
               .text(
-                line,
-                x(ann.label.x + ann.padding * 2 + ann.badgeSize),
-                y(
-                  ann.label.y +
-                    ann.padding +
-                    lineIdx * ann.lineHeight -
-                    ann.fontSize * 0.14,
-                ),
-                { lineBreak: false },
+                String(ann.number),
+                x(badgeX - ann.badgeSize / 2),
+                y(badgeY - ann.fontSize * 0.54),
+                {
+                  width: ann.badgeSize * scale,
+                  align: "center",
+                  lineBreak: false,
+                },
               );
+            for (const [lineIdx, line] of ann.lines.entries()) {
+              doc
+                .font(fontFor(line, "medium"))
+                .fontSize(ann.fontSize * scale)
+                .fillColor(annotationColors.text)
+                .text(
+                  line,
+                  x(ann.label.x + ann.padding * 2 + ann.badgeSize),
+                  y(
+                    ann.label.y +
+                      ann.padding +
+                      lineIdx * ann.lineHeight -
+                      ann.fontSize * 0.14,
+                  ),
+                  { lineBreak: false },
+                );
+            }
           }
+          doc.restore();
         }
-        doc.restore();
-      }
-      for (const ann of annotations) {
-        const x = (v: number) => imageX + v * scale;
-        const y = (v: number) => imageY + v * scale;
-        const r = Math.max(6, ann.targetBadge.radius * scale);
-        const fs = Math.max(6.8, ann.fontSize * 0.85 * scale);
-        const cx = Math.max(
-          imageX + r,
-          Math.min(x(ann.targetBadge.x), imageX + imageWidth - r),
-        );
-        const cy = Math.max(
-          imageY + r,
-          Math.min(y(ann.targetBadge.y), imageY + imageHeight - r),
-        );
-        doc.save();
-        doc
-          .circle(cx, cy, r)
-          .lineWidth(Math.max(1, 2 * scale))
-          .fillAndStroke(annotationColors.accent, annotationColors.backing);
-        doc
-          .font("Geist-SemiBold")
-          .fontSize(fs)
-          .fillColor(annotationColors.text)
-          .text(String(ann.number), cx - r, cy - fs * 0.58, {
-            width: r * 2,
-            align: "center",
-            lineBreak: false,
-          });
-        doc.restore();
+        for (const ann of annotations) {
+          const x = (v: number) => imageX + v * scale;
+          const y = (v: number) => imageY + v * scale;
+          const r = Math.max(6, ann.targetBadge.radius * scale);
+          const fs = Math.max(6.8, ann.fontSize * 0.85 * scale);
+          const cx = Math.max(
+            imageX + r,
+            Math.min(x(ann.targetBadge.x), imageX + imageWidth - r),
+          );
+          const cy = Math.max(
+            imageY + r,
+            Math.min(y(ann.targetBadge.y), imageY + imageHeight - r),
+          );
+          doc.save();
+          doc
+            .circle(cx, cy, r)
+            .lineWidth(Math.max(1, 2 * scale))
+            .fillAndStroke(annotationColors.accent, annotationColors.backing);
+          doc
+            .font("Geist-SemiBold")
+            .fontSize(fs)
+            .fillColor(annotationColors.text)
+            .text(String(ann.number), cx - r, cy - fs * 0.58, {
+              width: r * 2,
+              align: "center",
+              lineBreak: false,
+            });
+          doc.restore();
+        }
       }
 
       doc.x = margin;
@@ -1520,46 +1633,9 @@ export async function writeAccountSetupPdfToStream(
       }
     }
 
-    // =========================================================================
-    // PAGE FOOTERS (NEVER ALTERS PAGE COUNT)
-    // =========================================================================
-    const range = doc.bufferedPageRange();
-    for (let page = range.start; page < range.start + range.count; page++) {
-      doc.switchToPage(page);
-      const bottomMargin = doc.page.margins.bottom;
-      doc.page.margins.bottom = 0;
-      const footerRuleY = doc.page.height - 36;
-      if (page > range.start) {
-        drawHairline(footerRuleY, palette.rule);
-        const leftFooter = `SHBS Peer Tutoring · ${accountSetupHandbookTitle[locale]}`;
-        doc
-          .font(fontFor(leftFooter, "regular"))
-          .fontSize(7.4)
-          .fillColor(palette.muted)
-          .text(leftFooter, margin, doc.page.height - 28, {
-            width: width * 0.62,
-            lineBreak: false,
-            align: "left",
-          });
-      }
-      const rightFooter = `${downloadedStamp} · ${helpCaptureInfo.sourceRevision.slice(0, 8)} · ${String(page + 1).padStart(2, "0")} / ${String(range.count).padStart(2, "0")}`;
-      doc
-        .font("Geist-Mono")
-        .fontSize(7.4)
-        .fillColor(palette.muted)
-        .text(rightFooter, margin, doc.page.height - 28, {
-          width,
-          lineBreak: false,
-          align: "right",
-        });
-      doc.page.margins.bottom = bottomMargin;
-    }
-    if (doc.bufferedPageRange().count !== range.count) {
-      throw new Error("Account setup handbook footer changed the page count");
-    }
-
     doc.end();
     await complete;
+    return emittedPages;
   } catch (error) {
     doc.unpipe(destination);
     doc.destroy();

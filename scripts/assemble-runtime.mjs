@@ -22,6 +22,7 @@ const EXCLUDED_RUNTIME_PACKAGES = new Set([
   "@electric-sql/pglite-tools",
   "@electric-sql/pglite-socket",
   "elkjs",
+  "@prisma/client",
   "@prisma/query-plan-executor",
   "@prisma/streams-local",
   "mysql2",
@@ -35,7 +36,7 @@ const MIGRATION_AND_RUNTIME_ROOT_PACKAGES = [
   "prisma",
   "@prisma/config",
   "@prisma/engines",
-  "@prisma/client",
+  "@prisma/client-runtime-utils",
   "@prisma/adapter-pg",
   "dotenv",
   "pg",
@@ -44,10 +45,41 @@ const MIGRATION_AND_RUNTIME_ROOT_PACKAGES = [
 const NON_POSTGRES_PRISMA_DIALECT_RE =
   /^(?:@prisma\/client\/runtime|prisma\/build)\/query_compiler_(?:fast|small)_bg\.(?:mysql|sqlite|sqlserver|cockroachdb)\./;
 
+const PRISMA_BUILD_UNUSED_FILES_RE =
+  /^prisma\/build\/(?:schema_engine_bg\.wasm|query_compiler_(?:fast|small)_bg\.postgresql\.(?:wasm|js|mjs))$/;
+
 const PRISMA_STUDIO_BUILD_FILES = new Set([
   "prisma/build/studio.js",
   "prisma/build/studio.css",
   "prisma/build/xdg-open",
+]);
+
+const PRUNED_PDFKIT_BUILD_FILES = new Set([
+  "pdfkit/js/pdfkit.browser.js",
+  "pdfkit/js/pdfkit.browser.mjs",
+  "pdfkit/js/pdfkit.browser.old.js",
+  "pdfkit/js/pdfkit.browser.old.mjs",
+  "pdfkit/js/pdfkit.old.js",
+  "pdfkit/js/pdfkit.standalone.js",
+]);
+
+const PRUNED_FONTKIT_BUILD_FILES = new Set([
+  "fontkit/dist/browser.cjs",
+  "fontkit/dist/browser-module.mjs",
+]);
+
+const PRUNED_GENERATED_PRISMA_FILES = new Set([
+  "generated/prisma/query_compiler_fast_bg.wasm",
+  "generated/prisma/edge.js",
+  "generated/prisma/edge.mjs",
+  "generated/prisma/index-browser.js",
+  "generated/prisma/index-browser.mjs",
+  "generated/prisma/wasm-edge-light-loader.mjs",
+  "generated/prisma/wasm-worker-loader.mjs",
+  "generated/prisma/runtime/index-browser.js",
+  "generated/prisma/runtime/index-browser.mjs",
+  "generated/prisma/runtime/wasm-compiler-edge.js",
+  "generated/prisma/runtime/wasm-compiler-edge.mjs",
 ]);
 
 function toPosix(relative) {
@@ -95,7 +127,10 @@ export function isPrunedRuntimeNodeModuleFile(posixRelative) {
     if (nested && isExcludedRuntimePackage(nested)) return true;
   }
   if (NON_POSTGRES_PRISMA_DIALECT_RE.test(posixRelative)) return true;
+  if (PRISMA_BUILD_UNUSED_FILES_RE.test(posixRelative)) return true;
   if (PRISMA_STUDIO_BUILD_FILES.has(posixRelative)) return true;
+  if (PRUNED_PDFKIT_BUILD_FILES.has(posixRelative)) return true;
+  if (PRUNED_FONTKIT_BUILD_FILES.has(posixRelative)) return true;
   if (
     posixRelative === "@prisma/studio-core/dist/ui" ||
     posixRelative.startsWith("@prisma/studio-core/dist/ui/") ||
@@ -103,13 +138,17 @@ export function isPrunedRuntimeNodeModuleFile(posixRelative) {
       posixRelative,
     ) ||
     posixRelative === "@prisma/dev/dist/runtime-assets" ||
-    posixRelative.startsWith("@prisma/dev/dist/runtime-assets/")
+    posixRelative.startsWith("@prisma/dev/dist/runtime-assets/") ||
+    posixRelative === "@prisma/get-platform/dist/test-utils" ||
+    posixRelative.startsWith("@prisma/get-platform/dist/test-utils/")
   ) {
     return true;
   }
   if (
     posixRelative === "effect/src" ||
-    posixRelative.startsWith("effect/src/")
+    posixRelative.startsWith("effect/src/") ||
+    posixRelative === "effect/dist/esm" ||
+    posixRelative.startsWith("effect/dist/esm/")
   ) {
     return true;
   }
@@ -125,14 +164,39 @@ export function isPrunedRuntimeNodeModuleFile(posixRelative) {
 }
 
 /**
+ * Return true if a POSIX app-relative path under `generated/prisma/` is a
+ * non-runtime TypeScript declaration, unused raw edge/worker WASM binary, or
+ * edge/browser/worker variant safe to omit from the Node.js production image.
+ * Always retains Node runtime entrypoints (`index.js`, `default.js`,
+ * `client.js`, `runtime/client.js`, `query_compiler_fast_bg.js`,
+ * `query_compiler_fast_bg.wasm-base64.js`, `package.json`, `schema.prisma`).
+ */
+export function isPrunedGeneratedPrismaFile(posixAppPath) {
+  if (!posixAppPath || !posixAppPath.startsWith("generated/prisma/")) {
+    return false;
+  }
+  if (
+    posixAppPath.endsWith(".d.ts") ||
+    posixAppPath.endsWith(".d.mts") ||
+    posixAppPath.endsWith(".d.cts")
+  ) {
+    return true;
+  }
+  return PRUNED_GENERATED_PRISMA_FILES.has(posixAppPath);
+}
+
+/**
  * Audit predicate for `compare-runtime-images.mjs`: only explicitly pruned bloat
- * paths strictly under `node_modules/` (matching `isPrunedRuntimeNodeModuleFile`
- * or excluded scope directories such as `node_modules/@types`) may be removed.
- * Retained runtime dependencies, application code, static assets, public fonts,
- * generated Prisma client, migrations, operator CLIs, and `entrypoint.sh` must
- * remain 100% present and byte-identical.
+ * paths under `node_modules/` (matching `isPrunedRuntimeNodeModuleFile` or
+ * excluded scope directories such as `node_modules/@types`) and tightly scoped
+ * non-runtime `generated/prisma/` artifacts (`isPrunedGeneratedPrismaFile`) may
+ * be removed. All other application code, static assets, public fonts, retained
+ * Node generated Prisma files, migrations, operator CLIs, and `entrypoint.sh`
+ * must remain 100% present and byte-identical.
  */
 export function isAllowlistedRemovedRuntimePath(posixAppPath) {
+  if (!posixAppPath) return false;
+  if (isPrunedGeneratedPrismaFile(posixAppPath)) return true;
   if (!posixAppPath.startsWith("node_modules/")) return false;
   const rel = posixAppPath.slice("node_modules/".length);
   if (!rel) return false;
@@ -420,8 +484,10 @@ function collectSelectedProductionModules(productionModulesRoot, selectedPackage
   return entries;
 }
 
-function pruneEmptyDirectories(entries) {
+function pruneEmptyDirectories(entries, scopePrefixPosix = null) {
   // Remove directories created solely as ancestors of pruned files (never root "").
+  // When `scopePrefixPosix` is provided, only empty directories strictly under
+  // that prefix are eligible for removal so unrelated empty app directories survive.
   const nonEmptyDirs = new Set([""]);
   for (const [relative, entry] of entries) {
     if (entry.type !== "directory") {
@@ -436,7 +502,14 @@ function pruneEmptyDirectories(entries) {
   }
   const result = new Map();
   for (const [relative, entry] of entries) {
-    if (entry.type === "directory" && !nonEmptyDirs.has(relative)) continue;
+    if (entry.type === "directory" && !nonEmptyDirs.has(relative)) {
+      if (
+        scopePrefixPosix === null ||
+        toPosix(relative).startsWith(scopePrefixPosix)
+      ) {
+        continue;
+      }
+    }
     result.set(relative, entry);
   }
   return result;
@@ -594,6 +667,16 @@ export function planRuntimeAssembly(
       regularRuntimeSource(appRoot, file);
       addFileEntry(app, appRoot, file);
     }
+    // Prune non-runtime generated/prisma artifacts across the final consolidated
+    // app inventory (covering both Next standalone traced files and appRoot),
+    // scoping empty-directory cleanup to generated/prisma/ so unrelated empty
+    // application directories remain intact.
+    for (const relative of [...app.keys()]) {
+      if (isPrunedGeneratedPrismaFile(toPosix(relative))) {
+        app.delete(relative);
+      }
+    }
+    finalApp = pruneEmptyDirectories(app, "generated/prisma/");
   } else {
     if (operatorRoot !== null) {
       finalApp = overlay(app, operatorEntriesFor(operatorRoot));
