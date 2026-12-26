@@ -1,3 +1,4 @@
+import type { QueryKey } from "@tanstack/react-query";
 import { settleRefreshes } from "./settle-refreshes";
 import { invalidateWorkloads } from "./workload-cache";
 import {
@@ -9,8 +10,11 @@ import {
  * pairing membership together. Keep these invalidations shared across decision screens. */
 type RefreshOptions = {
   reportErrors?: boolean;
-  /** Skip invalidating `utils.admin.tutees` when the caller refreshes it directly via `refreshAndRead`. */
+  /** Skip invalidating `utils.admin.tutees` entirely. */
   skipTutees?: boolean;
+  /** Exclude one exact `admin.tutees` query key that the caller fetches directly via `refreshAndRead`
+   * while still invalidating and awaiting any other cached variants under the `admin.tutees` prefix. */
+  excludeTuteesKey?: QueryKey;
 };
 type Invalidator = InvalidationTarget;
 export function invalidateTuteeViews(
@@ -29,8 +33,20 @@ export function invalidateTuteeViews(
 ) {
   // Optional reporting preserves React Query's wait for every matching read.
   return settleRefreshes([
+    ...(options?.skipTutees
+      ? []
+      : [
+          () =>
+            options?.reportErrors
+              ? invalidateAndReport(
+                  utils.admin.tutees,
+                  options.excludeTuteesKey
+                    ? { excludeKey: options.excludeTuteesKey }
+                    : undefined,
+                )
+              : utils.admin.tutees.invalidate(),
+        ]),
     ...[
-      ...(options?.skipTutees ? [] : [utils.admin.tutees]),
       utils.admin.tuteeStats,
       utils.admin.pairings,
       utils.admin.accounts,

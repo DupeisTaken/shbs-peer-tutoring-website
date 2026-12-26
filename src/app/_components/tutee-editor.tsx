@@ -46,6 +46,7 @@ import {
   refreshAndRead,
   resolveTrpcQueryKey,
 } from "~/lib/invalidate-refresh";
+import { settleRefreshes } from "~/lib/settle-refreshes";
 import { GRADUATED_GRADE } from "~/lib/academics";
 import { CombineRecords } from "./combine-records";
 import { DisclosureSection } from "./ui/disclosure-section";
@@ -162,31 +163,28 @@ function TuteeProfileForm({
     setReloading(true);
     setReloadError(null);
     try {
-      // Adopt the final authorized roster fence in a single fetch while
-      // invalidating distinct sibling views in parallel (no duplicate tutees fetch
-      // and no spreading of tRPC Proxy objects).
-      const rows = await refreshAndRead(
-        utils.admin.tutees,
-        undefined,
-        afterSave
-          ? [
-              async () => {
-                await invalidateTuteeViews(utils, {
-                  reportErrors: true,
-                  skipTutees: true,
-                });
-              },
-              () => invalidateAndReport(utils.admin.tutors),
-              ...(utils.admin?.accountAcademics
-                ? [() => invalidateAndReport(utils.admin.accountAcademics)]
-                : []),
-            ]
-          : [],
-        {
-          queryClient,
-          queryKey: resolveTrpcQueryKey(api.admin.tutees, undefined),
-        },
-      );
+      const tuteesQueryKey = resolveTrpcQueryKey(api.admin.tutees, undefined);
+      if (afterSave) {
+        // Settle sibling invalidations (and any distinct `admin.tutees` input variants,
+        // excluding the exact key fetched below to prevent double-fetching) before
+        // adopting the fresh row so failed invalidations never fire a premature fetch.
+        await settleRefreshes([
+          async () => {
+            await invalidateTuteeViews(utils, {
+              reportErrors: true,
+              excludeTuteesKey: tuteesQueryKey,
+            });
+          },
+          () => invalidateAndReport(utils.admin.tutors),
+          ...(utils.admin?.accountAcademics
+            ? [() => invalidateAndReport(utils.admin.accountAcademics)]
+            : []),
+        ]);
+      }
+      const rows = await refreshAndRead(utils.admin.tutees, undefined, [], {
+        queryClient,
+        queryKey: tuteesQueryKey,
+      });
       const latest = rows.find((item) => item.id === row.id);
       if (!latest) throw new Error(common("uiPatterns.loadFailed"));
       applySnapshot(latest);

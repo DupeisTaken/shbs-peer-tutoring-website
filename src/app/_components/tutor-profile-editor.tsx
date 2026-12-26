@@ -19,6 +19,7 @@ import {
   refreshAndRead,
   resolveTrpcQueryKey,
 } from "~/lib/invalidate-refresh";
+import { settleRefreshes } from "~/lib/settle-refreshes";
 
 import { useTranslations } from "next-intl";
 import { QueryClientContext } from "@tanstack/react-query";
@@ -148,24 +149,29 @@ function TutorProfileForm({
     setReloading(true);
     setReloadError(null);
     try {
+      const tutorsQueryKey = resolveTrpcQueryKey(api.admin.tutors, undefined);
+      if (afterSave) {
+        // Settle sibling invalidations (and any distinct `admin.tutors` input variants,
+        // excluding the exact key fetched below to prevent double-fetching) before
+        // adopting the fresh row so failed invalidations never fire a premature fetch.
+        await settleRefreshes([
+          () =>
+            invalidateAndReport(
+              utils.admin.tutors,
+              tutorsQueryKey ? { excludeKey: tutorsQueryKey } : undefined,
+            ),
+          () => invalidateAndReport(utils.admin.tutees),
+          () => invalidateAndReport(utils.admin.accounts),
+          ...(utils.admin?.accountAcademics
+            ? [() => invalidateAndReport(utils.admin.accountAcademics)]
+            : []),
+        ]);
+      }
       // Account mirrors may advance the fence after the initial roster write.
-      const rows = await refreshAndRead(
-        utils.admin.tutors,
-        undefined,
-        afterSave
-          ? [
-              () => invalidateAndReport(utils.admin.tutees),
-              () => invalidateAndReport(utils.admin.accounts),
-              ...(utils.admin?.accountAcademics
-                ? [() => invalidateAndReport(utils.admin.accountAcademics)]
-                : []),
-            ]
-          : [],
-        {
-          queryClient,
-          queryKey: resolveTrpcQueryKey(api.admin.tutors, undefined),
-        },
-      );
+      const rows = await refreshAndRead(utils.admin.tutors, undefined, [], {
+        queryClient,
+        queryKey: tutorsQueryKey,
+      });
       const latest = rows.find((item) => item.id === row.id);
       if (!latest) throw new Error(t("uiPatterns.loadFailed"));
       applySnapshot(latest);

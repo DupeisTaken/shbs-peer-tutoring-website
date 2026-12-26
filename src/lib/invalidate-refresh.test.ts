@@ -497,3 +497,58 @@ it("invalidateTuteeViews supports skipTutees with Proxy-backed tRPC utilities (w
   expect(calls).toContain("admin.accounts");
   expect(calls).toContain("tuteeHistory");
 });
+
+it("invalidateTuteeViews with excludeTuteesKey skips the exact fetched key while invalidating distinct tutees variants", async () => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const exactKey = [["admin", "tutees"], { type: "query" }] as const;
+  const pageKey = [["admin", "tutees"], { input: { page: 2 }, type: "query" }] as const;
+  const exactFn = vi.fn(async () => ["exact-fresh"]);
+  const pageFn = vi.fn(async () => ["page-fresh"]);
+  const exactObserver = new QueryObserver(client, {
+    queryKey: exactKey,
+    queryFn: exactFn,
+    initialData: ["exact-cached"],
+    staleTime: Infinity,
+  });
+  const pageObserver = new QueryObserver(client, {
+    queryKey: pageKey,
+    queryFn: pageFn,
+    initialData: ["page-cached"],
+    staleTime: Infinity,
+  });
+  const stops = [
+    exactObserver.subscribe(() => undefined),
+    pageObserver.subscribe(() => undefined),
+  ];
+  const noopTarget: InvalidationTarget = {
+    invalidate: async () => undefined,
+  };
+  try {
+    await invalidateTuteeViews(
+      {
+        admin: {
+          tutees: {
+            invalidate: (_input, filters, options) =>
+              client.invalidateQueries(
+                { queryKey: [["admin", "tutees"]], ...filters },
+                options,
+              ),
+          },
+          tuteeStats: noopTarget,
+          pairings: noopTarget,
+          accounts: noopTarget,
+        },
+        tuteeHistory: noopTarget,
+      },
+      { reportErrors: true, excludeTuteesKey: exactKey },
+    );
+    expect(exactFn).not.toHaveBeenCalled();
+    expect(pageFn).toHaveBeenCalledTimes(1);
+    expect(pageObserver.getCurrentResult().data).toEqual(["page-fresh"]);
+  } finally {
+    for (const stop of stops) stop();
+    client.clear();
+  }
+});

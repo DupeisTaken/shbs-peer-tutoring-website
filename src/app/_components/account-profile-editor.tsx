@@ -21,6 +21,7 @@ import {
   refreshAndRead,
   resolveTrpcQueryKey,
 } from "~/lib/invalidate-refresh";
+import { settleRefreshes } from "~/lib/settle-refreshes";
 
 import { SchoolDeparturePanel } from "./school-departure";
 import { MembershipEditor } from "./membership-editor";
@@ -158,26 +159,39 @@ function AccountProfileForm({
     setReloading(true);
     setReloadError(null);
     try {
+      const accountsQueryKey = resolveTrpcQueryKey(
+        api.admin.accounts,
+        undefined,
+      );
+      if (afterSave) {
+        // Settle sibling invalidations (and any distinct `admin.accounts` input variants,
+        // excluding the exact key fetched below to prevent double-fetching) before
+        // adopting the fresh row so failed invalidations never fire a premature fetch.
+        await settleRefreshes([
+          () =>
+            invalidateAndReport(
+              utils.admin.accounts,
+              accountsQueryKey ? { excludeKey: accountsQueryKey } : undefined,
+            ),
+          () => invalidateAndReport(utils.admin.tutors),
+          () => invalidateAndReport(utils.admin.tutees),
+          () => invalidateAndReport(utils.tuteeHistory),
+          () => invalidateAndReport(utils.account.me),
+          ...(utils.admin?.accountAcademics
+            ? [() => invalidateAndReport(utils.admin.accountAcademics)]
+            : []),
+          ...(utils.admin?.accountDetails
+            ? [() => invalidateAndReport(utils.admin.accountDetails)]
+            : []),
+        ]);
+      }
       const accounts = await refreshAndRead(
         utils.admin.accounts,
         undefined,
-        afterSave
-          ? [
-              () => invalidateAndReport(utils.admin.tutors),
-              () => invalidateAndReport(utils.admin.tutees),
-              () => invalidateAndReport(utils.tuteeHistory),
-              () => invalidateAndReport(utils.account.me),
-              ...(utils.admin?.accountAcademics
-                ? [() => invalidateAndReport(utils.admin.accountAcademics)]
-                : []),
-              ...(utils.admin?.accountDetails
-                ? [() => invalidateAndReport(utils.admin.accountDetails)]
-                : []),
-            ]
-          : [],
+        [],
         {
           queryClient,
-          queryKey: resolveTrpcQueryKey(api.admin.accounts, undefined),
+          queryKey: accountsQueryKey,
         },
       );
       const latest =

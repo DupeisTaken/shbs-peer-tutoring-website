@@ -28,7 +28,6 @@ type SubmittedTranslation = {
   intent: string;
   actorId: string;
   published: boolean;
-  queryKey: ReturnType<typeof getQueryKey>;
   refresh: () => Promise<unknown>;
 };
 /** A dedicated translator surface avoids granting access to structural publishing controls. */
@@ -156,18 +155,6 @@ export function TranslationComposer({
   });
   const queryClient = useContext(QueryClientContext);
   const utils = api.useUtils();
-  const destinationQueryKey =
-    kind === "content"
-      ? (resolveTrpcQueryKey(api.home.content, { locale }) ??
-        getQueryKey(api.home.content, { locale }, "query"))
-      : kind === "news"
-        ? (resolveTrpcQueryKey(api.home.news, undefined) ??
-          getQueryKey(api.home.news, undefined, "query"))
-        : kind === "sections"
-          ? (resolveTrpcQueryKey(api.home.sections, undefined) ??
-            getQueryKey(api.home.sections, undefined, "query"))
-          : (resolveTrpcQueryKey(api.home.pages, undefined) ??
-            getQueryKey(api.home.pages, undefined, "query"));
   const refreshDestination = async () => {
     const data =
       kind === "content"
@@ -201,11 +188,11 @@ export function TranslationComposer({
         !synchronizationAllowed.current
       )
         throw new Error(editor("acceptedRefreshFailed"));
-      // Exclude the exact submitted destination key from the broad `home`
-      // invalidation so `origin.refresh()` reads it ONCE (never double-fetching).
+      // Wait for active `home` and review invalidations to settle before reading
+      // the captured origin so active reads complete ahead of origin recovery.
       const invalidations = await Promise.allSettled([
         invalidateAndReport(utils.translationReview.list),
-        invalidateAndReport(utils.home, { excludeKey: origin.queryKey }),
+        invalidateAndReport(utils.home),
       ]);
       if (
         currentActor.current !== origin.actorId ||
@@ -487,7 +474,6 @@ export function TranslationComposer({
           intent,
           actorId: me.data!.id,
           published: access.publish,
-          queryKey: destinationQueryKey,
           refresh: refreshDestination,
         };
         submitted.current = origin;

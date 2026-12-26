@@ -1084,7 +1084,9 @@ it.each(([
         academicSyncedCleanProfile ? 2 : 1,
       );
       if (academicSyncedCleanProfile) {
-        expect(mock.refreshTutees).not.toHaveBeenCalled();
+        // Profile save ran invalidateTuteeViews once (with excludeTuteesKey);
+        // the subsequent academic sync adopted via fetchTutees without a second invalidation.
+        expect(mock.refreshTutees).toHaveBeenCalledTimes(1);
       }
     }
     await flushMutationJobs();
@@ -1175,7 +1177,7 @@ it.each(["outer", "nested"] as const)(
   async (group) => {
     const ui = mountLinked(true),
       held = deferred();
-    mock.fetchTutees.mockRejectedValue(new Error("Roster refresh failed"));
+    mock.refreshTutees.mockRejectedValue(new Error("Roster refresh failed"));
     const delayed =
       group === "outer" ? mock.refreshTutors : mock.refreshTuteeStats;
     delayed.mockReturnValue(held.promise);
@@ -1226,7 +1228,7 @@ it("owns two active query reads under one invalidation prefix until the held rea
     heldObserver.subscribe(() => undefined),
   ];
   try {
-    mock.refreshTuteeStats.mockImplementation(
+    mock.refreshTutees.mockImplementation(
       (
         _input: undefined,
         filters?: QueryFilters,
