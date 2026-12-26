@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState, useRef, useEffect, useId, useLayoutEffect } from "react";
 import { useFormatter, useTranslations } from "next-intl";
 import { useQueryClient } from "@tanstack/react-query";
@@ -9,10 +10,13 @@ import { trpcQueryKey } from "~/lib/trpc-query-key";
 import { Button } from "~/app/_components/ui/button";
 import { AcademicError } from "~/app/_components/academic-error";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
-import { StatePanel } from "~/app/_components/ui/patterns";
+import { InlineNotice, StatePanel } from "~/app/_components/ui/patterns";
 import { StatusToast } from "~/app/_components/ui/top-toast";
 import { useActionReview } from "~/app/_components/ui/action-review";
 import { useSessionAccessDenied } from "~/app/_components/session-view-state";
+import { useUnsavedChangesGuard } from "~/app/_components/use-unsaved-changes-guard";
+import { useSafeLocale } from "~/app/_components/use-safe-locale";
+import { localizeAccountError } from "~/lib/account-error-message";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { formatSchoolHours } from "~/lib/school-hours-format";
 
@@ -33,9 +37,17 @@ const BUCKETS: { value: Headcount; label: string }[] = [
  */
 export default function PatrolPage() {
   const programFormat = useFormatter();
+  const locale = useSafeLocale();
   const t = useTranslations();
   const fieldId = useId();
   const queryClient = useQueryClient();
+  const routeSheetRef = useRef<HTMLElement>(null);
+  const submitButtonRef = useRef<HTMLButtonElement>(null);
+  const membershipAdmitted = useRef(false);
+  const toolbarButtonRefs = useRef(new Map<string, HTMLButtonElement>());
+  const [focusedBucket, setFocusedBucket] = useState<Record<string, number>>(
+    {},
+  );
   const [deniedState, setDeniedState] = useState({
     status: false,
     config: false,
@@ -146,6 +158,9 @@ export default function PatrolPage() {
   useEffect(() => {
     if (draftRevoked) lastSubmission.current = null;
   }, [draftRevoked]);
+  useUnsavedChangesGuard(
+    !draftRevoked && (Object.keys(counts).length > 0 || note.trim().length > 0),
+  );
 
   const [submitSeq, setSubmitSeq] = useState(0);
   const [recallSaved, setRecallSaved] = useState(false);
@@ -157,11 +172,17 @@ export default function PatrolPage() {
       setRecallSaved(true);
       await refetchStatus();
     },
+    onSettled: () => {
+      membershipAdmitted.current = false;
+    },
   });
   const reentry = api.crew.requestReentry.useMutation({
     onSuccess: async () => {
       setReentrySaved(true);
       await refetchStatus();
+    },
+    onSettled: () => {
+      membershipAdmitted.current = false;
     },
   });
   const membershipBusy =
@@ -248,10 +269,19 @@ export default function PatrolPage() {
 
   const submit = api.crew.submitPatrol.useMutation({
     onSuccess: async () => {
+      const shouldHandoffFocus =
+        !document.activeElement ||
+        document.activeElement === document.body ||
+        document.activeElement === submitButtonRef.current;
       lastSubmission.current = null;
       setCounts({});
       setNote("");
       setSubmitSeq((value) => value + 1);
+      if (shouldHandoffFocus) {
+        requestAnimationFrame(() => {
+          routeSheetRef.current?.focus();
+        });
+      }
       await Promise.all([
         utils.crew.patrolConfig.invalidate(),
         utils.crew.myPatrols.invalidate(),
@@ -371,7 +401,10 @@ export default function PatrolPage() {
             className="btn-secondary btn-sm"
             disabled={membershipBusy || !!myStatus.error}
             onClick={() => {
-              if (!myStatus.error) recall.mutate();
+              if (membershipAdmitted.current || membershipBusy || myStatus.error)
+                return;
+              membershipAdmitted.current = true;
+              recall.mutate();
             }}
           >
             {t("crew.patrol.optOut.recall")}
@@ -504,7 +537,7 @@ export default function PatrolPage() {
                     <p className="break-words">{config.data.periodLabel}</p>
                   )}
                 </div>
-                <p className="mt-2 text-4xl leading-none font-bold tracking-tight text-slate-900 tabular-nums">
+                <p className="mt-2 text-4xl leading-none font-bold tracking-tight [overflow-wrap:anywhere] text-slate-900 tabular-nums">
                   {formatSchoolHours(config.data.myHours)} <span>h</span>
                 </p>
                 <p className="mt-3 border-t border-slate-100 pt-2 text-sm leading-5 text-slate-600 tabular-nums">
@@ -519,7 +552,29 @@ export default function PatrolPage() {
       </section>
       {readFeedback("status", t("crew.patrol.statusLabel"))}
 
-      {/* Opted-out / paused notice (no patrolling) */}
+      {/* Opted-out / paused / pending membership banner with direct action & Account Settings deep-link */}
+      {!statusHidden && status === "ACTIVE" && pending?.kind === "OPT_OUT" && (
+        <InlineNotice
+          tone="warning"
+          announcement="status"
+          action={
+            <Link
+              href="/my-account?tab=access#crew-membership"
+              className="link inline-flex min-h-11 items-center text-sm lg:min-h-8"
+            >
+              {t("crew.patrol.manageInAccount")}
+            </Link>
+          }
+        >
+          {pending.eligibleAt && pending.cooldownActive !== false
+            ? t("tutor.settings.optOutPending", {
+                date: programFormat.dateTime(new Date(pending.eligibleAt), {
+                  dateStyle: "medium",
+                }),
+              })
+            : t("crew.patrol.optOut.pending")}
+        </InlineNotice>
+      )}
       {!statusHidden && status === "OPTED_OUT" && (
         <section
           data-tone="warning"
@@ -529,7 +584,7 @@ export default function PatrolPage() {
           <p className="mt-1 text-sm text-slate-700">
             {t("crew.patrol.optedOut.body")}
           </p>
-          <div className="mt-3">
+          <div className="mt-3 flex flex-wrap items-center gap-3">
             {pending?.kind === "REENTRY" ? (
               <span className="text-sm">
                 {t("crew.patrol.reentry.pending")}
@@ -539,12 +594,25 @@ export default function PatrolPage() {
                 className="btn-primary btn-sm"
                 disabled={reentry.isPending || !!myStatus.error}
                 onClick={() => {
-                  if (!myStatus.error) reentry.mutate();
+                  if (
+                    membershipAdmitted.current ||
+                    reentry.isPending ||
+                    myStatus.error
+                  )
+                    return;
+                  membershipAdmitted.current = true;
+                  reentry.mutate();
                 }}
               >
                 {t("crew.patrol.reentry.request")}
               </button>
             )}
+            <Link
+              href="/my-account?tab=access#crew-membership"
+              className="link inline-flex min-h-11 items-center text-sm lg:min-h-8"
+            >
+              {t("crew.patrol.manageInAccount")}
+            </Link>
           </div>
         </section>
       )}
@@ -552,16 +620,40 @@ export default function PatrolPage() {
         <section className="rounded-xl border border-slate-200 bg-slate-50 px-5 py-4 text-slate-700">
           <p className="font-semibold">{t("crew.patrol.inactive.title")}</p>
           <p className="mt-1 text-sm">{t("crew.patrol.inactive.body")}</p>
+          <div className="mt-2">
+            <Link
+              href="/my-account?tab=access#crew-membership"
+              className="link inline-flex min-h-11 items-center text-sm lg:min-h-8"
+            >
+              {t("crew.patrol.manageInAccount")}
+            </Link>
+          </div>
         </section>
       )}
 
       {canPatrol && (
         <>
           {readFeedback("config", t("crew.patrol.title"))}
+          {!configHidden &&
+            config.data?.earliestNextCreditAt && (
+              <InlineNotice tone="info">
+                {t("crew.patrol.creditHint", {
+                  time: programFormat.dateTime(
+                    new Date(config.data.earliestNextCreditAt),
+                    { timeStyle: "short" },
+                  ),
+                })}
+              </InlineNotice>
+            )}
           {!configHidden && config.data !== undefined && (
             <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
               {/* Primary workbench: connected patrol route sheet */}
-              <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+              <section
+                ref={routeSheetRef}
+                tabIndex={-1}
+                aria-label={t("crew.patrol.title")}
+                className="overflow-hidden rounded-xl border border-slate-200 bg-white focus:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500 focus-visible:ring-offset-2 lg:col-start-1 lg:row-span-3 lg:row-start-1"
+              >
                 {rooms.length > 0 && (
                   <div className="flex items-center gap-3 border-b border-slate-100 px-4 py-3 sm:px-5">
                     {/* Per-room stop progress strip: each segment mirrors an exact room along the route. */}
@@ -591,7 +683,14 @@ export default function PatrolPage() {
                 ) : (
                   <ol className="divide-y divide-slate-100">
                     {rooms.map((room, i) => {
-                      const chosen = counts[room.id]?.headcount;
+                      const entry = counts[room.id];
+                      const chosen = entry?.headcount;
+                      const chosenIdx = chosen
+                        ? BUCKETS.findIndex((b) => b.value === chosen)
+                        : -1;
+                      const activeBucketIdx =
+                        focusedBucket[room.id] ??
+                        (chosenIdx >= 0 ? chosenIdx : 0);
                       const isFirst = i === 0;
                       const isLast = i === rooms.length - 1;
                       const nextChosen =
@@ -644,30 +743,87 @@ export default function PatrolPage() {
                             <span className="w-5 shrink-0 text-xs font-medium text-slate-500 tabular-nums">
                               {String(i + 1).padStart(2, "0")}
                             </span>
-                            <span className="min-w-0 truncate text-[15px] font-semibold text-slate-900">
-                              {room.name}
-                            </span>
+                            <div className="min-w-0">
+                              <span className="block truncate text-[15px] font-semibold text-slate-900">
+                                {room.name}
+                              </span>
+                              {entry && (
+                                <span className="block text-xs text-slate-600 tabular-nums">
+                                  {t("crew.patrol.recordedAt", {
+                                    time: programFormat.dateTime(
+                                      new Date(entry.at),
+                                      { timeStyle: "short" },
+                                    ),
+                                  })}
+                                </span>
+                              )}
+                            </div>
                           </div>
 
-                          {/* Unified segmented headcount tally bar */}
+                          {/* Per-room roving-tabindex headcount toolbar (RTL-aware Arrow/Home/End move focus only) */}
                           <div
-                            role="group"
+                            role="toolbar"
                             aria-label={room.name}
                             className="grid w-full grid-cols-5 gap-0.5 rounded-lg bg-slate-100 p-1 sm:w-64 sm:shrink-0"
                           >
-                            {BUCKETS.map((b) => {
+                            {BUCKETS.map((b, bIdx) => {
                               const selected = chosen === b.value;
                               return (
                                 <button
                                   key={b.value}
+                                  ref={(node) => {
+                                    const key = `${room.id}:${bIdx}`;
+                                    if (node)
+                                      toolbarButtonRefs.current.set(key, node);
+                                    else toolbarButtonRefs.current.delete(key);
+                                  }}
                                   type="button"
+                                  tabIndex={activeBucketIdx === bIdx ? 0 : -1}
                                   aria-pressed={selected}
                                   disabled={submit.isPending || !canEditPatrol}
+                                  onFocus={() =>
+                                    setFocusedBucket((current) =>
+                                      current[room.id] === bIdx
+                                        ? current
+                                        : { ...current, [room.id]: bIdx },
+                                    )
+                                  }
+                                  onKeyDown={(event) => {
+                                    const isRtl =
+                                      event.currentTarget
+                                        .closest("[dir]")
+                                        ?.getAttribute("dir") === "rtl" ||
+                                      document.documentElement.dir === "rtl";
+                                    let nextIdx: number | null = null;
+                                    if (event.key === "ArrowRight") {
+                                      nextIdx =
+                                        (bIdx + (isRtl ? -1 : 1) + BUCKETS.length) %
+                                        BUCKETS.length;
+                                    } else if (event.key === "ArrowLeft") {
+                                      nextIdx =
+                                        (bIdx + (isRtl ? 1 : -1) + BUCKETS.length) %
+                                        BUCKETS.length;
+                                    } else if (event.key === "Home") {
+                                      nextIdx = 0;
+                                    } else if (event.key === "End") {
+                                      nextIdx = BUCKETS.length - 1;
+                                    }
+                                    if (nextIdx !== null) {
+                                      event.preventDefault();
+                                      setFocusedBucket((current) => ({
+                                        ...current,
+                                        [room.id]: nextIdx,
+                                      }));
+                                      toolbarButtonRefs.current
+                                        .get(`${room.id}:${nextIdx}`)
+                                        ?.focus();
+                                    }
+                                  }}
                                   onClick={() => pick(room.id, b.value)}
-                                  className={`focus-visible:ring-accent-500 inline-flex min-h-11 items-center justify-center rounded-md text-sm font-semibold tabular-nums transition focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:outline-hidden disabled:cursor-not-allowed disabled:opacity-50 lg:min-h-8 ${
+                                  className={`focus-visible:ring-accent-500 inline-flex min-h-11 items-center justify-center rounded-md text-sm font-semibold tabular-nums transition focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:outline-hidden forced-colors:focus-visible:outline-2 disabled:cursor-not-allowed disabled:opacity-50 lg:min-h-8 ${
                                     selected
-                                      ? "bg-[var(--action-background)] text-white shadow-xs"
-                                      : "text-slate-700 hover:bg-white/80 hover:text-slate-900"
+                                      ? "bg-[var(--action-background)] text-white shadow-xs forced-colors:border-2 forced-colors:border-[Highlight] forced-colors:bg-[Highlight] forced-colors:text-[HighlightText]"
+                                      : "text-slate-700 hover:bg-white/80 hover:text-slate-900 forced-colors:border forced-colors:border-[ButtonText]"
                                   }`}
                                 >
                                   {b.label}
@@ -682,75 +838,80 @@ export default function PatrolPage() {
                 )}
               </section>
 
-              {/* Right rail: sweep note + commit action, recent log, and quiet membership controls */}
-              <div className="space-y-4 lg:sticky lg:top-24">
-                <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
-                  <div className="space-y-3">
-                    <label
-                      className="block text-sm font-medium text-slate-800"
-                      htmlFor={`${fieldId}-note`}
-                    >
-                      {t("crew.patrol.noteLabel")}
-                    </label>
-                    <textarea
-                      id={`${fieldId}-note`}
-                      value={note}
-                      disabled={submit.isPending || !canEditPatrol}
-                      onChange={(e) => {
-                        if (
-                          canEditPatrol &&
-                          !submissionInFlight.current &&
-                          !submit.isPending
-                        )
-                          setNote(e.target.value);
-                      }}
-                      placeholder={t("crew.patrol.notePlaceholder")}
-                      rows={3}
-                      maxLength={500}
-                      className="textarea bg-slate-50/50 focus:bg-white"
-                    />
-                    <button
-                      className="btn-primary w-full"
-                      disabled={
-                        recorded === 0 || submit.isPending || !canEditPatrol
-                      }
-                      onClick={onSubmit}
-                    >
-                      {submit.isPending
-                        ? t("crew.patrol.submitting")
-                        : t("crew.patrol.submit", { count: recorded })}
-                    </button>
-                    {submit.isSuccess && (
-                      <StatusToast
-                        key={`patrol-submit-${submitSeq}`}
-                        tone="success"
-                        announcement="status"
-                        onDismiss={() => submit.reset?.()}
-                      >
-                        {t(
-                          submit.data?.hours === 0
-                            ? "crew.patrol.recordedWithoutCredit"
-                            : "crew.patrol.submitted",
-                        )}
-                      </StatusToast>
-                    )}
-                    {submit.error && (
-                      <StatusToast
-                        tone="error"
-                        announcement="alert"
-                        onDismiss={() => submit.reset?.()}
-                      >
-                        {submit.error.message}
-                      </StatusToast>
-                    )}
-                  </div>
-                </section>
+              {/* Sweep note card */}
+              <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 lg:col-start-2 lg:row-start-1">
+                <div className="space-y-3">
+                  <label
+                    className="block text-sm font-medium text-slate-800"
+                    htmlFor={`${fieldId}-note`}
+                  >
+                    {t("crew.patrol.noteLabel")}
+                  </label>
+                  <textarea
+                    id={`${fieldId}-note`}
+                    value={note}
+                    disabled={submit.isPending || !canEditPatrol}
+                    onChange={(e) => {
+                      if (
+                        canEditPatrol &&
+                        !submissionInFlight.current &&
+                        !submit.isPending
+                      )
+                        setNote(e.target.value);
+                    }}
+                    placeholder={t("crew.patrol.notePlaceholder")}
+                    rows={3}
+                    maxLength={500}
+                    className="textarea bg-slate-50/50 focus:bg-white"
+                  />
+                </div>
+              </section>
 
-                {/* Recent patrols */}
+              {/* Single sticky mobile (<lg) bottom Submit bar with safe-area padding; static card in desktop right rail */}
+              <div className="sticky bottom-0 z-20 -mx-4 border-t border-slate-200 bg-white/95 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur-xs lg:static lg:col-start-2 lg:row-start-2 lg:mx-0 lg:rounded-xl lg:border lg:border-slate-200 lg:bg-white lg:p-4 lg:backdrop-blur-none">
+                <div className="space-y-2">
+                  <button
+                    ref={submitButtonRef}
+                    className="btn-primary w-full"
+                    disabled={
+                      recorded === 0 || submit.isPending || !canEditPatrol
+                    }
+                    onClick={onSubmit}
+                  >
+                    {submit.isPending
+                      ? t("crew.patrol.submitting")
+                      : t("crew.patrol.submit", { count: recorded })}
+                  </button>
+                  {submit.isSuccess && (
+                    <StatusToast
+                      key={`patrol-submit-${submitSeq}`}
+                      tone="success"
+                      announcement="status"
+                      onDismiss={() => submit.reset?.()}
+                    >
+                      {t(
+                        submit.data?.hours === 0
+                          ? "crew.patrol.recordedWithoutCredit"
+                          : "crew.patrol.submitted",
+                      )}
+                    </StatusToast>
+                  )}
+                  {submit.error && (
+                    <StatusToast
+                      tone="error"
+                      announcement="alert"
+                      onDismiss={() => submit.reset?.()}
+                    >
+                      {localizeAccountError(submit.error.message, locale)}
+                    </StatusToast>
+                  )}
+                </div>
+              </div>
+
+              {/* Recent log + quiet membership controls */}
+              <div className="space-y-4 lg:col-start-2 lg:row-start-3">
                 {readFeedback("history", t("crew.patrol.recent"))}
                 {recentPatrolsSection}
-
-                {/* Quiet opt-out / membership footer (ACTIVE crew only) */}
                 {optOutSection}
               </div>
             </div>
@@ -790,7 +951,7 @@ export default function PatrolPage() {
           announcement="alert"
           onDismiss={() => optOut.reset?.()}
         >
-          {optOut.error.message}
+          {localizeAccountError(optOut.error.message, locale)}
         </StatusToast>
       )}
       {recall.error && (
@@ -799,7 +960,7 @@ export default function PatrolPage() {
           announcement="alert"
           onDismiss={() => recall.reset?.()}
         >
-          {recall.error.message}
+          {localizeAccountError(recall.error.message, locale)}
         </StatusToast>
       )}
       {reentry.error && (

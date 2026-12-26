@@ -621,7 +621,7 @@ export async function completeStudentSignupIntent(
     throw new TRPCError({
       code: "PRECONDITION_FAILED",
       message:
-        "Keep at least one active subject on your request, or apply to leave this quarter.",
+        "Keep at least one active subject on your request, or apply to leave the current period.",
     });
   const changedDroppedEntries = dropped.entries.filter(
     (entry) => !selected.includes(entry.subjectId),

@@ -318,7 +318,7 @@ function RecordBrowser({
           </label>
           <textarea
             id="record-key"
-            className="input min-h-24 w-full font-mono text-xs"
+            className="input min-h-24 w-full font-mono text-base lg:text-xs"
             value={keyText}
             onChange={(event) => setKeyText(event.target.value)}
             aria-describedby="record-key-help"

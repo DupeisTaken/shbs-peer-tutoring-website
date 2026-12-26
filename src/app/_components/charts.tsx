@@ -81,7 +81,7 @@ export function BarList({
             {it.href ? (
               <Link
                 href={it.href}
-                className="group -mx-2 block rounded-md px-2 py-1 outline-hidden transition hover:bg-slate-50 focus-visible:ring-2 focus-visible:ring-accent-400"
+                className="group focus-visible:ring-focus-ring -mx-2 flex min-h-11 flex-col justify-center rounded-md px-2 py-1 outline-hidden transition hover:bg-slate-50 focus-visible:ring-2 lg:min-h-0"
               >
                 {body}
               </Link>

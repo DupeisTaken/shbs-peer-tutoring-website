@@ -20,7 +20,7 @@ import { nameDraft, fullPersonName } from "~/lib/person-name";
 
 import { FieldRequirement } from "~/app/_components/field-requirement";
 
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import {
   SignupTransitionNotice,
   useSignupClock,
@@ -85,8 +85,17 @@ export function TutorSignupForm() {
     refetchInterval: false,
   });
   const policy = api.application.policy.useQuery({ locale });
-  const submit = api.application.submit.useMutation();
-  const submitSignedIn = api.application.submitSignedIn.useMutation();
+  const admitted = useRef(false);
+  const submit = api.application.submit.useMutation({
+    onSettled: () => {
+      admitted.current = false;
+    },
+  });
+  const submitSignedIn = api.application.submitSignedIn.useMutation({
+    onSettled: () => {
+      admitted.current = false;
+    },
+  });
   const signedInAccount = options.data?.signedInAccount ?? null;
   const isSignedInReady = signedInAccount?.ready === true;
   const needsOnboarding = signedInAccount?.needsOnboarding === true;
@@ -402,11 +411,12 @@ export function TutorSignupForm() {
         className="card relative p-6"
         onSubmit={(e) => {
           e.preventDefault();
-          if (systemBlocked || !policy.data) return;
+          if (admitted.current || systemBlocked || !policy.data) return;
           if (!canSubmit) {
             markAttempted();
             return;
           }
+          admitted.current = true;
           const normalizedSubjects = rows.map((row, i) =>
             fields[subjectFieldKey(i)] === "hidden"
               ? { subjectId: "" }
@@ -514,6 +524,7 @@ export function TutorSignupForm() {
                     value={isSignedInReady ? signedInAccount.email : email}
                     onChange={(e) => setEmail(e.target.value)}
                     autoComplete="email"
+                    spellCheck={false}
                     required
                     readOnly={isSignedInReady}
                     aria-invalid={
@@ -630,14 +641,19 @@ export function TutorSignupForm() {
                       subjectDuplicated ||
                       rowMissingFields.size > 0);
                   return (
-                    <div
+                    <fieldset
                       key={i}
-                      className={`space-y-3 rounded-lg border p-3 transition-colors ${
+                      className={`min-w-0 space-y-3 rounded-lg border p-3 transition-colors ${
                         rowHasError
                           ? "border-red-400 bg-red-50/30"
                           : "border-slate-200"
                       }`}
                     >
+                      <legend className="sr-only">
+                        {selected
+                          ? `${t(`signupFields.labels.${subjectFieldKey(i)}`)} — ${selected.name}`
+                          : t(`signupFields.labels.${subjectFieldKey(i)}`)}
+                      </legend>
                       <div className="space-y-1">
                         <div className="flex flex-wrap items-end gap-2">
                           <label className="min-w-0 flex-1 space-y-1">
@@ -948,7 +964,7 @@ export function TutorSignupForm() {
                             </FieldError>
                           </div>
                         )}
-                    </div>
+                    </fieldset>
                   );
                 })}
               </div>

@@ -88,7 +88,13 @@ vi.mock("next-intl", () => ({
   useTranslations: () => (key: string) => key,
 }));
 vi.mock("next/link", () => ({
-  default: ({ children }: { children: React.ReactNode }) => <a>{children}</a>,
+  default: ({
+    href,
+    children,
+  }: {
+    href?: string;
+    children: React.ReactNode;
+  }) => <a href={href ?? "/"}>{children}</a>,
 }));
 vi.mock("~/trpc/react", () => ({
   api: {

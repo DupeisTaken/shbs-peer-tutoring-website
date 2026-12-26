@@ -537,6 +537,7 @@ function SessionFlagDecisionModal({
               <span className="label">{t("penaltyHours")}</span>
               <input
                 type="number"
+                inputMode="decimal"
                 step="0.25"
                 min="0"
                 max="24"

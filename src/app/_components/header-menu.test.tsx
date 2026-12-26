@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 
 import { HeaderMenu, HeaderMenuGroup } from "./header-menu";
 
@@ -291,5 +291,38 @@ describe("HeaderMenu", () => {
     expect(customText.parentElement?.className).not.toContain("border-t");
     const signInLink = screen.getByRole("link", { name: "Sign In" });
     expect(signInLink.parentElement?.className).toContain("border-t");
+  });
+
+  it("exposes conditional aria-controls, responsive min-width, overscroll-contain, and confirmed Tab-out auto-close", () => {
+    render(
+      <div>
+        <HeaderMenu label="Menu" items={items} />
+        <button type="button">After menu</button>
+      </div>,
+    );
+    const trigger = screen.getByRole("button", { name: "Menu" });
+    const after = screen.getByRole("button", { name: "After menu" });
+
+    expect(trigger.getAttribute("aria-controls")).toBeNull();
+    fireEvent.click(trigger);
+    const dialog = screen.getByRole("dialog", { name: "Menu" });
+    expect(trigger.getAttribute("aria-controls")).toBe(dialog.id);
+    expect(dialog.className).toContain("min-w-[min(14rem,calc(100vw-2rem))]");
+    expect(dialog.className).toContain("overscroll-contain");
+
+    const link = screen.getByRole("link", { name: "Dashboard" });
+    expect(document.activeElement).toBe(link);
+
+    // Ignoring relatedTarget === null keeps the dialog open.
+    fireEvent.focusOut(link, { relatedTarget: null });
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+
+    // Confirmed Tab-out to a same-layer control closes without pulling focus back.
+    act(() => {
+      after.focus();
+    });
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(trigger.getAttribute("aria-controls")).toBeNull();
+    expect(document.activeElement).toBe(after);
   });
 });

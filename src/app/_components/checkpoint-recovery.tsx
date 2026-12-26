@@ -13,6 +13,7 @@ import { Button } from "./ui/button";
 import { FieldError, useFormValidation } from "./ui/form-validation";
 import { Modal, useDialogPending } from "./ui/modal";
 import { QueryFeedback } from "./ui/query-feedback";
+import { StatusToast } from "./ui/top-toast";
 import { DisclosureSection } from "./ui/disclosure-section";
 import { SummaryTable, TableAction, TableActions } from "./ui/summary-table";
 import { useSessionAccessDenied } from "./session-view-state";
@@ -682,6 +683,7 @@ export function CheckpointRecovery({
     useState<CheckpointAdapterId>("PARTICIPANT_TUTOR");
   const [sourceId, setSourceId] = useState("");
   const [captureAccepted, setCaptureAccepted] = useState(false);
+  const [captureToast, setCaptureToast] = useState(false);
   const [captureFailed, setCaptureFailed] = useState(false);
   const captureLock = useRef(false);
   const [checkpointId, setCheckpointId] = useState(initialCheckpoint);
@@ -918,6 +920,7 @@ export function CheckpointRecovery({
                 .then(
                   (saved) => {
                     setCaptureAccepted(true);
+                    setCaptureToast(true);
                     setCheckpointId(saved.checkpointId);
                     setLookup(saved.checkpointId);
                     void list.refetch();
@@ -1010,6 +1013,7 @@ export function CheckpointRecovery({
                   disabled={busy}
                   onClick={() => {
                     setCaptureAccepted(false);
+                    setCaptureToast(false);
                     setCaptureFailed(false);
                   }}
                 >
@@ -1017,7 +1021,15 @@ export function CheckpointRecovery({
                 </Button>
               )}
             </div>
-            {captureAccepted && <p role="status">{t("captured")}</p>}
+            {captureAccepted && captureToast && (
+              <StatusToast
+                tone="success"
+                announcement="status"
+                onDismiss={() => setCaptureToast(false)}
+              >
+                {t("captured")}
+              </StatusToast>
+            )}
             {captureFailed && <p role="alert">{t("captureFailed")}</p>}
           </form>
           <section className="card space-y-4 p-4 sm:p-5">

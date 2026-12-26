@@ -450,7 +450,11 @@ it("prevents dismissal and duplicate writes while pending, then clears and focus
   expect(screen.getByRole("dialog")).toBe(dialog);
   await act(() => mutation.onSuccess());
   expect(screen.queryByRole("dialog")).toBeNull();
-  expect(screen.getByRole("status").textContent).toBe(en.admin.tutors.created);
+  expect(
+    screen
+      .getAllByRole("status")
+      .some((node) => node.textContent === en.admin.tutors.created),
+  ).toBe(true);
   expect(mutation.invalidate).toHaveBeenCalledOnce();
   mutation.isPending = false;
   view.rerender(app());

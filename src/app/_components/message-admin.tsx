@@ -1,15 +1,17 @@
 "use client";
-import { useEffect, useId, useRef, useState } from "react";
+import { useContext, useEffect, useId, useRef, useState } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
 import {
   useSessionAccessDenied,
   useSessionPageScroll,
   useSessionViewState,
 } from "./session-view-state";
 import { viewEnum, viewPage } from "~/lib/session-view-state";
+import { trpcProcedureKey, trpcQueryKey } from "~/lib/trpc-query-key";
 import { ParticipantName } from "./participant-name";
 import { Button, ChoiceButton } from "./ui/button";
 import { FieldError, useFormValidation } from "./ui/form-validation";
-import { InlineNotice, FormActions } from "./ui/patterns";
+import { InlineNotice, FormActions, StatePanel } from "./ui/patterns";
 import { StatusToast } from "./ui/top-toast";
 import { QueuedApprovalNotice } from "./queued-approval-notice";
 import { useActionReview } from "./ui/action-review";
@@ -81,9 +83,12 @@ function Supervision() {
   const ui = useTranslations("uiPatterns");
   const interventions = useTranslations("admin.interventions");
   const actionReview = useTranslations("actionReview");
+  const locale = useSafeLocale();
   const format = useFormatter();
+  const queryClient = useContext(QueryClientContext);
   const [search, setSearch] = useState("");
   const [accessDenied, setAccessDenied] = useState(false);
+  const [reviewOpenedSeq, setReviewOpenedSeq] = useState(0);
   // Supervision searches and conversation selections are private and never stored.
   const [rememberedPage, setRememberedPage] = useSessionViewState({
     id: "message-supervision.page.v1",
@@ -114,18 +119,38 @@ function Supervision() {
   const page = privateQuery ? privatePage : rememberedPage;
   const setPage = (value: number | ((previous: number) => number)) =>
     privateQuery ? setPrivatePage(value) : setRememberedPage(value);
-  const rows = api.messaging.supervision.useQuery({
+  const supervisionInput = {
     search,
     page,
     visibility,
     conversation: conversation
       ? { first: conversation.first, second: conversation.second }
       : undefined,
+  };
+  const rows = api.messaging.supervision.useQuery(supervisionInput, {
+    enabled: !accessDenied,
   });
-  const denied = useSessionAccessDenied(rows);
+  const denied = useSessionAccessDenied({
+    ...rows,
+    denialKey: "message-supervision-rows",
+    queryKey: trpcQueryKey(
+      api.messaging.supervision,
+      ["messaging", "supervision"],
+      supervisionInput,
+    ),
+  });
   // Reconcile before committing children: revoked access also clears remembered
   // navigation, while the query's denial latch survives transient read failures.
   if (accessDenied !== denied) setAccessDenied(denied);
+  useEffect(() => {
+    if (!denied || !queryClient) return;
+    queryClient.removeQueries({
+      queryKey: trpcProcedureKey(api.messaging.supervision, [
+        "messaging",
+        "supervision",
+      ]),
+    });
+  }, [denied, queryClient]);
   useSessionPageScroll({
     id: "message-supervision",
     scope: JSON.stringify([page, visibility]),
@@ -133,7 +158,10 @@ function Supervision() {
     enabled: !denied,
   });
   const review = api.messaging.review.useMutation({
-    onSuccess: () => setReason(""),
+    onSuccess: () => {
+      setReason("");
+      setReviewOpenedSeq((value) => value + 1);
+    },
   });
   const moderate = api.messaging.moderate.useMutation();
   const moderateReview = useActionReview();
@@ -146,7 +174,25 @@ function Supervision() {
       ? null
       : moderate.error);
   if (denied)
-    return <p role="alert">{rows.error?.message ?? ui("loadFailed")}</p>;
+    return (
+      <StatePanel
+        kind="denied"
+        title={
+          rows.error?.message
+            ? localizeAccountError(rows.error.message, locale)
+            : ui("loadFailed")
+        }
+        action={
+          <Button
+            size="compact"
+            disabled={rows.isFetching}
+            onClick={() => void rows.refetch()}
+          >
+            {t("retry")}
+          </Button>
+        }
+      />
+    );
   return (
     <div className="space-y-4">
       {moderateReview.dialog}
@@ -214,7 +260,19 @@ function Supervision() {
       {supervisionApprovalId && (
         <QueuedApprovalNotice approvalId={supervisionApprovalId} />
       )}
-      {rows.error && <p role="alert">{rows.error.message}</p>}
+      {reviewOpenedSeq > 0 && review.data && (
+        <StatusToast
+          key={`supervision-review-${reviewOpenedSeq}`}
+          tone="success"
+          announcement="status"
+          onDismiss={() => setReviewOpenedSeq(0)}
+        >
+          {t("reviewOpened")}
+        </StatusToast>
+      )}
+      {rows.error && (
+        <p role="alert">{localizeAccountError(rows.error.message, locale)}</p>
+      )}
       {mutationError && (
         <StatusToast
           tone="error"
@@ -226,7 +284,7 @@ function Supervision() {
               moderate.reset?.();
           }}
         >
-          {mutationError.message}
+          {localizeAccountError(mutationError.message, locale)}
         </StatusToast>
       )}
       {rows.isLoading && <p role="status">{t("loading")}</p>}
@@ -250,10 +308,15 @@ function Supervision() {
             </time>
           </div>
           <p className="muted text-xs">
-            {row.sender?.username ? `@${row.sender.username}` : row.senderId} →{" "}
-            {row.recipient?.username
-              ? `@${row.recipient.username}`
-              : row.recipientId}{" "}
+            <span translate="no">
+              {row.sender?.username ? `@${row.sender.username}` : row.senderId}
+            </span>{" "}
+            →{" "}
+            <span translate="no">
+              {row.recipient?.username
+                ? `@${row.recipient.username}`
+                : row.recipientId}
+            </span>{" "}
             ·{" "}
             {t(
               row.hiddenAt
@@ -383,10 +446,12 @@ function Supervision() {
 /** Account policy belongs to Program Settings; each role/user editor keeps its own draft. */
 export function MessagePermissions() {
   const t = useTranslations("messaging");
+  const ui = useTranslations("uiPatterns");
   const locale = useSafeLocale();
   const approvals = useTranslations("approvals");
   const roles = useTranslations("admin.users.roles");
-  const settings = api.messaging.settings.useQuery();
+  const queryClient = useContext(QueryClientContext);
+  const [deniedState, setDeniedState] = useState(false);
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);
   const [user, setUser] = useState<{
@@ -394,7 +459,77 @@ export function MessagePermissions() {
     name: string | null;
     username?: string | null;
   } | null>(null);
-  const people = api.messaging.permissionUsers.useQuery({ search, page });
+  const settings = api.messaging.settings.useQuery(undefined, {
+    enabled: !deniedState,
+  });
+  const peopleInput = { search, page };
+  const people = api.messaging.permissionUsers.useQuery(peopleInput, {
+    enabled: !deniedState,
+  });
+  const denied = useSessionAccessDenied(
+    {
+      ...settings,
+      denialKey: "message-permissions-settings",
+      queryKey: trpcQueryKey(api.messaging.settings, ["messaging", "settings"]),
+    },
+    {
+      ...people,
+      denialKey: "message-permissions-people",
+      queryKey: trpcQueryKey(
+        api.messaging.permissionUsers,
+        ["messaging", "permissionUsers"],
+        peopleInput,
+      ),
+    },
+  );
+  if (deniedState !== denied) setDeniedState(denied);
+  useEffect(() => {
+    if (!denied || !queryClient) return;
+    queryClient.removeQueries({
+      queryKey: trpcProcedureKey(api.messaging.settings, [
+        "messaging",
+        "settings",
+      ]),
+    });
+    queryClient.removeQueries({
+      queryKey: trpcProcedureKey(api.messaging.permissionUsers, [
+        "messaging",
+        "permissionUsers",
+      ]),
+    });
+    queryClient.removeQueries({
+      queryKey: trpcProcedureKey(api.messaging.userPermission, [
+        "messaging",
+        "userPermission",
+      ]),
+    });
+  }, [denied, queryClient]);
+  if (denied) {
+    return (
+      <StatePanel
+        kind="denied"
+        title={
+          settings.error?.message
+            ? localizeAccountError(settings.error.message, locale)
+            : people.error?.message
+              ? localizeAccountError(people.error.message, locale)
+              : ui("loadFailed")
+        }
+        action={
+          <Button
+            size="compact"
+            disabled={settings.isFetching || people.isFetching}
+            onClick={() => {
+              void settings.refetch();
+              void people.refetch();
+            }}
+          >
+            {t("retry")}
+          </Button>
+        }
+      />
+    );
+  }
   return (
     <div className="space-y-6">
       <section className="space-y-4">
@@ -449,7 +584,8 @@ export function MessagePermissions() {
               onClick={() => setUser(p)}
             >
               <ParticipantName name={p.name} username={p.username} /> ·{" "}
-              {p.username ? `@${p.username}` : p.id} · {roles(p.role)}
+              <span translate="no">{p.username ? `@${p.username}` : p.id}</span>{" "}
+              · {roles(p.role)}
             </ChoiceButton>
           ))}
         </div>
@@ -492,6 +628,8 @@ function UserPermission({
   const ui = useTranslations("uiPatterns");
   const approvals = useTranslations("approvals");
   const locale = useSafeLocale();
+  const queryClient = useContext(QueryClientContext);
+  const [deniedState, setDeniedState] = useState(false);
   const [reason, setReason] = useState("");
   const [reloading, setReloading] = useState(false);
   const [reloadError, setReloadError] = useState<string | null>(null);
@@ -509,21 +647,54 @@ function UserPermission({
     markAttempted: markRestrictAttempted,
     resetValidation: resetRestrictValidation,
   } = useFormValidation<HTMLDivElement>();
-  const permission = api.messaging.userPermission.useQuery({ userId: user.id });
+  const permissionInput = { userId: user.id };
+  const permission = api.messaging.userPermission.useQuery(permissionInput, {
+    enabled: !deniedState,
+  });
+  const permissionQueryKey = trpcQueryKey(
+    api.messaging.userPermission,
+    ["messaging", "userPermission"],
+    permissionInput,
+  );
+  const accessDenied = useSessionAccessDenied({
+    ...permission,
+    denialKey: `message-user-permission:${user.id}`,
+    queryKey: permissionQueryKey,
+  });
+  if (deniedState !== accessDenied) setDeniedState(accessDenied);
+  if (accessDenied && restrictSnapshot !== null) {
+    setRestrictSnapshot(null);
+  }
   const targetUnavailable = isUnavailableErrorCode(
     permission.error?.data?.code,
   );
   const admission = useProgramWriteAdmission(
-    !!permission.data && !permission.error && !reloading,
+    !!permission.data && !permission.error && !reloading && !accessDenied,
   );
   const restrict = api.messaging.restrict.useMutation();
+  const restrictResetRef = useRef(restrict.reset);
+  useEffect(() => {
+    restrictResetRef.current = restrict.reset;
+  }, [restrict.reset]);
   const restrictReview = useActionReview();
   const revokeRestrictReview = restrictReview.revoke;
   useEffect(() => {
-    if (targetUnavailable) revokeRestrictReview();
-  }, [targetUnavailable, revokeRestrictReview]);
+    if (targetUnavailable || accessDenied) revokeRestrictReview();
+  }, [targetUnavailable, accessDenied, revokeRestrictReview]);
+  useEffect(() => {
+    if (!accessDenied) return;
+    restrictResetRef.current?.();
+    queryClient?.removeQueries({
+      queryKey: trpcQueryKey(
+        api.messaging.userPermission,
+        ["messaging", "userPermission"],
+        { userId: user.id },
+      ),
+      exact: true,
+    });
+  }, [accessDenied, queryClient, user.id]);
 
-  if (permission.data && !restrictSnapshot) {
+  if (!accessDenied && permission.data && !restrictSnapshot) {
     setRestrictSnapshot({
       restricted: permission.data.restricted,
       restrictionUpdatedAt: permission.data.restrictionUpdatedAt ?? null,
@@ -535,8 +706,10 @@ function UserPermission({
     !restrict.error &&
     !restrictReview.busy &&
     !reloading &&
-    !permission.error;
+    !permission.error &&
+    !accessDenied;
   if (
+    !accessDenied &&
     permission.data &&
     restrictSnapshot &&
     restrictClean &&
@@ -611,6 +784,28 @@ function UserPermission({
   useEffect(() => {
     reloadUserPermissionRef.current = reloadUserPermission;
   });
+
+  if (accessDenied) {
+    return (
+      <StatePanel
+        kind="denied"
+        title={
+          permission.error?.message
+            ? localizeAccountError(permission.error.message, locale)
+            : ui("loadFailed")
+        }
+        action={
+          <Button
+            size="compact"
+            disabled={permission.isFetching || reloading}
+            onClick={() => void reloadUserPermission()}
+          >
+            {t("retry")}
+          </Button>
+        }
+      />
+    );
+  }
 
   if (!permission.data || targetUnavailable) {
     if (permission.error) {

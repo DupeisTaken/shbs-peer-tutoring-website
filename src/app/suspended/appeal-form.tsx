@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 
 import { FieldError, useFormValidation } from "~/app/_components/ui/form-validation";
@@ -23,7 +23,12 @@ export function SuspendedAppeal({
   const [message, setMessage] = useState("");
   const { formRef, attempted, markAttempted, resetValidation } =
     useFormValidation<HTMLDivElement>();
-  const submit = api.account.submitAppeal.useMutation();
+  const admitted = useRef(false);
+  const submit = api.account.submitAppeal.useMutation({
+    onSettled: () => {
+      admitted.current = false;
+    },
+  });
 
   if (pending || submit.isSuccess) {
     return (
@@ -72,10 +77,12 @@ export function SuspendedAppeal({
         className="btn-primary"
         disabled={submit.isPending}
         onClick={() => {
+          if (admitted.current || submit.isPending) return;
           if (messageInvalid) {
             markAttempted();
             return;
           }
+          admitted.current = true;
           resetValidation();
           submit.mutate({ message: message.trim() });
         }}

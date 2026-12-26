@@ -27,7 +27,10 @@ export function SectionTabs<T extends string>({
 }) {
   const id = useId();
   const [focused, setFocused] = useState<T | null>(null);
+  const [scrollCues, setScrollCues] = useState({ start: false, end: false });
+  const listRef = useRef<HTMLDivElement>(null);
   const activeRef = useRef<HTMLButtonElement>(null);
+
   useEffect(() => {
     if (!flush) return;
     activeRef.current?.scrollIntoView?.({
@@ -35,6 +38,41 @@ export function SectionTabs<T extends string>({
       block: "nearest",
     });
   }, [flush, value]);
+
+  useEffect(() => {
+    const el = listRef.current;
+    if (!flush || !el) return;
+
+    const syncCues = () => {
+      const maxScroll = Math.max(0, el.scrollWidth - el.clientWidth);
+      if (el.clientWidth <= 0 || maxScroll <= 2) {
+        setScrollCues((prev) =>
+          prev.start || prev.end ? { start: false, end: false } : prev,
+        );
+        return;
+      }
+      const offset = Math.abs(el.scrollLeft);
+      const start = offset > 2;
+      const end = offset < maxScroll - 2;
+      setScrollCues((prev) =>
+        prev.start === start && prev.end === end ? prev : { start, end },
+      );
+    };
+
+    syncCues();
+    el.addEventListener("scroll", syncCues, { passive: true });
+    const observer =
+      typeof ResizeObserver === "undefined"
+        ? null
+        : new ResizeObserver(syncCues);
+    observer?.observe(el);
+    window.addEventListener("resize", syncCues, { passive: true });
+    return () => {
+      el.removeEventListener("scroll", syncCues);
+      observer?.disconnect();
+      window.removeEventListener("resize", syncCues);
+    };
+  }, [flush, items.length]);
 
   const validFocused =
     focused !== null && items.some((item) => item.value === focused)
@@ -46,8 +84,9 @@ export function SectionTabs<T extends string>({
       ? value
       : (items[0]?.value ?? null));
 
-  const tablist = (
+  const tablistInner = (
     <div
+      ref={listRef}
       role="tablist"
       aria-label={label}
       onBlur={(event) => {
@@ -56,7 +95,7 @@ export function SectionTabs<T extends string>({
       }}
       className={
         flush
-          ? "scrollbar-hidden -mx-1 -mb-px flex min-w-0 flex-nowrap gap-6 overflow-x-auto scroll-px-2 px-1 pt-0.5 pe-6 lg:pe-1"
+          ? "scrollbar-hidden -mx-1 -mb-px flex min-w-0 flex-nowrap gap-6 overflow-x-auto overscroll-x-contain scroll-px-2 px-1 pt-0.5 pe-6 lg:pe-1"
           : "flex flex-wrap gap-x-6 gap-y-1 border-b border-slate-200"
       }
     >
@@ -81,6 +120,11 @@ export function SectionTabs<T extends string>({
             onClick={() => onChange(item.value)}
             onKeyDown={(event) => {
               if (
+                event.altKey ||
+                event.ctrlKey ||
+                event.metaKey ||
+                event.nativeEvent.isComposing ||
+                event.defaultPrevented ||
                 items.length === 0 ||
                 !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)
               )
@@ -115,13 +159,35 @@ export function SectionTabs<T extends string>({
     </div>
   );
 
+  const tablist = flush ? (
+    <div className="relative min-w-0">
+      <div
+        aria-hidden="true"
+        data-scroll-fade="start"
+        className={`pointer-events-none absolute inset-y-0 start-0 z-10 w-6 bg-gradient-to-r from-slate-50 to-transparent transition-opacity duration-150 forced-colors:hidden rtl:bg-gradient-to-l ${
+          scrollCues.start ? "opacity-100" : "opacity-0"
+        }`}
+      />
+      {tablistInner}
+      <div
+        aria-hidden="true"
+        data-scroll-fade="end"
+        className={`pointer-events-none absolute inset-y-0 end-0 z-10 w-8 bg-gradient-to-l from-slate-50 to-transparent transition-opacity duration-150 forced-colors:hidden rtl:bg-gradient-to-r ${
+          scrollCues.end ? "opacity-100" : "opacity-0"
+        }`}
+      />
+    </div>
+  ) : (
+    tablistInner
+  );
+
   const tabpanel = (
     <div
       role="tabpanel"
       id={`${id}-panel`}
       aria-labelledby={`${id}-${value}`}
       tabIndex={0}
-      className="min-w-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-500"
+      className="focus-visible:outline-focus-ring min-w-0 focus-visible:outline-2 focus-visible:outline-offset-2"
     >
       {children}
     </div>

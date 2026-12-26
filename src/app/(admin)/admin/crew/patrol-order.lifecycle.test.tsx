@@ -255,21 +255,28 @@ async function ready() {
   await openOrder();
   await waitFor(() => expect(displayedOrder()).toHaveLength(3));
 }
+function moveUpName(room: string) {
+  return en.roomOrder.moveUpName.replace("{name}", room);
+}
+function moveDownName(room: string) {
+  return en.roomOrder.moveDownName.replace("{name}", room);
+}
 function moveFirstDown() {
   fireEvent.click(
-    within(section()).getAllByRole("button", {
-      name: en.admin.crew.moveDown,
-    })[0]!,
+    within(section()).getByRole("button", {
+      name: moveDownName("Synthetic Room A"),
+    }),
   );
 }
 function expectOrderArrowsDisabled() {
   // Check both complete families, not only the naturally disabled edge arrows.
-  for (const name of [en.admin.crew.moveUp, en.admin.crew.moveDown]) {
-    const arrows = within(section()).getAllByRole<HTMLButtonElement>("button", {
-      name,
-    });
-    expect(arrows).toHaveLength(fixture.catalogue.length);
-    for (const button of arrows) expect(button.disabled).toBe(true);
+  for (const room of fixture.catalogue) {
+    for (const name of [moveUpName(room.name), moveDownName(room.name)]) {
+      const button = within(section()).getByRole<HTMLButtonElement>("button", {
+        name,
+      });
+      expect(button.disabled).toBe(true);
+    }
   }
 }
 function latestMutation() {
@@ -283,9 +290,9 @@ it("retains a dirty order through a real background read and panel visits and ad
   expect(displayedOrder()).toEqual(original);
   expect(saveButton().disabled).toBe(true);
   expect(
-    within(section()).getAllByRole<HTMLButtonElement>("button", {
-      name: en.admin.crew.moveUp,
-    })[0]!.disabled,
+    within(section()).getByRole<HTMLButtonElement>("button", {
+      name: moveUpName("Synthetic Room A"),
+    }).disabled,
   ).toBe(true);
   act(moveFirstDown);
   expect(displayedOrder()).toEqual(staged);
@@ -359,12 +366,12 @@ it("keeps an accepted order successful on default-swallowed read failure and ret
   expect(save.disabled).toBe(true);
   expectOrderArrowsDisabled();
   // Try non-boundary moves separately so opposite actions cannot cancel out.
-  for (const name of [en.admin.crew.moveUp, en.admin.crew.moveDown]) {
+  for (const name of [moveUpName(staged[1]!), moveDownName(staged[1]!)]) {
     act(() => {
       fireEvent.click(
-        within(section()).getAllByRole<HTMLButtonElement>("button", {
+        within(section()).getByRole<HTMLButtonElement>("button", {
           name,
-        })[1]!,
+        }),
       );
     });
     expect(displayedOrder()).toEqual(staged);

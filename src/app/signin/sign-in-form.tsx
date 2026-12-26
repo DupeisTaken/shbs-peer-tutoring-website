@@ -225,6 +225,8 @@ export function SignInForm({ callbackUrl = "/" }: { callbackUrl?: string }) {
           type="text"
           required
           autoComplete="username"
+          autoCapitalize="none"
+          spellCheck={false}
           onInput={(event) => {
             if (missingFields.identifier && event.currentTarget.value.trim()) {
               setMissingFields((prev) => ({ ...prev, identifier: false }));

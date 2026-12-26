@@ -600,3 +600,14 @@ it("recovers post-accept refresh failure without replaying acceptPolicy and surf
   expect(mocks.accept).toHaveBeenCalledTimes(1);
   expect(screen.queryByText("policyLoadError")).toBeNull();
 });
+
+it("gives the scrollable policy reader overscroll-contain and an inset focus-visible ring", () => {
+  render(<StudentPolicyGate />);
+  const region = screen.getByRole("region", { name: "English rules" });
+  expect(region.className).toContain("overscroll-contain");
+  expect(region.className).toContain("focus-visible:ring-focus-ring");
+  expect(region.className).toContain("focus-visible:ring-inset");
+  expect(region.className).toContain(
+    "forced-colors:focus-visible:-outline-offset-2",
+  );
+});

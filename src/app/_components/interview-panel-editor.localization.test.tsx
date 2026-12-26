@@ -14,6 +14,7 @@ import { NextIntlClientProvider } from "next-intl";
 import { TRPCClientError } from "@trpc/client";
 import en from "../../../messages/en.json";
 import zh from "../../../messages/zh.json";
+import { localizeClientError } from "~/lib/account-error-message";
 import { createQueryClient } from "~/trpc/query-client";
 import type { AppRouter } from "~/server/api/root";
 
@@ -193,7 +194,7 @@ it.each(["en", "zh"] as const)(
 );
 
 it.each(["en", "zh"] as const)(
-  "preserves unknown and near-match CONFLICT messages in both %s owners",
+  "handles unknown and near-match CONFLICT messages consistently in both %s owners without misclassifying as staleRecord",
   async (locale) => {
     const messages = [
       "Panel changed; reload",
@@ -202,6 +203,12 @@ it.each(["en", "zh"] as const)(
     ];
     const view = render(subject(locale));
     for (const [index, message] of messages.entries()) {
+      const expected =
+        locale === "en"
+          ? message
+          : localizeClientError(message, "zh", catalogs.zh.errorRecovery.generic);
+      expect(expected).not.toBe(catalogs[locale].saveErrors.staleRecord);
+      if (locale === "zh") expect(expected).not.toBe(message);
       fixture.save.mockRejectedValue(refusal(message));
       fireEvent.click(
         screen.getByRole("button", {
@@ -211,12 +218,12 @@ it.each(["en", "zh"] as const)(
       await waitFor(() => {
         expect(
           within(screen.getByRole("main")).getByRole("alert").textContent,
-        ).toBe(message);
+        ).toBe(expected);
         const notices = view.container.querySelectorAll(
           "aside[role='alert'] p",
         );
         expect(notices).toHaveLength(index + 1);
-        expect(notices[index]?.textContent).toBe(message);
+        expect(notices[index]?.textContent).toBe(expected);
       });
     }
     expect(fixture.save).toHaveBeenCalledTimes(messages.length);

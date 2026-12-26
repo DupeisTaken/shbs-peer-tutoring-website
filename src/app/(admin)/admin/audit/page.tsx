@@ -30,6 +30,7 @@ import { AuditEventDetails } from "~/app/_components/audit-event-details";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
 import { StatePanel } from "~/app/_components/ui/patterns";
 import { Button } from "~/app/_components/ui/button";
+import { TableSkeleton } from "~/app/_components/ui/skeleton";
 import {
   SummaryTable,
   TableActions,
@@ -467,7 +468,7 @@ function AuditLog() {
       )}
       <QueryFeedback
         hasData={entriesData !== undefined}
-        loading={entriesData === undefined && !logFailed}
+        loading={false}
         error={logFailed}
         retrying={retryingLog || log.isFetching}
         loadingTitle={t("managementRecovery.loading", {
@@ -485,6 +486,16 @@ function AuditLog() {
         })}
         onRetry={() => void retryLog()}
       />
+
+      {entriesData === undefined && !logFailed && (
+        <TableSkeleton
+          label={t("managementRecovery.loading", {
+            section: t("admin.audit.title"),
+          })}
+          rows={6}
+          columns={5}
+        />
+      )}
 
       {entriesData !== undefined && (
         <div className="card">
@@ -604,8 +615,37 @@ function AuditLog() {
               ))}
               {logReady && entries.length === 0 && (
                 <tr>
-                  <td colSpan={5} className="text-slate-500">
-                    {t("auditFilters.empty")}
+                  <td colSpan={5}>
+                    <StatePanel
+                      kind="empty"
+                      title={t("auditFilters.empty")}
+                      action={
+                        approvalId ? (
+                          <Link
+                            href="/admin/audit"
+                            className="btn-secondary btn-sm"
+                          >
+                            {t("auditFilters.allHistory")}
+                          </Link>
+                        ) : view.userId ||
+                          view.kind ||
+                          view.operation ||
+                          view.entity ||
+                          view.search ||
+                          view.from ||
+                          view.until ? (
+                          <Button
+                            size="compact"
+                            onClick={() => {
+                              setView(emptyAuditView);
+                              setCursors([]);
+                            }}
+                          >
+                            {t("userMultiFilters.clear")}
+                          </Button>
+                        ) : undefined
+                      }
+                    />
                   </td>
                 </tr>
               )}

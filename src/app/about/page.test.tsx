@@ -148,7 +148,14 @@ it.each([...LOCALES, "custom"])(
     // Header uses the Program Information / About location title with a compact back button and no redundant text return link.
     expect(screen.getByRole("button", { name: "Go back" })).toBeTruthy();
     expect(
-      screen.getByRole("link", { name: content.headerTitle }).getAttribute("href"),
+      screen
+        .getByRole("link", {
+          name: (accessibleName) =>
+            accessibleName === content.headerTitle ||
+            accessibleName.endsWith(`:${content.headerTitle}`) ||
+            accessibleName.endsWith(`: ${content.headerTitle}`),
+        })
+        .getAttribute("href"),
     ).toBe("/");
     expect(screen.queryByRole("link", { name: "backToMain" })).toBeNull();
 

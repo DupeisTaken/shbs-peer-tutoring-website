@@ -1,9 +1,19 @@
 "use client";
 import { Button } from "~/app/_components/ui/button";
+import { FieldError, useFormValidation } from "~/app/_components/ui/form-validation";
 import { WorkloadAssignmentConfirmation } from "~/app/_components/assignment-workload";
 import { invalidateWorkloads } from "~/lib/workload-cache";
+import { invalidateAndReport } from "~/lib/invalidate-refresh";
+import { settleRefreshes } from "~/lib/settle-refreshes";
 import { isAssignableTutor } from "~/lib/assignment-qualification";
-import { QualifiedTutorSelect } from "~/app/_components/qualified-tutor-select";
+import {
+  QualifiedTutorSelect,
+  type AssignmentMatchingContext,
+} from "~/app/_components/qualified-tutor-select";
+import { AvailabilitySummary } from "~/app/_components/availability-summary";
+import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
+import { formatClientError } from "~/lib/client-error-message";
+import { useSafeLocale } from "~/app/_components/use-safe-locale";
 import { StudentRequestBoard } from "./student-request-board";
 import {
   DeclinedLegacySignupCard,
@@ -66,7 +76,7 @@ import {
 import { contactPreferenceMissingPhone } from "~/lib/contact-preference";
 import { useReadOnly } from "~/app/_components/read-only";
 import { DisclosureSection } from "~/app/_components/ui/disclosure-section";
-import { StatePanel } from "~/app/_components/ui/patterns";
+import { InlineNotice, StatePanel } from "~/app/_components/ui/patterns";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
 import { QueuedApprovalNotice } from "~/app/_components/queued-approval-notice";
 import { queuedApprovalId } from "~/lib/approval-outcome";
@@ -234,12 +244,96 @@ function LegacyStaffActionMenu({
   );
 }
 
+function LegacyChoiceAssignment({
+  course,
+  filled,
+  tutors,
+  value,
+  assignPending,
+  matchingContext,
+  tuteeSlotIds,
+  onChange,
+  onAssign,
+}: {
+  course: { id: string; name: string } | null;
+  filled: boolean;
+  tutors: {
+    id: string;
+    englishName: string;
+    active: boolean;
+    user?: { username: string | null } | null;
+  }[];
+  value: string;
+  assignPending: boolean;
+  matchingContext?: AssignmentMatchingContext;
+  tuteeSlotIds: readonly string[];
+  onChange: (value: string) => void;
+  onAssign: (course: { id: string; name: string } | null) => void;
+}) {
+  const t = useTranslations();
+  const errorId = useId();
+  const { containerRef, attempted, markAttempted, resetValidation } =
+    useFormValidation<HTMLDivElement>();
+  const showError = attempted && filled && !value;
+  return (
+    <div ref={containerRef} className="min-w-0 lg:col-start-2 lg:row-span-4 lg:row-start-1 lg:grid lg:grid-rows-subgrid">
+      <QualifiedTutorSelect
+        className="lg:row-span-4 lg:row-start-1 lg:grid-rows-subgrid lg:[&_select]:self-center"
+        labelClassName="block text-xs font-medium text-slate-600"
+        invalid={showError}
+        errorId={showError ? errorId : undefined}
+        matchingContext={matchingContext}
+        tuteeSlotIds={tuteeSlotIds}
+        actions={
+          <button
+            type="button"
+            className="btn-primary min-h-11 w-full sm:w-auto lg:min-h-10 lg:min-w-[7.5rem]"
+            disabled={!filled || assignPending}
+            onClick={() => {
+              if (!filled || assignPending) return;
+              if (!value) {
+                markAttempted();
+                return;
+              }
+              resetValidation();
+              onAssign(course);
+            }}
+          >
+            {assignPending
+              ? t("admin.requests.assigning")
+              : t("workflow.assign")}
+          </button>
+        }
+        label={
+          filled
+            ? t("workflow.chooseTutor", {
+                subject: course!.name,
+              })
+            : t("admin.requests.assignToTutor")
+        }
+        disabled={!filled || assignPending}
+        subjectId={course?.id ?? ""}
+        value={value}
+        onChange={(nextValue) => {
+          resetValidation();
+          onChange(nextValue);
+        }}
+        tutors={tutors}
+      />
+      <FieldError id={errorId} className="lg:col-start-1">
+        {showError ? t("formValidation.selectOption") : null}
+      </FieldError>
+    </div>
+  );
+}
+
 function RequestCard({
   tutee,
   order,
   tutors,
   assigned,
   fulfilled,
+  matchingContext,
   onChanged,
   onFulfilled,
 }: {
@@ -254,10 +348,12 @@ function RequestCard({
   /** subject (course name) → tutor display name, for choices already assigned. */
   assigned: Map<string, string>;
   fulfilled: boolean;
+  matchingContext?: AssignmentMatchingContext;
   onChanged: () => Promise<unknown> | void;
   onFulfilled: (tuteeId: string) => void;
 }) {
   const t = useTranslations();
+  const locale = useSafeLocale();
   const displayName = participantNameLabel(
     tutee.englishName,
     tutee.user?.username,
@@ -287,11 +383,24 @@ function RequestCard({
     name: string;
   } | null>(null);
   const [queuedApproval, setQueuedApproval] = useState<string | null>(null);
+  const [refreshFailed, setRefreshFailed] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const runRefresh = async () => {
+    setRefreshing(true);
+    try {
+      await onChanged();
+      setRefreshFailed(false);
+    } catch {
+      setRefreshFailed(true);
+    } finally {
+      setRefreshing(false);
+    }
+  };
   const assign = api.admin.assignSignup.useMutation({
     onSuccess: (data) => {
       setConfirmCourse(null);
       if (data.fulfilled) onFulfilled(tutee.id);
-      return onChanged();
+      return runRefresh();
     },
     onError: (error) => {
       const queued = queuedApprovalId(error);
@@ -300,7 +409,7 @@ function RequestCard({
         assign.reset();
         setConfirmCourse(null);
       }
-      return onChanged(); // refresh on a stale-write conflict
+      return Promise.resolve(onChanged()).catch(() => undefined); // refresh on a stale-write conflict
     },
   });
   const assignApprovalId = queuedApproval ?? queuedApprovalId(assign.error);
@@ -365,6 +474,19 @@ function RequestCard({
       ? `${t("admin.requests.secondChoice")}: ${tutee.secondChoice.name}`
       : null,
   ].filter((value): value is string => Boolean(value));
+  const matchedBanFields = tutee.bannedMatch
+    ? [
+        tutee.bannedMatch.name ? t("admin.requests.banField.name") : null,
+        tutee.bannedMatch.email ? t("admin.requests.banField.email") : null,
+        tutee.bannedMatch.phone ? t("admin.requests.banField.phone") : null,
+      ]
+        .filter(Boolean)
+        .join(", ")
+    : "";
+  const tuteeSlotIds = useMemo(
+    () => tutee.availabilities.map((a) => a.slot.id),
+    [tutee.availabilities],
+  );
   const legacyStatusSummary = [
     fulfilled ? t("admin.requests.fulfilled") : null,
     tutee.isInvalid ? t("admin.requests.statusInvalid") : null,
@@ -442,22 +564,11 @@ function RequestCard({
                 <span
                   className="badge-red"
                   title={t("admin.requests.banFlagTitle", {
-                    fields: [
-                      tutee.bannedMatch.name
-                        ? t("admin.requests.banField.name")
-                        : null,
-                      tutee.bannedMatch.email
-                        ? t("admin.requests.banField.email")
-                        : null,
-                      tutee.bannedMatch.phone
-                        ? t("admin.requests.banField.phone")
-                        : null,
-                    ]
-                      .filter(Boolean)
-                      .join(", "),
+                    fields: matchedBanFields,
                   })}
                 >
                   {t("admin.requests.banFlag")}
+                  {matchedBanFields ? ` (${matchedBanFields})` : ""}
                 </span>
               )}
               <SignupSourceBadge source={tutee.signupSource} />
@@ -490,11 +601,32 @@ function RequestCard({
                       : t("admin.requests.notSigned")}
                   </span>
                 </div>
+                {tutee.bannedMatch && (
+                  <p className="flex items-start gap-1.5 text-xs font-medium text-red-700">
+                    <WarningIcon className="mt-px h-3.5 w-3.5 shrink-0 text-red-600" />
+                    <span>
+                      {t("admin.requests.banFlagTitle", {
+                        fields: matchedBanFields,
+                      })}
+                    </span>
+                  </p>
+                )}
                 {missingPhone && (
                   <p className="flex items-start gap-1.5 text-xs font-medium text-amber-800">
                     <WarningIcon className="mt-px h-3.5 w-3.5 shrink-0 text-amber-700" />
                     <span>{t("admin.requests.missingPhoneHint")}</span>
                   </p>
+                )}
+                {tutee.availabilities.length > 0 && (
+                  <div className="pt-1.5">
+                    <p className="mb-1 text-xs font-medium text-slate-600">
+                      {t("workflow.availability")}
+                    </p>
+                    <AvailabilitySummary
+                      slots={tutee.availabilities.map((a) => a.slot)}
+                      density="compact"
+                    />
+                  </div>
                 )}
               </>
             )}
@@ -553,7 +685,11 @@ function RequestCard({
             role="alert"
             className="px-4 pb-4 text-sm text-red-700 sm:px-5 lg:ps-12 lg:pe-5"
           >
-            {verificationFeedback.message}
+            {localizeAccountErrorOrFallback(
+              verificationFeedback.message,
+              locale,
+              t("errorRecovery.generic"),
+            )}
           </p>
         )}
 
@@ -632,34 +768,14 @@ function RequestCard({
                           </span>
                         )
                       ) : (
-                        <QualifiedTutorSelect
-                          className="lg:col-start-2 lg:row-span-4 lg:row-start-1 lg:grid-rows-subgrid lg:[&_select]:self-center"
-                          labelClassName="block text-xs font-medium text-slate-600"
-                          actions={
-                            <button
-                              className="btn-primary min-h-11 w-full sm:w-auto lg:min-h-10 lg:min-w-[7.5rem]"
-                              disabled={
-                                !filled ||
-                                !picks[p.course!.name] ||
-                                assign.isPending
-                              }
-                              onClick={() => openConfirmation(p.course)}
-                            >
-                              {assign.isPending
-                                ? t("admin.requests.assigning")
-                                : t("workflow.assign")}
-                            </button>
-                          }
-                          label={
-                            filled
-                              ? t("workflow.chooseTutor", {
-                                  subject: p.course!.name,
-                                })
-                              : t("admin.requests.assignToTutor")
-                          }
-                          disabled={!filled || assign.isPending}
-                          subjectId={p.course?.id ?? ""}
+                        <LegacyChoiceAssignment
+                          course={p.course}
+                          filled={filled}
+                          tutors={activeTutors}
                           value={filled ? (picks[p.course!.name] ?? "") : ""}
+                          assignPending={assign.isPending}
+                          matchingContext={readOnly ? undefined : matchingContext}
+                          tuteeSlotIds={tuteeSlotIds}
                           onChange={(value) => {
                             if (assign.isPending) return;
                             assign.reset();
@@ -671,13 +787,32 @@ function RequestCard({
                                 [p.course!.name]: value,
                               }));
                           }}
-                          tutors={activeTutors}
+                          onAssign={(course) => openConfirmation(course)}
                         />
                       )}
                     </div>
                   );
                 })}
               </div>
+              {refreshFailed && (
+                <div className="mt-4">
+                  <InlineNotice
+                    tone="warning"
+                    announcement="alert"
+                    action={
+                      <Button
+                        size="compact"
+                        disabled={refreshing}
+                        onClick={() => void runRefresh()}
+                      >
+                        {t("signupEditing.retryRefresh")}
+                      </Button>
+                    }
+                  >
+                    {t("signupEditing.savedRefresh")}
+                  </InlineNotice>
+                </div>
+              )}
               {assignApprovalId ? (
                 <div className="mt-4">
                   <QueuedApprovalNotice approvalId={assignApprovalId} />
@@ -685,7 +820,11 @@ function RequestCard({
               ) : (
                 assign.error && (
                   <p role="alert" className="mt-4 text-sm text-red-600">
-                    {assign.error.message}
+                    {localizeAccountErrorOrFallback(
+                      assign.error.message,
+                      locale,
+                      formatClientError(assign.error, t),
+                    )}
                   </p>
                 )
               )}
@@ -712,8 +851,13 @@ export default function RequestsPage() {
 
 function RequestsPageContent() {
   const t = useTranslations();
+  const locale = useSafeLocale();
   const utils = api.useUtils();
   const readOnly = useReadOnly();
+  const matchingContextQuery = api.admin.assignmentMatchingContext?.useQuery(
+    undefined,
+    { enabled: !readOnly },
+  );
   const tuteesPollInterval = useIdlePollInterval({
     enabled: !readOnly,
     activeIntervalMs: 60_000,
@@ -769,10 +913,10 @@ function RequestsPageContent() {
   });
 
   const invalidate = () =>
-    Promise.all([
-      utils.admin.tutees.invalidate(),
-      utils.admin.pairings.invalidate(),
-      invalidateWorkloads(utils),
+    settleRefreshes([
+      () => invalidateAndReport(utils.admin.tutees),
+      () => invalidateAndReport(utils.admin.pairings),
+      () => invalidateWorkloads(utils, true),
     ]);
 
   const hasPeriod = !!currentPeriod.data;
@@ -847,6 +991,14 @@ function RequestsPageContent() {
     return provided.length > 0 && provided.every((c) => assigned.has(c));
   };
 
+  const deniedError =
+    tutees.error ??
+    tutors.error ??
+    currentPeriod.error ??
+    pairings.error ??
+    managed.error ??
+    legacyReviews.error ??
+    account.error;
   if (denied)
     return (
       <StatePanel
@@ -855,13 +1007,13 @@ function RequestsPageContent() {
           section: t("admin.requests.title"),
         })}
       >
-        {tutees.error?.message ??
-          tutors.error?.message ??
-          currentPeriod.error?.message ??
-          pairings.error?.message ??
-          managed.error?.message ??
-          legacyReviews.error?.message ??
-          account.error?.message}
+        {deniedError
+          ? localizeAccountErrorOrFallback(
+              deniedError.message,
+              locale,
+              formatClientError(deniedError, t),
+            )
+          : undefined}
       </StatePanel>
     );
   return (
@@ -886,11 +1038,17 @@ function RequestsPageContent() {
           section: t("admin.requests.title"),
         })}
         errorTitle={
-          tutees.error?.message ??
-          currentPeriod.error?.message ??
-          t("managementRecovery.loadFailed", {
-            section: t("admin.requests.title"),
-          })
+          tutees.error || currentPeriod.error
+            ? localizeAccountErrorOrFallback(
+                (tutees.error ?? currentPeriod.error)?.message,
+                locale,
+                t("managementRecovery.loadFailed", {
+                  section: t("admin.requests.title"),
+                }),
+              )
+            : t("managementRecovery.loadFailed", {
+                section: t("admin.requests.title"),
+              })
         }
         retryLabel={t("uiPatterns.retry")}
         onRetry={() => {
@@ -956,6 +1114,7 @@ function RequestsPageContent() {
                         }))}
                         assigned={assignedByTutee.get(t2.id) ?? new Map()}
                         fulfilled={isFulfilled(t2)}
+                        matchingContext={matchingContextQuery}
                         onChanged={invalidate}
                         onFulfilled={onFulfilled}
                       />

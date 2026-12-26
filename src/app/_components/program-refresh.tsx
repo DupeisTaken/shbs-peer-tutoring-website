@@ -35,6 +35,7 @@ import {
 import { useActionReview } from "./ui/action-review";
 import { ChoiceButton } from "./ui/button";
 import { DisclosureSection } from "./ui/disclosure-section";
+import { FieldError, useFormValidation } from "./ui/form-validation";
 import { FormActions, InlineNotice, StatePanel } from "./ui/patterns";
 import {
   SCHEDULED_REFRESH_POLL_WINDOW_MS,
@@ -325,6 +326,8 @@ export function UnifiedProgramRefreshEditor({
   const [approvalId, setApprovalId] = useState<string>();
   const [generation, setGeneration] = useState(0);
   const admitted = useRef(false);
+  const { containerRef, attempted, markAttempted, resetValidation } =
+    useFormValidation<HTMLFieldSetElement>();
 
   const allowed = canEdit && data.canEdit && next.canEdit;
   const admission = useProgramWriteAdmission(
@@ -482,6 +485,10 @@ export function UnifiedProgramRefreshEditor({
   const openScheduledOrCancel = (cancelling: boolean) => {
     if (!admission.isAllowed() || (cancelling ? cancelBlocked || !row : blocked))
       return;
+    if (!cancelling && (!time || conditions.timingIssue === "after_opening")) {
+      markAttempted();
+      return;
+    }
     let executeAt: Date;
     try {
       executeAt = cancelling
@@ -492,10 +499,12 @@ export function UnifiedProgramRefreshEditor({
         (executeAt.getTime() <= new Date(data.serverNow).getTime() ||
           confirm.trim().toUpperCase() !== "REFRESH")
       ) {
+        markAttempted();
         setError("SCHEDULED_REFRESH_TIME_INVALID");
         return;
       }
     } catch {
+      markAttempted();
       setError("SCHEDULED_REFRESH_TIME_INVALID");
       return;
     }
@@ -504,9 +513,11 @@ export function UnifiedProgramRefreshEditor({
       conditions.earliestFutureOpening &&
       executeAt.getTime() > conditions.earliestFutureOpening.getTime()
     ) {
+      markAttempted();
       setError("SCHEDULED_REFRESH_AFTER_OPENING");
       return;
     }
+    resetValidation();
     setError(undefined);
     const captured = snapshot;
     let receiptRow: Schedule | undefined;
@@ -860,7 +871,11 @@ export function UnifiedProgramRefreshEditor({
         )}
 
         {allowed && editing && (
-          <fieldset className="relative space-y-3" disabled={blocked}>
+          <fieldset
+            ref={containerRef}
+            className="relative space-y-3"
+            disabled={blocked}
+          >
             <legend className="sr-only">{t("entranceHeading")}</legend>
 
             {mode === "immediate" && row?.state === "SCHEDULED" && (
@@ -872,7 +887,24 @@ export function UnifiedProgramRefreshEditor({
             <div
               className={`grid gap-3 ${mode === "scheduled" ? "sm:grid-cols-2" : ""}`}
             >
-              {mode === "scheduled" && (
+              {mode === "scheduled" && (() => {
+                const timeFieldError =
+                  attempted && !time
+                    ? t("errors.SCHEDULED_REFRESH_TIME_INVALID")
+                    : attempted && conditions.timingIssue === "after_opening"
+                      ? t("errors.SCHEDULED_REFRESH_AFTER_OPENING")
+                      : null;
+                const timeErrorId = `${id}-time-error`;
+                const describedBy = [
+                  `${id}-zone`,
+                  conditions.earliestFutureOpening
+                    ? `${id}-opening-bound`
+                    : null,
+                  timeFieldError ? timeErrorId : null,
+                ]
+                  .filter(Boolean)
+                  .join(" ");
+                return (
                 <div className="min-w-0 space-y-1">
                   <label className="label" htmlFor={`${id}-time`}>
                     {t("timeLabel")}
@@ -882,16 +914,14 @@ export function UnifiedProgramRefreshEditor({
                     type="datetime-local"
                     className="input min-h-11 w-full min-w-0 lg:min-h-10"
                     value={time}
-                    aria-describedby={
-                      conditions.earliestFutureOpening
-                        ? `${id}-zone ${id}-opening-bound`
-                        : `${id}-zone`
-                    }
+                    aria-invalid={timeFieldError ? true : undefined}
+                    aria-describedby={describedBy}
                     onChange={(event) => {
                       setTime(event.target.value);
                       setError(undefined);
                     }}
                   />
+                  <FieldError id={timeErrorId}>{timeFieldError}</FieldError>
                   <p id={`${id}-zone`} className="muted text-xs">
                     {programTimeZoneInputLabel(
                       time,
@@ -911,7 +941,8 @@ export function UnifiedProgramRefreshEditor({
                     </p>
                   )}
                 </div>
-              )}
+                );
+              })()}
 
               <div className="min-w-0 space-y-1">
                 <label className="label" htmlFor={`${id}-confirm`}>
@@ -937,7 +968,8 @@ export function UnifiedProgramRefreshEditor({
             </div>
 
             {mode === "scheduled" &&
-              conditions.timingIssue === "after_opening" && (
+              conditions.timingIssue === "after_opening" &&
+              !attempted && (
                 <InlineNotice tone="warning" announcement="status">
                   {t("errors.SCHEDULED_REFRESH_AFTER_OPENING")}
                 </InlineNotice>
@@ -960,12 +992,7 @@ export function UnifiedProgramRefreshEditor({
                   <button
                     type="button"
                     className="btn-primary min-h-11 lg:min-h-10"
-                    disabled={
-                      blocked ||
-                      !time ||
-                      !confirmMatches ||
-                      conditions.timingIssue === "after_opening"
-                    }
+                    disabled={blocked || !confirmMatches}
                     onClick={() => openScheduledOrCancel(false)}
                   >
                     {t("review")}

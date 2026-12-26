@@ -884,9 +884,11 @@ it.each(["en", "zh"] as const)(
     );
     expect(summary.closest("details")!.open).toBe(false);
     expect(summary.textContent).toContain(
-      copy.baselineSummary
-        .replace("{review}", "46")
-        .replace("{committed}", "0"),
+      locale === "zh"
+        ? copy.baselineSummary
+            .replace("{review}", "46")
+            .replace("{committed}", "0")
+        : "46 need review · 0 saved",
     );
     expect(
       screen.queryByRole("table", { name: copy.baselineTitle }),
@@ -1452,9 +1454,7 @@ it("saves only a valid reviewed batch, retaining other drafts and blocking activ
   );
   close(unfinished);
   expect(
-    screen.getByText(
-      en.schoolHours.baselineSelectedCount.replace("{count}", "1"),
-    ),
+    screen.getByText("1 individual selected for this review"),
   ).toBeTruthy();
   fireEvent.click(
     screen.getByRole("button", { name: en.schoolHours.confirmBaseline }),
@@ -1644,7 +1644,11 @@ it.each(["en", "zh"] as const)(
     );
     expect(summary.closest("details")!.open).toBe(false);
     expect(summary.textContent).toContain(
-      copy.baselineSummary.replace("{review}", "0").replace("{committed}", "1"),
+      locale === "zh"
+        ? copy.baselineSummary
+            .replace("{review}", "0")
+            .replace("{committed}", "1")
+        : "0 need review · 1 saved",
     );
     expect(
       screen.queryByRole("table", { name: copy.baselineTitle }),
@@ -1687,9 +1691,7 @@ it.each(["unreviewed", "first issue", "blocker"] as const)(
       screen.getByRole("list", { name: en.schoolHours.recipients }),
     ).toBeTruthy();
     if (state === "blocker")
-      expect(summary.textContent).toContain(
-        en.schoolHours.baselineIssues.replace("{count}", "1"),
-      );
+      expect(summary.textContent).toContain("1 issue to resolve");
   },
 );
 

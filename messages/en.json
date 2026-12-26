@@ -1,7 +1,8 @@
 {
   "helpNav": {
     "title": "Help Center",
-    "downloads": "PDF Handbooks"
+    "downloads": "PDF Handbooks",
+    "guideCount": "{count, plural, one {# guide} other {# guides}}"
   },
   "recoveryWorkflow": {
     "adoptionPending": "Your request is saved. Finish confirming your email, and let staff know if you need help linking your earlier draft.",
@@ -35,7 +36,7 @@
     "calendarCreateHelp": "Creates a private read-only link for your tutoring calendar. Keep it confidential; anyone with the link can view your schedule.",
     "calendarRotateHelp": "Creating a new link revokes all previous links. Existing calendar subscriptions using an old link stop updating.",
     "calendarRevokeHelp": "This turns off your private calendar link so calendar apps stop updating. Your tutoring sessions stay unchanged.",
-    "publicationUnavailable": "{count} weekly arrangement(s) need review and could not be prepared as dated sessions.",
+    "publicationUnavailable": "{count, plural, one {# weekly arrangement needs review and could not be prepared as dated sessions.} other {# weekly arrangements need review and could not be prepared as dated sessions.}}",
     "essentialNotices": "Essential Scheduling Email",
     "retryDelivery": "Retry email delivery",
     "noticeFailed": "Saved, but the notification email could not be sent yet. Retry sending so your partner is notified.",
@@ -189,7 +190,7 @@
     "warningPopupHoldNote": "If you submit, this session’s service hours will be set to 0 pending admin review, and both you and management will be notified.",
     "warningPopupQuestion": "Are you sure you want to submit?",
     "warningPopupEdit": "Edit",
-    "warningPopupSubmit": "Submit",
+    "warningPopupSubmit": "Submit Anyway",
     "warningReason": {
       "stale_cohort_version": "The dated session schedule changed while you were recording attendance.",
       "source_changed": "The underlying pairing roster or weekly schedule changed.",
@@ -205,7 +206,7 @@
     "useNewSlotTitle": "Move Session to New Slot",
     "useNewSlotCurrent": "Current session",
     "useNewSlotNext": "New slot",
-    "useNewSlotHelp": "This moves this session to your new recurring slot and notifies the tutee(s).",
+    "useNewSlotHelp": "This moves this session to your new recurring slot and notifies the affected tutees.",
     "useNewSlotConfirm": "Move to New Slot",
     "excuseAbsence": "Excuse Absence",
     "editExcuse": "Edit Excuse",
@@ -262,8 +263,14 @@
     "excuseAfterMoreWillAwardRed": "After this excuse, {count, plural, one {# more excused absence} other {# more excused absences}} will issue a red card. Reschedule if you can.",
     "excuseAfterMoreWillAwardRedIfApproved": "If this late excuse is approved, {count, plural, one {# more excused absence} other {# more excused absences}} will issue a red card. Reschedule if you can.",
     "excuseAfterMoreWillAwardRedAfterStart": "If this late excuse is approved, {count, plural, one {# more excused absence} other {# more excused absences}} will issue a red card.",
-    "dateAfterQuarterEnd": "Choose a date on or before the quarter end date ({date}).",
-    "extraQuarterEndHelp": "Quarter ends {date} — extra sessions must be scheduled on or before this date."
+    "dateAfterQuarterEnd": "Choose a date on or before the period end date ({date}).",
+    "extraQuarterEndHelp": "Current period ends {date} — extra sessions must be scheduled on or before this date.",
+    "durationMinutes": "{minutes} min",
+    "dateAfterPeriodEnd": "Choose a date on or before {date} (the end of this tutoring period).",
+    "extraPeriodEndHelp": "Extra sessions for this tutoring period must be scheduled on or before {date}.",
+    "emptyFiltered": "No sessions match this filter.",
+    "showAllSessions": "Show all sessions",
+    "historicalRequests": "Past Scheduling Requests"
   },
   "nextRecruitment": {
     "savedForTarget": "Opening saved for {name}.",
@@ -522,7 +529,8 @@
     "savesAutomatically": "Changes save automatically",
     "edit": "Edit details",
     "editTitle": "{tutor} · {subject}",
-    "refreshFailed": "The change was saved. Refresh the subject records before making another change."
+    "refreshFailed": "The change was saved. Refresh the subject records before making another change.",
+    "summaryLine": "{qualified} qualified · {willing} willing · {unwilling} unwilling · {unknown} not set"
   },
   "messaging": {
     "privacyTitle": "Private Messages",
@@ -607,7 +615,14 @@
     "cancelReply": "Cancel Reply",
     "replyDraftHelp": "Your previous draft is kept while you reply. Cancelling keeps this reply draft on this page.",
     "permissionsDestination": "Messaging permissions in Program Settings",
-    "privacyDetails": "More About Older Messages"
+    "privacyDetails": "More About Older Messages",
+    "newMessageJump": "New Message",
+    "filterAll": "All",
+    "filterUnread": "Unread",
+    "filterLabel": "Filter messages",
+    "emptyUnread": "No unread messages.",
+    "replyExcerptLabel": "Replying to:",
+    "reviewOpened": "Message opened for supervision review."
   },
   "common": {
     "cancel": "Cancel",
@@ -729,7 +744,7 @@
       "enable2fa": "Enable email two-factor authentication (recommended). A one-time code will be emailed at sign-in once email delivery is configured.",
       "submit": "Confirm and Continue",
       "saving": "Saving…",
-      "rateLimited": "Please wait {seconds} seconds before requesting another setup link."
+      "rateLimited": "Please wait {seconds, plural, one {# second} other {# seconds}} before requesting another setup link."
     },
     "register": {
       "grantedRole": "Account role: {role}",
@@ -855,7 +870,9 @@
     "availability": {
       "title": "My Time Availability",
       "help": "Mark the time slots you can teach. These help coordinators schedule you.",
-      "edit": "Edit availability"
+      "edit": "Edit availability",
+      "summarySlots": "{count, plural, one {# time slot selected} other {# time slots selected}}",
+      "summaryWorkloadLabel": "Preferred maximum"
     },
     "attendance": {
       "title": "Submit Attendance",
@@ -942,7 +959,9 @@
       "delete": "Delete",
       "searchTutees": "Search tutees",
       "selectedTutees": "{count} selected",
-      "removeSelected": "Remove {name}"
+      "removeSelected": "Remove {name}",
+      "searchPairings": "Search pairings",
+      "searchPlaceholder": "Tutor, tutee, subject or room"
     },
     "tutors": {
       "title": "Tutor Roster",
@@ -1042,7 +1061,7 @@
       "secondChoice": "2nd Choice",
       "notProvided": "— Not Provided —",
       "assignToTutor": "— Assign to Tutor —",
-      "tutorWorkload": "{name} — {pairings} pairings · {tutees} tutees",
+      "tutorWorkload": "{name} — {pairings, plural, one {# pairing} other {# pairings}} · {tutees, plural, one {# tutee} other {# tutees}}",
       "assigning": "Assigning…",
       "assign": "Assign",
       "assignActivate": "Assign & Activate",
@@ -1272,9 +1291,9 @@
       "hero": {
         "title": "Needs Attention",
         "openItems": "open items",
-        "across": "across {count} queues",
+        "across": "across {count, plural, one {# queue} other {# queues}}",
         "incompleteData": "Some activity data could not be loaded. Totals may be incomplete; refresh this page or contact an administrator.",
-        "triage": "Where the backlog is",
+        "triage": "Where the Backlog Is",
         "allClear": "No open items in the queues shown here.",
         "urgency": {
           "issues": "Urgent issues",
@@ -1296,9 +1315,9 @@
       "searchLabel": "Search tutor names",
       "resetFilters": "Reset filters",
       "resultCount": "{count} of {total} tutors",
-      "programTotals": "Selected-period program totals",
+      "programTotals": "Selected-Period Program Totals",
       "programTotalsHelp": "All tutors, including inactive tutors; roster filters do not change these totals.",
-      "filteredSubtotal": "Filtered subtotal · {count} tutors",
+      "filteredSubtotal": "{count, plural, one {Filtered Subtotal · # Tutor} other {Filtered Subtotal · # Tutors}}",
       "hiddenInactive": "{count, plural, one {# inactive tutor with records is hidden by the status filter.} other {# inactive tutors with records are hidden by the status filter.}}",
       "viewInactive": "View inactive contributors",
       "viewLabel": "Roster view",
@@ -1378,9 +1397,9 @@
       "reviewButton": "Review Tutor Availability & Refresh →",
       "refreshButton": "Refresh to {name}",
       "refreshing": "Refreshing…",
-      "done": "Refreshed to {name}. Archived {count} tutee(s).",
-      "doneGrad": "Graduated {graduated}; advanced {aged} tutor(s) a grade.",
-      "donePending": "{count} tutor(s) set to reactivate.",
+      "done": "Refreshed to {name}. Archived {count, plural, one {# tutee} other {# tutees}}.",
+      "doneGrad": "Graduated {graduated}; advanced {aged, plural, one {# tutor} other {# tutors}} a grade.",
+      "donePending": "{count, plural, one {# tutor} other {# tutors}} set to reactivate.",
       "modalTitle": "Tutor Availability for {name}",
       "modalIntro": "Confirm which active tutors are continuing. Anyone left unchecked will be archived.",
       "modalGradNote": "New school year: G12 tutors graduate and everyone advances a grade.",
@@ -1701,7 +1720,13 @@
       "exemptInactive": "Inactive",
       "markAllPresent": "Mark all unmarked Present",
       "periodCurrentBadge": "Current: {period}",
-      "countStatus": "{count} {status}"
+      "countStatus": "{count} {status}",
+      "codes": {
+        "present": "P",
+        "excusedAbsent": "EA",
+        "unexcusedAbsent": "UA",
+        "exempt": "X"
+      }
     },
     "timeslots": {
       "title": "Time Slots",
@@ -1725,7 +1750,7 @@
       "save": "Save changes",
       "saving": "Saving…",
       "cancel": "Cancel",
-      "updated": "Saved. Updated {pairings} linked pairing(s) and {sessions} session(s).",
+      "updated": "Saved. Updated {pairings, plural, one {# linked pairing} other {# linked pairings}} and {sessions, plural, one {# session} other {# sessions}}.",
       "delete": "Delete",
       "empty": "No time slots yet.",
       "reopenHelp": "How schedule changes work"
@@ -1783,7 +1808,7 @@
       "deleteRoom": "Delete Room",
       "colName": "Name",
       "colBlackouts": "Blackout Periods",
-      "blackoutCount": "{count} Blackout Period(s)",
+      "blackoutCount": "{count, plural, one {# Blackout Period} other {# Blackout Periods}}",
       "expand": "Expand",
       "collapse": "Collapse",
       "unavailablePeriods": "Unavailable Periods",
@@ -1844,7 +1869,8 @@
       "editSharedRule": "Edit",
       "editSharedPeriods": "Edit periods ({count})",
       "manageTimeSlots": "Edit time slots",
-      "toggleSlotAvailability": "Click any slot to customize this room’s allowed time slots."
+      "toggleSlotAvailability": "Click any slot to customize this room’s allowed time slots.",
+      "timePlaceholder": "HH:MM"
     },
     "courses": {
       "title": "Subjects & Levels",
@@ -1975,7 +2001,7 @@
         "bodyPlaceholder": "Write the policy in Markdown…",
         "notTranslated": "not translated yet",
         "notTranslatedShort": "not translated",
-        "slugLabel": "Slug",
+        "slugLabel": "Policy Identifier",
         "lastEdited": "· Markdown · Last Edited {date}",
         "editedBy": "by {who}",
         "saving": "Saving…",
@@ -2761,7 +2787,9 @@
       "compactHelp": "Review outstanding work here. Each request keeps its own review and save.",
       "confirmScheduleEffective": "Change {subject} to “{slot}”? Existing sessions before {date} remain as scheduled, and the new slot takes effect starting {date}. Eligible upcoming sessions can be moved from Schedule.",
       "awaitingVoteCount": "Awaiting your vote ({count})",
-      "readyForDecisionCount": "Ready for chair decision ({count})"
+      "readyForDecisionCount": "Ready for chair decision ({count})",
+      "overdueAttendance": "{count, plural, one {# session needs attendance} other {# sessions need attendance}}",
+      "pendingReschedules": "{count, plural, one {# scheduling request needs response} other {# scheduling requests need response}}"
     },
     "activate": {
       "title": "Confirm Your Availability",
@@ -2803,7 +2831,7 @@
       "mergeTitle": "Merge Other Sessions into This Block",
       "mergeHelp": "Running several subjects together? Tick the other pairings covered in this same time block. Each is recorded separately, but the block's service hours are counted once.",
       "mergedNote": "Merged sessions share this block's time and ratings. Hours are credited once, on the primary session.",
-      "mergedCount": "{count} other session(s) merged into this block (set under My pairings).",
+      "mergedCount": "{count, plural, one {# other session} other {# other sessions}} merged into this block (set under My pairings).",
       "date": "Date",
       "today": "Today",
       "tutorStatus": "Tutor Status",
@@ -2863,7 +2891,10 @@
       "rejectLateExcuseOption": "Unexcused Absent (Decline Late Excuse)",
       "lateExcusePendingSummary": "Late excuse submitted by tutee (awaiting your decision)",
       "selfExcusedSummary": "Excused absence submitted by tutee",
-      "selfExcuseHelp": "Tutees submit excused absences from their own schedule. Only Present or Unexcused Absent can be entered here unless the tutee submitted an excuse."
+      "selfExcuseHelp": "Tutees submit excused absences from their own schedule. Only Present or Unexcused Absent can be entered here unless the tutee submitted an excuse.",
+      "setStartNow": "Set start time to now",
+      "setEndNow": "Set end time to now",
+      "recordNextOverdue": "Record next overdue session"
     },
     "pairings": {
       "loading": "Loading…",
@@ -2890,7 +2921,7 @@
       "requestRemoval": "Relay Withdrawal",
       "removalHelp": "The tutee asked to leave? Relay their withdrawal. You (or an admin) can recall it during the recall window; after that it is processed automatically.",
       "removalReasonPlaceholder": "Reason",
-      "removalSubmit": "Relay Opt-Out",
+      "removalSubmit": "Relay Withdrawal",
       "removalCancel": "Cancel",
       "availabilityMissing": "Availability has not been recorded."
     },
@@ -3325,7 +3356,8 @@
       "title": "Notifications",
       "markAllRead": "Mark All Read",
       "empty": "Nothing yet.",
-      "unreadLabel": "{title} ({count} unread)"
+      "unreadLabel": "{title} ({count} unread)",
+      "unread": "Unread"
     },
     "signOut": {
       "label": "Sign Out"
@@ -3408,7 +3440,15 @@
     "addLanguageName": "Name (e.g. Français)",
     "addLanguageBtn": "Add Language",
     "newLanguageHint": "New languages start hidden and can be enabled when their translations are ready.",
-    "back": "Back"
+    "back": "Back",
+    "filterLabel": "Filter strings",
+    "filterAll": "All",
+    "filterUntranslated": "Untranslated",
+    "filterEdited": "Edited",
+    "clearSearch": "Clear",
+    "resetKey": "Reset {key}",
+    "tooManyMatches": "Showing {shown} of {total} matching keys. Narrow your search or filter to see more.",
+    "languageSaved": "Language settings saved."
   },
   "account": {
     "title": "Account",
@@ -3433,7 +3473,8 @@
       "notifications": "Notifications",
       "access": "Access & Membership",
       "membership": "Membership & Access"
-    }
+    },
+    "usernameManagedByStaff": "Username — managed by staff"
   },
   "crew": {
     "brand": "{team} · Crew",
@@ -3475,7 +3516,16 @@
         "reasonLabel": "Opt-out reason"
       },
       "statusLabel": "Crew status",
-      "noteLabel": "Patrol note"
+      "noteLabel": "Patrol note",
+      "recordedAt": "Recorded {time}",
+      "creditHint": "Your last credited patrol was less than 20 minutes ago. The next credit window opens around {time}, though you can still submit room observations anytime.",
+      "manageInAccount": "Manage Crew membership in Account Settings",
+      "membership": {
+        "title": "Crew Membership",
+        "statusActive": "Active Crew member",
+        "statusOptedOut": "Opted out of Crew",
+        "statusInactive": "Inactive Crew member"
+      }
     }
   },
   "suspended": {
@@ -3618,7 +3668,15 @@
     "retryRead": "Retry refresh",
     "identityReadFailed": "Account access could not be loaded. Retry before editing translations.",
     "rejectConfirmTitle": "Reject Translation Draft?",
-    "rejectConfirmHelp": "Reject this draft without publishing it? The draft remains recorded in history and will not change live text."
+    "rejectConfirmHelp": "Reject this draft without publishing it? The draft remains recorded in history and will not change live text.",
+    "englishSource": "English Source",
+    "currentLive": "Current Live",
+    "proposedDraft": "Proposed Draft",
+    "notSet": "Not set",
+    "previewMarkdown": "Preview Markdown",
+    "hidePreview": "Hide Preview",
+    "editText": "Edit",
+    "draftApproved": "Draft published."
   },
   "workflows": {
     "interviewsDisabledHistory": "Interviews are disabled. Existing records remain available; enable interviews to record completion.",
@@ -3824,7 +3882,9 @@
     "requestIncomplete": "Signup incomplete",
     "requestConfirmed": "Request confirmed",
     "incompleteHelp": "Email verification or final account review is still needed.",
-    "phoneReview": "Phone: {phone}"
+    "phoneReview": "Phone: {phone}",
+    "wrongEmailAction": "Wrong email? Go back to edit",
+    "wrongEmailNotice": "Returning keeps your answers so you can submit with a corrected email. Your earlier unverified request remains valid until it expires."
   },
   "workflow": {
     "actionFailed": "This action could not be confirmed. Your draft is retained.",
@@ -3930,7 +3990,7 @@
     "approve": "Approve application",
     "deny": "Decline application",
     "denyConsequences": "This closes the application without changing the current request or tutor assignment. The tutee and relevant tutors will be notified.",
-    "approveAbortConsequences": "Approval ends this tutee’s participation for the entire current quarter, releases all tutor assignments, and permanently closes this request. Further applications from this tutee in the same quarter will be blocked. This cannot be undone.",
+    "approveAbortConsequences": "Approval ends this tutee’s participation for the entire current period, releases all tutor assignments, and permanently closes this request. Further applications from this tutee in the same period will be blocked. This cannot be undone.",
     "approveScheduleConsequences": "Releases only this pairing and returns the subject to matching with original priority. Other pairings stay active.",
     "legacyRequests": "Staff-entered / earlier requests",
     "policySetupTitle": "Participation Policies Are Not Ready",
@@ -3952,7 +4012,8 @@
       "applyAbort": "Request withdrawal from this semester",
       "abortConsequences": "This requests to leave tutoring for the rest of the semester. Your current sessions continue until staff approve it. Once approved, your pairings end, your tutors are notified, and you won't be able to apply again this semester.",
       "approveAbortConsequences": "Approval ends this tutee’s participation for the entire current semester, releases all tutor assignments, and permanently closes this request. Further applications from this tutee in the same semester will be blocked. This cannot be undone.",
-      "legacyWithdrawalHelp": "You can ask staff to withdraw from all tutoring this semester. Your participation stays unchanged until approval. Once approved, you cannot sign up again in the same semester."
+      "legacyWithdrawalHelp": "You can ask staff to withdraw from all tutoring this semester. Your participation stays unchanged until approval. Once approved, you cannot sign up again in the same semester.",
+      "stateAborted": "Left this semester"
     },
     "selfServiceSource": "Self-service",
     "unknownSource": "Earlier signup",
@@ -4517,7 +4578,7 @@
         "admin_batchUpdateRoomUnavailabilities": "Update blocked periods for multiple rooms",
         "program_setSignupContactOptions": "Change tutee signup contact methods and samples",
         "program_setTimingSettings": "Change program deadlines and time intervals",
-        "program_setPeriodEndDate": "Set or clear the active quarter end date"
+        "program_setPeriodEndDate": "Set or clear the current period end date"
       },
       "decisionRequestHelp": "Approve runs the proposed action above. Decline cancels this proposal without changing anything. A short note is required.",
       "confirmPassword": "Confirm your account password",
@@ -5632,6 +5693,19 @@
       "refreshFailed": "Availability was saved, but refreshing failed. Retry to view the latest times.",
       "multiSubjectHelp": "Because your request includes {count} active subjects, select at least {count} time slots.",
       "selectAtLeastForSubjects": "Choose at least {count} active time slots for your {count} active subjects."
+    },
+    "requestStatus": {
+      "pendingVerification": "Awaiting email verification",
+      "awaitingAssignment": "Awaiting tutor assignment",
+      "partialAssignment": "{assigned} of {total} subjects assigned",
+      "assigned": "Tutor assigned"
+    },
+    "whatHappensNext": {
+      "title": "What Happens Next",
+      "pendingVerification": "Verify your email address to confirm your request and keep your priority in the matching queue.",
+      "awaitingAssignment": "Staff review open requests in submission order and match you with a tutor who fits your subjects and availability. You will be notified once assigned.",
+      "partialAssignment": "Your assigned subject appears under Schedule. Your remaining requested subject stays in the queue while staff match another tutor.",
+      "assigned": "Your tutor will confirm your weekly time and room. Upcoming dated sessions will appear under Schedule."
     }
   },
   "accountProfile": {
@@ -5713,7 +5787,9 @@
     "verifiedNotice": "Email verified. You can now use it to sign in, recover this account, or make it primary.",
     "saved": "Email settings saved.",
     "optional": "Secondary emails are optional. Your primary email is enough to set up and use your account.",
-    "bindingDisabled": "Secondary-email binding is disabled by the program administrator. Existing addresses remain available for sign-in, recovery, promotion or removal; new addresses cannot be added or verified here."
+    "bindingDisabled": "Secondary-email binding is disabled by the program administrator. Existing addresses remain available for sign-in, recovery, promotion or removal; new addresses cannot be added or verified here.",
+    "passwordRequiredToResend": "Re-enter your current password above to resend a verification code.",
+    "focusPassword": "Go to current password"
   },
   "emailPreferences": {
     "language": "Email language",
@@ -5816,7 +5892,7 @@
     "loadError": "Qualifications could not be loaded. Refresh to try again.",
     "warningTitle": "Assign a Tutor Without This Qualification?",
     "warningHelp": "Review the mismatch below. Wait two seconds, then explicitly confirm or cancel. Normal assignment and scheduling rules still apply.",
-    "checking": "Checking Assignment",
+    "checking": "Checking assignment…",
     "checkingHelp": "Checking this tutor’s recorded subject qualifications.",
     "mismatch": "{tutor} has no approved qualification for {subject}.",
     "cancel": "Cancel",
@@ -5824,11 +5900,17 @@
     "wait": "Confirm in {seconds}s",
     "working": "Assigning…",
     "retry": "Review again",
-    "confirmationExpired": "This confirmation expired. Review again before confirming."
+    "confirmationExpired": "This confirmation expired. Review again before confirming.",
+    "checkingTitle": "Checking Assignment",
+    "willing": "Willing",
+    "unwilling": "Not willing",
+    "willingnessUnknown": "Willingness ?",
+    "mutualSlots": "{count, plural, one {# mutual slot} other {# mutual slots}}",
+    "matchingUnknown": "Match ?"
   },
   "qualificationRequests": {
     "completedCount": "({count} completed)",
-    "pendingAlwaysVisible": "{count} requests are still awaiting a decision and stay visible when history is filtered or collapsed.",
+    "pendingAlwaysVisible": "{count, plural, one {# request is still awaiting a decision and stays visible when history is filtered or collapsed.} other {# requests are still awaiting a decision and stay visible when history is filtered or collapsed.}}",
     "cancelDraft": "Cancel draft",
     "title": "Subject Qualifications",
     "help": "Apply for another subject or a higher level. Existing approvals stay in place while your request is reviewed.",
@@ -6077,7 +6159,11 @@
     "scrollTable": "Scroll sideways to compare all columns.",
     "deleteMeeting": "Delete Meeting?",
     "deleteMeetingHelp": "Delete “{title}” and its attendance records? This action cannot be undone.",
-    "attendanceFor": "Attendance for {name}"
+    "attendanceFor": "Attendance for {name}",
+    "discardChangesTitle": "Discard Unsaved Changes?",
+    "discardChangesBody": "Closing now will discard your unsaved edits.",
+    "keepEditing": "Keep editing",
+    "discardChanges": "Discard changes"
   },
   "tablePatterns": {
     "actions": "Actions",
@@ -6217,7 +6303,7 @@
     "scope": "Includes participants, terms, subjects, pairings, schedules, attendance, service hours, applications, interviews, patrols, discipline, and announcements. Imports apply to inactive terms only and exclude passwords, roles, private messages, approvals, site content, and uploads."
   },
   "signupProtection": {
-    "retry": "Please wait {seconds} seconds and try again. Your answers are saved.",
+    "retry": "Please wait {seconds, plural, one {# second} other {# seconds}} and try again. Your answers are saved.",
     "mailFailed": "Email could not be delivered. Please wait one minute and retry, or contact the program team. Your original place is saved."
   },
   "captcha": {
@@ -6240,7 +6326,8 @@
     "changed": "This setting changed in another session. Reload the status before trying again.",
     "billingBoundary": "Turning this off stops checks here, but does not change your Aliyun billing plan.",
     "privacy": "Verification uses Aliyun in mainland China to process device and interaction signals.",
-    "privacyLink": "Privacy Notice"
+    "privacyLink": "Privacy Notice",
+    "retryHint": "Clears this error so you can submit again for a fresh verification check."
   },
   "pastTutors": {
     "show": "Show Past Tutors",
@@ -6327,7 +6414,7 @@
     "currentAcademics": "Current Account Academics",
     "linkedAccount": "Linked account",
     "noAccountHelp": "Historical records can be kept without a login account. No current academic confirmation is required.",
-    "sessionCount": "{count} recorded sessions",
+    "sessionCount": "{count, plural, one {# recorded session} other {# recorded sessions}}",
     "date": "Date",
     "period": "Period",
     "subject": "Subject",
@@ -6349,7 +6436,7 @@
     "chooseAccount": "Choose an account",
     "noAccounts": "No eligible verified accounts found.",
     "preview": "Review Link",
-    "previewSummary": "Link {name} ({count} sessions) to {account}.",
+    "previewSummary": "Link {name} ({count, plural, one {# session} other {# sessions}}) to {account}.",
     "headCorrection": "This replaces the recorded owner. Confirm the identity evidence and enter your account password.",
     "password": "Current password",
     "confirmIdentity": "I have checked that this record and account belong to the same person.",
@@ -6380,7 +6467,7 @@
     "refresh": "Refresh",
     "historyHelp": "History includes inactive enrollments and enrollments assigned to other terms. Accountless records remain available without creating a login.",
     "searchRecords": "Search tutee records",
-    "visibleCount": "Showing {count} of {total} records",
+    "visibleCount": "Showing {count} of {total, plural, one {# record} other {# records}}",
     "allPeriods": "Attendance totals cover all recorded periods",
     "noAccount": "Participant record · no login",
     "showHistorical": "Show historical records",
@@ -6440,7 +6527,7 @@
     "periodRange": "{first} – {last}",
     "sessionHoursHeading": "Recorded Session Hours",
     "sessionHoursHelp": "Session hours are the stored credits for these sessions. Meeting attendance and hour amendments are shown separately; these figures are not a recalculated service-hour total.",
-    "historyCounts": "{sessions} sessions · {meetings} meeting records · {amendments} hour amendments",
+    "historyCounts": "{sessions, plural, one {# session} other {# sessions}} · {meetings, plural, one {# meeting record} other {# meeting records}} · {amendments, plural, one {# hour amendment} other {# hour amendments}}",
     "noMeetings": "No meeting attendance is recorded on this page.",
     "noAmendments": "No hour amendments are recorded on this page.",
     "linkRefreshFailed": "The history link was saved, but related records could not refresh. Retry the read without linking again.",
@@ -6485,7 +6572,7 @@
     "retiredReturnHelp": "Record the original source’s factual return only. Its login remains retired; participation, assignments and observer restrictions remain unchanged.",
     "reload": "Reload current status",
     "reloadHelp": "This departure record changed in the background. Reload the current status to review it before submitting; your reason will be kept.",
-    "refreshing": "Refreshing related records...",
+    "refreshing": "Refreshing related records…",
     "refreshFailed": "Saved, but related records could not refresh. Retry refreshing instead of submitting again.",
     "retryRefresh": "Retry refresh",
     "readFailed": "Could not load the latest departure status. Try again before making changes.",
@@ -6542,7 +6629,7 @@
     "revision": "Revision {revision}",
     "title": "Academic Corrections",
     "intro": "Correct historical academic evidence for participant records, including people without accounts. Original records and current account academics remain separate.",
-    "atomicHelp": "Each batch saves all records together. A stale record, ownership conflict or failed save leaves the whole batch unchanged.",
+    "atomicHelp": "Each batch saves all records together. If any record changed elsewhere, has an ownership conflict, or cannot be saved, the whole batch stays unchanged.",
     "coordinatorHelp": "Coordinators submit the whole batch for Admin review. Admin and Head apply corrections directly. Live records stay unchanged until approval; changed evidence requires a new preview.",
     "csvTitle": "Correct with CSV",
     "csvHelp": "Download selected records (or this page), keep recordId and expectedFingerprint unchanged, edit values and add evidence and a reason. Upload up to 50 rows / 256 KiB. Use \\N for unknown grade or year. Names are never used to match records.",
@@ -6564,7 +6651,7 @@
     "next": "Next",
     "page": "Page {page}",
     "selected": "Selected Records ({count})",
-    "draftHelp": "Blank grade or year means unknown. Enter the period the evidence describes, not today's school year. Raw grades from other school systems are welcome. Refresh does not replace your draft or its version.",
+    "draftHelp": "Blank grade or year means unknown. Enter the period the records describe, not today's school year. Grades from other school systems are welcome. Refreshing keeps your unsaved edits.",
     "rawGrade": "Historical grade (raw text)",
     "schoolYear": "Reference school year",
     "evidence": "Correction evidence",
@@ -6622,7 +6709,7 @@
     "preview": "Review Link",
     "reviewTitle": "Review Historical Tutor Ownership",
     "summary": "Link the tutor history of {name} to {account}.",
-    "counts": "{sessions} sessions · {meetings} meeting attendance records · {amendments} hour amendments",
+    "counts": "{sessions, plural, one {# session} other {# sessions}} · {meetings, plural, one {# meeting attendance record} other {# meeting attendance records}} · {amendments, plural, one {# hour amendment} other {# hour amendments}}",
     "previousOwner": "Recorded history owner: {account}",
     "headCorrection": "This replaces the recorded history owner. Review identity evidence and enter your account password.",
     "password": "Current password",
@@ -6821,7 +6908,8 @@
     "verifyEmailHelp": "Verify your email to connect this invitation to your account.",
     "sendVerification": "Send verification code",
     "addAccess": "Add Access with an Invitation",
-    "addAccessHelp": "Enter an invitation to add tutor, crew or management access to your existing account."
+    "addAccessHelp": "Enter an invitation to add tutor, crew or management access to your existing account.",
+    "redeemCode": "Redeem Invitation Code"
   },
   "unsubscribe": {
     "title": "Email Preferences",
@@ -7115,7 +7203,8 @@
     "droppedEditPriorityWarning": "Saving changes to a dropped subject unlocks this slot and resets your matching priority to now.",
     "managedNotice": "Last-resort staff override: ask the student to edit their own details, availability, or unassigned subjects in the Tutee workspace whenever possible. Use this editor only when ordinary workflows cannot resolve the case.",
     "managedReasonLabel": "Reason for Staff Override",
-    "managedReasonPlaceholder": "Explain why student self-editing or ordinary review could not resolve this"
+    "managedReasonPlaceholder": "Explain why student self-editing or ordinary review could not resolve this",
+    "viewSavedPolicy": "View saved policy text"
   },
   "signupAppeal": {
     "title": "Review a Flagged Request",
@@ -7806,7 +7895,7 @@
     "reloadFailed": "Could not reload the preference. Your draft and original version are retained.",
     "countHeading": "Assigned Blocks",
     "preferenceHeading": "Preferred Maximum",
-    "staffHelp": "Approximate current-quarter workload; each valid saved group counts once, including groups awaiting a schedule. Other assignments count separately.",
+    "staffHelp": "Approximate current-period workload; each valid saved group counts once, including groups awaiting a schedule. Other assignments count separately.",
     "confirmTitle": "Assign Above Preferred Sessions?",
     "continue": "Continue",
     "reviewAssignment": "Try assigning a session",
@@ -7863,7 +7952,8 @@
     "room": "Room",
     "versionConflict": "The saved room assignment changed. Reload the pairing before saving again.",
     "groupScope": "Room-only changes affect the combined group: {subjects}.",
-    "needsRoomReservations": "Needs room ({count} reservations)"
+    "needsRoomReservations": "Needs room ({count, plural, one {# reservation} other {# reservations}})",
+    "noMatches": "No pairings match the current filter or search."
   },
   "tutorUpcoming": {
     "interviewsTitle": "Upcoming Interviews",
@@ -8526,7 +8616,7 @@
     "previewHelp": "Review what will change and what will remain before undoing this approval.",
     "technicalDetails": "Record Identifiers",
     "eventCountHelp": "All later transactions are counted, including independent edits that will be kept.",
-    "recordCount": "{count} records",
+    "recordCount": "{count, plural, one {# record} other {# records}}",
     "eventPreserved": "Independent account or profile update",
     "eventUnknown": "Recorded change needing review",
     "eventPreservedHelp": "Supported independent edits are kept. Admission-only login access is still revoked; inactive tutor workload returns to zero.",
@@ -8551,7 +8641,7 @@
     "help": "Choose the tutoring pairings you want to continue from {source} into {target}.",
     "deadline": "Join before {time} ({zone}).",
     "remaining": "{minutes, plural, one {# minute remaining} other {# minutes remaining}}",
-    "loading": "Loading previous pairings",
+    "loading": "Loading previous pairings…",
     "loadFailed": "Previous pairings could not be loaded.",
     "refreshReadFailed": "The latest pairing details could not be checked. Your selection is retained.",
     "retry": "Retry",
@@ -8681,7 +8771,7 @@
     "addExtra": "Add Extra Session",
     "sessionsHelp": "Choose an active pairing or upcoming session to arrange an extra 45-minute session.",
     "openPairings": "View pairings",
-    "noExtraSource": "An active pairing in the current quarter is needed to add an extra session.",
+    "noExtraSource": "An active pairing in the current period is needed to add an extra session.",
     "upcoming": "Upcoming",
     "upcomingHelp": "Three items: action needed first, then the nearest upcoming events. Ended sessions awaiting attendance and interviews awaiting a decision remain visible.",
     "nothingUpcoming": "No outstanding items.",
@@ -8709,7 +8799,8 @@
       "reviewMeeting": "Upcoming meeting"
     },
     "moreAttendance": "More unfinished sessions exist. Record the loaded sessions to bring older ones into Upcoming, or browse them in History.",
-    "noExtraAfterQuarterEnd": "This quarter ended on {date}. Add Extra Session is only available on or before the quarter end date."
+    "noExtraAfterQuarterEnd": "The current period ended on {date}. Add Extra Session is only available on or before the period end date.",
+    "noExtraAfterPeriodEnd": "Extra sessions are closed after {date} (the end of this tutoring period)."
   },
   "notificationPreferences": {
     "title": "Notification Preferences",
@@ -9077,14 +9168,14 @@
     "title": "School Month Reports",
     "help": "Report each individual's unreported account change once. Tutoring and Crew explain that amount. Report issuance does not confirm school posting.",
     "baselineTitle": "Review Opening Balances",
-    "baselineSummary": "{review} need review · {committed} saved",
-    "baselineIssues": "{count} issues to resolve",
+    "baselineSummary": "{review, plural, one {# needs review} other {# need review}} · {committed} saved",
+    "baselineIssues": "{count, plural, one {# issue to resolve} other {# issues to resolve}}",
     "baselineHelp": "Enter hours already reported to school for each person (use 0 if none). Current program totals are shown for reference.",
-    "baselineAttention": "{count} opening balances need review",
+    "baselineAttention": "{count, plural, one {# opening balance needs review} other {# opening balances need review}}",
     "baselineSetupRequired": "Opening review needed",
     "affectedPeople": "{count} Affected Individuals",
     "baselineBatchHelp": "Mark each checked person as reviewed in their details. Save a reviewed batch while other drafts remain.",
-    "baselineSelectedCount": "{count} individuals selected for this review",
+    "baselineSelectedCount": "{count, plural, one {# individual selected for this review} other {# individuals selected for this review}}",
     "archivedSources": "{count} imported historical records stay in history and are excluded from school-report changes. Review current sources separately.",
     "mappingHelp": "Check each person's school account. Resolve uncertain identity or ownership before issuing; never match accounts by name alone.",
     "resolveMapping": "Resolve account",
@@ -9109,7 +9200,7 @@
     "baselineAcknowledgement": "I reviewed the selected individuals and the amounts already reported to school.",
     "confirmBaseline": "Confirm Reviewed Opening Balances",
     "baselineReviewHelp": "Save the per-person baseline. This sends nothing and changes no source hours or school accounts.",
-    "baselineCount": "{count} individual opening balances reviewed",
+    "baselineCount": "{count, plural, one {# individual opening balance reviewed} other {# individual opening balances reviewed}}",
     "staleBaseline": "Source evidence or the baseline changed. Reload and review the affected people again.",
     "enable": "Enable school month reports",
     "activationHelp": "Before activation, review opening balances and enable service hours, optional email and mail delivery.",
@@ -9603,7 +9694,7 @@
     "participationDetailsTitle": "Participation Details",
     "enrollmentsSectionTitle": "Enrollment & Academic History ({count})",
     "noEnrollments": "No enrollment records on file yet.",
-    "standingSectionTitle": "Standing & Withdrawals ({cards} Cards · {removals} Records)",
+    "standingSectionTitle": "Standing & Withdrawals ({cards, plural, one {# Card} other {# Cards}} · {removals, plural, one {# Record} other {# Records}})",
     "disciplineCardsHeading": "Valid Disciplinary Cards",
     "redCard": "Red",
     "yellowCard": "Yellow",
@@ -9684,21 +9775,26 @@
   "programEndDate": {
     "title": "Quarter End Date",
     "semesterTitle": "Semester End Date",
-    "help": "Define the final day of {period} independently of quarterly refreshes. Add Extra Session and new session scheduling are only available on or before this date, and changing it never triggers or cancels a refresh.",
-    "loading": "Loading quarter end date…",
+    "help": "Define the final day of {period} independently of scheduled refreshes. Add Extra Session and new session scheduling are only available on or before this date, and changing it never triggers or cancels a refresh.",
+    "loading": "Loading period end date…",
     "dateLabel": "Last day of quarter (inclusive)",
     "semesterDateLabel": "Last day of semester (inclusive)",
-    "extraCutoffHint": "Sessions and Add Extra Session stay available through this date, including during multi-week school breaks while the quarter continues.",
+    "extraCutoffHint": "Sessions and Add Extra Session stay available through this date, including during multi-week school breaks while the current period continues.",
     "currentBadge": "Ends {date}",
     "unsetBadge": "End date not set",
     "independentRefreshNote": "A program refresh is scheduled for {refreshAt}. That refresh and this end date work independently; new sessions must still fit within whichever cutoff comes earlier.",
     "clear": "Clear end date",
     "save": "Save End Date",
     "savedDate": "Saved end date {date}.",
-    "savedWithClosedRequests": "Saved end date {date} and closed {count} pending request(s) scheduled after that date.",
-    "clearedDate": "Cleared the quarter end date.",
-    "futureScheduledNotice": "{count} previously published session(s) are still scheduled after {date}. Existing attendance and records are preserved; no new sessions or extra sessions can be scheduled after {date}.",
+    "savedWithClosedRequests": "Saved end date {date} and closed {count, plural, one {# pending request} other {# pending requests}} scheduled after that date.",
+    "clearedDate": "Cleared the period end date.",
+    "futureScheduledNotice": "{count, plural, one {# previously published session is} other {# previously published sessions are}} still scheduled after {date}. Existing attendance and records are preserved; no new sessions or extra sessions can be scheduled after {date}.",
     "invalidDate": "Choose a valid calendar date.",
-    "beforeStartDate": "End date must be on or after the period start date ({startDate})."
+    "beforeStartDate": "End date must be on or after the period start date ({startDate}).",
+    "periodTitle": "Period End Date",
+    "periodLoading": "Loading period end date…",
+    "semesterHelp": "Define the final day of {period} independently of semester refreshes. Add Extra Session and new session scheduling are only available on or before this date, and changing it never triggers or cancels a refresh.",
+    "semesterClearedDate": "Cleared the semester end date.",
+    "semesterExtraCutoffHint": "Sessions and Add Extra Session stay available through this date, including during multi-week school breaks while the semester continues."
   }
 }

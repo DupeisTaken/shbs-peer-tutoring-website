@@ -8,8 +8,10 @@ import { useFormatter, useTranslations } from "next-intl";
 
 import { api } from "~/trpc/react";
 import { requestEmailStatus } from "~/lib/request-email-status";
+import { requestStaffDestination } from "~/lib/request-notification-destination";
 import { formatSchoolHours } from "~/lib/school-hours-format";
 import { useSessionAccessDenied, useSessionPageScroll } from "~/app/_components/session-view-state";
+import { Button } from "~/app/_components/ui/button";
 import { StatePanel } from "~/app/_components/ui/patterns";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
 import {
@@ -94,7 +96,7 @@ export default function ActivityPage() {
             label: t("admin.activity.counters.signupReviews"),
             value: activitySummary.data.studentReviews,
             tone: "amber" as const,
-            href: "/admin/requests",
+            href: "/admin/requests?view=reviews",
           },
           ...(features?.DISCIPLINE
             ? [
@@ -277,19 +279,28 @@ export default function ActivityPage() {
     ready: ownedQueries.every((query) => query.data !== undefined), enabled: !denied });
 
   const section = t("admin.activity.title");
+  const retryFailedQueries = () => {
+    const failed = ownedQueries.filter((q) => q.error != null);
+    for (const q of failed.length > 0 ? failed : ownedQueries) void q.refetch();
+  };
   if (denied)
     return (
       <StatePanel
         kind="denied"
         as="h1"
         title={t("managementRecovery.denied", { section })}
+        action={
+          <Button
+            size="compact"
+            disabled={ownedQueries.some((q) => q.isFetching)}
+            onClick={retryFailedQueries}
+          >
+            {t("managementRecovery.retry", { section })}
+          </Button>
+        }
       />
     );
   const hasAnyData = ownedQueries.some((q) => q.data !== undefined);
-  const retryFailedQueries = () => {
-    const failed = ownedQueries.filter((q) => q.error != null);
-    for (const q of failed.length > 0 ? failed : ownedQueries) void q.refetch();
-  };
   return (
     <div className="space-y-6">
       <div>
@@ -320,8 +331,8 @@ export default function ActivityPage() {
       {/* An explicit minmax(0, 1fr) mobile column keeps enlarged chart labels
           from sizing an implicit track wider than the padded card. */}
       <section className="border-accent-100 bg-accent-50/45 grid grid-cols-1 gap-5 rounded-xl border p-4 shadow-sm sm:p-6 lg:grid-cols-5 lg:items-stretch lg:gap-6">
-        <div className="flex flex-col justify-center gap-5 lg:col-span-2 lg:py-1">
-          <div>
+        <div className="flex min-w-0 flex-col justify-center gap-5 lg:col-span-2 lg:py-1">
+          <div className="min-w-0">
             <p className="eyebrow text-accent-700">
               {t("admin.activity.hero.title")}
             </p>
@@ -357,14 +368,14 @@ export default function ActivityPage() {
                 {urgencySegments.map((segment) => (
                   <div
                     key={segment.key}
-                    className="flex items-center justify-between gap-3 py-2 first:pt-0.5 last:pb-0"
+                    className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2 first:pt-0.5 last:pb-0"
                   >
-                    <dt className="flex items-center gap-2 text-slate-700">
+                    <dt className="flex min-w-0 items-center gap-2 text-slate-700">
                       <span
                         className={`inline-block h-2.5 w-2.5 shrink-0 rounded-full ${segment.fill}`}
                         aria-hidden
                       />
-                      <span>{segment.label}</span>
+                      <span className="min-w-0 break-words">{segment.label}</span>
                     </dt>
                     <dd className="font-semibold text-slate-900 tabular-nums">
                       {segment.value}
@@ -375,7 +386,7 @@ export default function ActivityPage() {
             </div>
           )}
         </div>
-        <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm sm:p-5 lg:col-span-3">
+        <div className="min-w-0 rounded-lg border border-slate-200 bg-white p-4 shadow-sm sm:p-5 lg:col-span-3">
           {totalOpen > 0 ? (
             <>
               <h2 className="section-title mb-3">
@@ -412,6 +423,7 @@ export default function ActivityPage() {
         {intakeRows.map((request) => (
           <Row
             key={request.id}
+            href={requestStaffDestination({ kind: "survey", id: request.id })}
             trailing={programFormat.dateTime(new Date(request.submittedAt), {
               dateStyle: "medium",
               timeStyle: "short",
@@ -436,6 +448,7 @@ export default function ActivityPage() {
         {pendingTutees.map((tutee, i) => (
           <Row
             key={tutee.id}
+            href={requestStaffDestination({ kind: "signup", id: tutee.id })}
             trailing={programFormat.dateTime(new Date(tutee.createdAt), {
               dateStyle: "medium",
               timeStyle: "short",
@@ -466,6 +479,7 @@ export default function ActivityPage() {
         {openApps.map((a) => (
           <Row
             key={a.id}
+            href={requestStaffDestination({ kind: "application", id: a.id })}
             trailing={t("admin.activity.panels.tutorApplications.panelists", {
               count: a.interviewers.length,
             })}
@@ -496,6 +510,7 @@ export default function ActivityPage() {
         {openRequests.map((r) => (
           <Row
             key={r.id}
+            href={`/admin/tutor-requests#request-${encodeURIComponent(r.id)}`}
             trailing={
               r.approvable
                 ? t("admin.tutorRequests.cooldownDone")
@@ -531,6 +546,7 @@ export default function ActivityPage() {
         {openTuteeRequests.map((r) => (
           <Row
             key={r.id}
+            href="/admin/tutee-requests"
             trailing={
               r.eligibleAt
                 ? t("admin.tuteeRequests.autoApprovesOn", {
@@ -563,6 +579,7 @@ export default function ActivityPage() {
         {openFlags.map((f) => (
           <Row
             key={f.id}
+            href="/admin/session-flags"
             trailing={programFormat.dateTime(new Date(f.date), {
               dateStyle: "medium",
               timeZone: "UTC",
@@ -599,6 +616,7 @@ export default function ActivityPage() {
             {openCrewApps.map((a) => (
               <Row
                 key={a.id}
+                href={`/admin/crew-review#application-${encodeURIComponent(a.id)}`}
                 trailing={programFormat.dateTime(new Date(a.createdAt), {
                   dateStyle: "medium",
                 })}
@@ -624,6 +642,7 @@ export default function ActivityPage() {
             {openCrewReqs.map((r) => (
               <Row
                 key={r.id}
+                href={`/admin/crew-review#request-${encodeURIComponent(r.id)}`}
                 trailing={
                   r.approvable
                     ? t("admin.crew.cooldownDone")
@@ -669,6 +688,7 @@ export default function ActivityPage() {
           {pendingCards.map((c) => (
             <Row
               key={c.id}
+              href="/admin/discipline"
               trailing={
                 c.source === "AUTO"
                   ? t("admin.activity.panels.cards.auto")
@@ -769,18 +789,35 @@ function Panel({
 function Row({
   children,
   trailing,
+  href,
 }: {
   children: React.ReactNode;
   trailing?: React.ReactNode;
+  href?: string;
 }) {
-  return (
-    <div className="flex flex-col gap-1.5 py-3 text-sm last:pb-0 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3">
+  const content = (
+    <>
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
         {children}
       </div>
       {trailing != null && trailing !== "" && (
         <span className="muted shrink-0 text-xs sm:ms-auto">{trailing}</span>
       )}
+    </>
+  );
+  if (href) {
+    return (
+      <Link
+        href={href}
+        className="focus-visible:ring-accent-500 -mx-2 flex min-h-11 flex-col gap-1.5 rounded-lg px-2 py-3 text-sm transition-colors last:pb-3 hover:bg-slate-50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:outline-hidden sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3 lg:min-h-0"
+      >
+        {content}
+      </Link>
+    );
+  }
+  return (
+    <div className="flex flex-col gap-1.5 py-3 text-sm last:pb-0 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3">
+      {content}
     </div>
   );
 }

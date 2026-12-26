@@ -6,6 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { getQueryKey } from "@trpc/react-query";
 import { useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
+import { COMPONENT_OWNED_ERROR_META } from "~/trpc/query-client";
 import { tutorSubjectRows } from "~/lib/subject-availability";
 import { sortTutorSubjectRows } from "~/lib/subject-display-order";
 import { DisclosureIcon } from "./icons";
@@ -23,6 +24,9 @@ import {
   useSessionViewState,
 } from "./session-view-state";
 import { viewEnum, viewSearch } from "~/lib/session-view-state";
+import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
+import { formatClientError } from "~/lib/client-error-message";
+import { useSafeLocale } from "./use-safe-locale";
 import { participantNameLabel } from "./participant-name";
 
 export function SubjectAvailability() {
@@ -32,6 +36,8 @@ export function SubjectAvailability() {
   const names = useTranslations("participantNames");
   const workflow = useTranslations("workflows");
   const ui = useTranslations("uiPatterns");
+  const allText = useTranslations();
+  const locale = useSafeLocale();
   const approvals = useTranslations("approvals");
   const queryClient = useQueryClient();
   const [denied, setDenied] = useState(false);
@@ -82,6 +88,9 @@ export function SubjectAvailability() {
         ? [() => invalidateAndReport(utils.subjectAvailability.mine)]
         : []),
       () => invalidateAndReport(utils.admin.subjectEligibility),
+      ...(utils.admin.assignmentMatchingContext
+        ? [() => invalidateAndReport(utils.admin.assignmentMatchingContext)]
+        : []),
       ...(utils.admin.tutors
         ? [() => invalidateAndReport(utils.admin.tutors)]
         : []),
@@ -109,8 +118,11 @@ export function SubjectAvailability() {
     }
   };
   // Retain the qualification mutation path so queued approvals and replay remain valid.
-  const qualify = api.interviewManagement.qualify.useMutation();
+  const qualify = api.interviewManagement.qualify.useMutation({
+    meta: COMPONENT_OWNED_ERROR_META,
+  });
   const willingness = api.subjectAvailability.setWillingness.useMutation({
+    meta: COMPONENT_OWNED_ERROR_META,
     onSuccess: async () => {
       setWillingnessDraft(null);
       await refresh();
@@ -172,10 +184,17 @@ export function SubjectAvailability() {
       else next.add(id);
       return next;
     });
+  const localizedDataError = data.error
+    ? localizeAccountErrorOrFallback(
+        data.error.message,
+        locale,
+        formatClientError(data.error, allText),
+      )
+    : null;
   if (denied || authorizationDenied || (data.error && !data.data))
     return (
       <div className="space-y-3">
-        <p role="alert">{data.error?.message ?? ui("loadFailed")}</p>
+        <p role="alert">{localizedDataError ?? ui("loadFailed")}</p>
         <Button
           size="compact"
           disabled={
@@ -286,7 +305,7 @@ export function SubjectAvailability() {
             </Button>
           }
         >
-          {data.error.message}
+          {localizedDataError ?? ui("loadFailed")}
         </InlineNotice>
       )}
       {(() => {
@@ -602,7 +621,7 @@ export function SubjectAvailability() {
                       </Button>
                     }
                   >
-                    {data.error.message}
+                    {localizedDataError ?? ui("loadFailed")}
                   </InlineNotice>
                 )}
                 <p className="text-sm text-slate-600">

@@ -1,10 +1,18 @@
 "use client";
 import { Button } from "~/app/_components/ui/button";
+import { FieldError, useFormValidation } from "~/app/_components/ui/form-validation";
 import { useIdlePollInterval } from "~/app/_components/use-idle-poll";
 import { WorkloadAssignmentConfirmation } from "~/app/_components/assignment-workload";
 import { invalidateWorkloads } from "~/lib/workload-cache";
 import { isAssignableTutor } from "~/lib/assignment-qualification";
-import { QualifiedTutorSelect } from "~/app/_components/qualified-tutor-select";
+import {
+  QualifiedTutorSelect,
+  type AssignmentMatchingContext,
+} from "~/app/_components/qualified-tutor-select";
+import { AvailabilitySummary } from "~/app/_components/availability-summary";
+import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
+import { formatClientError } from "~/lib/client-error-message";
+import { useSafeLocale } from "~/app/_components/use-safe-locale";
 import { useReadOnly } from "~/app/_components/read-only";
 import { SignupSourceBadge } from "~/app/_components/signup-source-badge";
 import {
@@ -45,7 +53,7 @@ import { FieldRequirement } from "~/app/_components/field-requirement";
 import { queuedApprovalId } from "~/lib/approval-outcome";
 import { settleRefreshes } from "~/lib/settle-refreshes";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
-import { InlineNotice } from "~/app/_components/ui/patterns";
+import { InlineNotice, StatePanel } from "~/app/_components/ui/patterns";
 import { useFormatter, useTranslations } from "next-intl";
 import {
   bySignupPriority,
@@ -103,6 +111,14 @@ type AssignmentEntry =
       drop: NonNullable<Row["droppedSubjects"]>[number];
     }
   | { kind: "subject"; subject: Row["subjects"][number]; assigned: boolean };
+const REQUEST_TABS = ["matching", "assigned", "reviews", "processed"] as const;
+const parseRequestTabParam = viewEnum(REQUEST_TABS);
+
+function requestBoardViewFromSearch(search: string): RequestTab | null {
+  const raw = new URLSearchParams(search).get("view");
+  return raw ? (parseRequestTabParam(raw) ?? null) : null;
+}
+
 /** Review captures the complete write when opened. Background list reads cannot
  * adopt a new expected version, and refresh recovery contains only queries. */
 function SignupReviewAction({
@@ -116,6 +132,7 @@ function SignupReviewAction({
   requireReason = false,
   wrapLabel = false,
   onAttention,
+  returnFocusFallback,
 }: {
   label: string;
   /** Keep the full assignment context in review without repeating it on the row button. */
@@ -130,8 +147,10 @@ function SignupReviewAction({
   requireReason?: boolean;
   wrapLabel?: boolean;
   onAttention?: () => void;
+  returnFocusFallback?: () => HTMLElement | null;
 }) {
   const t = useTranslations("signupEditing");
+  const locale = useSafeLocale();
   const reasonId = useId();
   const [reason, setReason] = useState("");
   const [intent, setIntent] = useState<{
@@ -233,6 +252,7 @@ function SignupReviewAction({
           busy={working}
           error={error}
           canConfirm={!requireReason || reason.trim().length > 0}
+          returnFocusFallback={returnFocusFallback}
           onCancel={() => {
             if (!admitted.current) {
               setIntent(null);
@@ -284,7 +304,7 @@ function SignupReviewAction({
       )}
       {error && !intent && (
         <p role="alert" className="text-sm text-red-700">
-          {error}
+          {localizeAccountErrorOrFallback(error, locale, t("saveFailed"))}
         </p>
       )}
     </div>
@@ -296,11 +316,13 @@ export function SignupAssignmentRelease({
   pairing,
   proposal,
   onAttention,
+  returnFocusFallback,
 }: {
   row: Row;
   pairing: Row["pairings"][number];
   proposal: boolean;
   onAttention?: () => void;
+  returnFocusFallback?: () => HTMLElement | null;
 }) {
   const t = useTranslations("signupAppeal");
   const utils = api.useUtils();
@@ -311,6 +333,7 @@ export function SignupAssignmentRelease({
       reviewTitle={`${t(proposal ? "proposeUnassign" : "unassign")} · ${pairing.subject}`}
       wrapLabel
       onAttention={onAttention}
+      returnFocusFallback={returnFocusFallback}
       action="SIGNUP_UNASSIGN"
       target={`${row.id}:${pairing.id}`}
       description={t("unassignConsequences")}
@@ -343,7 +366,13 @@ export function SignupAssignmentRelease({
   );
 }
 
-export function SignupAppealReview({ row }: { row: Row }) {
+export function SignupAppealReview({
+  row,
+  returnFocusFallback,
+}: {
+  row: Row;
+  returnFocusFallback?: () => HTMLElement | null;
+}) {
   const t = useTranslations("signupAppeal");
   const utils = api.useUtils();
   const readOnly = useReadOnly();
@@ -376,6 +405,7 @@ export function SignupAppealReview({ row }: { row: Row }) {
               description={t(
                 approve ? "approveConsequences" : "rejectConsequences",
               )}
+              returnFocusFallback={returnFocusFallback}
               makeIntent={(clientKey) => {
                 const input = {
                   id: row.appeal!.id,
@@ -458,7 +488,22 @@ function StudentRequestBoardView({
 }: StudentRequestBoardProps) {
   const t = useTranslations("workflow");
   const ui = useTranslations("uiPatterns");
+  const allText = useTranslations();
+  const locale = useSafeLocale();
+  const readOnly = useReadOnly();
+  const boardRef = useRef<HTMLElement>(null);
+  const queueFocusFallback = useCallback(
+    () =>
+      boardRef.current?.querySelector<HTMLElement>(
+        'article button:not(:disabled), [role="tab"][aria-selected="true"]',
+      ) ?? null,
+    [],
+  );
   const boardUtils = api.useUtils();
+  const matchingContextQuery = api.admin.assignmentMatchingContext?.useQuery(
+    undefined,
+    { enabled: !readOnly && !viewDenied },
+  );
   const boardPollInterval = useIdlePollInterval({
     enabled: !viewDenied,
     activeIntervalMs: 60_000,
@@ -525,12 +570,26 @@ function StudentRequestBoardView({
   const [tab, setTab, reconcileTab] = useSessionViewState({
     id: "requests.tab.v1",
     initialState: "matching",
-    parse: viewEnum(["matching", "assigned", "reviews", "processed"]),
+    parse: viewEnum(REQUEST_TABS),
     scope: viewScope,
     enabled: !denied,
     // Static tab choices stay usable during reads; explicit notice reveal and
     // page-scroll restoration still wait for their complete authorized content.
   });
+  const [urlSearch, setUrlSearch] = useState(() =>
+    typeof window !== "undefined" ? window.location.search : "",
+  );
+  const [consumedViewArrival, setConsumedViewArrival] = useState("");
+  useEffect(() => {
+    const syncSearch = () => {
+      const nextSearch = window.location.search;
+      setUrlSearch(nextSearch);
+      setConsumedViewArrival("");
+    };
+    syncSearch();
+    window.addEventListener("popstate", syncSearch);
+    return () => window.removeEventListener("popstate", syncSearch);
+  }, []);
   const [initialPeriod, setInitialPeriod] = useState({
     pending: viewScopeLoading,
     scope: viewScope,
@@ -549,7 +608,25 @@ function StudentRequestBoardView({
       setInitialPeriod({ pending: true, scope: viewScope, choice: null });
     }
   }
+  const explicitView = requestBoardViewFromSearch(urlSearch);
+  const explicitViewKey = explicitView
+    ? `${urlSearch}|${viewScope}|${verified}`
+    : "";
+  const hasHashTarget =
+    typeof window !== "undefined" && !!requestBoardTarget(window.location.hash);
+  if (
+    explicitView &&
+    explicitViewKey &&
+    consumedViewArrival !== explicitViewKey &&
+    !denied &&
+    !initialPeriod.pending &&
+    !hasHashTarget
+  ) {
+    setConsumedViewArrival(explicitViewKey);
+    reconcileTab(explicitView);
+  }
   const chooseTab = (next: RequestTab) => {
+    if (explicitViewKey) setConsumedViewArrival(explicitViewKey);
     setTab(next);
     if (!denied && initialPeriod.pending && viewScopeLoading)
       setInitialPeriod({ ...initialPeriod, choice: next });
@@ -718,32 +795,63 @@ function StudentRequestBoardView({
       visibleAdditional.filter((entry) => entry.group === "processed").length +
       (showLegacyProcessed ? legacyProcessed.length : 0),
   };
-  if (denied)
+  const retryBoardReads = () => {
+    if (rows.error || rows.data === undefined) void rows.refetch?.();
+    if (legacyReviews.error || legacyReviews.data === undefined)
+      void legacyReviews.refetch?.();
+    if (tutors.error || tutors.data === undefined) void tutors.refetch?.();
+  };
+  if (denied) {
+    const deniedErr = rows.error ?? legacyReviews.error ?? tutors.error;
     return (
-      <p role="alert">
-        {rows.error?.message ??
-          legacyReviews.error?.message ??
-          tutors.error?.message ??
-          ui("loadFailed")}
-      </p>
+      <StatePanel
+        kind="denied"
+        title={localizeAccountErrorOrFallback(
+          deniedErr?.message,
+          locale,
+          deniedErr ? formatClientError(deniedErr, allText) : ui("loadFailed"),
+        )}
+        action={
+          <Button
+            size="compact"
+            disabled={
+              Boolean(rows.isFetching) ||
+              Boolean(legacyReviews.isFetching) ||
+              Boolean(tutors.isFetching)
+            }
+            onClick={retryBoardReads}
+          >
+            {ui("retry")}
+          </Button>
+        }
+      />
     );
+  }
   return (
     <RequestInvalidityHost>
       {targetMissing && (
         <InlineNotice tone="info">{t("noticeTargetMissing")}</InlineNotice>
       )}
-      <section className="space-y-4">
+      <section ref={boardRef} className="space-y-4">
         <DisclosureSection title={t("boardGuide")} lifetime="lazy">
           <p className="muted max-w-3xl text-sm">{t("boardHelp")}</p>
         </DisclosureSection>
         {rows.error && (
           <p role="alert" className="text-red-700">
-            {rows.error.message}
+            {localizeAccountErrorOrFallback(
+              rows.error.message,
+              locale,
+              formatClientError(rows.error, allText),
+            )}
           </p>
         )}
         {legacyReviews.error && (
           <p role="alert" className="text-red-700">
-            {legacyReviews.error.message}
+            {localizeAccountErrorOrFallback(
+              legacyReviews.error.message,
+              locale,
+              formatClientError(legacyReviews.error, allText),
+            )}
           </p>
         )}
         {/* Counts and priority remain feature-owned; shared tabs supply manual keyboard activation. */}
@@ -766,7 +874,11 @@ function StudentRequestBoardView({
             <div className="space-y-4">
               {tab === "reviews" &&
                 pendingAppeals.map((row) => (
-                  <SignupAppealReview key={row.id} row={row} />
+                  <SignupAppealReview
+                    key={row.id}
+                    row={row}
+                    returnFocusFallback={queueFocusFallback}
+                  />
                 ))}
               {rows.isLoading || additionalLoading ? (
                 <p>{t("loading")}</p>
@@ -774,7 +886,11 @@ function StudentRequestBoardView({
                 <>
                   {groups.reviews.map(({ row, review, targetId }) => (
                     <div key={review.id} id={targetId} className="scroll-mt-6">
-                      <ReviewCard row={row} review={review} />
+                      <ReviewCard
+                        row={row}
+                        review={review}
+                        returnFocusFallback={queueFocusFallback}
+                      />
                     </div>
                   ))}
                   {bySignupPriority(additionalReviews).map((entry, index) => (
@@ -796,6 +912,10 @@ function StudentRequestBoardView({
                         row={row}
                         order={order}
                         tutors={(tutors.data ?? []).filter(isAssignableTutor)}
+                        matchingContext={
+                          readOnly ? undefined : matchingContextQuery
+                        }
+                        returnFocusFallback={queueFocusFallback}
                       />
                     ),
                   })),
@@ -830,6 +950,8 @@ function StudentRequestBoardView({
                 ))}
               {!rows.isLoading &&
                 !additionalLoading &&
+                !rows.error &&
+                !legacyReviews.error &&
                 !visibleAdditional.some((entry) => entry.group === tab) &&
                 !groups[tab].length &&
                 !(tab === "reviews" && pendingAppeals.length) &&
@@ -947,17 +1069,23 @@ function RequestCard({
   row,
   tutors,
   order,
+  matchingContext,
+  returnFocusFallback,
 }: {
   row: Row;
   tutors: Tutor[];
   order: number;
+  matchingContext?: AssignmentMatchingContext;
+  returnFocusFallback?: () => HTMLElement | null;
 }) {
   const format = useFormatter();
+  const locale = useSafeLocale();
   const t = useTranslations("workflow");
   const requests = useTranslations("admin.requests");
   const survey = useTranslations("survey");
   const appeals = useTranslations("signupAppeal");
   const names = useTranslations("participantNames");
+  const errorRecovery = useTranslations("errorRecovery");
   const displayName = participantNameLabel(
     row.name,
     row.username,
@@ -1158,6 +1286,14 @@ function RequestCard({
                 {survey("incompleteHelp")}
               </p>
             )}
+            {row.slots.length > 0 && (
+              <div className="pt-1.5">
+                <p className="mb-1 text-xs font-medium text-slate-600">
+                  {t("availability")}
+                </p>
+                <AvailabilitySummary slots={row.slots} density="compact" />
+              </div>
+            )}
           </div>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 pt-0.5 md:shrink-0 md:justify-end md:pt-0">
@@ -1214,7 +1350,11 @@ function RequestCard({
             role="alert"
             className="px-4 pb-4 text-sm text-red-700 sm:px-5 lg:ps-12 lg:pe-5"
           >
-            {resendFeedback.message}
+            {localizeAccountErrorOrFallback(
+              resendFeedback.message,
+              locale,
+              errorRecovery("generic"),
+            )}
           </p>
         )}
       {row.isInvalid && (
@@ -1273,7 +1413,9 @@ function RequestCard({
                       subject={entry.subject}
                       tutors={tutors}
                       assigned={entry.assigned}
+                      matchingContext={matchingContext}
                       onAttention={revealDetails}
+                      returnFocusFallback={returnFocusFallback}
                     />
                   ) : entry.kind === "dropped" ? (
                     (() => {
@@ -1334,6 +1476,7 @@ function RequestCard({
                         !["HEAD", "ADMIN"].includes(account?.role ?? "")
                       }
                       onAttention={revealDetails}
+                      returnFocusFallback={returnFocusFallback}
                     />
                   ),
                 )}
@@ -1385,12 +1528,14 @@ function AssignedSubject({
   canRelease,
   proposal,
   onAttention,
+  returnFocusFallback,
 }: {
   row: Row;
   pairing: Row["pairings"][number];
   canRelease: boolean;
   proposal: boolean;
   onAttention?: () => void;
+  returnFocusFallback?: () => HTMLElement | null;
 }) {
   return (
     <div
@@ -1415,6 +1560,7 @@ function AssignedSubject({
             pairing={pairing}
             proposal={proposal}
             onAttention={onAttention}
+            returnFocusFallback={returnFocusFallback}
           />
         )}
       </div>
@@ -1427,17 +1573,30 @@ function Assignment({
   subject,
   tutors,
   assigned,
+  matchingContext,
   onAttention,
+  returnFocusFallback,
 }: {
   row: Row;
   subject: { id: string; name: string };
   tutors: Tutor[];
   assigned: boolean;
+  matchingContext?: AssignmentMatchingContext;
   onAttention?: () => void;
+  returnFocusFallback?: () => HTMLElement | null;
 }) {
   const t = useTranslations("workflow");
   const editing = useTranslations("signupEditing");
   const names = useTranslations("participantNames");
+  const validationText = useTranslations("formValidation");
+  const tutorErrorId = useId();
+  const {
+    containerRef: assignContainerRef,
+    attempted: assignAttempted,
+    markAttempted: markAssignAttempted,
+    resetValidation: resetAssignValidation,
+  } = useFormValidation<HTMLDivElement>();
+  const tuteeSlotIds = useMemo(() => row.slots.map((slot) => slot.id), [row.slots]);
   const utils = api.useUtils();
   const [tutorId, setTutorId] = useState("");
   const [open, setOpen] = useState<number | null>(null);
@@ -1569,6 +1728,7 @@ function Assignment({
     <>
       {!assigned && (
         <div
+          ref={assignContainerRef}
           role="group"
           aria-label={subject.name}
           className="grid min-w-0 gap-x-5 gap-y-0 py-4 first:pt-0 last:pb-0 lg:grid-cols-[minmax(11rem,13.5rem)_minmax(0,1fr)]"
@@ -1582,57 +1742,69 @@ function Assignment({
             {subject.name}
           </span>
           {!readOnly && !row.isInvalid && (
-            <QualifiedTutorSelect
-              className="lg:col-start-2 lg:row-span-4 lg:row-start-1 lg:grid-rows-subgrid lg:[&_select]:self-center"
-              labelClassName="block text-xs font-medium text-slate-600"
-              actions={
-                <button
-                  className="btn-primary min-h-11 w-full sm:w-auto lg:min-h-10 lg:min-w-[7.5rem]"
-                  disabled={!tutorId || assignBusy || needsRefresh}
-                  onClick={() => {
-                    if (
-                      !tutorId ||
-                      assignBusy ||
-                      admitted.current ||
-                      needsRefresh
-                    )
-                      return;
-                    // A later explicit reassignment starts a new review only after
-                    // the previous write has synchronized; background reads cannot.
-                    assign.reset();
-                    accepted.current = false;
-                    setEmailFailed(false);
-                    setApprovalId(null);
-                    activeReview.current = ++reviewSequence.current;
-                    setOpen(activeReview.current);
-                  }}
-                >
-                  {t("assign")}
-                </button>
-              }
-              label={t("chooseTutor", { subject: subject.name })}
-              tutors={tutors}
-              optionLabel={(id) => {
-                const tutor = tutors.find((candidate) => candidate.id === id);
-                return participantNameLabel(
-                  tutor?.englishName,
-                  tutor?.user?.username,
-                  names("unnamed"),
-                );
-              }}
-              subjectId={subject.id}
-              value={tutorId}
-              disabled={assignBusy || needsRefresh}
-              onChange={(value) => {
-                if (assignBusy || admitted.current || needsRefresh) return;
-                assign.reset();
-                setOpen(null);
-                activeReview.current = null;
-                activeTicket.current = null;
-                setConsequenceTicket(null);
-                setTutorId(value);
-              }}
-            />
+            <div className="min-w-0 lg:col-start-2 lg:row-span-4 lg:row-start-1 lg:grid lg:grid-rows-subgrid">
+              <QualifiedTutorSelect
+                className="lg:row-span-4 lg:row-start-1 lg:grid-rows-subgrid lg:[&_select]:self-center"
+                labelClassName="block text-xs font-medium text-slate-600"
+                invalid={assignAttempted && !tutorId}
+                errorId={assignAttempted && !tutorId ? tutorErrorId : undefined}
+                matchingContext={matchingContext}
+                tuteeSlotIds={tuteeSlotIds}
+                actions={
+                  <button
+                    type="button"
+                    className="btn-primary min-h-11 w-full sm:w-auto lg:min-h-10 lg:min-w-[7.5rem]"
+                    disabled={assignBusy || needsRefresh}
+                    onClick={() => {
+                      if (assignBusy || admitted.current || needsRefresh) return;
+                      if (!tutorId) {
+                        markAssignAttempted();
+                        return;
+                      }
+                      resetAssignValidation();
+                      // A later explicit reassignment starts a new review only after
+                      // the previous write has synchronized; background reads cannot.
+                      assign.reset();
+                      accepted.current = false;
+                      setEmailFailed(false);
+                      setApprovalId(null);
+                      activeReview.current = ++reviewSequence.current;
+                      setOpen(activeReview.current);
+                    }}
+                  >
+                    {t("assign")}
+                  </button>
+                }
+                label={t("chooseTutor", { subject: subject.name })}
+                tutors={tutors}
+                optionLabel={(id) => {
+                  const tutor = tutors.find((candidate) => candidate.id === id);
+                  return participantNameLabel(
+                    tutor?.englishName,
+                    tutor?.user?.username,
+                    names("unnamed"),
+                  );
+                }}
+                subjectId={subject.id}
+                value={tutorId}
+                disabled={assignBusy || needsRefresh}
+                onChange={(value) => {
+                  if (assignBusy || admitted.current || needsRefresh) return;
+                  resetAssignValidation();
+                  assign.reset();
+                  setOpen(null);
+                  activeReview.current = null;
+                  activeTicket.current = null;
+                  setConsequenceTicket(null);
+                  setTutorId(value);
+                }}
+              />
+              <FieldError id={tutorErrorId} className="lg:col-start-1">
+                {assignAttempted && !tutorId
+                  ? validationText("selectOption")
+                  : null}
+              </FieldError>
+            </div>
           )}
         </div>
       )}
@@ -1690,6 +1862,7 @@ function Assignment({
           message={`${subject.name} → ${participantNameLabel(tutors.find((tu) => tu.id === tutorId)?.englishName, tutors.find((tu) => tu.id === tutorId)?.user?.username, names("unnamed"))}\n\n${t(row.confirmedAt ? "assignVerifiedConsequences" : "assignConsequences")}`}
           busy={assignBusy}
           error={assign.error?.message}
+          returnFocusFallback={returnFocusFallback}
           onCancel={() => {
             if (assignBusy || admitted.current) return;
             assign.reset();
@@ -1718,12 +1891,14 @@ function Assignment({
 function ReviewCard({
   row,
   review,
+  returnFocusFallback,
 }: {
   row: Pick<Row, "name" | "subjectDropCooldownDays">;
   review: Omit<
     Row["reviews"][number],
     "subjectId" | "subjectName" | "reopenEligibleAt" | "reopenedAt"
   > & { subjectName?: string | null };
+  returnFocusFallback?: () => HTMLElement | null;
 }) {
   const t = useTranslations("workflow");
   const recovery = useTranslations("managementRecovery");
@@ -1871,6 +2046,7 @@ function ReviewCard({
           }`}
           busy={resolve.isPending || refreshing}
           error={resolve.error?.message}
+          returnFocusFallback={returnFocusFallback}
           onCancel={closeDecision}
           onConfirm={(ticket) => {
             if (readOnly || resolve.isPending || refreshing || refreshFailed)

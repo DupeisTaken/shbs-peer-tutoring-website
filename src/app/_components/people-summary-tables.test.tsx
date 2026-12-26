@@ -643,7 +643,10 @@ describe("people summary tables", () => {
         name: "View User Details for Synthetic Tutor",
       }),
     );
-    expect(state.details).toHaveBeenCalledWith({ tutorId: "tutor" });
+    expect(state.details).toHaveBeenCalledWith(
+      { tutorId: "tutor" },
+      { enabled: true },
+    );
     expect(
       within(screen.getByRole("dialog")).getByText("Tutor alternate identity"),
     ).toBeTruthy();

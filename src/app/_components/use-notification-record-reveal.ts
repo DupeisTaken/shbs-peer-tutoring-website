@@ -18,6 +18,45 @@ const REVEAL_ATTRIBUTE_FILTER = [
 ];
 /** Bound DOM observation so missing/filtered targets never leave an observer attached indefinitely. */
 export const NOTIFICATION_REVEAL_TIMEOUT_MS = 10_000;
+const ARRIVAL_HIGHLIGHT_MS = 2_800;
+const ARRIVAL_HIGHLIGHT_CLASSES = [
+  "ring-2",
+  "ring-accent-500",
+  "ring-offset-2",
+  "rounded-lg",
+] as const;
+
+function hasObstructingOpenModal(target: HTMLElement): boolean {
+  const openDialogs = Array.from(
+    document.querySelectorAll<HTMLDialogElement>("dialog[open]"),
+  );
+  if (!openDialogs.length) return false;
+  return !openDialogs.some((dialog) => dialog.contains(target));
+}
+
+function isRevealTargetAccessible(target: HTMLElement): boolean {
+  if (!target.isConnected) return false;
+  if (!target.getClientRects().length) return false;
+  if (target.closest("[hidden], [inert], [aria-hidden='true']")) return false;
+  if (typeof window.getComputedStyle === "function") {
+    const own = window.getComputedStyle(target);
+    if (
+      own.display === "none" ||
+      own.visibility === "hidden" ||
+      own.visibility === "collapse"
+    ) {
+      return false;
+    }
+    let current = target.parentElement;
+    while (current && current !== document.documentElement) {
+      if (window.getComputedStyle(current).display === "none") {
+        return false;
+      }
+      current = current.parentElement;
+    }
+  }
+  return true;
+}
 
 /** Feature adapters own authorization, lookup and committed filters. This waiter
  * owns only the incoming record's scroll/focus, never a remembered position or a
@@ -40,6 +79,7 @@ export function useNotificationRecordReveal(
     let stopped = false;
     let observer: MutationObserver | undefined;
     let timeoutId: ReturnType<typeof setTimeout> | undefined;
+    let highlightCleanup: (() => void) | undefined;
     const ownsLocation = () =>
       window.location.pathname === arrival.pathname &&
       window.location.hash === arrival.hash;
@@ -57,15 +97,41 @@ export function useNotificationRecordReveal(
       completed.current = arrival;
       cancel.current(arrival);
     };
+    const applyArrivalHighlight = (target: HTMLElement) => {
+      highlightCleanup?.();
+      const addedClasses = ARRIVAL_HIGHLIGHT_CLASSES.filter(
+        (cls) => !target.classList.contains(cls),
+      );
+      target.setAttribute("data-notification-revealed", "true");
+      if (addedClasses.length > 0) {
+        target.classList.add(...addedClasses);
+      }
+      const clearHighlight = () => {
+        target.removeAttribute("data-notification-revealed");
+        if (addedClasses.length > 0) {
+          target.classList.remove(...addedClasses);
+        }
+        target.removeEventListener("blur", clearHighlight);
+        clearTimeout(highlightTimer);
+      };
+      const highlightTimer = setTimeout(clearHighlight, ARRIVAL_HIGHLIGHT_MS);
+      target.addEventListener("blur", clearHighlight, { once: true });
+      highlightCleanup = clearHighlight;
+    };
     const attempt = () => {
       if (stopped || !ready) return;
       if (!ownsLocation()) return abandon();
       const target = document.getElementById(arrival.hash.slice(1));
-      // A hidden panel is not a committed destination. Its owning adapter must
-      // select it first; MutationObserver covers a later mounted child as well.
-      if (!target?.getClientRects().length) return;
-      stop();
-      completed.current = arrival;
+      // A hidden, inert, or modal-obstructed node is not a committed destination.
+      // Its owning adapter must select/reveal it (and any blocking modal must close)
+      // first; MutationObserver covers later mounts and attribute changes as well.
+      if (
+        !target ||
+        !isRevealTargetAccessible(target) ||
+        hasObstructingOpenModal(target)
+      ) {
+        return;
+      }
       const pane =
         window.innerWidth >= 1024
           ? document.getElementById("admin-content")
@@ -109,6 +175,12 @@ export function useNotificationRecordReveal(
       // start a second scroll in either the document or desktop admin pane.
       if (!target.hasAttribute("tabindex")) target.tabIndex = -1;
       target.focus({ preventScroll: true });
+      if (document.activeElement !== target) {
+        return;
+      }
+      stop();
+      completed.current = arrival;
+      applyArrivalHighlight(target);
     };
     const location = () => {
       if (!ownsLocation()) abandon();
@@ -130,6 +202,7 @@ export function useNotificationRecordReveal(
     }
     return () => {
       stop();
+      highlightCleanup?.();
       for (const name of ["wheel", "touchstart", "pointerdown", "keydown"])
         window.removeEventListener(name, abandon, true);
       window.removeEventListener("hashchange", location);

@@ -42,7 +42,7 @@ it("explains delivery failure and rate-limit cooldown with accessible contrast",
   fireEvent.submit(form);
   await waitFor(() =>
     expect(screen.getByRole("alert").textContent).toBe(
-      en.auth.onboarding.rateLimited.replace("{seconds}", "42"),
+      "Please wait 42 seconds before requesting another setup link.",
     ),
   );
   expect(screen.getByRole("alert").getAttribute("data-toast-tone")).toBe("error");

@@ -958,10 +958,11 @@ it("wires expectedIds and expectedUpdatedAt across Sections, Pages, News, and Ab
 
   // 1) Sections: reorderSections -> expectedIds, updateSection -> expectedUpdatedAt, CONFLICT Reload.
   const secRender = render(view("sections"));
-  const moveDownBtns = screen.getAllByRole("button", {
-    name: en.admin.landing.sections.actions.moveDown,
-  });
-  fireEvent.click(moveDownBtns[0]!);
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: `${en.admin.landing.sections.actions.moveDown} (Section One)`,
+    }),
+  );
   expect(state.reorderSections).toHaveBeenCalledWith({
     ids: ["sec-2", "sec-1"],
     expectedIds: ["sec-1", "sec-2"],
@@ -990,10 +991,11 @@ it("wires expectedIds and expectedUpdatedAt across Sections, Pages, News, and Ab
 
   // 2) Pages: reorderPages -> expectedIds, updatePage -> expectedUpdatedAt, aboutMode error disables toggle.
   const pageRender = render(view("pages"));
-  const pageMoveDown = screen.getAllByRole("button", {
-    name: en.admin.landing.sections.actions.moveDown,
-  });
-  fireEvent.click(pageMoveDown[0]!);
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: `${en.admin.landing.sections.actions.moveDown} (Alpha Page)`,
+    }),
+  );
   expect(state.reorderPages).toHaveBeenCalledWith({
     ids: ["page-2", "page-1"],
     expectedIds: ["page-1", "page-2"],
@@ -1428,9 +1430,9 @@ it("locks stateless action controls on CONFLICT across background refetches unti
   ];
   secRender.rerender(secView());
   expect(
-    screen.getAllByRole<HTMLButtonElement>("button", {
-      name: en.admin.landing.sections.actions.moveDown,
-    })[0]!.disabled,
+    screen.getByRole<HTMLButtonElement>("button", {
+      name: `${en.admin.landing.sections.actions.moveDown} (Sec A)`,
+    }).disabled,
   ).toBe(true);
   expect(
     screen.getByRole<HTMLButtonElement>("button", {
@@ -1495,9 +1497,9 @@ it("locks stateless action controls on CONFLICT across background refetches unti
     }).disabled,
   ).toBe(true);
   expect(
-    screen.getAllByRole<HTMLButtonElement>("button", {
-      name: en.admin.landing.sections.actions.moveDown,
-    })[0]!.disabled,
+    screen.getByRole<HTMLButtonElement>("button", {
+      name: `${en.admin.landing.sections.actions.moveDown} (Page A)`,
+    }).disabled,
   ).toBe(true);
   expect(
     screen.getByRole<HTMLButtonElement>("button", {

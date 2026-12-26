@@ -537,11 +537,11 @@ export function TutorPairings({ active = true }: { active?: boolean }) {
     return (
       <li key={entry.id} className="py-2">
         <div
-          className={`min-w-0 rounded-xl border transition-opacity ${
+          className={`min-w-0 rounded-xl border transition-colors ${
             isSelected
               ? "border-accent-500 ring-accent-500/20 ring-2"
               : isUnavailableInCombine
-                ? "border-slate-200/80 bg-slate-50/70 opacity-55"
+                ? "border-slate-200 bg-slate-50/90"
                 : "border-slate-200"
           }`}
         >
@@ -552,7 +552,7 @@ export function TutorPairings({ active = true }: { active?: boolean }) {
                   className={`inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center lg:min-h-8 lg:min-w-8 ${
                     checkboxEnabled
                       ? "cursor-pointer"
-                      : "cursor-not-allowed opacity-50"
+                      : "cursor-not-allowed text-slate-500"
                   }`}
                 >
                   <input

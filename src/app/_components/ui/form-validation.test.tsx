@@ -2,18 +2,20 @@
 import fs from "node:fs";
 import path from "node:path";
 import ts from "typescript";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
 import en from "../../../../messages/en.json";
 import {
   FieldError,
   focusFirstInvalid,
+  getTopLevelInvalidTargets,
   useFormValidation,
 } from "./form-validation";
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
 });
 
 describe("form-validation helpers", () => {
@@ -88,6 +90,233 @@ describe("form-validation helpers", () => {
 
     expect(focusFirstInvalid(container)).toBe(true);
     expect(document.activeElement).toBe(screen.getByLabelText("Evidence"));
+  });
+
+  it("skips hidden, inert, display:none, visibility:hidden, disabled-fieldset, and closed-details invalid controls", () => {
+    const { container } = render(
+      <div>
+        <div hidden>
+          <input aria-label="Hidden attr" aria-invalid="true" />
+        </div>
+        <div style={{ display: "none" }}>
+          <input aria-label="Display none" aria-invalid="true" />
+        </div>
+        <div style={{ visibility: "hidden" }}>
+          <input aria-label="Visibility hidden" aria-invalid="true" />
+        </div>
+        <div inert>
+          <input aria-label="Inert" aria-invalid="true" />
+        </div>
+        <fieldset disabled>
+          <input aria-label="Disabled fieldset" aria-invalid="true" />
+        </fieldset>
+        <details>
+          <summary>More fields</summary>
+          <input aria-label="Closed details" aria-invalid="true" />
+        </details>
+        <input aria-label="Visible invalid" aria-invalid="true" />
+      </div>,
+    );
+
+    const topLevel = getTopLevelInvalidTargets(container);
+    expect(topLevel).toHaveLength(1);
+    expect(topLevel[0]).toBe(screen.getByLabelText("Visible invalid"));
+    expect(focusFirstInvalid(container)).toBe(true);
+    expect(document.activeElement).toBe(screen.getByLabelText("Visible invalid"));
+  });
+
+  it("inspects all nested focusable candidates inside an invalid group and returns false when none are visible", () => {
+    const { container, rerender } = render(
+      <div>
+        <div data-invalid="true">
+          <button type="button" style={{ display: "none" }}>
+            Hidden first candidate
+          </button>
+          <button type="button" hidden>
+            Hidden second candidate
+          </button>
+          <button type="button">Visible third candidate</button>
+        </div>
+      </div>,
+    );
+
+    expect(focusFirstInvalid(container)).toBe(true);
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Visible third candidate" }),
+    );
+
+    rerender(
+      <div style={{ display: "none" }}>
+        <input aria-label="Only hidden" aria-invalid="true" />
+      </div>,
+    );
+    expect(focusFirstInvalid(container)).toBe(false);
+  });
+
+  it("scrolls with instant behavior clearing the sticky header and associated label", () => {
+    const scrollTo = vi
+      .spyOn(window, "scrollTo")
+      .mockImplementation(() => undefined);
+    const { container } = render(
+      <div>
+        <header data-sticky-header>Header</header>
+        <label htmlFor="target-input">Target Field</label>
+        <input id="target-input" aria-invalid="true" />
+      </div>,
+    );
+
+    const header = container.querySelector<HTMLElement>("[data-sticky-header]")!;
+    const label = screen.getByText("Target Field");
+    const input = screen.getByLabelText("Target Field");
+
+    vi.spyOn(header, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 1280, 64),
+    );
+    vi.spyOn(label, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 480, 300, 20),
+    );
+    vi.spyOn(input, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 510, 300, 40),
+    );
+
+    expect(focusFirstInvalid(container)).toBe(true);
+    expect(document.activeElement).toBe(input);
+    expect(scrollTo).toHaveBeenCalledWith({
+      top: 480 - (64 + 24),
+      behavior: "instant",
+    });
+  });
+
+  it("scrolls a modal's internal scrollable viewport to reveal an offscreen invalid field without scrolling the background document", () => {
+    const windowScrollTo = vi
+      .spyOn(window, "scrollTo")
+      .mockImplementation(() => undefined);
+    const windowScrollBy = vi
+      .spyOn(window, "scrollBy")
+      .mockImplementation(() => undefined);
+
+    const { container } = render(
+      <div>
+        <header data-sticky-header>Background Header</header>
+        <dialog open>
+          <div data-scroll-viewport="" style={{ overflowY: "auto" }}>
+            <label htmlFor="modal-first-invalid">First Invalid Field</label>
+            <input id="modal-first-invalid" aria-invalid="true" />
+            <button type="submit">Save</button>
+          </div>
+        </dialog>
+      </div>,
+    );
+
+    const dialog = container.querySelector<HTMLDialogElement>("dialog")!;
+    const viewport = container.querySelector<HTMLElement>(
+      "[data-scroll-viewport]",
+    )!;
+    const header = container.querySelector<HTMLElement>("[data-sticky-header]")!;
+    const label = screen.getByText("First Invalid Field");
+    const input = screen.getByLabelText("First Invalid Field");
+
+    Object.defineProperty(viewport, "scrollHeight", {
+      value: 800,
+      configurable: true,
+    });
+    Object.defineProperty(viewport, "clientHeight", {
+      value: 300,
+      configurable: true,
+    });
+    viewport.scrollTop = 260;
+
+    vi.spyOn(header, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 1280, 64),
+    );
+    vi.spyOn(viewport, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(100, 100, 480, 300),
+    );
+    // Place the invalid field and its label above the visible modal viewport top (100px).
+    vi.spyOn(label, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(120, -64, 300, 20),
+    );
+    vi.spyOn(input, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(120, -40, 300, 40),
+    );
+
+    expect(focusFirstInvalid(dialog)).toBe(true);
+    expect(document.activeElement).toBe(input);
+    // visibleTop = 100 + 16 = 116; delta = -64 - 116 = -180; nextScrollTop = 260 - 180 = 80.
+    expect(viewport.scrollTop).toBe(80);
+    expect(windowScrollTo).not.toHaveBeenCalled();
+    expect(windowScrollBy).not.toHaveBeenCalled();
+  });
+
+  it("scrolls nested scrollable option lists inside a modal without invoking background window scroll", () => {
+    const windowScrollTo = vi
+      .spyOn(window, "scrollTo")
+      .mockImplementation(() => undefined);
+    const windowScrollBy = vi
+      .spyOn(window, "scrollBy")
+      .mockImplementation(() => undefined);
+
+    const { container } = render(
+      <dialog open>
+        <div data-testid="modal-scroll" style={{ overflowY: "auto" }}>
+          <fieldset data-invalid="true">
+            <legend>Subjects</legend>
+            <div data-testid="listbox-scroll" style={{ overflowY: "auto" }}>
+              <label>
+                <input type="checkbox" aria-invalid="true" />
+                <span>Calculus</span>
+              </label>
+            </div>
+          </fieldset>
+        </div>
+      </dialog>,
+    );
+
+    const dialog = container.querySelector<HTMLDialogElement>("dialog")!;
+    const modalScroll = screen.getByTestId("modal-scroll");
+    const listboxScroll = screen.getByTestId("listbox-scroll");
+    const checkbox = screen.getByLabelText("Calculus");
+    const optionLabel = checkbox.closest("label")!;
+    const legend = screen.getByText("Subjects");
+
+    for (const [el, scrollHeight, clientHeight, scrollTop] of [
+      [modalScroll, 700, 400, 0],
+      [listboxScroll, 500, 180, 0],
+    ] as const) {
+      Object.defineProperty(el, "scrollHeight", {
+        value: scrollHeight,
+        configurable: true,
+      });
+      Object.defineProperty(el, "clientHeight", {
+        value: clientHeight,
+        configurable: true,
+      });
+      el.scrollTop = scrollTop;
+    }
+
+    vi.spyOn(modalScroll, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(80, 80, 500, 400),
+    );
+    vi.spyOn(legend, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(100, 140, 200, 20),
+    );
+    vi.spyOn(listboxScroll, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(100, 170, 460, 180),
+    );
+    // Option sits below the listbox bottom (350px) while the listbox fits inside the modal.
+    vi.spyOn(optionLabel, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(110, 410, 200, 24),
+    );
+    vi.spyOn(checkbox, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(110, 414, 16, 16),
+    );
+
+    expect(focusFirstInvalid(dialog)).toBe(true);
+    expect(document.activeElement).toBe(checkbox);
+    // visibleBottom = 350 - 16 = 334; checkbox.bottom = 430 -> delta = 96.
+    expect(listboxScroll.scrollTop).toBe(96);
+    expect(windowScrollTo).not.toHaveBeenCalled();
+    expect(windowScrollBy).not.toHaveBeenCalled();
   });
 
   it("renders FieldError linked via aria-describedby outside <label> without role='alert' live-region spam", () => {

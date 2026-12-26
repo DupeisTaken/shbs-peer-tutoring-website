@@ -9,7 +9,7 @@ export function DisclosureIcon({ open }: { open: boolean }) {
   return (
     <span
       aria-hidden
-      className="inline-block text-xs leading-none text-slate-500"
+      className={`inline-block text-xs leading-none text-slate-500 ${open ? "" : "rtl:-scale-x-100"}`}
     >
       {open ? SYMBOLS.disclosureOpen : SYMBOLS.disclosureClosed}
     </span>

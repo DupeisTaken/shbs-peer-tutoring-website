@@ -60,6 +60,7 @@ export function PatrolOrderSection() {
   const orderDirty = useRef(false);
   const [hasOrderChanges, setHasOrderChanges] = useState(false);
   const orderAdmission = useRef(false);
+  const movedControl = useRef<HTMLButtonElement | null>(null);
   const [rooms, setRooms] = useState<{ id: string; name: string }[]>([]);
   const [expectedRoomIds, setExpectedRoomIds] = useState<string[]>([]);
   const latestOrderRef = useRef(order.data);
@@ -106,17 +107,36 @@ export function PatrolOrderSection() {
     (order.data.length !== expectedRoomIds.length ||
       order.data.some((r, idx) => r.id !== expectedRoomIds[idx]));
 
-  const move = (i: number, dir: -1 | 1) => {
+  const move = (
+    i: number,
+    dir: -1 | 1,
+    control: HTMLButtonElement | null,
+  ) => {
+    const j = i + dir;
+    if (j < 0 || j >= rooms.length) return;
+    movedControl.current = control;
     orderDirty.current = true;
     setHasOrderChanges(true);
     setRooms((rs) => {
-      const j = i + dir;
       if (j < 0 || j >= rs.length) return rs;
       const next = [...rs];
       [next[i], next[j]] = [next[j]!, next[i]!];
       return next;
     });
   };
+
+  useLayoutEffect(() => {
+    // Keep the exact arrow when usable; at an endpoint use its enabled sibling.
+    const control = movedControl.current;
+    if (!control) return;
+    const target = control.disabled
+      ? control.parentElement?.querySelector<HTMLButtonElement>(
+          "button:not(:disabled)",
+        )
+      : control;
+    target?.focus({ preventScroll: true });
+    movedControl.current = null;
+  }, [rooms]);
 
   const title = t("admin.crew.orderHeading");
   const retry = () => {
@@ -189,8 +209,10 @@ export function PatrolOrderSection() {
                       type="button"
                       className="btn-secondary btn-sm"
                       disabled={i === 0 || setOrder.isPending || !!order.error}
-                      onClick={() => move(i, -1)}
-                      aria-label={t("admin.crew.moveUp")}
+                      onClick={(event) => move(i, -1, event.currentTarget)}
+                      aria-label={t("roomOrder.moveUpName", {
+                        name: room.name,
+                      })}
                     >
                       ↑
                     </button>
@@ -202,8 +224,10 @@ export function PatrolOrderSection() {
                         setOrder.isPending ||
                         !!order.error
                       }
-                      onClick={() => move(i, 1)}
-                      aria-label={t("admin.crew.moveDown")}
+                      onClick={(event) => move(i, 1, event.currentTarget)}
+                      aria-label={t("roomOrder.moveDownName", {
+                        name: room.name,
+                      })}
                     >
                       ↓
                     </button>

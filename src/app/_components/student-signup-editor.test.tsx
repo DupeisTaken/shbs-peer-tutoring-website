@@ -673,11 +673,11 @@ it("requires at least 2 availability slots when 2 active subjects are selected, 
   ).toBeTruthy();
 
   // Selecting a second active slot unlocks Save
-  fireEvent.click(screen.getByLabelText(/Tue/));
+  fireEvent.click(screen.getByRole("checkbox", { name: /Tue/ }));
   expect(saveButton.disabled).toBe(false);
 
   // Unchecking the second slot re-blocks Save; clearing the second subject unlocks Save with 1 slot
-  fireEvent.click(screen.getByLabelText(/Tue/));
+  fireEvent.click(screen.getByRole("checkbox", { name: /Tue/ }));
   expect(saveButton.disabled).toBe(true);
   fireEvent.change(screen.getByLabelText(/Second Subject/i), {
     target: { value: "" },

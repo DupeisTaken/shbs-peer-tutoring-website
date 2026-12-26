@@ -487,9 +487,6 @@ export default function UsersPage() {
       ),
     [accounts.data, deletedIds],
   );
-  const scopedRows = directoryRows.filter((row) =>
-    matchesUserFilters(row, filters),
-  );
   const linkedTutor = linkedTutorId
     ? directoryRows
         .flatMap((row) => row.tutorDestinations)
@@ -786,7 +783,7 @@ export default function UsersPage() {
                       <input
                         ref={directorySearch}
                         type="search"
-                        className="input control-compact w-full rounded-lg border-slate-200/90 pl-9 shadow-2xs transition-colors hover:border-slate-300 lg:min-h-8 lg:py-1"
+                        className="input control-compact w-full rounded-lg pl-9 shadow-2xs transition-colors hover:border-slate-300 lg:min-h-8 lg:py-1"
                         value={search}
                         onChange={(event) => setSearch(event.target.value)}
                         placeholder={t("rosterSearch.placeholder")}
@@ -797,7 +794,10 @@ export default function UsersPage() {
                     <Button
                       variant="ghost"
                       size="compact"
-                      onClick={() => setSearch("")}
+                      onClick={() => {
+                        setSearch("");
+                        directorySearch.current?.focus();
+                      }}
                     >
                       {t("rosterSearch.clear")}
                     </Button>
@@ -824,14 +824,6 @@ export default function UsersPage() {
                   </Button>
                 </div>
               </div>
-              {!linkedTutorId &&
-                search.trim() &&
-                rows.length === 0 &&
-                scopedRows.length > 0 && (
-                  <p role="status" className="muted">
-                    {t("rosterSearch.noMatches")}
-                  </p>
-                )}
             </section>
 
             <div className="relative flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
@@ -1426,7 +1418,9 @@ export default function UsersPage() {
                     {nameFor(linkedTutor.name, linkedTutor.username)}
                   </p>
                   {linkedTutor.username && (
-                    <p className="muted text-xs">@{linkedTutor.username}</p>
+                    <p className="muted text-xs" translate="no">
+                      @{linkedTutor.username}
+                    </p>
                   )}
                 </td>
                 <td className="max-w-56 min-w-32">
@@ -1542,7 +1536,7 @@ export default function UsersPage() {
                       </p>
                       {/* Omit the handle line when unassigned so single-line names stay vertically centered with row badges. */}
                       {(u.username ?? u.tutor?.username) && (
-                        <p className="muted text-xs">
+                        <p className="muted text-xs" translate="no">
                           @{u.username ?? u.tutor?.username}
                         </p>
                       )}
@@ -1798,8 +1792,37 @@ export default function UsersPage() {
             })}
             {accounts.data && rows.length === 0 && !linkedTutor && (
               <tr>
-                <td colSpan={4} className="text-slate-500">
-                  {t("admin.users.empty")}
+                <td colSpan={4}>
+                  <StatePanel
+                    kind="empty"
+                    title={
+                      search.trim()
+                        ? t("rosterSearch.noMatches")
+                        : t("admin.users.empty")
+                    }
+                    action={
+                      search.trim() ||
+                      filters.role.include.length > 0 ||
+                      filters.role.exclude.length > 0 ||
+                      filters.status.include.length > 0 ||
+                      filters.status.exclude.length > 0 ||
+                      filters.account.include.length > 0 ||
+                      filters.account.exclude.length > 0 ||
+                      filters.showUnverified ||
+                      filters.showPastTutors ? (
+                        <Button
+                          size="compact"
+                          onClick={() => {
+                            setSearch("");
+                            updateFilters(emptyUserFilters());
+                            directorySearch.current?.focus();
+                          }}
+                        >
+                          {t("userMultiFilters.clear")}
+                        </Button>
+                      ) : undefined
+                    }
+                  />
                 </td>
               </tr>
             )}

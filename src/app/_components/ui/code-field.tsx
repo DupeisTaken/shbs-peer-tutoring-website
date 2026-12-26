@@ -134,6 +134,7 @@ export function CodeDisplay({
       <p className="code-label mb-2 text-sm">{t(`${purpose}Label`)}</p>
       <p
         dir="ltr"
+        translate="no"
         className="code-ink text-2xl font-semibold tracking-[0.4em] break-all"
       >
         {code}

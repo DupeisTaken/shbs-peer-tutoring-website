@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import en from "../../../messages/en.json";
@@ -126,5 +126,93 @@ describe("ThemeSwitcher", () => {
     expect(
       screen.getByRole("button", { name: en.components.theme.names.violet }),
     ).toBeTruthy();
+  });
+
+  it("supports keyboard open focus to active swatch, RTL-aware arrow navigation, WHCM labels, and Tab-out auto-close", () => {
+    render(
+      <NextIntlClientProvider locale="en" timeZone="Asia/Shanghai" messages={en}>
+        <div>
+          <ThemeSwitcher compactAtDesktop />
+          <button type="button">Next header control</button>
+        </div>
+      </NextIntlClientProvider>,
+    );
+
+    const trigger = screen.getByRole("button", {
+      name: en.components.theme.label,
+    });
+    const nextControl = screen.getByRole("button", {
+      name: "Next header control",
+    });
+
+    // Keyboard open (detail === 0) focuses the active swatch.
+    fireEvent.click(trigger);
+    const dialog = screen.getByRole("dialog", {
+      name: en.components.theme.label,
+    });
+    expect(dialog.className).toContain("w-[min(11rem,calc(100vw-2rem))]");
+    expect(dialog.className).toContain("start-0");
+    expect(dialog.className).toContain("lg:end-0");
+    expect(dialog.querySelector('[role="grid"]')).toBeNull();
+
+    const indigo = screen.getByRole("button", {
+      name: en.components.theme.names.indigo,
+    });
+    const violet = screen.getByRole("button", {
+      name: en.components.theme.names.violet,
+    });
+    const rose = screen.getByRole("button", {
+      name: en.components.theme.names.rose,
+    });
+    const sky = screen.getByRole("button", {
+      name: en.components.theme.names.sky,
+    });
+
+    expect(document.activeElement).toBe(indigo);
+    // Localized theme names are exposed for forced-colors mode.
+    expect(indigo.innerHTML).toContain("forced-colors:not-sr-only");
+
+    fireEvent.keyDown(indigo, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(violet);
+    fireEvent.keyDown(violet, { key: "ArrowLeft" });
+    expect(document.activeElement).toBe(indigo);
+    fireEvent.keyDown(indigo, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(rose);
+    fireEvent.keyDown(rose, { key: "End" });
+    expect(document.activeElement).toBe(sky);
+    fireEvent.keyDown(sky, { key: "Home" });
+    expect(document.activeElement).toBe(indigo);
+
+    // RTL reverses horizontal arrows.
+    const realGetComputedStyle = window.getComputedStyle.bind(window);
+    const rtlSpy = vi
+      .spyOn(window, "getComputedStyle")
+      .mockImplementation((el, pseudo) => {
+        const style = realGetComputedStyle(el, pseudo);
+        return new Proxy(style, {
+          get(target, prop, receiver) {
+            if (prop === "direction") return "rtl";
+            const value: unknown = Reflect.get(target, prop, receiver);
+            return typeof value === "function"
+              ? (value as (...args: unknown[]) => unknown).bind(target)
+              : value;
+          },
+        });
+      });
+    try {
+      fireEvent.keyDown(indigo, { key: "ArrowLeft" });
+      expect(document.activeElement).toBe(violet);
+      fireEvent.keyDown(violet, { key: "ArrowRight" });
+      expect(document.activeElement).toBe(indigo);
+    } finally {
+      rtlSpy.mockRestore();
+    }
+
+    // Confirmed Tab-out closes without stealing focus back to trigger.
+    act(() => {
+      nextControl.focus();
+    });
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(nextControl);
   });
 });

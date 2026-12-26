@@ -53,6 +53,11 @@ export function SigninAccess({ signedIn = false }: { signedIn?: boolean } = {}) 
           >
             {t(copied ? "copied" : "copyLink")}
           </button>
+          {copied && (
+            <span role="status" className="sr-only">
+              {t("copied")}
+            </span>
+          )}
           {copyFailed && (
             <p role="status" className="muted text-xs">
               {t("copyHelp")}

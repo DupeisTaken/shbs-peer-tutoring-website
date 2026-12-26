@@ -392,6 +392,8 @@ export function SessionAgenda({
         setLinkedCohortId(null);
         onViewChange?.("upcoming");
         setTab("needsAttendance");
+      } else if (hash === "#session-requests-title" && agenda.data && !preview) {
+        setLinkedCohortId(null);
       } else if (hash.startsWith("#session-") && agenda.data) {
         const cohort =
           agenda.data.cohorts.find(
@@ -1217,6 +1219,221 @@ export function SessionAgenda({
         (a.startsAt.getTime() - b.startsAt.getTime()) ||
       a.id.localeCompare(b.id),
   );
+  const activeRequests = data.requests.filter(
+    (request) =>
+      request.status === "PENDING" || request.status === "SPLIT_REQUESTED",
+  );
+  const historicalRequests = data.requests.filter(
+    (request) =>
+      request.status !== "PENDING" && request.status !== "SPLIT_REQUESTED",
+  );
+  const usableSuggestions =
+    !preview && role === "tutor" && data.canTutorWrite
+      ? data.suggestions.flatMap((suggestion) => {
+          const cohort = data.cohorts.find(
+            (item) => item.id === suggestion.cohortId,
+          );
+          if (!cohort || cohort.unavailable) return [];
+          if (cohort.status !== "SCHEDULED" && !cohort.canArrangeException) {
+            return [];
+          }
+          if (new Date(cohort.startsAt).getTime() <= now.getTime()) {
+            return [];
+          }
+          if (
+            typeof suggestion.sourceVersion === "number" &&
+            suggestion.sourceVersion !== cohort.version
+          ) {
+            return [];
+          }
+          const pausedOnly = cohort.pausedTutees?.some(
+            (person) => person.id === suggestion.tuteeId,
+          );
+          if (
+            !pausedOnly &&
+            !cohort.tutees.some((person) => person.id === suggestion.tuteeId)
+          )
+            return [];
+          return [{ suggestion, cohort, pausedOnly }];
+        })
+      : [];
+  const renderRequestCard = (request: (typeof data.requests)[number]) => {
+    const offer = request.currentOffer;
+    const response = offer?.myResponse;
+    const cohort = data.cohorts.find((item) => item.id === request.cohortId);
+    const canRespond =
+      request.status === "PENDING" && response?.state === "PENDING";
+    const canRequestSplit =
+      request.status === "PENDING" &&
+      request.kind !== "CANCEL" &&
+      request.scope === "ALL" &&
+      Boolean(offer?.canRequestSplit);
+    return (
+      <article
+        key={request.id}
+        id={`request-${request.id}`}
+        tabIndex={-1}
+        className="card scroll-mt-6 space-y-3 p-4 sm:p-5"
+      >
+        <div className="flex flex-wrap justify-between gap-2">
+          <h4 className="font-semibold">
+            {cohort
+              ? cohortLabel(cohort, t("scheduleUnavailable"))
+              : t("requests")}{" "}
+            · {t(request.scope === "ALL" ? "all" : "one")}
+          </h4>
+          <span className="badge-slate">{t(`status.${request.status}`)}</span>
+        </div>
+        <p className="text-sm font-medium">
+          {t(
+            request.kind === "CANCEL"
+              ? "cancellationRequest"
+              : request.kind === "EXTRA"
+                ? "extra"
+                : "rescheduled",
+          )}
+        </p>
+        <p className="muted text-sm">
+          {t(
+            request.kind === "CANCEL"
+              ? request.status === "PENDING"
+                ? "cancellationPendingHelp"
+                : "cancellationHelp"
+              : request.scope === "ALL"
+                ? "allFlow"
+                : "oneFlow",
+          )}
+        </p>
+        {request.scope === "ONE" && request.kind !== "CANCEL" && (
+          <p className="text-sm font-medium">
+            {t(
+              `stage.${request.stage === 1 ? "A" : request.stage === 2 ? "B" : "C"}`,
+            )}
+          </p>
+        )}
+        {offer && (
+          <>
+            {request.kind !== "CANCEL" && offer.schoolClosed && (
+              <InlineNotice tone="warning">
+                {t("schoolClosedProposal")}
+              </InlineNotice>
+            )}
+            <p>
+              {t(request.kind === "CANCEL" ? "sessionToCancel" : "proposed")}:{" "}
+              {timeText(offer.startsAt, offer.endsAt)}
+            </p>
+            <p>
+              {t("location")}: {locationText(offer)}
+            </p>
+            {!locationKnown(offer) && (
+              <Button
+                disabled={working || agenda.isFetching}
+                onClick={() => void agenda.refetch()}
+              >
+                {t("retry")}
+              </Button>
+            )}
+            {cohort && request.kind === "RESCHEDULE" && (
+              <p className="muted text-sm">
+                {t("before")}: {timeText(cohort.startsAt, cohort.endsAt)}
+              </p>
+            )}
+            <ul className="space-y-2" aria-label={t("responses")}>
+              {offer.responses.map((item) => (
+                <li key={item.actorKey} className="space-y-1">
+                  <p className="text-sm">
+                    {item.name} ·{" "}
+                    {t(
+                      item.acceptedBy === "TIMEOUT"
+                        ? "status.AUTO_ACCEPTED"
+                        : `status.${item.state}`,
+                    )}
+                  </p>
+                  {request.status === "PENDING" && item.state === "PENDING" && (
+                    <SessionResponseDeadline
+                      deadline={item.deadline}
+                      deliveredAt={item.deliveredAt}
+                      cutoffAt={offer.cutoffAt}
+                      now={now}
+                      requiresExplicitAcceptance={
+                        offer.requiresExplicitAcceptance
+                      }
+                    />
+                  )}
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+        {(canRespond || canRequestSplit) && offer && (
+          <div className="flex flex-wrap gap-2">
+            {canRespond && (
+              <>
+                <Button
+                  disabled={blocked}
+                  onClick={() => beginDecision(request, "ACCEPT")}
+                >
+                  {t(
+                    request.kind === "CANCEL" ? "acceptCancellation" : "accept",
+                  )}
+                </Button>
+                {offer.canReject && (
+                  <Button
+                    disabled={blocked || !cohort}
+                    onClick={() => {
+                      if (
+                        request.kind === "CANCEL" ||
+                        (request.scope === "ONE" && request.stage === 3)
+                      )
+                        beginDecision(request, "REJECT");
+                      else if (cohort)
+                        openEditor({
+                          mode: "alternative",
+                          request,
+                          cohort,
+                        });
+                    }}
+                  >
+                    {t(
+                      request.kind === "CANCEL"
+                        ? "declineCancellation"
+                        : request.scope === "ONE" && request.stage === 3
+                          ? "finalReject"
+                          : "alternative",
+                    )}
+                  </Button>
+                )}
+              </>
+            )}
+            {canRequestSplit && (
+              <Button
+                disabled={blocked}
+                onClick={() => beginDecision(request, "SPLIT")}
+              >
+                {t("requestSeparate")}
+              </Button>
+            )}
+          </div>
+        )}
+        {request.status === "SPLIT_REQUESTED" && (
+          <>
+            <p className="muted text-sm">{t("splitHelp")}</p>
+            {role === "tutor" && (
+              <Button
+                disabled={blocked}
+                onClick={() => beginDecision(request, "FORMALIZE_SPLIT")}
+              >
+                {t("formalizeSplit")}
+              </Button>
+            )}
+          </>
+        )}
+      </article>
+    );
+  };
+  const isFilteredEmpty =
+    !timeline.length &&
+    (onViewChange ? view !== "all" : tab === "needsAttendance");
   const timeText = (startsAt: Date, endsAt: Date) =>
     `${format.dateTime(startsAt, { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })} – ${format.dateTime(endsAt, { hour: "2-digit", minute: "2-digit" })}`;
   const exceptionScheduleText = (cohort: AgendaCohort) => {
@@ -1563,6 +1780,73 @@ export function SessionAgenda({
               {error}
             </StatusToast>
           ))}
+        {!preview && activeRequests.length > 0 && (
+          <section
+            className="space-y-3"
+            aria-labelledby="session-requests-title"
+          >
+            <h3
+              id="session-requests-title"
+              tabIndex={-1}
+              className="section-title scroll-mt-6"
+            >
+              {t("requests")}
+            </h3>
+            {activeRequests.map(renderRequestCard)}
+          </section>
+        )}
+        {!preview && usableSuggestions.length > 0 && (
+          <section
+            className="space-y-3"
+            aria-labelledby={
+              activeRequests.length > 0
+                ? "session-suggestions-title"
+                : "session-requests-title"
+            }
+          >
+            <h3
+              id={
+                activeRequests.length > 0
+                  ? "session-suggestions-title"
+                  : "session-requests-title"
+              }
+              tabIndex={-1}
+              className="section-title scroll-mt-6"
+            >
+              {t("suggestions")}
+            </h3>
+            {usableSuggestions.map(({ suggestion, cohort, pausedOnly }) => (
+              <article
+                key={suggestion.id}
+                className="card flex flex-wrap items-center justify-between gap-3 p-4"
+              >
+                <p>
+                  {cohortLabel(cohort, t("scheduleUnavailable"))} ·{" "}
+                  {suggestion.date} ·{" "}
+                  {String(Math.floor(suggestion.startMin / 60)).padStart(
+                    2,
+                    "0",
+                  )}
+                  :{String(suggestion.startMin % 60).padStart(2, "0")}
+                </p>
+                <Button
+                  disabled={blocked}
+                  onClick={() =>
+                    openEditor({
+                      mode: "propose",
+                      cohort: pausedOnly ? exceptionCohort(cohort) : cohort,
+                      pausedOnly,
+                      suggestion,
+                      kind: "RESCHEDULE",
+                    })
+                  }
+                >
+                  {t("formalize")}
+                </Button>
+              </article>
+            ))}
+          </section>
+        )}
         {filters}
         <AgendaTabs
           unified={!!onViewChange}
@@ -1584,7 +1868,25 @@ export function SessionAgenda({
               : []),
           ]}
         >
-          {!timeline.length && <StatePanel kind="empty" title={t("empty")} />}
+          {!timeline.length && (
+            <StatePanel
+              kind="empty"
+              title={t(isFilteredEmpty ? "emptyFiltered" : "empty")}
+              action={
+                isFilteredEmpty ? (
+                  <Button
+                    size="compact"
+                    onClick={() => {
+                      if (onViewChange) onViewChange("all");
+                      else setTab("week");
+                    }}
+                  >
+                    {t("showAllSessions")}
+                  </Button>
+                ) : undefined
+              }
+            />
+          )}
           <div className="space-y-3">
             {timeline.map((entry) => {
               if ("content" in entry)
@@ -2121,269 +2423,29 @@ export function SessionAgenda({
                 ))}
             </section>
           )}
-        {!preview && data.requests.length > 0 && (
+        {!preview && historicalRequests.length > 0 && (
           <section
             className="space-y-3"
-            aria-labelledby="session-requests-title"
+            aria-labelledby={
+              activeRequests.length > 0 || usableSuggestions.length > 0
+                ? "session-historical-requests-title"
+                : "session-requests-title"
+            }
           >
-            <h3 id="session-requests-title" className="section-title">
-              {t("requests")}
+            <h3
+              id={
+                activeRequests.length > 0 || usableSuggestions.length > 0
+                  ? "session-historical-requests-title"
+                  : "session-requests-title"
+              }
+              tabIndex={-1}
+              className="section-title scroll-mt-6"
+            >
+              {t(activeRequests.length > 0 ? "historicalRequests" : "requests")}
             </h3>
-            {data.requests.map((request) => {
-              const offer = request.currentOffer;
-              const response = offer?.myResponse;
-              const cohort = data.cohorts.find(
-                (item) => item.id === request.cohortId,
-              );
-              const canRespond =
-                request.status === "PENDING" && response?.state === "PENDING";
-              const canRequestSplit =
-                request.status === "PENDING" &&
-                request.kind !== "CANCEL" &&
-                request.scope === "ALL" &&
-                Boolean(offer?.canRequestSplit);
-              return (
-                <article
-                  key={request.id}
-                  id={`request-${request.id}`}
-                  tabIndex={-1}
-                  className="card scroll-mt-6 space-y-3 p-4 sm:p-5"
-                >
-                  <div className="flex flex-wrap justify-between gap-2">
-                    <h4 className="font-semibold">
-                      {cohort
-                        ? cohortLabel(cohort, t("scheduleUnavailable"))
-                        : t("requests")}{" "}
-                      · {t(request.scope === "ALL" ? "all" : "one")}
-                    </h4>
-                    <span className="badge-slate">
-                      {t(`status.${request.status}`)}
-                    </span>
-                  </div>
-                  <p className="text-sm font-medium">
-                    {t(
-                      request.kind === "CANCEL"
-                        ? "cancellationRequest"
-                        : request.kind === "EXTRA"
-                          ? "extra"
-                          : "rescheduled",
-                    )}
-                  </p>
-                  <p className="muted text-sm">
-                    {t(
-                      request.kind === "CANCEL"
-                        ? request.status === "PENDING"
-                          ? "cancellationPendingHelp"
-                          : "cancellationHelp"
-                        : request.scope === "ALL"
-                          ? "allFlow"
-                          : "oneFlow",
-                    )}
-                  </p>
-                  {request.scope === "ONE" && request.kind !== "CANCEL" && (
-                    <p className="text-sm font-medium">
-                      {t(
-                        `stage.${request.stage === 1 ? "A" : request.stage === 2 ? "B" : "C"}`,
-                      )}
-                    </p>
-                  )}
-                  {offer && (
-                    <>
-                      {request.kind !== "CANCEL" && offer.schoolClosed && (
-                        <InlineNotice tone="warning">
-                          {t("schoolClosedProposal")}
-                        </InlineNotice>
-                      )}
-                      <p>
-                        {t(
-                          request.kind === "CANCEL"
-                            ? "sessionToCancel"
-                            : "proposed",
-                        )}
-                        : {timeText(offer.startsAt, offer.endsAt)}
-                      </p>
-                      <p>
-                        {t("location")}: {locationText(offer)}
-                      </p>
-                      {!locationKnown(offer) && (
-                        <Button disabled={working || agenda.isFetching} onClick={() => void agenda.refetch()}>
-                          {t("retry")}
-                        </Button>
-                      )}
-                      {cohort && request.kind === "RESCHEDULE" && (
-                        <p className="muted text-sm">
-                          {t("before")}:{" "}
-                          {timeText(cohort.startsAt, cohort.endsAt)}
-                        </p>
-                      )}
-                      <ul className="space-y-2" aria-label={t("responses")}>
-                        {offer.responses.map((item) => (
-                          <li key={item.actorKey} className="space-y-1">
-                            <p className="text-sm">
-                              {item.name} ·{" "}
-                              {t(
-                                item.acceptedBy === "TIMEOUT"
-                                  ? "status.AUTO_ACCEPTED"
-                                  : `status.${item.state}`,
-                              )}
-                            </p>
-                            {request.status === "PENDING" &&
-                              item.state === "PENDING" && (
-                                <SessionResponseDeadline
-                                  deadline={item.deadline}
-                                  deliveredAt={item.deliveredAt}
-                                  cutoffAt={offer.cutoffAt}
-                                  now={now}
-                                  requiresExplicitAcceptance={offer.requiresExplicitAcceptance}
-                                />
-                              )}
-                          </li>
-                        ))}
-                      </ul>
-                    </>
-                  )}
-                  {(canRespond || canRequestSplit) && offer && (
-                    <div className="flex flex-wrap gap-2">
-                      {canRespond && (
-                        <>
-                          <Button
-                            disabled={blocked}
-                            onClick={() => beginDecision(request, "ACCEPT")}
-                          >
-                            {t(
-                              request.kind === "CANCEL"
-                                ? "acceptCancellation"
-                                : "accept",
-                            )}
-                          </Button>
-                          {offer.canReject && (
-                            <Button
-                              disabled={blocked || !cohort}
-                              onClick={() => {
-                                if (
-                                  request.kind === "CANCEL" ||
-                                  (request.scope === "ONE" &&
-                                    request.stage === 3)
-                                )
-                                  beginDecision(request, "REJECT");
-                                else if (cohort)
-                                  openEditor({
-                                    mode: "alternative",
-                                    request,
-                                    cohort,
-                                  });
-                              }}
-                            >
-                              {t(
-                                request.kind === "CANCEL"
-                                  ? "declineCancellation"
-                                  : request.scope === "ONE" &&
-                                      request.stage === 3
-                                    ? "finalReject"
-                                    : "alternative",
-                              )}
-                            </Button>
-                          )}
-                        </>
-                      )}
-                      {canRequestSplit && (
-                        <Button
-                          disabled={blocked}
-                          onClick={() => beginDecision(request, "SPLIT")}
-                        >
-                          {t("requestSeparate")}
-                        </Button>
-                      )}
-                    </div>
-                  )}
-                  {request.status === "SPLIT_REQUESTED" && (
-                    <>
-                      <p className="muted text-sm">{t("splitHelp")}</p>
-                      {role === "tutor" && (
-                        <Button
-                          disabled={blocked}
-                          onClick={() =>
-                            beginDecision(request, "FORMALIZE_SPLIT")
-                          }
-                        >
-                          {t("formalizeSplit")}
-                        </Button>
-                      )}
-                    </>
-                  )}
-                </article>
-              );
-            })}
+            {historicalRequests.map(renderRequestCard)}
           </section>
         )}
-        {!preview &&
-          role === "tutor" &&
-          data.canTutorWrite &&
-          (() => {
-            const usableSuggestions = data.suggestions.flatMap((suggestion) => {
-              const cohort = data.cohorts.find(
-                (item) => item.id === suggestion.cohortId,
-              );
-              if (!cohort || cohort.unavailable) return [];
-              if (
-                cohort.status !== "SCHEDULED" &&
-                !cohort.canArrangeException
-              ) {
-                return [];
-              }
-              if (new Date(cohort.startsAt).getTime() <= now.getTime()) {
-                return [];
-              }
-              if (
-                typeof suggestion.sourceVersion === "number" &&
-                suggestion.sourceVersion !== cohort.version
-              ) {
-                return [];
-              }
-              const pausedOnly = cohort.pausedTutees?.some(
-                (person) => person.id === suggestion.tuteeId,
-              );
-              if (!pausedOnly && !cohort.tutees.some((person) => person.id === suggestion.tuteeId))
-                return [];
-              return [{ suggestion, cohort, pausedOnly }];
-            });
-            if (!usableSuggestions.length) return null;
-            return (
-              <section className="space-y-3">
-                <h3 className="section-title">{t("suggestions")}</h3>
-                {usableSuggestions.map(({ suggestion, cohort, pausedOnly }) => (
-                  <article
-                    key={suggestion.id}
-                    className="card flex flex-wrap items-center justify-between gap-3 p-4"
-                  >
-                    <p>
-                      {cohortLabel(cohort, t("scheduleUnavailable"))} ·{" "}
-                      {suggestion.date} ·{" "}
-                      {String(Math.floor(suggestion.startMin / 60)).padStart(
-                        2,
-                        "0",
-                      )}
-                      :{String(suggestion.startMin % 60).padStart(2, "0")}
-                    </p>
-                    <Button
-                      disabled={blocked}
-                      onClick={() =>
-                        openEditor({
-                          mode: "propose",
-                          cohort: pausedOnly ? exceptionCohort(cohort) : cohort,
-                          pausedOnly,
-                          suggestion,
-                          kind: "RESCHEDULE",
-                        })
-                      }
-                    >
-                      {t("formalize")}
-                    </Button>
-                  </article>
-                ))}
-              </section>
-            );
-          })()}
         {extraPicker && (
           <ProfileDialog
             title={t("addExtra")}
@@ -2439,7 +2501,7 @@ export function SessionAgenda({
               {!extraSources.length && (
                 <p>
                   {extraClosedAfterEndDate
-                    ? u("noExtraAfterQuarterEnd", {
+                    ? u("noExtraAfterPeriodEnd", {
                         date: extraClosedAfterEndDate,
                       })
                     : u("noExtraSource")}
@@ -2885,7 +2947,7 @@ export function SessionAgenda({
             <div
               ref={excuseSummaryFocusRef}
               tabIndex={-1}
-              className="space-y-4 outline-none"
+              className="focus-visible:ring-accent-500 space-y-4 rounded-lg focus:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 forced-colors:focus-visible:outline-2"
             >
               <div>
                 <p className="font-medium text-slate-900">
@@ -3309,27 +3371,51 @@ export function SessionAgenda({
             </div>
           </Modal>
         )}
-        {attendance && (
-          <AttendanceForm
-            key={`${attendanceGeneration}:${attendance.id}`}
-            occurrence={attendance}
-            open={attendanceOpen}
-            readBlocked={blocked}
-            onClose={() => {
-              setAttendanceOpen(false);
-              if (attendanceSaved) {
-                // Completed attendance is no longer an unfinished draft; clear it
-                // so opening another session does not prompt to discard it.
-                setAttendance(null);
-                setAttendanceSaved(false);
-              }
-            }}
-            onSaved={() => setAttendanceSaved(true)}
-            onBusyChange={setAttendanceBusy}
-            onRetry={() => void agenda.refetch()}
-            onReload={() => void reloadAttendance()}
-          />
-        )}
+        {attendance &&
+          (() => {
+            const nextOverdueCohort = data.cohorts.find(
+              (cohort) =>
+                cohort.id !== attendance.id &&
+                cohort.canRecordAttendance &&
+                cohort.needsAttendance &&
+                !cohort.unavailable &&
+                !cohort.tutoringPaused &&
+                cohort.status === "SCHEDULED",
+            );
+            return (
+              <AttendanceForm
+                key={`${attendanceGeneration}:${attendance.id}`}
+                occurrence={attendance}
+                open={attendanceOpen}
+                readBlocked={blocked}
+                hasNextOverdue={Boolean(nextOverdueCohort)}
+                onOpenNextOverdue={
+                  nextOverdueCohort
+                    ? () => {
+                        if (blocked || attendanceBusy) return;
+                        setAttendanceSaved(false);
+                        setAttendanceGeneration((generation) => generation + 1);
+                        setAttendance(nextOverdueCohort);
+                        setAttendanceOpen(true);
+                      }
+                    : undefined
+                }
+                onClose={() => {
+                  setAttendanceOpen(false);
+                  if (attendanceSaved) {
+                    // Completed attendance is no longer an unfinished draft; clear it
+                    // so opening another session does not prompt to discard it.
+                    setAttendance(null);
+                    setAttendanceSaved(false);
+                  }
+                }}
+                onSaved={() => setAttendanceSaved(true)}
+                onBusyChange={setAttendanceBusy}
+                onRetry={() => void agenda.refetch()}
+                onReload={() => void reloadAttendance()}
+              />
+            );
+          })()}
         {nextAttendance && (
           <Modal
             title={t("switchTitle")}
@@ -3697,7 +3783,8 @@ function SessionPlanningEditor({
                 <p>
                   {t("proposed")}: {value.date} ·{" "}
                   {String(Math.floor(value.startMin / 60)).padStart(2, "0")}:
-                  {String(value.startMin % 60).padStart(2, "0")} · 45 min
+                  {String(value.startMin % 60).padStart(2, "0")} ·{" "}
+                  {t("durationMinutes", { minutes: 45 })}
                 </p>
               )}
               <p>
@@ -3911,7 +3998,7 @@ function SessionPlanningEditor({
                 dateInvalid={proposalAttempted && dateInvalid}
                 dateErrorMessage={
                   dateAfterTermEnd && termEndDate
-                    ? t("dateAfterQuarterEnd", { date: termEndDate })
+                    ? t("dateAfterPeriodEnd", { date: termEndDate })
                     : validationText("selectDate")
                 }
                 onChange={(time) =>
@@ -3924,7 +4011,7 @@ function SessionPlanningEditor({
               />
               {termEndDate && isExtraFlow && (
                 <p className="muted text-sm">
-                  {t("extraQuarterEndHelp", { date: termEndDate })}
+                  {t("extraPeriodEndHelp", { date: termEndDate })}
                 </p>
               )}
               <label className="block space-y-1">

@@ -163,12 +163,12 @@ it("toggles hidden and enabled languages while protecting English", () => {
   expect(
     row("English")
       .getByRole("button", {
-        name: "localization.disableLanguage",
+        name: /^localization\.disableLanguage/,
       })
       .hasAttribute("disabled"),
   ).toBe(true);
   fireEvent.click(
-    row("中文").getByRole("button", { name: "localization.disableLanguage" }),
+    row("中文").getByRole("button", { name: /^localization\.disableLanguage/ }),
   );
   expect(state.toggle).toHaveBeenCalledWith({
     code: "zh",
@@ -177,7 +177,7 @@ it("toggles hidden and enabled languages while protecting English", () => {
   });
   fireEvent.click(
     row("Français").getByRole("button", {
-      name: "localization.enableLanguage",
+      name: /^localization\.enableLanguage/,
     }),
   );
   expect(state.toggle).toHaveBeenCalledWith({
@@ -190,14 +190,14 @@ it("toggles hidden and enabled languages while protecting English", () => {
 it("reorders the complete catalog including hidden languages with bounded arrows", () => {
   render(<LanguagesPanel canAdd={false} />);
   fireEvent.click(
-    row("中文").getByRole("button", { name: "localization.moveUp" }),
+    row("中文").getByRole("button", { name: /^localization\.moveUp/ }),
   );
   expect(state.reorder).toHaveBeenCalledWith({
     codes: ["zh", "en", "fr"],
     expectedCodes: ["en", "zh", "fr"],
   });
   fireEvent.click(
-    row("中文").getByRole("button", { name: "localization.moveDown" }),
+    row("中文").getByRole("button", { name: /^localization\.moveDown/ }),
   );
   expect(state.reorder).toHaveBeenCalledWith({
     codes: ["en", "fr", "zh"],
@@ -206,14 +206,14 @@ it("reorders the complete catalog including hidden languages with bounded arrows
   expect(
     row("English")
       .getByRole("button", {
-        name: "localization.moveUp",
+        name: /^localization\.moveUp/,
       })
       .hasAttribute("disabled"),
   ).toBe(true);
   expect(
     row("Français")
       .getByRole("button", {
-        name: "localization.moveDown",
+        name: /^localization\.moveDown/,
       })
       .hasAttribute("disabled"),
   ).toBe(true);
@@ -237,10 +237,10 @@ it("lets a translator add a catalog without exposing management controls", () =>
   state.manage = false;
   render(<LanguagesPanel canAdd />);
   expect(
-    screen.queryByRole("button", { name: "localization.moveUp" }),
+    screen.queryByRole("button", { name: /^localization\.moveUp/ }),
   ).toBeNull();
   expect(
-    screen.queryByRole("button", { name: "localization.disableLanguage" }),
+    screen.queryByRole("button", { name: /^localization\.disableLanguage/ }),
   ).toBeNull();
   fireEvent.change(
     screen.getByRole("textbox", { name: "localization.addLanguageCode" }),
@@ -350,7 +350,7 @@ it("retries synchronization after an accepted toggle without toggling again", as
   );
   render(<LanguagesPanel canAdd={false} />);
   const toggle = row("中文").getByRole<HTMLButtonElement>("button", {
-    name: "localization.disableLanguage",
+    name: /^localization\.disableLanguage/,
   });
   fireEvent.click(toggle);
   expect(state.toggle).toHaveBeenCalledOnce();
@@ -379,7 +379,7 @@ it("retains a cached catalogue beside read-only Retry and blocks writes until re
   expect(row("中文").getByText("localization.enabled")).toBeTruthy();
   expect(
     row("中文").getByRole<HTMLButtonElement>("button", {
-      name: "localization.disableLanguage",
+      name: /^localization\.disableLanguage/,
     }).disabled,
   ).toBe(true);
   expect(
@@ -396,7 +396,7 @@ it("retains a cached catalogue beside read-only Retry and blocks writes until re
   await waitFor(() =>
     expect(
       row("中文").getByRole<HTMLButtonElement>("button", {
-        name: "localization.disableLanguage",
+        name: /^localization\.disableLanguage/,
       }).disabled,
     ).toBe(false),
   );
@@ -407,11 +407,11 @@ it("lets Coordinators propose catalog changes while protecting English", () => {
   render(<LanguagesPanel canAdd={false} />);
   expect(
     row("English").getByRole<HTMLButtonElement>("button", {
-      name: "localization.disableLanguage",
+      name: /^localization\.disableLanguage/,
     }).disabled,
   ).toBe(true);
   fireEvent.click(
-    row("中文").getByRole("button", { name: "localization.disableLanguage" }),
+    row("中文").getByRole("button", { name: /^localization\.disableLanguage/ }),
   );
   expect(state.toggle).toHaveBeenCalledWith({
     code: "zh",
@@ -429,7 +429,7 @@ it("keeps catalog management concealed from a viewer even if capabilities are st
   state.role = "VIEWER";
   render(<LanguagesPanel canAdd={false} />);
   expect(
-    screen.queryByRole("button", { name: "localization.disableLanguage" }),
+    screen.queryByRole("button", { name: /^localization\.disableLanguage/ }),
   ).toBeNull();
   expect(state.toggle).not.toHaveBeenCalled();
 });
@@ -448,7 +448,7 @@ it.each(["catalogue failure", "management loss", "denial"])(
     const { rerender } = render(<LanguagesPanel canAdd={false} />);
     fireEvent.click(
       row("Synthetic Portuguese").getByRole("button", {
-        name: "localization.removeLanguage",
+        name: /^localization\.removeLanguage/,
       }),
     );
     expect(state.confirm).toHaveBeenCalledOnce();
@@ -542,7 +542,7 @@ it("keeps setLanguageEnabled CONFLICT mounted if Reload fails and recovers once 
   expect(screen.getAllByRole("alert")).toHaveLength(1);
   expect(
     row("中文").getByRole<HTMLButtonElement>("button", {
-      name: "localization.disableLanguage",
+      name: /^localization\.disableLanguage/,
     }).disabled,
   ).toBe(true);
 
@@ -561,10 +561,10 @@ it("locks catalog toggle/reorder controls during CONFLICT across background refe
   };
   const { rerender } = render(<LanguagesPanel canAdd />);
   const disableZh = row("中文").getByRole<HTMLButtonElement>("button", {
-    name: "localization.disableLanguage",
+    name: /^localization\.disableLanguage/,
   });
   const moveUpZh = row("中文").getByRole<HTMLButtonElement>("button", {
-    name: "localization.moveUp",
+    name: /^localization\.moveUp/,
   });
   const addCode = screen.getByRole<HTMLInputElement>("textbox", {
     name: "localization.addLanguageCode",
@@ -602,7 +602,7 @@ it("blocks same-tick mutation while Reload is in flight, clears prior errors on 
     name: "profileCompletion.reload",
   });
   const toggleBtn = row("中文").getByRole("button", {
-    name: "localization.disableLanguage",
+    name: /^localization\.disableLanguage/,
   });
   // Same-tick Reload followed by toggle must block the toggle until Reload finishes.
   fireEvent.click(reloadBtn);
@@ -622,7 +622,7 @@ it("blocks same-tick mutation while Reload is in flight, clears prior errors on 
   await act(async () => {
     fireEvent.click(
       row("Synthetic Portuguese").getByRole("button", {
-        name: "localization.removeLanguage",
+        name: /^localization\.removeLanguage/,
       }),
     );
   });

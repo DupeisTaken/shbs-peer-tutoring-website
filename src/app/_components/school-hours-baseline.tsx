@@ -380,6 +380,7 @@ export function SchoolHoursBaselineEditor({
                             <span className="block">{t(key)}</span>
                             <input
                               type="number"
+                              inputMode="decimal"
                               min={0}
                               step="any"
                               required

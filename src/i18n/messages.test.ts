@@ -419,6 +419,9 @@ describe("English heading and navigation capitalization", () => {
     // Some rendered h1–h4, tab, panel, nav, dialog and disclosure labels use
     // domain keys instead of *Title/*Heading.
     const sectionHeadings = new Set([
+      "admin.activity.hero.triage",
+      "admin.summary.programTotals",
+      "admin.summary.filteredSubtotal",
       "admin.interventions.staffManualIssuance",
       "admin.interventions.staffCombineSection",
       "admin.tutees.addTutee",
@@ -563,24 +566,49 @@ describe("English heading and navigation capitalization", () => {
           continue;
 
         // ICU arguments are data, not words to capitalize in the message text.
-        // Keep a placeholder token so minor words before trailing {args} are not misread as last words.
-        const withPlaceholders = value.replace(/\{[^}]*\}/g, "PLACEHOLDER");
-        const words = [
-          ...withPlaceholders.matchAll(
-            /(?:PLACEHOLDER(?:['’]s)?|[A-Za-z]+(?:['’][A-Za-z]+)?)/g,
-          ),
-        ].map(([word]) => word);
-        if (
-          words.some(
+        // Parse the ICU AST so nested plural/select headings expand cleanly and
+        // keep a placeholder token so minor words before trailing {args} are not misread as last words.
+        const expandIcuBranches = (nodes: MessageFormatElement[]): string[] => {
+          let results = [""];
+          for (const node of nodes) {
+            if (node.type === ICU_TYPE.literal) {
+              results = results.map((r) => r + node.value);
+            } else if (node.type === ICU_TYPE.tag) {
+              const inner = expandIcuBranches(node.children);
+              results = results.flatMap((r) => inner.map((part) => r + part));
+            } else if (
+              node.type === ICU_TYPE.plural ||
+              node.type === ICU_TYPE.select
+            ) {
+              const branches = Object.values(node.options).flatMap((opt) =>
+                expandIcuBranches(opt.value),
+              );
+              results = results.flatMap((r) => branches.map((b) => r + b));
+            } else {
+              results = results.map((r) => r + "PLACEHOLDER");
+            }
+          }
+          return results;
+        };
+        const branches = /[{}]/.test(value)
+          ? expandIcuBranches(parseIcu(value))
+          : [value];
+        const hasViolation = branches.some((branch) => {
+          const words = [
+            ...branch.matchAll(
+              /(?:PLACEHOLDER(?:['’]s)?|[A-Za-z]+(?:['’][A-Za-z]+)?)/g,
+            ),
+          ].map(([word]) => word);
+          return words.some(
             (word, index) =>
               !word.startsWith("PLACEHOLDER") &&
               (index === 0 ||
                 index === words.length - 1 ||
                 !minorWords.has(word.toLowerCase())) &&
               /^[a-z]/.test(word),
-          )
-        )
-          errors.push(`${path}: ${value}`);
+          );
+        });
+        if (hasViolation) errors.push(`${path}: ${value}`);
       }
     }
 
@@ -697,7 +725,7 @@ describe("copy quality and EN/ZH consistency regressions (#825-#828)", () => {
       expect(m.auth.reset.errors.invalidLink.trim()).not.toBe("");
       expect(m.auth.reset.errors.mismatch.trim()).not.toBe("");
       expect(m.auth.reset.errors.rateLimited.trim()).not.toBe("");
-      expect(m.auth.onboarding.rateLimited).toContain("{seconds}");
+      expect(m.auth.onboarding.rateLimited).toMatch(/\{seconds(?:\b|,)/);
     }
   });
 });
@@ -1066,6 +1094,7 @@ describe("cross-locale ICU parity, untranslated-English guards, and R2 copy accu
       "admin.program.confirmPlaceholder", // literal "REFRESH"
       "admin.applications.qual.ap", // "AP {score}"
       "admin.reports.csv", // "CSV"
+      "admin.rooms.timePlaceholder", // standard 24-hour "HH:MM" format token
     ]);
 
     const phraseAllowlistByLocale: Partial<Record<Locale, Set<string>>> = {
@@ -1094,6 +1123,7 @@ describe("cross-locale ICU parity, untranslated-English guards, and R2 copy accu
         "admin.activity.panels.tutorApplications.votes",
         "admin.applications.na",
         "schoolHours.rawChangeDuration",
+        "helpNav.guideCount", // French cognate "guide" / "guides"
       ]),
       de: new Set(["admin.landing.layout.blockTypes.RICH_TEXT"]),
     };
@@ -1133,7 +1163,6 @@ describe("cross-locale ICU parity, untranslated-English guards, and R2 copy accu
         "admin.users.columns.email",
         "admin.registrationCodes.emailPlaceholder",
         "admin.registrationCodes.colEmail",
-        "admin.policies.editor.slugLabel",
         "public.signup.fields.email",
         "public.crewSignup.fields.email",
         "public.viewerSignup.fields.email",
@@ -1268,6 +1297,17 @@ describe("cross-locale ICU parity, untranslated-English guards, and R2 copy accu
     // 5. Mode- and timezone-aware keys avoid hardcoded quarter / UTC+8 assumptions.
     const periodAndZoneKeys = [
       "sessionPlanning.refreshBoundary",
+      "sessionPlanning.dateAfterQuarterEnd",
+      "sessionPlanning.extraQuarterEndHelp",
+      "unifiedSchedule.noExtraSource",
+      "unifiedSchedule.noExtraAfterQuarterEnd",
+      "tutorWorkload.staffHelp",
+      "approvals.review.operations.program_setPeriodEndDate",
+      "programEndDate.help",
+      "programEndDate.loading",
+      "programEndDate.extraCutoffHint",
+      "programEndDate.clearedDate",
+      "workflow.approveAbortConsequences",
       "admin.meetings.subtitle",
       "admin.meetings.autoSortHint",
       "admin.tuteeRequests.removedHelp",
@@ -1484,6 +1524,215 @@ describe("UI copy regressions (#1056)", () => {
         m.sessionPlanning.warningPopupIntroNoSession,
         `${locale}: warningPopupIntroNoSession omits time placeholders`,
       ).not.toMatch(/\{start\}|\{end\}/);
+    }
+  });
+
+  it("enforces glossary hygiene, punctuation, ellipsis, live EN plurals, and override compatibility", () => {
+    const zhEntries = flattenMessages(zh);
+    const enEntries = flattenMessages(en);
+
+    // Zero banned Chinese glossary terms or adjacent-CJK halfwidth punctuation.
+    for (const [key, value] of zhEntries) {
+      expect(value, `zh.${key} must not contain 栏位`).not.toContain("栏位");
+      expect(value, `zh.${key} must not contain 授课`).not.toContain("授课");
+      expect(value, `zh.${key} must not contain 政策文档`).not.toContain("政策文档");
+      expect(value, `zh.${key} must not contain 编辑档案`).not.toContain("编辑档案");
+      expect(value, `zh.${key} must not contain 有故缺席`).not.toContain("有故缺席");
+      expect(value, `zh.${key} must not have adjacent-CJK halfwidth punctuation`).not.toMatch(
+        /[\u4e00-\u9fff][,:;!?()]|[,:;!?()][\u4e00-\u9fff]/,
+      );
+    }
+
+    // Zero live EN "(s)" and zero tutee "opt-out" terminology.
+    for (const [key, value] of enEntries) {
+      expect(value, `en.${key} must not use (s)`).not.toMatch(/\(s\)/);
+      if (
+        key.startsWith("admin.tuteeRequests.") ||
+        key.startsWith("tutor.pairings.removal") ||
+        key.startsWith("workflow.")
+      ) {
+        expect(value, `en.${key} must use withdrawal instead of opt-out`).not.toMatch(
+          /opt[- ]?out/i,
+        );
+      }
+    }
+
+    // Zero ASCII "..." across all 8 locales and proper trailing "…" on progress strings.
+    for (const locale of LOCALES) {
+      const m = bundledMessages[locale];
+      for (const [key, value] of flattenMessages(m)) {
+        expect(value, `${locale}.${key} must use … instead of ...`).not.toContain(
+          "...",
+        );
+      }
+      expect(m.schoolDeparture.refreshing).toMatch(/…$/);
+      expect(m.legacyContinuation.loading).toMatch(/…$/);
+      expect(m.assignmentQualification.checking).toMatch(/…$/);
+      expect(m.assignmentQualification.checkingTitle).not.toMatch(/…$/);
+      expect(m.workflow.semesterCopy.stateAborted.trim()).not.toBe("");
+    }
+
+    // Specific terminology checks.
+    expect(en.tutor.pairings.removalSubmit).toBe("Relay Withdrawal");
+    expect(en.sessionPlanning.warningPopupSubmit).toBe("Submit Anyway");
+    expect(zh.sessionPlanning.warningPopupSubmit).toBe("仍然提交");
+    expect(en.admin.policies.editor.slugLabel).toBe("Policy Identifier");
+    expect(zh.admin.policies.editor.slugLabel).toBe("政策标识");
+    expect(en.admin.activity.hero.triage).toBe("Where the Backlog Is");
+    expect(en.admin.summary.programTotals).toBe("Selected-Period Program Totals");
+    expect(zh.admin.crew.codeIssued).toBe("邀请码：{code}");
+
+    // 0 / 1 / 2 English pluralization rendering checks.
+    const tEn = createTranslator({ locale: "en", messages: en });
+    const pluralCases: Array<{
+      key: string;
+      args: (n: number) => Record<string, string | number>;
+      one: RegExp;
+      zeroAndTwo: RegExp;
+      oldOverride: string;
+    }> = [
+      {
+        key: "admin.program.done",
+        args: (n) => ({ name: "Fall", count: n }),
+        one: /1 tutee\./,
+        zeroAndTwo: /(0|2) tutees\./,
+        oldOverride: "Refreshed to {name}. Archived {count} tutee(s).",
+      },
+      {
+        key: "admin.program.doneGrad",
+        args: (n) => ({ graduated: 1, aged: n }),
+        one: /1 tutor a grade\./,
+        zeroAndTwo: /(0|2) tutors a grade\./,
+        oldOverride: "Graduated {graduated}; advanced {aged} tutor(s) a grade.",
+      },
+      {
+        key: "admin.program.donePending",
+        args: (n) => ({ count: n }),
+        one: /^1 tutor set/,
+        zeroAndTwo: /^(0|2) tutors set/,
+        oldOverride: "{count} tutor(s) set to reactivate.",
+      },
+      {
+        key: "programEndDate.savedWithClosedRequests",
+        args: (n) => ({ date: "2027-01-10", count: n }),
+        one: /1 pending request /,
+        zeroAndTwo: /(0|2) pending requests /,
+        oldOverride: "Saved end date {date} and closed {count} pending request(s).",
+      },
+      {
+        key: "programEndDate.futureScheduledNotice",
+        args: (n) => ({ date: "2027-01-10", count: n }),
+        one: /^1 previously published session is /,
+        zeroAndTwo: /^(0|2) previously published sessions are /,
+        oldOverride: "{count} previously published session(s) are still scheduled after {date}.",
+      },
+      {
+        key: "admin.activity.hero.across",
+        args: (n) => ({ count: n }),
+        one: /^across 1 queue$/,
+        zeroAndTwo: /^across (0|2) queues$/,
+        oldOverride: "across {count} queues",
+      },
+      {
+        key: "admin.summary.filteredSubtotal",
+        args: (n) => ({ count: n }),
+        one: /^Filtered Subtotal · 1 Tutor$/,
+        zeroAndTwo: /^Filtered Subtotal · (0|2) Tutors$/,
+        oldOverride: "Filtered subtotal · {count} tutors",
+      },
+      {
+        key: "admin.requests.tutorWorkload",
+        args: (n) => ({ name: "Ada", pairings: n, tutees: n }),
+        one: /1 pairing · 1 tutee$/,
+        zeroAndTwo: /(0|2) pairings · (0|2) tutees$/,
+        oldOverride: "{name} — {pairings} pairings · {tutees} tutees",
+      },
+      {
+        key: "qualificationRequests.pendingAlwaysVisible",
+        args: (n) => ({ count: n }),
+        one: /^1 request is /,
+        zeroAndTwo: /^(0|2) requests are /,
+        oldOverride: "{count} requests are still awaiting a decision.",
+      },
+      {
+        key: "auth.onboarding.rateLimited",
+        args: (n) => ({ seconds: n }),
+        one: /1 second /,
+        zeroAndTwo: /(0|2) seconds /,
+        oldOverride: "Please wait {seconds} seconds before requesting another setup link.",
+      },
+      {
+        key: "signupProtection.retry",
+        args: (n) => ({ seconds: n }),
+        one: /1 second /,
+        zeroAndTwo: /(0|2) seconds /,
+        oldOverride: "Please wait {seconds} seconds and try again.",
+      },
+      {
+        key: "tuteeHistory.sessionCount",
+        args: (n) => ({ count: n }),
+        one: /^1 recorded session$/,
+        zeroAndTwo: /^(0|2) recorded sessions$/,
+        oldOverride: "{count} recorded sessions",
+      },
+      {
+        key: "tutorHistory.counts",
+        args: (n) => ({ sessions: n, meetings: n, amendments: n }),
+        one: /^1 session · 1 meeting attendance record · 1 hour amendment$/,
+        zeroAndTwo: /^(0|2) sessions · (0|2) meeting attendance records · (0|2) hour amendments$/,
+        oldOverride: "{sessions} sessions · {meetings} meeting attendance records · {amendments} hour amendments",
+      },
+      {
+        key: "roomAllocation.needsRoomReservations",
+        args: (n) => ({ count: n }),
+        one: /\(1 reservation\)$/,
+        zeroAndTwo: /\((0|2) reservations\)$/,
+        oldOverride: "Needs room ({count} reservations)",
+      },
+      {
+        key: "recovery.recordCount",
+        args: (n) => ({ count: n }),
+        one: /^1 record$/,
+        zeroAndTwo: /^(0|2) records$/,
+        oldOverride: "{count} records",
+      },
+      {
+        key: "schoolHours.baselineIssues",
+        args: (n) => ({ count: n }),
+        one: /^1 issue to resolve$/,
+        zeroAndTwo: /^(0|2) issues to resolve$/,
+        oldOverride: "{count} issues to resolve",
+      },
+      {
+        key: "requestAccount.standingSectionTitle",
+        args: (n) => ({ cards: n, removals: n }),
+        one: /\(1 Card · 1 Record\)$/,
+        zeroAndTwo: /\((0|2) Cards · (0|2) Records\)$/,
+        oldOverride: "Standing & Withdrawals ({cards} Cards · {removals} Records)",
+      },
+      {
+        key: "assignmentQualification.mutualSlots",
+        args: (n) => ({ count: n }),
+        one: /^1 mutual slot$/,
+        zeroAndTwo: /^(0|2) mutual slots$/,
+        oldOverride: "{count} mutual slots",
+      },
+    ];
+
+    const enMap = Object.fromEntries(enEntries);
+    const formatEn = tEn as unknown as (
+      key: string,
+      values?: Record<string, string | number>,
+    ) => string;
+    for (const c of pluralCases) {
+      expect(formatEn(c.key, c.args(0)), `${c.key} (0)`).toMatch(c.zeroAndTwo);
+      expect(formatEn(c.key, c.args(1)), `${c.key} (1)`).toMatch(c.one);
+      expect(formatEn(c.key, c.args(2)), `${c.key} (2)`).toMatch(c.zeroAndTwo);
+      // Saved legacy DB overrides using simple {count} must stay compatible with pluralized EN source.
+      expect(
+        translationMessageCompatibility(enMap[c.key]!, c.oldOverride).compatible,
+        `${c.key} override compatibility`,
+      ).toBe(true);
     }
   });
 });

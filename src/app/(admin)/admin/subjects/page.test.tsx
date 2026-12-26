@@ -79,6 +79,7 @@ const mock = vi.hoisted(() => ({
   refetchGroups: vi.fn(),
   refetchLevels: vi.fn(),
   refetchSubjects: vi.fn(),
+  invalidateMatchingContext: vi.fn(),
 }));
 vi.mock("~/app/_components/read-only", () => ({
   useReadOnly: () => mock.readOnly,
@@ -100,6 +101,9 @@ vi.mock("~/trpc/react", () => {
           subjects: invalidator,
           subjectLevels: invalidator,
           courseGroups: invalidator,
+          assignmentMatchingContext: {
+            invalidate: mock.invalidateMatchingContext,
+          },
         },
       }),
       admin: {
@@ -205,6 +209,7 @@ beforeEach(() => {
   mock.refetchSubjects.mockImplementation(async () => ({
     data: mock.subjects,
   }));
+  mock.invalidateMatchingContext.mockResolvedValue(undefined);
   mock.batchUpdate.mockResolvedValue({ count: 1 });
 });
 afterEach(cleanup);
@@ -716,4 +721,31 @@ it("keeps conflictLocked level Reload visible after a sibling level save, locks 
   expect(
     screen.getByRole("link", { name: en.actionReview.viewRequest }),
   ).toBeTruthy();
+});
+
+it("invalidates assignmentMatchingContext after direct subject catalogue writes and retries on refresh failure", async () => {
+  show();
+
+  // Direct batch subject write invalidates assignmentMatchingContext once accepted.
+  mock.invalidateMatchingContext.mockRejectedValueOnce(
+    new Error("Matching context refresh failed"),
+  );
+  await act(async () => {
+    await mock.batchOpts?.onSuccess?.();
+  });
+  expect(mock.invalidateMatchingContext).toHaveBeenCalledTimes(1);
+  expect(screen.getByText(en.courseGroups.savedRefreshFailed)).toBeTruthy();
+
+  // Retry refreshes catalogue reads and assignmentMatchingContext without replaying the write.
+  mock.invalidateMatchingContext.mockResolvedValueOnce(undefined);
+  await act(async () => {
+    fireEvent.click(
+      screen.getByRole("button", { name: en.courseGroups.retry }),
+    );
+  });
+  await waitFor(() =>
+    expect(screen.queryByText(en.courseGroups.savedRefreshFailed)).toBeNull(),
+  );
+  expect(mock.invalidateMatchingContext).toHaveBeenCalledTimes(2);
+  expect(mock.batchUpdate).not.toHaveBeenCalled();
 });

@@ -30,6 +30,7 @@ import {
 } from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
 import { useQueryClient } from "@tanstack/react-query";
+import { useUnsavedChangesGuard } from "~/app/_components/use-unsaved-changes-guard";
 import {
   useSessionAccessDenied,
   useSessionPageScroll,
@@ -202,6 +203,7 @@ function PolicyVersionEditor({
     title !== baseline.title ||
     version !== baseline.version ||
     body !== baseline.body;
+  useUnsavedChangesGuard(dirty && !effectiveReadOnly);
   const titleInvalid = attempted && !title.trim();
   const bodyInvalid = attempted && !body.trim();
   const titleErrorId = `${fieldId}-title-error`;
@@ -315,7 +317,7 @@ function PolicyVersionEditor({
               </span>
               <textarea
                 id={`${fieldId}-body`}
-                className="textarea w-full font-mono text-xs"
+                className="textarea w-full font-mono text-base lg:text-xs"
                 rows={18}
                 aria-invalid={bodyInvalid || undefined}
                 aria-describedby={bodyInvalid ? bodyErrorId : undefined}
@@ -434,6 +436,7 @@ function ArchiveModal({
 function VersionHistory({ archives }: { archives: ArchiveDoc[] }) {
   const programFormat = useFormatter();
   const t = useTranslations();
+  const panelId = useId();
   const [open, setOpen] = useState(false);
   const [viewing, setViewing] = useState<ArchiveDoc | null>(null);
 
@@ -442,45 +445,49 @@ function VersionHistory({ archives }: { archives: ArchiveDoc[] }) {
       <button
         type="button"
         aria-expanded={open}
+        aria-controls={open ? panelId : undefined}
         onClick={() => setOpen((v) => !v)}
-        className="flex items-center gap-2 text-sm font-medium text-slate-600"
+        className="flex min-h-11 items-center gap-2 text-sm font-medium text-slate-600 lg:min-h-8"
       >
         <DisclosureIcon open={open} />
         {t("admin.policies.history")} ({archives.length})
       </button>
-      {open &&
-        (archives.length === 0 ? (
-          <p className="muted mt-2 text-sm">
-            {t("admin.policies.historyEmpty")}
-          </p>
-        ) : (
-          <ul className="mt-2 divide-y divide-slate-100">
-            {archives.map((a) => (
-              <li
-                key={a.id}
-                className="flex items-center justify-between gap-3 py-1.5 text-sm"
-              >
-                <span className="muted">
-                  {t("admin.policies.archivedOn", {
-                    date: programFormat.dateTime(new Date(a.archivedAt), {
-                      dateStyle: "medium",
-                      timeStyle: "short",
-                    }),
-                  })}
-                  {a.version ? ` · ${a.version}` : ""}
-                  {a.archivedByName ? ` · ${a.archivedByName}` : ""}
-                </span>
-                <button
-                  type="button"
-                  className="link text-xs"
-                  onClick={() => setViewing(a)}
+      {open && (
+        <div id={panelId}>
+          {archives.length === 0 ? (
+            <p className="muted mt-2 text-sm">
+              {t("admin.policies.historyEmpty")}
+            </p>
+          ) : (
+            <ul className="mt-2 divide-y divide-slate-100">
+              {archives.map((a) => (
+                <li
+                  key={a.id}
+                  className="flex items-center justify-between gap-3 py-1.5 text-sm"
                 >
-                  {t("admin.policies.viewArchived")}
-                </button>
-              </li>
-            ))}
-          </ul>
-        ))}
+                  <span className="muted">
+                    {t("admin.policies.archivedOn", {
+                      date: programFormat.dateTime(new Date(a.archivedAt), {
+                        dateStyle: "medium",
+                        timeStyle: "short",
+                      }),
+                    })}
+                    {a.version ? ` · ${a.version}` : ""}
+                    {a.archivedByName ? ` · ${a.archivedByName}` : ""}
+                  </span>
+                  <button
+                    type="button"
+                    className="link text-xs"
+                    onClick={() => setViewing(a)}
+                  >
+                    {t("admin.policies.viewArchived")}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
       {viewing && (
         <ArchiveModal doc={viewing} onClose={() => setViewing(null)} />
       )}

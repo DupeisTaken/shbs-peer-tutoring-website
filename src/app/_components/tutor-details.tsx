@@ -2,9 +2,12 @@
 
 import { Button } from "./ui/button";
 import { StatePanel } from "./ui/patterns";
-import { useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
+import { QueryClientContext } from "@tanstack/react-query";
 import { api } from "~/trpc/react";
+import { trpcQueryKey } from "~/lib/trpc-query-key";
+import { useSessionAccessDenied } from "./session-view-state";
 import { AcceptanceRecords } from "./acceptance-records";
 import { ProfileDialog } from "./profile-dialog";
 import { useReadOnly } from "./read-only";
@@ -60,7 +63,48 @@ export function TutorDetailsButton({
 function TutorDetails({ tutorId }: { tutorId: string }) {
   const t = useTranslations("tutorDetails");
   const common = useTranslations();
-  const query = api.tutorDetails.get.useQuery({ tutorId });
+  const queryClient = useContext(QueryClientContext);
+  const [deniedState, setDeniedState] = useState(false);
+  const query = api.tutorDetails.get.useQuery(
+    { tutorId },
+    { enabled: !deniedState },
+  );
+  const denied = useSessionAccessDenied({
+    ...query,
+    denialKey: `tutor-details:${tutorId}`,
+    queryKey: trpcQueryKey(api.tutorDetails.get, ["tutorDetails", "get"], {
+      tutorId,
+    }),
+  });
+  if (deniedState !== denied) setDeniedState(denied);
+  useEffect(() => {
+    if (!denied || !queryClient) return;
+    queryClient.removeQueries({
+      queryKey: trpcQueryKey(api.tutorDetails.get, ["tutorDetails", "get"], {
+        tutorId,
+      }),
+      exact: true,
+    });
+  }, [denied, queryClient, tutorId]);
+
+  if (denied)
+    return (
+      <StatePanel
+        kind="denied"
+        title={common("managementRecovery.denied", {
+          section: t("open"),
+        })}
+        action={
+          <Button
+            size="compact"
+            disabled={query.isFetching}
+            onClick={() => void query.refetch()}
+          >
+            {t("retry")}
+          </Button>
+        }
+      />
+    );
   if (!query.data && !query.error)
     return <StatePanel kind="loading" title={t("loading")} />;
   if (!query.data)
@@ -152,7 +196,7 @@ function TutorDetails({ tutorId }: { tutorId: string }) {
           {detail.username && (
             <div>
               <dt className="muted">{t("username")}</dt>
-              <dd className="mt-1 [overflow-wrap:anywhere]">
+              <dd className="mt-1 [overflow-wrap:anywhere]" translate="no">
                 @{detail.username}
               </dd>
             </div>

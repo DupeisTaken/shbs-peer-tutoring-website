@@ -69,7 +69,7 @@ export function ProgramTermEndDateSettings() {
     return (
       <StatePanel
         kind={denied ? "denied" : "error"}
-        title={t("title")}
+        title={t.has("periodTitle") ? t("periodTitle") : t("title")}
         action={
           <Button
             disabled={settings.isFetching}
@@ -83,7 +83,13 @@ export function ProgramTermEndDateSettings() {
       </StatePanel>
     );
   }
-  if (!settings.data) return <StatePanel kind="loading" title={t("loading")} />;
+  if (!settings.data)
+    return (
+      <StatePanel
+        kind="loading"
+        title={t.has("periodLoading") ? t("periodLoading") : t("loading")}
+      />
+    );
 
   return (
     <div className="space-y-3">
@@ -232,6 +238,18 @@ function TermEndDateEditor({
   const dateFieldLabel = initial.quarterSystemEnabled
     ? t("dateLabel")
     : t("semesterDateLabel");
+  const helpText =
+    !initial.quarterSystemEnabled && t.has("semesterHelp")
+      ? t("semesterHelp", { period: initial.periodName })
+      : t("help", { period: initial.periodName });
+  const clearedDateText =
+    !initial.quarterSystemEnabled && t.has("semesterClearedDate")
+      ? t("semesterClearedDate")
+      : t("clearedDate");
+  const extraCutoffHintText =
+    !initial.quarterSystemEnabled && t.has("semesterExtraCutoffHint")
+      ? t("semesterExtraCutoffHint")
+      : t("extraCutoffHint");
 
   const handleReload = async () => {
     setReloading(true);
@@ -269,9 +287,7 @@ function TermEndDateEditor({
           <h2 id={`${inputId}-heading`} className="section-title">
             {sectionTitle}
           </h2>
-          <p className="muted mt-1 max-w-[65ch] text-sm">
-            {t("help", { period: initial.periodName })}
-          </p>
+          <p className="muted mt-1 max-w-[65ch] text-sm">{helpText}</p>
         </div>
         <span
           className={
@@ -360,7 +376,7 @@ function TermEndDateEditor({
                   count: savedToast.staleRequestsClosed,
                 })
               : t("savedDate", { date: savedToast.endDate })
-            : t("clearedDate")}
+            : clearedDateText}
         </StatusToast>
       )}
 
@@ -409,7 +425,7 @@ function TermEndDateEditor({
             </FieldError>
           </div>
           <p id={`${inputId}-hint`} className="muted text-sm sm:pb-2">
-            {t("extraCutoffHint")}
+            {extraCutoffHintText}
           </p>
         </div>
 

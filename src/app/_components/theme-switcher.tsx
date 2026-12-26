@@ -1,6 +1,13 @@
 "use client";
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
 import { useTranslations } from "next-intl";
 
 import {
@@ -12,7 +19,12 @@ import {
 } from "~/lib/theme";
 import { useClampedPopover } from "~/app/_components/use-clamped-popover";
 import { useHeaderMenuClose } from "~/app/_components/header-menu";
-import { shouldIgnorePopoverEscape } from "~/app/_components/popover-escape";
+import {
+  notifyPopoverOpened,
+  onPopoverFocusExit,
+  onSiblingPopoverOpen,
+  shouldIgnorePopoverEscape,
+} from "~/app/_components/popover-escape";
 
 /**
  * Swatch per theme: a circle split diagonally ("/") into two true shades of the theme — a lighter
@@ -68,6 +80,7 @@ export function ThemeSwitcher({
   compactAtDesktop?: boolean;
 }) {
   const t = useTranslations();
+  const panelId = useId();
   // The server snapshot avoids a hydration mismatch; the client reads the root attribute after
   // hydration, and observes changes made by this control or another theme-aware surface.
   const theme = useSyncExternalStore(
@@ -79,29 +92,47 @@ export function ThemeSwitcher({
   const closeHeaderMenu = useHeaderMenuClose();
   const ref = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const swatchRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const focusActiveOnOpenRef = useRef(false);
   const panelRef = useClampedPopover<HTMLDivElement>(open);
 
-  // Close on outside click / Escape while open.
+  // Close on outside click, sibling popover open, confirmed Tab-out, or Escape while open.
   useEffect(() => {
-    if (!open) return;
+    if (!open || !ref.current) return;
+    const root = ref.current;
+    notifyPopoverOpened(root);
+
+    if (focusActiveOnOpenRef.current) {
+      focusActiveOnOpenRef.current = false;
+      const activeIndex = Math.max(0, THEMES.indexOf(theme));
+      swatchRefs.current[activeIndex]?.focus();
+    }
+
+    const close = () => {
+      focusActiveOnOpenRef.current = false;
+      setOpen(false);
+    };
     const onDown = (e: PointerEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node))
-        setOpen(false);
+      if (!root.contains(e.target as Node)) close();
     };
     const onKey = (e: KeyboardEvent) => {
-      if (shouldIgnorePopoverEscape(ref.current, e)) return;
+      if (shouldIgnorePopoverEscape(root, e)) return;
       e.preventDefault();
       e.stopPropagation();
-      setOpen(false);
+      close();
       triggerRef.current?.focus();
     };
+    const offSibling = onSiblingPopoverOpen(root, close);
+    const offFocusExit = onPopoverFocusExit(root, close);
     document.addEventListener("pointerdown", onDown);
     document.addEventListener("keydown", onKey);
     return () => {
+      offSibling();
+      offFocusExit();
       document.removeEventListener("pointerdown", onDown);
       document.removeEventListener("keydown", onKey);
     };
-  }, [open]);
+  }, [open, theme]);
 
   const apply = (next: Theme) => {
     setOpen(false);
@@ -110,29 +141,86 @@ export function ThemeSwitcher({
     triggerRef.current?.focus();
   };
 
+  const handleSwatchKeyDown = (
+    index: number,
+    event: ReactKeyboardEvent<HTMLButtonElement>,
+  ) => {
+    if (
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.nativeEvent.isComposing ||
+      event.defaultPrevented
+    ) {
+      return;
+    }
+    const keys = [
+      "ArrowRight",
+      "ArrowLeft",
+      "ArrowDown",
+      "ArrowUp",
+      "Home",
+      "End",
+    ];
+    if (!keys.includes(event.key)) return;
+    event.preventDefault();
+
+    const count = THEMES.length;
+    const isRtl = getComputedStyle(event.currentTarget).direction === "rtl";
+    const cols = 3;
+    let nextIndex = index;
+
+    if (event.key === "ArrowRight") {
+      nextIndex = (index + (isRtl ? -1 : 1) + count) % count;
+    } else if (event.key === "ArrowLeft") {
+      nextIndex = (index + (isRtl ? 1 : -1) + count) % count;
+    } else if (event.key === "ArrowDown") {
+      nextIndex = (index + cols) % count;
+    } else if (event.key === "ArrowUp") {
+      nextIndex = (index - cols + count) % count;
+    } else if (event.key === "Home") {
+      nextIndex = 0;
+    } else if (event.key === "End") {
+      nextIndex = count - 1;
+    }
+
+    swatchRefs.current[nextIndex]?.focus();
+  };
+
   const swatches = (
-    <div className="grid grid-cols-3 gap-2">
-      {THEMES.map((th) => {
+    <div className="grid grid-cols-[repeat(auto-fit,minmax(2.75rem,1fr))] gap-2 forced-colors:grid-cols-2">
+      {THEMES.map((th, index) => {
         const selected = theme === th;
+        const label = t(`components.theme.names.${th}`);
         return (
           <button
             key={th}
+            ref={(el) => {
+              swatchRefs.current[index] = el;
+            }}
             type="button"
-            aria-label={t(`components.theme.names.${th}`)}
+            aria-label={label}
             aria-pressed={selected}
-            title={t(`components.theme.names.${th}`)}
+            title={label}
             onClick={() => apply(th)}
-            className={`focus-visible:ring-accent-500 flex h-11 w-11 items-center justify-center justify-self-center rounded-full border-2 border-transparent ring-2 transition focus-visible:ring-offset-2 focus-visible:outline-hidden forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-offset-2 forced-colors:focus-visible:outline-[CanvasText] ${SWATCH[th]} ${
+            onKeyDown={(event) => handleSwatchKeyDown(index, event)}
+            className={`focus-visible:ring-focus-ring flex h-11 w-11 items-center justify-center justify-self-center rounded-full border-2 border-transparent ring-2 transition focus-visible:ring-offset-2 focus-visible:outline-hidden forced-colors:w-full forced-colors:gap-1 forced-colors:rounded-lg forced-colors:px-2 forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-offset-2 forced-colors:focus-visible:outline-[CanvasText] ${SWATCH[th]} ${
               selected
                 ? "ring-slate-800 forced-colors:border-[Highlight] forced-colors:bg-[Highlight] forced-colors:text-[HighlightText] forced-colors:outline-2 forced-colors:outline-offset-2 forced-colors:outline-[Highlight]"
                 : "ring-transparent hover:ring-slate-300 forced-colors:border-[ButtonText] forced-colors:hover:border-[Highlight]"
             }`}
           >
             {selected && (
-              <span className="text-xs font-bold text-white drop-shadow-sm forced-colors:text-[HighlightText] forced-colors:drop-shadow-none">
+              <span
+                aria-hidden="true"
+                className="text-xs font-bold text-white drop-shadow-sm forced-colors:text-[HighlightText] forced-colors:drop-shadow-none"
+              >
                 ✓
               </span>
             )}
+            <span className="sr-only forced-colors:not-sr-only forced-colors:truncate forced-colors:text-xs forced-colors:font-medium">
+              {label}
+            </span>
           </button>
         );
       })}
@@ -142,7 +230,7 @@ export function ThemeSwitcher({
   if (embedded) {
     return (
       <fieldset>
-        <legend className="mb-2 text-xs font-semibold tracking-wide text-slate-500 uppercase">
+        <legend className="mb-2 text-xs font-semibold tracking-wide text-slate-600 uppercase">
           {t("components.theme.label")}
         </legend>
         {swatches}
@@ -159,8 +247,20 @@ export function ThemeSwitcher({
         title={t("components.theme.label")}
         aria-haspopup="dialog"
         aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
-        className={`group/theme focus-visible:ring-accent-500 flex items-center justify-center rounded-full focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-offset-2 forced-colors:focus-visible:outline-[CanvasText] ${
+        aria-controls={open ? panelId : undefined}
+        onClick={(event) => {
+          const next = !open;
+          focusActiveOnOpenRef.current = next && event.detail === 0;
+          setOpen(next);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "ArrowDown" && !open) {
+            event.preventDefault();
+            focusActiveOnOpenRef.current = true;
+            setOpen(true);
+          }
+        }}
+        className={`group/theme focus-visible:ring-focus-ring flex items-center justify-center rounded-full focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-offset-2 forced-colors:focus-visible:outline-[CanvasText] ${
           compact
             ? "h-8 w-8"
             : compactAtDesktop
@@ -178,13 +278,14 @@ export function ThemeSwitcher({
       {open && (
         <div
           ref={panelRef}
+          id={panelId}
           role="dialog"
           aria-label={t("components.theme.label")}
-          className={`popover-surface absolute right-0 z-30 w-44 p-3 ${
+          className={`popover-surface scrollbar-hidden absolute start-0 z-30 w-[min(11rem,calc(100vw-2rem))] overflow-y-auto overscroll-contain p-3 forced-colors:w-[min(14rem,calc(100vw-2rem))] lg:start-auto lg:end-0 ${
             compact ? "mt-5" : compactAtDesktop ? "mt-3 lg:mt-5" : "mt-2"
           }`}
         >
-          <p className="pb-2 text-xs font-medium text-slate-500">
+          <p className="pb-2 text-xs font-medium text-slate-600">
             {t("components.theme.label")}
           </p>
           {swatches}

@@ -32,7 +32,11 @@ const mocks = vi.hoisted(() => ({
   totalError: null as null | { message: string; data?: { code: string } },
   refetch: vi.fn(),
   allSuccess: undefined as undefined | (() => Promise<void>),
+  allSettled: undefined as undefined | (() => void),
   mark: vi.fn(),
+  markSettled: undefined as
+    | undefined
+    | ((_data?: unknown, _error?: unknown, variables?: { id: string }) => void),
   markReset: vi.fn(),
   markError: null as null | { message: string; data?: { code: string } },
   all: vi.fn(),
@@ -157,15 +161,29 @@ vi.mock("~/trpc/react", async () => {
           },
         },
         markRead: {
-          useMutation: () => ({
-            mutate: mocks.mark,
-            reset: mocks.markReset,
-            error: mocks.markError,
-          }),
+          useMutation: (options?: {
+            onSuccess?: () => Promise<void>;
+            onSettled?: (
+              data: unknown,
+              error: unknown,
+              variables?: { id: string },
+            ) => void;
+          }) => {
+            mocks.markSettled = options?.onSettled;
+            return {
+              mutate: mocks.mark,
+              reset: mocks.markReset,
+              error: mocks.markError,
+            };
+          },
         },
         markAllRead: {
-          useMutation: (options: { onSuccess: () => Promise<void> }) => {
+          useMutation: (options: {
+            onSuccess: () => Promise<void>;
+            onSettled?: () => void;
+          }) => {
             mocks.allSuccess = options.onSuccess;
+            mocks.allSettled = options.onSettled;
             return {
               mutate: mocks.all,
               reset: mocks.allReset,
@@ -420,6 +438,9 @@ it.each(["en", "zh"] as const)(
       ),
     );
     expect(mocks.mark).toHaveBeenCalledWith({ id: "new" });
+    act(() => {
+      mocks.markSettled?.(undefined, null, { id: "new" });
+    });
     fireEvent.click(
       screen.getByRole("button", {
         name: messages.components.notifications.markAllRead,
@@ -464,7 +485,7 @@ it("sets explicit type=button on notification actions and makes the scrollable l
     name: en.components.notifications.title,
   });
   expect(list.getAttribute("tabindex")).toBe("0");
-  expect(list.className).toContain("focus-visible:ring-accent-500");
+  expect(list.className).toContain("focus-visible:ring-focus-ring");
   expect(list.className).toContain("focus-visible:ring-2");
   expect(list.className).toContain("focus-visible:ring-inset");
   expect(list.className).toContain("focus-visible:outline-hidden");
@@ -634,6 +655,9 @@ it("gives the unread count pill WHCM boundary classes and resets sibling mutatio
   expect(mocks.markReset.mock.invocationCallOrder[0]).toBeLessThan(
     mocks.all.mock.invocationCallOrder[0]!,
   );
+  act(() => {
+    mocks.allSettled?.();
+  });
 
   fireEvent.click(screen.getByText("Linked unread notice"));
   expect(mocks.allReset).toHaveBeenCalledTimes(1);
@@ -641,10 +665,103 @@ it("gives the unread count pill WHCM boundary classes and resets sibling mutatio
   expect(mocks.allReset.mock.invocationCallOrder[0]).toBeLessThan(
     mocks.mark.mock.invocationCallOrder[0]!,
   );
+  act(() => {
+    mocks.markSettled?.(undefined, null, { id: "unread-link" });
+  });
 
   fireEvent.click(screen.getByText("Button unread notice"));
   expect(mocks.allReset).toHaveBeenCalledTimes(2);
   expect(mocks.mark).toHaveBeenCalledWith({ id: "unread-btn" });
+});
+
+it("projects pending read state locally with synchronous shared admission and retains focus when unread controls unmount", () => {
+  mocks.list.mockReturnValue({
+    data: [
+      {
+        id: "unread-linkless",
+        event: null,
+        context: null,
+        title: "Linkless unread",
+        body: null,
+        link: null,
+        createdAt: new Date("2026-10-13T03:00:00Z"),
+        readAt: null,
+      },
+      {
+        id: "unread-second",
+        event: null,
+        context: null,
+        title: "Second unread",
+        body: null,
+        link: null,
+        createdAt: new Date("2026-10-13T02:00:00Z"),
+        readAt: null,
+      },
+    ],
+  });
+  const enWithUnread = {
+    ...en,
+    components: {
+      ...en.components,
+      notifications: {
+        ...en.components.notifications,
+        unread: "Unread",
+      },
+    },
+  };
+  const { container } = render(
+    <NextIntlClientProvider
+      locale="en"
+      messages={enWithUnread}
+      timeZone="Asia/Shanghai"
+    >
+      <NotificationBell />
+    </NextIntlClientProvider>,
+  );
+
+  // Unread items expose localized sr-only Unread text.
+  expect(screen.getAllByText(/^Unread:/).length).toBe(2);
+
+  // Clicking a focused linkless unread item projects it as read locally, blocks concurrent writes,
+  // preserves the authoritative server unread count, and retains focus on the item container.
+  const firstBtn = screen.getByText("Linkless unread").closest("button")!;
+  firstBtn.focus();
+  fireEvent.click(firstBtn);
+  expect(mocks.mark).toHaveBeenCalledTimes(1);
+  // Authoritative server count badge stays 2 (no QueryCache mutation).
+  expect(container.querySelector("summary .bg-red-700")?.textContent).toBe("2");
+  // Focused linkless item became a focusable read div and kept focus instead of falling to body.
+  expect(document.activeElement?.tagName).toBe("DIV");
+  expect(document.activeElement?.textContent).toContain("Linkless unread");
+  // Synchronous admission guard blocks overlapping markAll / markOne while in flight.
+  fireEvent.click(
+    screen.getByRole("button", { name: en.components.notifications.markAllRead }),
+  );
+  expect(mocks.all).not.toHaveBeenCalled();
+
+  // Settling releases admission and rolls back local projection if server data did not update.
+  act(() => {
+    mocks.markSettled?.(undefined, new Error("Network"), {
+      id: "unread-linkless",
+    });
+  });
+  expect(screen.getByText("Linkless unread").closest("button")).toBeTruthy();
+
+  // Focusing Mark All Read and clicking it moves focus to the scrollable notifications list when it unmounts.
+  const markAllBtn = screen.getByRole("button", {
+    name: en.components.notifications.markAllRead,
+  });
+  markAllBtn.focus();
+  fireEvent.click(markAllBtn);
+  expect(mocks.all).toHaveBeenCalledTimes(1);
+  expect(
+    screen.queryByRole("button", {
+      name: en.components.notifications.markAllRead,
+    }),
+  ).toBeNull();
+  expect(document.activeElement).toBe(
+    screen.getByRole("list", { name: en.components.notifications.title }),
+  );
 });
 
 it("coordinates a single role=alert when mutation and read failures overlap while preserving Retry", () => {

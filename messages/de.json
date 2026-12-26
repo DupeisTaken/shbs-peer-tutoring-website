@@ -1,7 +1,8 @@
 {
   "helpNav": {
     "title": "Hilfezentrum",
-    "downloads": "PDF-Handbücher"
+    "downloads": "PDF-Handbücher",
+    "guideCount": "{count, plural, one {# Leitfaden} other {# Leitfäden}}"
   },
   "recoveryWorkflow": {
     "adoptionPending": "Ihre Anfrage wurde gespeichert. Schließen Sie die Bestätigung Ihrer E-Mail-Adresse ab und wenden Sie sich an das Team, wenn Sie Hilfe beim Verknüpfen Ihres früheren Entwurfs benötigen.",
@@ -189,7 +190,7 @@
     "warningPopupHoldNote": "Wenn du einreichst, werden die Dienststunden dieser Sitzung bis zur Prüfung durch die Verwaltung auf 0 gesetzt, und sowohl du als auch die Verwaltung werden benachrichtigt.",
     "warningPopupQuestion": "Bist du sicher, dass du einreichen möchtest?",
     "warningPopupEdit": "Bearbeiten",
-    "warningPopupSubmit": "Einreichen",
+    "warningPopupSubmit": "Trotzdem senden",
     "warningReason": {
       "stale_cohort_version": "Der Terminplan dieser Sitzung hat sich während der Eingabe geändert.",
       "source_changed": "Die zugrunde liegende Gruppenliste oder der Wochenplan hat sich geändert.",
@@ -262,8 +263,14 @@
     "excuseAfterMoreWillAwardRed": "Nach dieser Entschuldigung {count, plural, one {erteilt # weitere entschuldigte Fehlzeit} other {erteilen # weitere entschuldigte Fehlzeiten}} eine rote Karte. Verschieben Sie die Sitzung, wenn möglich.",
     "excuseAfterMoreWillAwardRedIfApproved": "Wenn diese verspätete Entschuldigung genehmigt wird, {count, plural, one {erteilt # weitere entschuldigte Fehlzeit} other {erteilen # weitere entschuldigte Fehlzeiten}} eine rote Karte. Verschieben Sie die Sitzung, wenn möglich.",
     "excuseAfterMoreWillAwardRedAfterStart": "Wenn diese verspätete Entschuldigung genehmigt wird, {count, plural, one {erteilt # weitere entschuldigte Fehlzeit} other {erteilen # weitere entschuldigte Fehlzeiten}} eine rote Karte.",
-    "dateAfterQuarterEnd": "Wählen Sie ein Datum am oder vor dem Quartalsenddatum ({date}).",
-    "extraQuarterEndHelp": "Das Quartal endet am {date} — zusätzliche Sitzungen müssen an oder vor diesem Datum liegen."
+    "dateAfterQuarterEnd": "Wählen Sie ein Datum am oder vor dem Enddatum des Zeitraums ({date}).",
+    "extraQuarterEndHelp": "Der aktuelle Zeitraum endet am {date} – zusätzliche Sitzungen müssen an oder vor diesem Datum liegen.",
+    "durationMinutes": "{minutes} Min.",
+    "dateAfterPeriodEnd": "Wähle ein Datum am oder vor dem {date} (Ende dieses Zeitraums).",
+    "extraPeriodEndHelp": "Zusätzliche Sitzungen für diesen Zeitraum müssen bis einschließlich {date} geplant werden.",
+    "emptyFiltered": "Keine Sitzungen entsprechen diesem Filter.",
+    "showAllSessions": "Alle Sitzungen anzeigen",
+    "historicalRequests": "Frühere Terminanfragen"
   },
   "nextRecruitment": {
     "savedForTarget": "Öffnung für {name} gespeichert.",
@@ -522,7 +529,8 @@
     "savesAutomatically": "Änderungen werden automatisch gespeichert",
     "edit": "Details bearbeiten",
     "editTitle": "{tutor} · {subject}",
-    "refreshFailed": "Die Änderung wurde gespeichert. Aktualisieren Sie die Facheinträge, bevor Sie weitere Änderungen vornehmen."
+    "refreshFailed": "Die Änderung wurde gespeichert. Aktualisieren Sie die Facheinträge, bevor Sie weitere Änderungen vornehmen.",
+    "summaryLine": "{qualified} qualifiziert · {willing} bereit · {unwilling} nicht bereit · {unknown} offen"
   },
   "messaging": {
     "privacyTitle": "Private Nachrichten",
@@ -607,7 +615,14 @@
     "cancelReply": "Antwort abbrechen",
     "replyDraftHelp": "Ihr vorheriger Entwurf bleibt erhalten. Beim Abbrechen bleibt auch dieser Antwortentwurf auf dieser Seite.",
     "permissionsDestination": "Nachrichtenberechtigungen in den Programmeinstellungen",
-    "privacyDetails": "Mehr zu älteren Nachrichten"
+    "privacyDetails": "Mehr zu älteren Nachrichten",
+    "newMessageJump": "Neue Nachricht",
+    "filterAll": "Alle",
+    "filterUnread": "Ungelesen",
+    "filterLabel": "Nachrichten filtern",
+    "emptyUnread": "Keine ungelesenen Nachrichten.",
+    "replyExcerptLabel": "Antwort auf:",
+    "reviewOpened": "Nachricht zur Moderationsprüfung geöffnet."
   },
   "common": {
     "cancel": "Abbrechen",
@@ -855,7 +870,9 @@
     "availability": {
       "title": "Meine verfügbaren Zeiten",
       "help": "Zeitfenster markieren, in denen Sie unterrichten können. Das hilft Koordinatoren bei der Planung.",
-      "edit": "Verfügbarkeit bearbeiten"
+      "edit": "Verfügbarkeit bearbeiten",
+      "summarySlots": "{count, plural, one {# Zeitfenster gewählt} other {# Zeitfenster gewählt}}",
+      "summaryWorkloadLabel": "Bevorzugtes Maximum"
     },
     "attendance": {
       "title": "Anwesenheit einreichen",
@@ -942,7 +959,9 @@
       "delete": "Löschen",
       "searchTutees": "Lernende suchen",
       "selectedTutees": "{count} ausgewählt",
-      "removeSelected": "{name} entfernen"
+      "removeSelected": "{name} entfernen",
+      "searchPairings": "Zuordnungen suchen",
+      "searchPlaceholder": "Tutor, Lernender, Fach oder Raum"
     },
     "tutors": {
       "title": "Tutor-Liste",
@@ -1701,7 +1720,13 @@
       "exemptInactive": "Inaktiv",
       "markAllPresent": "Alle offenen als anwesend markieren",
       "periodCurrentBadge": "Aktuell: {period}",
-      "countStatus": "{count} {status}"
+      "countStatus": "{count} {status}",
+      "codes": {
+        "present": "A",
+        "excusedAbsent": "EA",
+        "unexcusedAbsent": "UA",
+        "exempt": "B"
+      }
     },
     "timeslots": {
       "title": "Zeitfenster",
@@ -1844,7 +1869,8 @@
       "editSharedRule": "Bearbeiten",
       "editSharedPeriods": "Zeiten bearbeiten ({count})",
       "manageTimeSlots": "Zeitfenster bearbeiten",
-      "toggleSlotAvailability": "Klicke auf ein Zeitfenster, um die erlaubten Zeitfenster dieses Raums anzupassen."
+      "toggleSlotAvailability": "Klicke auf ein Zeitfenster, um die erlaubten Zeitfenster dieses Raums anzupassen.",
+      "timePlaceholder": "HH:MM"
     },
     "courses": {
       "title": "Fächer & Niveaus",
@@ -1975,7 +2001,7 @@
         "bodyPlaceholder": "Richtlinie in Markdown verfassen…",
         "notTranslated": "noch nicht übersetzt",
         "notTranslatedShort": "nicht übersetzt",
-        "slugLabel": "Slug",
+        "slugLabel": "Richtlinien-Kennung",
         "lastEdited": "· Markdown · zuletzt bearbeitet {date}",
         "editedBy": "von {who}",
         "saving": "Wird gespeichert…",
@@ -2761,7 +2787,9 @@
       "compactHelp": "Prüfen Sie hier offene Aufgaben. Jede Anfrage wird separat geprüft und gespeichert.",
       "confirmScheduleEffective": "„{subject}“ auf „{slot}“ ändern? Bestehende Sitzungen vor {date} bleiben wie geplant, und der neue Termin gilt ab {date}. Berechtigte kommende Sitzungen können im Zeitplan verschoben werden.",
       "awaitingVoteCount": "Ihre Stimme ausstehend ({count})",
-      "readyForDecisionCount": "Bereit für Vorsitzentscheidung ({count})"
+      "readyForDecisionCount": "Bereit für Vorsitzentscheidung ({count})",
+      "overdueAttendance": "{count, plural, one {# Sitzung ohne Anwesenheit} other {# Sitzungen ohne Anwesenheit}}",
+      "pendingReschedules": "{count, plural, one {# Terminanfrage wartet auf Antwort} other {# Terminanfragen warten auf Antwort}}"
     },
     "activate": {
       "title": "Bestätigen Sie Ihre Verfügbarkeit",
@@ -2863,7 +2891,10 @@
       "rejectLateExcuseOption": "Unentschuldigt abwesend (verspätete Entschuldigung ablehnen)",
       "lateExcusePendingSummary": "Verspätete Entschuldigung eingereicht (wartet auf Entscheidung)",
       "selfExcusedSummary": "Entschuldigung vom Lernenden eingereicht",
-      "selfExcuseHelp": "Lernende reichen Entschuldigungen über ihren Zeitplan ein. Ohne Entschuldigung sind hier nur Anwesend oder Unentschuldigt abwesend verfügbar."
+      "selfExcuseHelp": "Lernende reichen Entschuldigungen über ihren Zeitplan ein. Ohne Entschuldigung sind hier nur Anwesend oder Unentschuldigt abwesend verfügbar.",
+      "setStartNow": "Startzeit auf jetzt setzen",
+      "setEndNow": "Endzeit auf jetzt setzen",
+      "recordNextOverdue": "Nächste überfällige Sitzung erfassen"
     },
     "pairings": {
       "loading": "Wird geladen…",
@@ -3325,7 +3356,8 @@
       "title": "Benachrichtigungen",
       "markAllRead": "Alle als gelesen markieren",
       "empty": "Noch nichts.",
-      "unreadLabel": "{title} ({count} ungelesen)"
+      "unreadLabel": "{title} ({count} ungelesen)",
+      "unread": "Ungelesen"
     },
     "signOut": {
       "label": "Abmelden"
@@ -3408,7 +3440,15 @@
     "addLanguageName": "Name (z. B. Français)",
     "addLanguageBtn": "Sprache hinzufügen",
     "newLanguageHint": "Neue Sprachen sind zunächst ausgeblendet und können aktiviert werden, sobald ihre Übersetzungen fertig sind.",
-    "back": "Zurück"
+    "back": "Zurück",
+    "filterLabel": "Texte filtern",
+    "filterAll": "Alle",
+    "filterUntranslated": "Unübersetzt",
+    "filterEdited": "Bearbeitet",
+    "clearSearch": "Löschen",
+    "resetKey": "{key} zurücksetzen",
+    "tooManyMatches": "{shown} von {total} passenden Schlüsseln werden angezeigt. Grenzen Sie Suche oder Filter weiter ein.",
+    "languageSaved": "Spracheinstellungen gespeichert."
   },
   "account": {
     "title": "Konto",
@@ -3433,7 +3473,8 @@
       "notifications": "Benachrichtigungen",
       "access": "Zugriff & Mitgliedschaft",
       "membership": "Mitgliedschaft & Zugriff"
-    }
+    },
+    "usernameManagedByStaff": "Benutzername — vom Team verwaltet"
   },
   "crew": {
     "brand": "{team} · Rundgang",
@@ -3475,7 +3516,16 @@
         "reasonLabel": "Austrittsgrund"
       },
       "statusLabel": "Rundgang-Status",
-      "noteLabel": "Rundgangsnotiz"
+      "noteLabel": "Rundgangsnotiz",
+      "recordedAt": "Erfasst um {time}",
+      "creditHint": "Dein letzter angerechneter Rundgang liegt weniger als 20 Minuten zurück. Das nächste Zeitfenster öffnet etwa um {time}; Beobachtungen kannst du jederzeit melden.",
+      "manageInAccount": "Crew-Mitgliedschaft in den Kontoeinstellungen verwalten",
+      "membership": {
+        "title": "Crew-Mitgliedschaft",
+        "statusActive": "Aktives Crew-Mitglied",
+        "statusOptedOut": "Von der Crew abgemeldet",
+        "statusInactive": "Inaktives Crew-Mitglied"
+      }
     }
   },
   "suspended": {
@@ -3618,7 +3668,15 @@
     "retryRead": "Aktualisierung wiederholen",
     "identityReadFailed": "Der Kontozugriff konnte nicht geladen werden. Versuchen Sie es erneut, bevor Sie Übersetzungen bearbeiten.",
     "rejectConfirmTitle": "Übersetzungsentwurf ablehnen?",
-    "rejectConfirmHelp": "Diesen Entwurf ablehnen, ohne ihn zu veröffentlichen? Der Entwurf bleibt im Verlauf erhalten und ändert keinen veröffentlichten Text."
+    "rejectConfirmHelp": "Diesen Entwurf ablehnen, ohne ihn zu veröffentlichen? Der Entwurf bleibt im Verlauf erhalten und ändert keinen veröffentlichten Text.",
+    "englishSource": "Englische Quelle",
+    "currentLive": "Aktuell veröffentlicht",
+    "proposedDraft": "Vorgeschlagener Entwurf",
+    "notSet": "Nicht festgelegt",
+    "previewMarkdown": "Markdown-Vorschau",
+    "hidePreview": "Vorschau ausblenden",
+    "editText": "Bearbeiten",
+    "draftApproved": "Entwurf veröffentlicht."
   },
   "workflows": {
     "interviewsDisabledHistory": "Vorstellungsgespräche sind deaktiviert. Bestehende Einträge bleiben verfügbar; aktivieren Sie Vorstellungsgespräche, um einen Abschluss zu erfassen.",
@@ -3824,7 +3882,9 @@
     "requestIncomplete": "Anmeldung unvollständig",
     "requestConfirmed": "Anfrage bestätigt",
     "incompleteHelp": "E-Mail-Bestätigung oder abschließende Kontoprüfung fehlt noch.",
-    "phoneReview": "Telefon: {phone}"
+    "phoneReview": "Telefon: {phone}",
+    "wrongEmailAction": "Falsche E-Mail? Zurück zum Bearbeiten",
+    "wrongEmailNotice": "Beim Zurückkehren bleiben deine Antworten erhalten, damit du sie mit einer korrigierten E-Mail senden kannst. Deine frühere unbestätigte Anfrage bleibt bis zum Ablauf gültig."
   },
   "workflow": {
     "actionFailed": "Diese Aktion konnte nicht bestätigt werden. Ihr Entwurf bleibt erhalten.",
@@ -3930,7 +3990,7 @@
     "approve": "Antrag genehmigen",
     "deny": "Antrag ablehnen",
     "denyConsequences": "Schließt den Antrag, ohne die laufende Anfrage oder Tutor-Zuweisung zu ändern. Lernende Person und betroffene Tutoren werden benachrichtigt.",
-    "approveAbortConsequences": "Die Genehmigung beendet die Teilnahme dieser lernenden Person für das gesamte laufende Quartal, gibt alle Tutor-Zuweisungen frei und schließt diese Anfrage dauerhaft. Weitere Anfragen dieser lernenden Person im selben Quartal werden blockiert. Dies kann nicht rückgängig gemacht werden.",
+    "approveAbortConsequences": "Die Genehmigung beendet die Teilnahme dieses Lernenden für den gesamten aktuellen Zeitraum, hebt alle Tutor-Zuordnungen auf und schließt diese Anfrage dauerhaft. Weitere Anfragen desselben Lernenden in diesem Zeitraum werden blockiert. Dies kann nicht rückgängig gemacht werden.",
     "approveScheduleConsequences": "Gibt nur diese Zuordnung frei und versetzt das Fach mit ursprünglicher Priorität zurück in die Zuteilung. Andere Zuordnungen bleiben aktiv.",
     "legacyRequests": "Vom Team erfasste / frühere Anfragen",
     "policySetupTitle": "Teilnahmerichtlinien sind noch nicht bereit",
@@ -3952,7 +4012,8 @@
       "applyAbort": "Ausstieg für dieses Semester beantragen",
       "abortConsequences": "Damit beantragen Sie, die Nachhilfe für den Rest des Semesters zu beenden. Ihre laufenden Sitzungen finden bis zur Genehmigung durch das Team weiter statt. Nach Genehmigung enden Ihre Zuordnungen, Ihre Tutoren werden benachrichtigt und Sie können sich in diesem Semester nicht erneut bewerben.",
       "approveAbortConsequences": "Die Genehmigung beendet die Teilnahme dieser lernenden Person für das gesamte laufende Semester, gibt alle Tutor-Zuweisungen frei und schließt diese Anfrage dauerhaft. Weitere Anfragen dieser lernenden Person im selben Semester werden blockiert. Dies kann nicht rückgängig gemacht werden.",
-      "legacyWithdrawalHelp": "Sie können beim Team den Rücktritt von aller Nachhilfe in diesem Semester beantragen. Ihre Teilnahme bleibt bis zur Genehmigung unverändert. Nach Genehmigung können Sie sich im selben Semester nicht erneut anmelden."
+      "legacyWithdrawalHelp": "Sie können beim Team den Rücktritt von aller Nachhilfe in diesem Semester beantragen. Ihre Teilnahme bleibt bis zur Genehmigung unverändert. Nach Genehmigung können Sie sich im selben Semester nicht erneut anmelden.",
+      "stateAborted": "In diesem Semester ausgetreten"
     },
     "selfServiceSource": "Selbstbedienung",
     "unknownSource": "Frühere Anmeldung",
@@ -4517,7 +4578,7 @@
         "admin_batchUpdateRoomUnavailabilities": "Sperrzeiten für mehrere Räume bearbeiten",
         "program_setSignupContactOptions": "Kontaktwege und Beispiele für die Anmeldung ändern",
         "program_setTimingSettings": "Programmfristen und Zeitintervalle ändern",
-        "program_setPeriodEndDate": "Enddatum des aktiven Quartals festlegen oder entfernen"
+        "program_setPeriodEndDate": "Enddatum des aktuellen Zeitraums festlegen oder entfernen"
       },
       "decisionRequestHelp": "„Genehmigen und anwenden“ führt die beantragte Aktion aus, auch eine beantragte Ablehnung. „Mit Rückmeldung ablehnen“ lehnt diesen Antrag ohne Änderungen ab. Begründen Sie beide Entscheidungen mit einer Notiz.",
       "confirmPassword": "Passwort Ihres Kontos bestätigen",
@@ -5632,6 +5693,19 @@
       "refreshFailed": "Die Verfügbarkeit wurde gespeichert, aber das Aktualisieren ist fehlgeschlagen. Versuchen Sie es erneut.",
       "multiSubjectHelp": "Da Ihre Anfrage {count} aktive Fächer umfasst, wählen Sie mindestens {count} Zeitfenster aus.",
       "selectAtLeastForSubjects": "Wählen Sie mindestens {count} aktive Zeitfenster für Ihre {count} aktiven Fächer aus."
+    },
+    "requestStatus": {
+      "pendingVerification": "Wartet auf E-Mail-Bestätigung",
+      "awaitingAssignment": "Wartet auf Zuweisung einer Lehrperson",
+      "partialAssignment": "{assigned} von {total} Fächern zugewiesen",
+      "assigned": "Tutor zugewiesen"
+    },
+    "whatHappensNext": {
+      "title": "Wie es weitergeht",
+      "pendingVerification": "Bestätige deine E-Mail-Adresse, um deine Anfrage zu bestätigen und deinen Platz in der Warteschlange zu behalten.",
+      "awaitingAssignment": "Das Team prüft offene Anfragen nach Eingangsreihenfolge und weist dir eine passende Person zu. Du wirst nach der Zuweisung benachrichtigt.",
+      "partialAssignment": "Dein zugewiesenes Fach erscheint unter Zeitplan. Weitere angefragte Fächer bleiben in der Warteschlange.",
+      "assigned": "Dein Tutor bestätigt deine wöchentliche Zeit und den Raum. Kommende Termine erscheinen unter Zeitplan."
     }
   },
   "accountProfile": {
@@ -5713,7 +5787,9 @@
     "verifiedNotice": "Adresse bestätigt. Sie kann zur Anmeldung, Wiederherstellung oder als Hauptadresse verwendet werden.",
     "saved": "E-Mail-Einstellungen gespeichert.",
     "optional": "Weitere E-Mail-Adressen sind freiwillig. Die primäre Adresse genügt zur Einrichtung und Nutzung des Kontos.",
-    "bindingDisabled": "Die Programmverwaltung hat das Hinzufügen weiterer E-Mail-Adressen deaktiviert. Vorhandene Adressen bleiben für Anmeldung, Wiederherstellung, die Wahl der primären Adresse und Entfernung verfügbar; neue Adressen können hier nicht hinzugefügt oder bestätigt werden."
+    "bindingDisabled": "Die Programmverwaltung hat das Hinzufügen weiterer E-Mail-Adressen deaktiviert. Vorhandene Adressen bleiben für Anmeldung, Wiederherstellung, die Wahl der primären Adresse und Entfernung verfügbar; neue Adressen können hier nicht hinzugefügt oder bestätigt werden.",
+    "passwordRequiredToResend": "Gib oben dein aktuelles Passwort erneut ein, um einen Bestätigungscode erneut zu senden.",
+    "focusPassword": "Zum aktuellen Passwort"
   },
   "emailPreferences": {
     "language": "E-Mail-Sprache",
@@ -5816,7 +5892,7 @@
     "loadError": "Qualifikationen konnten nicht geladen werden. Aktualisieren Sie, um es erneut zu versuchen.",
     "warningTitle": "Tutor ohne diese Qualifikation zuweisen?",
     "warningHelp": "Prüfen Sie die Abweichung unten. Warten Sie zwei Sekunden und bestätigen oder brechen Sie ausdrücklich ab. Normale Zuweisungs- und Zeitplanregeln gelten weiterhin.",
-    "checking": "Zuordnung wird geprüft",
+    "checking": "Zuordnung wird geprüft…",
     "checkingHelp": "Gespeicherte Fachqualifikationen dieses Tutors werden geprüft.",
     "mismatch": "{tutor} hat keine genehmigte Qualifikation für {subject}.",
     "cancel": "Abbrechen",
@@ -5824,7 +5900,13 @@
     "wait": "Bestätigen in {seconds} s",
     "working": "Wird zugewiesen…",
     "retry": "Erneut prüfen",
-    "confirmationExpired": "Diese Bestätigung ist abgelaufen. Prüfen Sie vor dem Bestätigen erneut."
+    "confirmationExpired": "Diese Bestätigung ist abgelaufen. Prüfen Sie vor dem Bestätigen erneut.",
+    "checkingTitle": "Zuordnung prüfen",
+    "willing": "Bereit",
+    "unwilling": "Nicht bereit",
+    "willingnessUnknown": "Bereitschaft ?",
+    "mutualSlots": "{count, plural, one {# gemeinsames Zeitfenster} other {# gemeinsame Zeitfenster}}",
+    "matchingUnknown": "Abgleich ?"
   },
   "qualificationRequests": {
     "completedCount": "({count} abgeschlossen)",
@@ -6077,7 +6159,11 @@
     "scrollTable": "Scrollen Sie seitwärts, um alle Spalten zu vergleichen.",
     "deleteMeeting": "Besprechung löschen?",
     "deleteMeetingHelp": "„{title}“ und die zugehörigen Anwesenheitsdaten löschen? Diese Aktion kann nicht rückgängig gemacht werden.",
-    "attendanceFor": "Anwesenheit von {name}"
+    "attendanceFor": "Anwesenheit von {name}",
+    "discardChangesTitle": "Ungespeicherte Änderungen verwerfen?",
+    "discardChangesBody": "Wenn du jetzt schließt, gehen ungespeicherte Änderungen verloren.",
+    "keepEditing": "Weiter bearbeiten",
+    "discardChanges": "Änderungen verwerfen"
   },
   "tablePatterns": {
     "actions": "Aktionen",
@@ -6240,7 +6326,8 @@
     "changed": "Diese Einstellung wurde in einer anderen Sitzung geändert. Laden Sie den Status neu, bevor Sie es erneut versuchen.",
     "billingBoundary": "Das Deaktivieren stoppt die Prüfungen hier, ändert aber nicht Ihren Aliyun-Abrechnungsplan.",
     "privacy": "Die Verifizierung nutzt Aliyun auf dem chinesischen Festland zur Verarbeitung von Geräte- und Interaktionssignalen.",
-    "privacyLink": "Datenschutzhinweis"
+    "privacyLink": "Datenschutzhinweis",
+    "retryHint": "Löscht diesen Fehler, damit du für eine neue Prüfung erneut absenden kannst."
   },
   "pastTutors": {
     "show": "Frühere Tutoren anzeigen",
@@ -6542,7 +6629,7 @@
     "revision": "Revision {revision}",
     "title": "Schulische Korrekturen",
     "intro": "Korrigieren Sie historische schulische Nachweise für Teilnehmerdatensätze, auch für Personen ohne Konto. Originaldatensätze und aktuelle Kontodaten bleiben getrennt.",
-    "atomicHelp": "Jeder Stapel speichert alle Datensätze gemeinsam. Ein veralteter Datensatz, Besitzkonflikt oder Speicherfehler lässt den gesamten Stapel unverändert.",
+    "atomicHelp": "Jeder Stapel speichert alle Datensätze gemeinsam. Wenn ein Datensatz anderswo geändert wurde, ein Besitzkonflikt besteht oder das Speichern fehlschlägt, bleibt der gesamte Stapel unverändert.",
     "coordinatorHelp": "Administrator und Leiter wenden Änderungen direkt an. Koordinatoren beantragen die Genehmigung durch einen Administrator.",
     "csvTitle": "Per CSV korrigieren",
     "csvHelp": "Laden Sie ausgewählte Datensätze (oder diese Seite) herunter, behalten Sie recordId und expectedFingerprint unverändert, bearbeiten Sie Werte und ergänzen Sie Nachweis und Grund. Laden Sie bis zu 50 Zeilen / 256 KiB hoch. Verwenden Sie \\N für unbekannte Klasse oder Jahr. Namen werden nie zum Abgleich verwendet.",
@@ -6564,7 +6651,7 @@
     "next": "Weiter",
     "page": "Seite {page}",
     "selected": "Ausgewählte Datensätze ({count})",
-    "draftHelp": "Leere Klasse oder leeres Jahr bedeutet unbekannt. Geben Sie den Zeitraum an, den der Nachweis beschreibt, nicht das aktuelle Schuljahr. Roh-Klassenstufen anderer Schulsysteme sind zulässig. Aktualisieren ersetzt weder Ihren Entwurf noch seine Version.",
+    "draftHelp": "Leere Klassenstufe oder leeres Jahr bedeutet unbekannt. Geben Sie den Zeitraum an, den die Nachweise beschreiben, nicht das aktuelle Schuljahr. Klassenstufen anderer Schulsysteme sind willkommen. Beim Aktualisieren bleiben ungespeicherte Änderungen erhalten.",
     "rawGrade": "Historische Klassenstufe (Rohtext)",
     "schoolYear": "Bezugs-Schuljahr",
     "evidence": "Korrekturnachweis",
@@ -6821,7 +6908,8 @@
     "verifyEmailHelp": "Bestätigen Sie Ihre E-Mail-Adresse, um diese Einladung mit Ihrem Konto zu verknüpfen.",
     "sendVerification": "Bestätigungscode senden",
     "addAccess": "Zugriff per Einladung hinzufügen",
-    "addAccessHelp": "Geben Sie einen Einladungscode ein, um Ihrem bestehenden Konto Tutoren-, Rundgang- oder Verwaltungsrechte hinzuzufügen."
+    "addAccessHelp": "Geben Sie einen Einladungscode ein, um Ihrem bestehenden Konto Tutoren-, Rundgang- oder Verwaltungsrechte hinzuzufügen.",
+    "redeemCode": "Einladungscode einlösen"
   },
   "unsubscribe": {
     "title": "E-Mail-Einstellungen",
@@ -7115,7 +7203,8 @@
     "droppedEditPriorityWarning": "Das Speichern von Änderungen an einem abgemeldeten Fach entsperrt diesen Platz und setzt Ihre Zuteilungspriorität auf den aktuellen Zeitpunkt zurück.",
     "managedNotice": "Personaleingriff als letzter Ausweg: Bitten Sie die lernende Person nach Möglichkeit, Angaben, Verfügbarkeit oder nicht zugewiesene Fächer selbst im Lernenden-Bereich zu bearbeiten. Nutzen Sie diesen Editor nur, wenn reguläre Abläufe den Fall nicht lösen können.",
     "managedReasonLabel": "Grund für die Personal-Überschreibung",
-    "managedReasonPlaceholder": "Erklären Sie, warum die Selbstbearbeitung oder reguläre Prüfung dies nicht lösen konnte"
+    "managedReasonPlaceholder": "Erklären Sie, warum die Selbstbearbeitung oder reguläre Prüfung dies nicht lösen konnte",
+    "viewSavedPolicy": "Gespeicherten Richtlinientext anzeigen"
   },
   "signupAppeal": {
     "title": "Markierte Anfrage prüfen",
@@ -7806,7 +7895,7 @@
     "reloadFailed": "Präferenz konnte nicht neu geladen werden. Entwurf und ursprüngliche Version bleiben erhalten.",
     "countHeading": "Zugewiesene Blöcke",
     "preferenceHeading": "Bevorzugtes Maximum",
-    "staffHelp": "Ungefähre Auslastung im aktuellen Quartal; jede gültige gespeicherte Gruppe zählt einmal, auch Gruppen mit ausstehendem Zeitplan. Andere Zuweisungen zählen separat.",
+    "staffHelp": "Ungefähre Auslastung im aktuellen Zeitraum; jede gültige gespeicherte Gruppe zählt einmal, auch wenn noch kein Termin feststeht. Andere Zuordnungen zählen separat.",
     "confirmTitle": "Über bevorzugte Sitzungen hinaus zuweisen?",
     "continue": "Fortfahren",
     "reviewAssignment": "Sitzungszuweisung testen",
@@ -7863,7 +7952,8 @@
     "room": "Raum",
     "versionConflict": "Die gespeicherte Raumzuweisung hat sich geändert. Laden Sie die Zuordnung vor dem erneuten Speichern neu.",
     "groupScope": "Reine Raumänderungen betreffen die kombinierte Gruppe: {subjects}.",
-    "needsRoomReservations": "Raum erforderlich ({count} Reservierungen)"
+    "needsRoomReservations": "Raum erforderlich ({count} Reservierungen)",
+    "noMatches": "Keine Zuordnungen entsprechen dem aktuellen Filter oder der Suche."
   },
   "tutorUpcoming": {
     "interviewsTitle": "Bevorstehende Interviews",
@@ -8551,7 +8641,7 @@
     "help": "Wählen Sie die Lernpaare aus, die Sie von {source} in {target} fortsetzen möchten.",
     "deadline": "Bis {time} ({zone}) beitreten.",
     "remaining": "{minutes, plural, one {Noch # Minute} other {Noch # Minuten}}",
-    "loading": "Bisherige Lernpaare werden geladen",
+    "loading": "Vorherige Zuordnungen werden geladen…",
     "loadFailed": "Die bisherigen Lernpaare konnten nicht geladen werden.",
     "refreshReadFailed": "Die aktuellen Angaben konnten nicht geprüft werden. Ihre Auswahl bleibt erhalten.",
     "retry": "Erneut versuchen",
@@ -8681,7 +8771,7 @@
     "addExtra": "Zusätzliche Stunde hinzufügen",
     "sessionsHelp": "Wählen Sie eine aktive Zuordnung oder eine anstehende Stunde, um eine zusätzliche 45-minütige Stunde zu vereinbaren.",
     "openPairings": "Zuordnungen ansehen",
-    "noExtraSource": "Für eine zusätzliche Stunde ist eine aktive Zuordnung im aktuellen Quartal erforderlich.",
+    "noExtraSource": "Für eine zusätzliche Sitzung ist eine aktive Zuordnung im aktuellen Zeitraum erforderlich.",
     "upcoming": "Anstehend",
     "upcomingHelp": "Drei Einträge: zuerst erforderliche Aktionen, danach die zeitlich nächsten Termine. Beendete Sitzungen ohne erfasste Anwesenheit und Interviews mit ausstehender Entscheidung bleiben sichtbar.",
     "nothingUpcoming": "Keine offenen Einträge.",
@@ -8709,7 +8799,8 @@
       "reviewMeeting": "Anstehende Besprechung"
     },
     "moreAttendance": "Es gibt weitere offene Stunden. Erfassen Sie die Anwesenheit der geladenen Stunden, damit ältere unter Anstehend erscheinen, oder sehen Sie sie sich im Verlauf an.",
-    "noExtraAfterQuarterEnd": "Dieses Quartal endete am {date}. Zusätzliche Sitzungen können nur bis zum Quartalsenddatum hinzugefügt werden."
+    "noExtraAfterQuarterEnd": "Der aktuelle Zeitraum endete am {date}. Zusätzliche Sitzungen sind nur bis einschließlich des Enddatums verfügbar.",
+    "noExtraAfterPeriodEnd": "Nach dem {date} (Ende dieses Zeitraums) sind keine zusätzlichen Sitzungen mehr möglich."
   },
   "notificationPreferences": {
     "title": "Benachrichtigungseinstellungen",
@@ -9684,11 +9775,11 @@
   "programEndDate": {
     "title": "Quartalsenddatum",
     "semesterTitle": "Semesterenddatum",
-    "help": "Legen Sie den letzten Tag von {period} unabhängig von Quartalswechseln fest. Zusätzliche Sitzungen und neue Termine sind nur bis zu diesem Datum verfügbar; Änderungen lösen keinen Wechsel aus und brechen keinen ab.",
-    "loading": "Quartalsenddatum wird geladen…",
+    "help": "Legen Sie den letzten Tag von {period} unabhängig von geplanten Aktualisierungen fest. Zusätzliche Sitzungen und neue Termine sind nur bis einschließlich dieses Datums möglich; Änderungen lösen keine Aktualisierung aus und brechen keine ab.",
+    "loading": "Enddatum des Zeitraums wird geladen…",
     "dateLabel": "Letzter Tag des Quartals (einschließlich)",
     "semesterDateLabel": "Letzter Tag des Semesters (einschließlich)",
-    "extraCutoffHint": "Sitzungen und zusätzliche Sitzungen bleiben bis zu diesem Datum verfügbar, auch während mehrwöchiger Schulferien im laufenden Quartal.",
+    "extraCutoffHint": "Sitzungen und zusätzliche Sitzungen bleiben bis zu diesem Datum verfügbar, auch während mehrwöchiger Schulferien im laufenden Zeitraum.",
     "currentBadge": "Endet am {date}",
     "unsetBadge": "Kein Enddatum festgelegt",
     "independentRefreshNote": "Ein Programmwechsel ist für {refreshAt} geplant. Wechsel und Enddatum arbeiten unabhängig; neue Sitzungen müssen vor der früheren Grenze liegen.",
@@ -9696,9 +9787,14 @@
     "save": "Enddatum speichern",
     "savedDate": "Enddatum {date} gespeichert.",
     "savedWithClosedRequests": "Enddatum {date} gespeichert und {count} offene Anfrage(n) nach diesem Datum geschlossen.",
-    "clearedDate": "Quartalsenddatum entfernt.",
+    "clearedDate": "Das Enddatum des Zeitraums wurde entfernt.",
     "futureScheduledNotice": "{count} bereits veröffentlichte Sitzung(en) liegen noch nach dem {date}. Bestehende Einträge bleiben erhalten; danach können keine neuen oder zusätzlichen Sitzungen geplant werden.",
     "invalidDate": "Wählen Sie ein gültiges Kalenderdatum.",
-    "beforeStartDate": "Das Enddatum muss am oder nach dem Startdatum ({startDate}) liegen."
+    "beforeStartDate": "Das Enddatum muss am oder nach dem Startdatum ({startDate}) liegen.",
+    "periodTitle": "Enddatum des Zeitraums",
+    "periodLoading": "Enddatum des Zeitraums wird geladen…",
+    "semesterHelp": "Lege den letzten Tag von {period} unabhängig von Semester-Aktualisierungen fest. Zusätzliche Sitzungen und neue Termine sind nur bis einschließlich dieses Datums möglich, und Änderungen lösen keine Aktualisierung aus oder brechen sie ab.",
+    "semesterClearedDate": "Enddatum des Semesters wurde gelöscht.",
+    "semesterExtraCutoffHint": "Sitzungen und das Hinzufügen zusätzlicher Sitzungen bleiben bis zu diesem Datum verfügbar, auch während mehrwöchiger Ferien im laufenden Semester."
   }
 }

@@ -14,6 +14,8 @@ import { TranslationComposer } from "./translation-composer";
 import { TranslationReview } from "./translation-review";
 import { useSessionAccessDenied } from "./session-view-state";
 import { TranslationIntentRecovery } from "./translation-intent-recovery";
+import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
+import { useSafeLocale } from "./use-safe-locale";
 
 type View = "strings" | "website" | "review" | "languages";
 
@@ -25,6 +27,7 @@ export function TranslationEditor({
 }) {
   const t = useTranslations("translationEditor");
   const common = useTranslations("common");
+  const locale = useSafeLocale();
   const languageLabel = useTranslations("localization")("languagesHeading");
   const me = api.account.me.useQuery();
   const access = translationAccess(me.data);
@@ -38,6 +41,12 @@ export function TranslationEditor({
   const readError =
     me.error ?? (missingRead ? new Error(t("identityReadFailed")) : null);
   const concealed = denied || !me.data || !access.enter;
+  const pendingReviewCount = api.translationReview?.pendingCount?.useQuery(
+    undefined,
+    { enabled: !concealed && access.enter },
+  );
+  const pendingCount =
+    !concealed && !denied ? (pendingReviewCount?.data?.count ?? 0) : 0;
   const [identity, setIdentity] = useState("");
   // A new verified identity gets new owners. Late callbacks remain bound to the
   // previous mounted identity rather than populating another account's drafts.
@@ -64,8 +73,12 @@ export function TranslationEditor({
       : access.edit && selected !== "languages"
         ? selected
         : "review";
-  const viewLabel = (tab: View) =>
-    tab === "languages" ? languageLabel : t(tab);
+  const viewLabel = (tab: View) => {
+    if (tab === "languages") return languageLabel;
+    if (tab === "review" && pendingCount > 0)
+      return `${t("review")} (${pendingCount})`;
+    return t(tab);
+  };
   if (me.isSuccess && me.data?.id && !me.error && identity !== me.data.id) {
     setIdentity(me.data.id);
     setVisited(concealed ? [] : [view]);
@@ -91,7 +104,11 @@ export function TranslationEditor({
             title={
               denied
                 ? t("noAccess")
-                : (readError?.message ?? t("identityReadFailed"))
+                : localizeAccountErrorOrFallback(
+                    readError?.message,
+                    locale,
+                    t("identityReadFailed"),
+                  )
             }
             action={
               <Button disabled={retrying} onClick={() => void retryIdentity()}>
@@ -161,7 +178,11 @@ export function TranslationEditor({
                   </Button>
                 }
               >
-                {readError.message}
+                {localizeAccountErrorOrFallback(
+                  readError.message,
+                  locale,
+                  t("identityReadFailed"),
+                )}
               </InlineNotice>
             )}
             <fieldset disabled={!!readError} className="min-w-0">

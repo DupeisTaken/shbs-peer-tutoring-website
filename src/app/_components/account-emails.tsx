@@ -31,6 +31,7 @@ import { NotificationPreferenceFields } from "./notification-preference-fields";
 /** One shared address manager for account and tutor settings. Passwords remain local to the form.
  * Form actions retain 44px touch targets; compact desktop address actions share 32px rows. */
 export function AccountEmails() {
+  const locale = useSafeLocale();
   const t = useTranslations("accountEmails");
   const primary = useTranslations("emailChange");
   const recovery = useTranslations("participantRecovery");
@@ -62,6 +63,8 @@ export function AccountEmails() {
   const [committed, setCommitted] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshFailed, setRefreshFailed] = useState(false);
+  const passwordInputRef = useRef<HTMLInputElement>(null);
+  const admitted = useRef(false);
   const refreshSaved = async () => {
     setRefreshing(true);
     try {
@@ -93,6 +96,9 @@ export function AccountEmails() {
       setCommitted(true);
       await refreshSaved();
     },
+    onSettled: () => {
+      admitted.current = false;
+    },
   });
   const confirm = api.account.confirmSecondaryEmail.useMutation({
     onSuccess: async () => {
@@ -101,6 +107,9 @@ export function AccountEmails() {
       setNotice(t("verifiedNotice"));
       setCommitted(true);
       await refreshSaved();
+    },
+    onSettled: () => {
+      admitted.current = false;
     },
   });
   const manage = api.account.manageSecondaryEmail.useMutation({
@@ -111,6 +120,9 @@ export function AccountEmails() {
       setNotice(t("saved"));
       setCommitted(true);
       await refreshSaved();
+    },
+    onSettled: () => {
+      admitted.current = false;
     },
   });
   const retry = () => {
@@ -214,6 +226,7 @@ export function AccountEmails() {
                   <label className="block space-y-1">
                     <span className="label">{t("password")}</span>
                     <input
+                      ref={passwordInputRef}
                       type="password"
                       aria-label={t("password")}
                       aria-invalid={addAttempted && !password ? true : undefined}
@@ -273,6 +286,8 @@ export function AccountEmails() {
                           className="btn-secondary min-h-11 text-xs lg:min-h-8"
                           disabled={busy || !password}
                           onClick={() => {
+                            if (admitted.current || busy || !password) return;
+                            admitted.current = true;
                             clear();
                             manage.mutate({
                               email: address.email,
@@ -302,6 +317,8 @@ export function AccountEmails() {
                         className="btn-danger min-h-11 text-xs lg:min-h-8"
                         disabled={busy || !password}
                         onClick={() => {
+                          if (admitted.current || busy || !password) return;
+                          admitted.current = true;
                           clear();
                           manage.mutate({
                             email: address.email,
@@ -331,6 +348,7 @@ export function AccountEmails() {
                     onSubmit={(e) => {
                       e.preventDefault();
                       if (
+                        admitted.current ||
                         busy ||
                         !data.deliveryAvailable ||
                         data.emails.length >= 6
@@ -340,6 +358,7 @@ export function AccountEmails() {
                         markAddAttempted();
                         return;
                       }
+                      admitted.current = true;
                       clear();
                       resetAddValidation();
                       request.mutate({
@@ -354,6 +373,7 @@ export function AccountEmails() {
                         <input
                           type="email"
                           autoComplete="email"
+                          spellCheck={false}
                           aria-invalid={showEmailError ? true : undefined}
                           aria-describedby={
                             showEmailError
@@ -400,11 +420,12 @@ export function AccountEmails() {
                 className="border-accent-200 bg-accent-50/50 space-y-3 rounded-lg border p-4"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  if (busy) return;
+                  if (admitted.current || busy) return;
                   if (!code.trim()) {
                     markVerifyAttempted();
                     return;
                   }
+                  admitted.current = true;
                   clear();
                   resetVerifyValidation();
                   confirm.mutate({ email: selected, code });
@@ -438,7 +459,7 @@ export function AccountEmails() {
                       : null}
                   </FieldError>
                 </div>
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     className="btn-primary min-h-11 lg:min-h-10"
                     disabled={busy}
@@ -450,6 +471,14 @@ export function AccountEmails() {
                     className="btn-secondary min-h-11 lg:min-h-10"
                     disabled={busy || !password || !data.deliveryAvailable}
                     onClick={() => {
+                      if (
+                        admitted.current ||
+                        busy ||
+                        !password ||
+                        !data.deliveryAvailable
+                      )
+                        return;
+                      admitted.current = true;
                       clear();
                       request.mutate({
                         email: selected,
@@ -459,7 +488,21 @@ export function AccountEmails() {
                   >
                     {t("resend")}
                   </button>
+                  {!password && data.deliveryAvailable && (
+                    <button
+                      type="button"
+                      className="link inline-flex min-h-11 items-center text-xs lg:min-h-8"
+                      onClick={() => passwordInputRef.current?.focus()}
+                    >
+                      {t("focusPassword")}
+                    </button>
+                  )}
                 </div>
+                {!password && data.deliveryAvailable && (
+                  <p className="muted text-xs">
+                    {t("passwordRequiredToResend")}
+                  </p>
+                )}
               </form>
             )}
         </>
@@ -497,7 +540,7 @@ export function AccountEmails() {
             announcement="alert"
             onDismiss={clearErrors}
           >
-            {error.message}
+            {localizeAccountError(error.message, locale)}
           </StatusToast>
         )}
       </div>

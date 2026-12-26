@@ -13,6 +13,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { ChevronDownIcon } from "~/app/_components/icons";
+import { useIdentityChecking } from "~/app/_components/identity-curtain";
 import { shouldIgnorePopoverEscape } from "~/app/_components/popover-escape";
 
 export type ActionMenuItem = {
@@ -36,6 +37,23 @@ type MenuCoords = {
 const VIEWPORT_GUTTER = 12;
 const MENU_OFFSET = 6;
 
+function isIgnoredNavKeyEvent(
+  event: KeyboardEvent | ReactKeyboardEvent,
+): boolean {
+  const native =
+    "nativeEvent" in event ? event.nativeEvent : event;
+  const composing =
+    Boolean((event as { isComposing?: boolean }).isComposing) ||
+    Boolean(native?.isComposing);
+  return (
+    event.defaultPrevented ||
+    composing ||
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey
+  );
+}
+
 /**
  * Portal-mounted floating action menu for compact record headers (such as
  * `overflow-hidden` cards). Uses `.popover-surface`, rotating `ChevronDownIcon`,
@@ -58,6 +76,7 @@ export function ActionMenu({
   const menuId = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const checkingIdentity = useIdentityChecking();
   const [open, setOpen] = useState(false);
   const [coords, setCoords] = useState<MenuCoords | null>(null);
   const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null);
@@ -158,6 +177,7 @@ export function ActionMenu({
     if (!isOpen) return;
 
     const onOutsidePointer = (event: PointerEvent) => {
+      if (checkingIdentity) return;
       const target = event.target as Node;
       if (
         triggerRef.current?.contains(target) ||
@@ -170,6 +190,7 @@ export function ActionMenu({
     };
 
     const onKeyDown = (event: KeyboardEvent) => {
+      if (checkingIdentity || isIgnoredNavKeyEvent(event)) return;
       if (shouldIgnorePopoverEscape(menuRef.current, event)) return;
       event.preventDefault();
       event.stopPropagation();
@@ -194,7 +215,7 @@ export function ActionMenu({
       window.removeEventListener("resize", onResize);
       window.removeEventListener("scroll", onViewportScroll, true);
     };
-  }, [isOpen, restoreTriggerFocus, updatePosition]);
+  }, [isOpen, checkingIdentity, restoreTriggerFocus, updatePosition]);
 
   if (visibleItems.length === 0) return null;
 
@@ -207,6 +228,7 @@ export function ActionMenu({
   const handleTriggerKeyDown = (
     event: ReactKeyboardEvent<HTMLButtonElement>,
   ) => {
+    if (checkingIdentity || isIgnoredNavKeyEvent(event)) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       const target = event.key === "ArrowUp" ? "last" : "first";
@@ -231,6 +253,7 @@ export function ActionMenu({
   };
 
   const handleTriggerClick = (event: ReactMouseEvent<HTMLButtonElement>) => {
+    if (checkingIdentity) return;
     if (isOpen) {
       focusTargetOnOpen.current = null;
       setOpen(false);
@@ -242,6 +265,7 @@ export function ActionMenu({
   };
 
   const handleMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (checkingIdentity || isIgnoredNavKeyEvent(event)) return;
     if (event.key === "Escape") {
       if (shouldIgnorePopoverEscape(menuRef.current, event.nativeEvent)) {
         return;
@@ -294,7 +318,7 @@ export function ActionMenu({
   };
 
   const handleItemSelect = (item: ActionMenuItem) => {
-    if (item.disabled) return;
+    if (item.disabled || checkingIdentity) return;
     focusTargetOnOpen.current = null;
     // Restore focus to the trigger first so if the chosen action opens a native
     // <dialog>, the dialog's own focus-return captures this visible trigger.
@@ -312,18 +336,26 @@ export function ActionMenu({
             role="menu"
             tabIndex={-1}
             aria-label={ariaLabel ?? label}
+            data-identity-checking={checkingIdentity ? "" : undefined}
+            inert={checkingIdentity}
+            aria-hidden={checkingIdentity || undefined}
             onKeyDown={handleMenuKeyDown}
-            style={
-              coords
+            style={{
+              ...(coords
                 ? {
-                    position: "fixed",
+                    position: "fixed" as const,
                     top: `${coords.top}px`,
                     left: `${coords.left}px`,
                     maxHeight: `${coords.maxHeight}px`,
                   }
-                : { position: "fixed", top: "-9999px", left: "-9999px" }
-            }
-            className="popover-surface scrollbar-hidden z-30 w-max max-w-[calc(100vw-1.5rem)] min-w-[13.5rem] overflow-y-auto overscroll-contain p-1.5 focus:outline-hidden"
+                : {
+                    position: "fixed" as const,
+                    top: "-9999px",
+                    left: "-9999px",
+                  }),
+              ...(checkingIdentity ? { visibility: "hidden" as const } : {}),
+            }}
+            className="popover-surface scrollbar-hidden z-30 w-max max-w-[calc(100vw-1.5rem)] min-w-[min(13.5rem,calc(100vw-1.5rem))] overflow-y-auto overscroll-contain p-1.5 focus:outline-hidden"
           >
             <div role="none" className="flex flex-col gap-0.5">
               {visibleItems.map((item, index) => {

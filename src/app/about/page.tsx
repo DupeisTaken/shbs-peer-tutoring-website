@@ -88,7 +88,11 @@ export default async function AboutPage({
           />
         )}
 
-        <main id="main-content" className="flex-1">
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="focus-visible:outline-accent-500 flex-1 focus-visible:outline-2 focus-visible:-outline-offset-2"
+        >
           <div className="mx-auto max-w-3xl px-4 pt-12">
             {custom.isPreview && (
               <div className="mb-6 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
@@ -152,7 +156,8 @@ export default async function AboutPage({
 
       <main
         id="main-content"
-        className="mx-auto w-full max-w-5xl flex-1 px-4 py-8 sm:py-12"
+        tabIndex={-1}
+        className="focus-visible:outline-accent-500 mx-auto w-full max-w-5xl flex-1 px-4 py-8 focus-visible:outline-2 focus-visible:-outline-offset-2 sm:py-12"
       >
 
         {/* Explicit language keeps the English fallback accessible in other interface locales. */}
@@ -169,7 +174,7 @@ export default async function AboutPage({
               </div>
               <h1
                 id="about-title"
-                className="mt-3 text-4xl font-bold tracking-tight text-slate-900 sm:text-5xl"
+                className="mt-3 text-4xl font-bold tracking-tight break-words text-slate-900 sm:text-5xl"
               >
                 {content.title}
               </h1>
@@ -447,7 +452,7 @@ export default async function AboutPage({
                 <div className="mt-5 flex flex-wrap gap-3">
                   <Link href="/tutee" className="btn-primary min-h-11">
                     <span>{content.getInvolved.requestTutor}</span>
-                    <ArrowRightIcon />
+                    <ArrowRightIcon className="h-4 w-4 shrink-0 rtl:rotate-180" />
                   </Link>
                   <Link href="/tutor" className="btn-secondary min-h-11">
                     {content.getInvolved.becomeTutor}

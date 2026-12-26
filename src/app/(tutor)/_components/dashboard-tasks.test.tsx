@@ -68,6 +68,9 @@ const state = vi.hoisted(() => ({
   unscheduledGroup: false,
   invalidGroup: false,
   cohorts: undefined as TodayCohort[] | undefined,
+  canTutorWrite: true,
+  requests: [] as Record<string, unknown>[],
+  suggestions: [] as Record<string, unknown>[],
   agendaTimeZone: "Asia/Shanghai",
   agendaLoading: false,
   agendaError: false,
@@ -86,6 +89,9 @@ vi.mock("~/trpc/react", () => ({
               ? undefined
               : {
                   timeZone: state.agendaTimeZone,
+                  canTutorWrite: state.canTutorWrite,
+                  requests: state.requests,
+                  suggestions: state.suggestions,
                   cohorts:
                     state.cohorts ??
                     (state.empty || state.unscheduledGroup || state.invalidGroup
@@ -249,6 +255,9 @@ afterEach(() => {
   state.unscheduledGroup = false;
   state.invalidGroup = false;
   state.cohorts = undefined;
+  state.canTutorWrite = true;
+  state.requests = [];
+  state.suggestions = [];
   state.agendaTimeZone = "Asia/Shanghai";
   state.agendaLoading = false;
   state.agendaError = false;
@@ -836,4 +845,133 @@ it("surfaces awaiting-vote and chair-decision cues and links chairs directly to 
   expect(
     screen.getByRole("link", { name: "Open interviews (2)" }).getAttribute("href"),
   ).toBe("#tutor-appointments");
+});
+
+it("never claims All caught up when overdue attendance exists in the un-truncated agenda", () => {
+  state.empty = true;
+  state.cohorts = [
+    {
+      ...datedCohort({ id: "overdue-1", status: "SCHEDULED" }),
+      needsAttendance: true,
+    } as TodayCohort,
+  ];
+  render(
+    <NextIntlClientProvider
+      locale="en"
+      timeZone="Asia/Shanghai"
+      messages={messages}
+    >
+      <DashboardTasks
+        status="ACTIVE"
+        interviewsEnabled={false}
+        meetingsEnabled={false}
+        compact
+        now={new Date("2026-10-01T17:00:00Z")}
+      />
+    </NextIntlClientProvider>,
+  );
+  expect(screen.queryByText(messages.tutor.tasks.emptyTasks)).toBeNull();
+  const overdueLink = screen.getByRole("link", {
+    name: /overdueAttendance|needs attendance/i,
+  });
+  expect(overdueLink.getAttribute("href")).toBe("#attendance");
+});
+
+it("keeps scheduling request counts and #session-requests-title links consistent across requests-only, suggestions-only, and combined states", () => {
+  state.empty = true;
+  const futureCohort = {
+    ...datedCohort({ id: "cohort-future", status: "SCHEDULED" }),
+    version: 3,
+    startsAt: new Date("2026-10-05T07:00:00Z"),
+    tutees: [{ id: "tutee-1", name: "Learner One" }],
+    pausedTutees: [],
+  };
+  state.cohorts = [futureCohort];
+
+  // 1. Suggestions-only state (excludes stale sourceVersion suggestion).
+  state.requests = [];
+  state.suggestions = [
+    {
+      id: "sug-valid",
+      cohortId: "cohort-future",
+      tuteeId: "tutee-1",
+      sourceVersion: 3,
+    },
+    {
+      id: "sug-stale",
+      cohortId: "cohort-future",
+      tuteeId: "tutee-1",
+      sourceVersion: 2,
+    },
+  ];
+  const view = show();
+  expect(
+    screen
+      .getByRole("link", { name: "1 scheduling request needs response" })
+      .getAttribute("href"),
+  ).toBe("/schedule#session-requests-title");
+
+  // 2. Requests-only state.
+  state.suggestions = [];
+  state.requests = [
+    {
+      id: "req-1",
+      status: "PENDING",
+      currentOffer: { myResponse: { state: "PENDING" } },
+    },
+    {
+      id: "req-done",
+      status: "ACCEPTED",
+      currentOffer: { myResponse: { state: "ACCEPTED" } },
+    },
+  ];
+  view.rerender(
+    <NextIntlClientProvider
+      locale="en"
+      timeZone="Asia/Shanghai"
+      messages={messages}
+    >
+      <DashboardTasks
+        status="ACTIVE"
+        interviewsEnabled
+        meetingsEnabled
+        now={new Date("2026-10-01T17:00:00Z")}
+      />
+    </NextIntlClientProvider>,
+  );
+  expect(
+    screen
+      .getByRole("link", { name: "1 scheduling request needs response" })
+      .getAttribute("href"),
+  ).toBe("/schedule#session-requests-title");
+
+  // 3. Combined requests + suggestions state (compact mode links to in-page #session-requests-title).
+  state.suggestions = [
+    {
+      id: "sug-valid",
+      cohortId: "cohort-future",
+      tuteeId: "tutee-1",
+      sourceVersion: 3,
+    },
+  ];
+  view.rerender(
+    <NextIntlClientProvider
+      locale="en"
+      timeZone="Asia/Shanghai"
+      messages={messages}
+    >
+      <DashboardTasks
+        status="ACTIVE"
+        interviewsEnabled
+        meetingsEnabled
+        compact
+        now={new Date("2026-10-01T17:00:00Z")}
+      />
+    </NextIntlClientProvider>,
+  );
+  expect(
+    screen
+      .getByRole("link", { name: "2 scheduling requests need response" })
+      .getAttribute("href"),
+  ).toBe("#session-requests-title");
 });

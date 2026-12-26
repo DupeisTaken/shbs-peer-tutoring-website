@@ -107,10 +107,13 @@ it("opens policy history by account ID even when email is missing, without cross
     screen.getByRole("dialog", { name: "User Details · Alice" }),
   ).toBeTruthy();
   expect(screen.getByText("No email")).toBeTruthy();
-  expect(mocks.history).toHaveBeenLastCalledWith({
-    userId: "first-user",
-    page: 0,
-  });
+  expect(mocks.history).toHaveBeenLastCalledWith(
+    {
+      userId: "first-user",
+      page: 0,
+    },
+    { enabled: true },
+  );
   view.rerender(
     <NextIntlClientProvider locale="en" messages={en}>
       <EmailDetails
@@ -121,10 +124,13 @@ it("opens policy history by account ID even when email is missing, without cross
       />
     </NextIntlClientProvider>,
   );
-  expect(mocks.history).toHaveBeenLastCalledWith({
-    userId: "second-user",
-    page: 0,
-  });
+  expect(mocks.history).toHaveBeenLastCalledWith(
+    {
+      userId: "second-user",
+      page: 0,
+    },
+    { enabled: true },
+  );
 });
 const address = "a.very.long.email.address.for.a.person@example.test";
 it("labels masked observer contact details as private without exposing email controls", () => {

@@ -14,14 +14,14 @@
  * shared focus, invalid and forced-colors treatments intact. */
 [data-code-purpose="invitation"] {
   --code-background: #f0fdf4;
-  --code-border: #a7d7b8;
+  --code-border: #4b8a64;
   --code-placeholder: #5e9172;
   --code-label: #245c3b;
   --code-ink: var(--color-green-950);
 }
 [data-code-purpose="email"] {
   --code-background: #eff6ff;
-  --code-border: #afc8ee;
+  --code-border: #4a74b0;
   --code-placeholder: #6185b3;
   --code-label: #294d80;
   --code-ink: var(--color-blue-950);
@@ -81,6 +81,10 @@
   --color-accent-800: var(--accent-800);
   --color-accent-900: var(--accent-900);
   --color-accent-950: var(--accent-950);
+
+  /* Semantic focus ring token — follows --action-background so focus rings stay >= 4.5:1
+     on white across all 6 runtime palettes including nested [data-theme] scopes. */
+  --color-focus-ring: var(--action-background);
 
   /* Legacy brand token (kept for back-compat); follows the active accent. */
   --color-brand: var(--accent-600);
@@ -230,7 +234,7 @@
 @utility btn {
   /* Minimum targets, rather than fixed heights, let translated labels wrap on touch screens.
      Desktop keeps its existing row-specific sizes (including compact header controls). */
-  @apply focus-visible:ring-accent-500 inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-md px-4 py-2 text-sm font-semibold whitespace-normal transition focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden disabled:cursor-not-allowed disabled:opacity-50 lg:min-h-0 lg:min-w-0 lg:whitespace-nowrap;
+  @apply focus-visible:ring-focus-ring inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-md px-4 py-2 text-sm font-semibold whitespace-normal transition focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden disabled:cursor-not-allowed disabled:opacity-50 lg:min-h-0 lg:min-w-0 lg:whitespace-nowrap;
 }
 @utility badge {
   @apply inline-flex items-center rounded-full border border-transparent px-2 py-0.5 text-xs font-medium;
@@ -289,10 +293,10 @@
   }
 
   .choice-control {
-    @apply focus-visible:ring-accent-500 inline-flex items-center justify-center rounded-md border border-slate-300 bg-white text-sm font-medium text-slate-600 focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden disabled:cursor-not-allowed disabled:opacity-50;
+    @apply focus-visible:ring-focus-ring inline-flex items-center justify-center rounded-md border border-slate-300 bg-white text-sm font-medium text-slate-600 focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden disabled:cursor-not-allowed disabled:opacity-50;
   }
   .choice-control[aria-pressed="true"] {
-    @apply border-accent-500 bg-accent-50 text-accent-800;
+    @apply border-focus-ring bg-accent-50 text-accent-800;
   }
   @media (forced-colors: active) {
     .choice-control[aria-pressed="true"] {
@@ -307,7 +311,7 @@
     }
   }
   .section-tab {
-    @apply focus-visible:ring-accent-500 -mb-px border-b-2 border-transparent text-sm font-medium text-slate-600 transition-colors hover:text-slate-900 focus-visible:ring-2 focus-visible:outline-hidden;
+    @apply focus-visible:ring-focus-ring -mb-px border-b-2 border-transparent text-sm font-medium text-slate-600 transition-colors hover:text-slate-900 focus-visible:ring-2 focus-visible:outline-hidden;
   }
   .section-tab[aria-selected="true"],
   .section-tab[aria-current="page"] {
@@ -329,13 +333,20 @@
     }
   }
   .switch-control {
-    @apply focus-visible:ring-accent-500 inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-md focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden disabled:opacity-50 lg:min-h-8;
+    @apply focus-visible:ring-focus-ring inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-md focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden disabled:opacity-50 lg:min-h-8;
   }
 
   /* Inline text links (table actions etc.) -------------------------------- */
   .link {
     /* Text links need readable contrast even in the lighter accent palettes. */
-    @apply text-accent-700 hover:text-accent-800 font-medium hover:underline;
+    @apply text-accent-700 hover:text-accent-800 focus-visible:ring-focus-ring rounded-sm font-medium hover:underline focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden;
+  }
+  @media (forced-colors: active) {
+    .link:focus-visible {
+      outline: 2px solid CanvasText;
+      outline-offset: 2px;
+      box-shadow: none;
+    }
   }
   .link-danger {
     /* Destructive text actions stay visibly red and unboxed, including on hover.
@@ -349,7 +360,7 @@
     @apply flex min-w-28 flex-col items-stretch;
   }
   .table-account-action {
-    @apply focus-visible:ring-accent-500 inline-flex min-h-11 w-full items-center justify-end rounded-sm py-1 text-end text-sm leading-5 whitespace-normal focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden disabled:cursor-not-allowed disabled:opacity-50 lg:min-h-7;
+    @apply focus-visible:ring-focus-ring inline-flex min-h-11 w-full items-center justify-end rounded-sm py-1 text-end text-sm leading-5 whitespace-normal focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden disabled:cursor-not-allowed disabled:opacity-50 lg:min-h-7;
   }
 
   /* Form controls --------------------------------------------------------- */
@@ -362,11 +373,12 @@
   :where(.label) {
     margin-block-end: 0.375rem;
   }
-  /* Format hints need text contrast on white controls and purpose-tinted code boxes. */
+  /* Format hints need text contrast on white controls and purpose-tinted code boxes.
+     16px below lg prevents iOS Safari focus-zoom; slate-500 borders keep >= 3:1 contrast. */
   .input,
   .select,
   .textarea {
-    @apply focus:border-accent-500 focus:ring-accent-500 min-h-11 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm shadow-sm transition-[border-color,box-shadow] placeholder:text-slate-500 focus:ring-1 focus:outline-hidden lg:min-h-0;
+    @apply focus:border-focus-ring focus:ring-focus-ring min-h-11 w-full rounded-md border border-slate-500 bg-white px-3 py-2 text-base shadow-sm transition-[border-color,box-shadow] placeholder:text-slate-500 focus:ring-1 focus:outline-hidden lg:min-h-0 lg:text-sm;
   }
   .input:read-only:not(:disabled),
   .textarea:read-only:not(:disabled) {
@@ -401,7 +413,7 @@
   }
   .select:not([multiple]):not([size]):not([aria-invalid="true"]),
   .select[size="1"]:not([aria-invalid="true"]) {
-    @apply enabled:hover:border-slate-400;
+    @apply enabled:hover:border-slate-600;
   }
   .select.control-compact:not([multiple]):not([size]),
   .select.control-compact[size="1"] {
@@ -559,7 +571,7 @@
     @apply min-h-11 lg:min-h-10;
   }
   .public-form-link {
-    @apply text-accent-700 hover:text-accent-800 focus-visible:ring-accent-500 inline-flex min-h-11 max-w-full items-center justify-center rounded-md px-1 py-1 font-medium text-wrap underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden lg:min-h-8;
+    @apply text-accent-700 hover:text-accent-800 focus-visible:ring-focus-ring inline-flex min-h-11 max-w-full items-center justify-center rounded-md px-1 py-1 font-medium text-wrap underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden lg:min-h-8;
   }
 
   /* Data tables ----------------------------------------------------------- */
@@ -592,7 +604,8 @@
   /* Brief summary columns share one trailing text-action column on every viewport.
      Only the table scrolls; sticky actions remain available without hunting sideways. */
   .summary-table-scroll {
-    @apply focus-visible:ring-accent-500 relative max-w-full overflow-x-auto rounded-lg focus-visible:ring-2 focus-visible:ring-inset focus-visible:outline-hidden forced-colors:focus-visible:-outline-offset-2;
+    @apply focus-visible:ring-focus-ring relative w-full max-w-full overflow-x-auto overscroll-x-contain rounded-lg focus-visible:ring-2 focus-visible:ring-inset focus-visible:outline-hidden forced-colors:focus-visible:-outline-offset-2;
+    container-type: inline-size;
   }
   /* Header buttons inherit column alignment and the shared compact hit area. */
   .table-sort-button {
@@ -611,6 +624,41 @@
 
   .summary-table {
     @apply w-full;
+  }
+  /* Shared pinned leading column for wide matrices: unpinned below md so narrow
+     viewports keep a usable middle scroll track, sticky at md+ with RTL-aware
+     trailing hairline and hover sync. */
+  .summary-table .table-sticky-start,
+  .data-table .table-sticky-start {
+    @apply bg-white text-start md:sticky md:start-0 md:z-10;
+  }
+  .summary-table thead .table-sticky-start,
+  .data-table thead .table-sticky-start {
+    @apply bg-slate-50;
+  }
+  .summary-table tbody tr:hover .table-sticky-start,
+  .data-table tbody tr:hover .table-sticky-start {
+    @apply bg-slate-50;
+  }
+  @media (width >= 48rem) {
+    .summary-table .table-sticky-start,
+    .data-table .table-sticky-start {
+      box-shadow: 1px 0 0 var(--color-slate-200);
+    }
+    .summary-table .table-sticky-start:dir(rtl),
+    .data-table .table-sticky-start:dir(rtl) {
+      box-shadow: -1px 0 0 var(--color-slate-200);
+    }
+    @media (forced-colors: active) {
+      .summary-table .table-sticky-start,
+      .data-table .table-sticky-start {
+        border-inline-end: 1px solid CanvasText;
+        box-shadow: none;
+      }
+    }
+  }
+  .table-sticky-start-inner {
+    @apply block max-w-[14rem] whitespace-normal [overflow-wrap:anywhere];
   }
   .summary-table .table-actions,
   .summary-table .table-actions-heading {
@@ -636,7 +684,7 @@
   /* Adjacent 24px desktop / 44px narrow-screen targets
      provide their own spacing; translated labels may still grow and wrap. */
   .table-action-list {
-    @apply flex min-w-24 flex-col items-end gap-0;
+    @apply flex min-w-[min(6rem,40cqi)] flex-col items-end gap-0;
   }
   .table-action-link {
     /* Keyboard focus emphasizes the text itself: a ring looks like a boxed
@@ -650,6 +698,11 @@
   @media print {
     .summary-table-scroll {
       overflow: visible;
+    }
+    .summary-table .table-sticky-start,
+    .data-table .table-sticky-start {
+      position: static;
+      box-shadow: none;
     }
     .summary-table .table-actions,
     .summary-table .table-actions-heading {
@@ -792,10 +845,10 @@
 
   /* Navigation ------------------------------------------------------------ */
   .skip-link {
-    @apply sr-only focus:not-sr-only focus:fixed focus:top-3 focus:start-3 focus:z-50 focus:inline-flex focus:min-h-11 focus:items-center focus:rounded-md focus:bg-white focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-slate-900 focus:shadow-lg focus:ring-2 focus:ring-accent-500 focus:outline-hidden;
+    @apply sr-only focus:not-sr-only focus:fixed focus:top-3 focus:start-3 focus:z-50 focus:inline-flex focus:min-h-11 focus:items-center focus:rounded-md focus:bg-white focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-slate-900 focus:shadow-lg focus:ring-2 focus:ring-focus-ring focus:outline-hidden;
   }
   .nav-link {
-    @apply focus-visible:ring-accent-500 flex min-h-11 items-center gap-2 rounded-md px-3 py-2 text-sm font-medium text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 focus-visible:ring-2 focus-visible:outline-hidden lg:min-h-0;
+    @apply focus-visible:ring-focus-ring flex min-h-11 items-center gap-2 rounded-md px-3 py-2 text-sm font-medium text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 focus-visible:ring-2 focus-visible:outline-hidden lg:min-h-0;
   }
   .nav-link-active {
     @apply bg-accent-50 text-accent-700 hover:bg-accent-50 hover:text-accent-700;

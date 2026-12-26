@@ -212,8 +212,9 @@ const pageInput = z
   .object({
     page: z.number().int().min(0).max(10000).default(0),
     sessionCohortId: z.string().min(1).max(200).optional(),
+    unreadOnly: z.boolean().default(false),
   })
-  .default({ page: 0 });
+  .default({ page: 0, unreadOnly: false });
 const searchInput = z
   .object({
     search: z.string().trim().max(100).default(""),
@@ -255,9 +256,14 @@ async function fetchInboxPage(
             })
           : eligibleMessageRecipients(tx, userId),
       ]);
-      let messageWhere: Prisma.DirectMessageWhereInput = {
-        OR: [{ senderId: { in: ownIds } }, { recipientId: { in: ownIds } }],
-      };
+      let messageWhere: Prisma.DirectMessageWhereInput = input.unreadOnly
+        ? { recipientId: { in: ownIds }, readAt: null }
+        : {
+            OR: [
+              { senderId: { in: ownIds } },
+              { recipientId: { in: ownIds } },
+            ],
+          };
       if (input.sessionCohortId) {
         const peerIds = await historicalSessionMessagePeerIds(
           tx,
@@ -268,12 +274,18 @@ async function fetchInboxPage(
         if (!peerIds.length) {
           return { rows: [], more: false };
         }
-        messageWhere = {
-          OR: [
-            { senderId: { in: ownIds }, recipientId: { in: peerIds } },
-            { senderId: { in: peerIds }, recipientId: { in: ownIds } },
-          ],
-        };
+        messageWhere = input.unreadOnly
+          ? {
+              senderId: { in: peerIds },
+              recipientId: { in: ownIds },
+              readAt: null,
+            }
+          : {
+              OR: [
+                { senderId: { in: ownIds }, recipientId: { in: peerIds } },
+                { senderId: { in: peerIds }, recipientId: { in: ownIds } },
+              ],
+            };
       }
       const rawRows = await tx.directMessage.findMany({
         where: messageWhere,

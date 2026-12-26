@@ -1,6 +1,6 @@
 "use client";
 
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 
 import { api } from "~/trpc/react";
@@ -11,6 +11,7 @@ import {
   type AvailabilitySyncState,
 } from "~/app/_components/slot-availability-editor";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
+import { invalidateAssignmentMatchingContext } from "~/lib/invalidate-matching-context";
 import { invalidateWorkloads } from "~/lib/workload-cache";
 import { settleRefreshes } from "~/lib/settle-refreshes";
 
@@ -27,6 +28,7 @@ export function AvailabilityEditor({
   const query = api.tutor.myAvailability.useQuery();
   const utils = api.useUtils();
   const releaseRefresh = useRef(false);
+  const admitted = useRef(false);
   // Follow live server data until editing starts; background refetches must not
   // replace an unsaved selection or a draft retained after a failed request.
   const [draft, setDraft] = useState<string[] | null>(null);
@@ -42,6 +44,7 @@ export function AvailabilityEditor({
         async () => {
           await query.refetch({ throwOnError: true });
         },
+        () => invalidateAssignmentMatchingContext(utils),
         ...(releaseRefresh.current
           ? [
               () => invalidateAndReport(utils.tutor.myPairings),
@@ -70,9 +73,19 @@ export function AvailabilityEditor({
       // A continuation release also changes mounted roster, agenda and workload
       // readers. Retain that read set after failure; Retry never replays the save.
       releaseRefresh.current = (result?.released ?? 0) > 0;
-      await refreshSavedSelection();
+      try {
+        await refreshSavedSelection();
+      } finally {
+        admitted.current = false;
+      }
+    },
+    onSettled: () => {
+      admitted.current = false;
     },
   });
+  useEffect(() => {
+    if (save.error) admitted.current = false;
+  }, [save.error]);
 
   // After a successful write, keep the submitted selection visible but prevent
   // another write or Cancel from restoring a stale cache until refresh succeeds.
@@ -147,7 +160,9 @@ export function AvailabilityEditor({
       }}
       onToggle={toggle}
       onSave={() => {
-        if (!locked) save.mutate({ slotIds: selected });
+        if (locked || admitted.current) return;
+        admitted.current = true;
+        save.mutate({ slotIds: selected });
       }}
       onCancel={() => {
         setDraft(null);

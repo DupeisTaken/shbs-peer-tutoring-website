@@ -15,11 +15,33 @@ const state = vi.hoisted((): {
   featuresError: boolean;
   disabledFeatureError: boolean;
   pendingRequests: number;
+  studentReviews: number;
   unverifiedRequests: number;
   sharedPendingSignups: number;
   applicationStatus: string;
   invalidBacklog: boolean;
   unverifiedLegacyBacklog: boolean;
+  intakeRows: {
+    id: string;
+    name: string;
+    submittedAt: string;
+    subjects: string[];
+  }[];
+  pendingTutees: {
+    id: string;
+    englishName: string;
+    status: string;
+    isInvalid: boolean;
+    email: string;
+    createdAt: Date;
+    user: { email: string; emailVerifiedAt: Date | null; username: string } | null;
+    owner: null;
+    firstChoice: { name: string } | null;
+  }[];
+  crewEnabled: boolean;
+  crewApps: { id: string; name: string; createdAt: string; gradeLevel: number | null }[];
+  crewReqs: { id: string; member: string; kind: string; approvable: boolean; eligibleAt: string | null }[];
+  denied: boolean;
   summaryRefetch: ReturnType<typeof vi.fn>;
   tuteesRefetch: ReturnType<typeof vi.fn>;
   meRefetch: ReturnType<typeof vi.fn>;
@@ -51,11 +73,18 @@ const state = vi.hoisted((): {
   featuresError: false,
   disabledFeatureError: false,
   pendingRequests: 0,
+  studentReviews: 0,
   unverifiedRequests: 0,
   sharedPendingSignups: 0,
   applicationStatus: "",
   invalidBacklog: false,
   unverifiedLegacyBacklog: false,
+  intakeRows: [],
+  pendingTutees: [],
+  crewEnabled: false,
+  crewApps: [],
+  crewReqs: [],
+  denied: false,
   summaryRefetch: vi.fn(),
   tuteesRefetch: vi.fn(),
   meRefetch: vi.fn(),
@@ -120,20 +149,22 @@ vi.mock("~/trpc/react", () => ({
                 error: null,
                 refetch: state.summaryRefetch,
               }
-            : state.summaryError
+            : state.summaryError || state.denied
               ? {
                   data: undefined,
                   isLoading: false,
-                  error: new Error("summary"),
+                  error: Object.assign(new Error("summary"), {
+                    data: state.denied ? { code: "FORBIDDEN" } : undefined,
+                  }),
                   refetch: state.summaryRefetch,
                 }
               : {
                   data: {
                     linkedTuteeIds: [],
-                    intakeRows: [],
+                    intakeRows: state.intakeRows,
                     unverified: state.unverifiedRequests,
                     matching: state.pendingRequests,
-                    studentReviews: 0,
+                    studentReviews: state.studentReviews,
                     studentAppeals: 0,
                     accountAppeals: 0,
                     translationDrafts: 0,
@@ -173,7 +204,7 @@ vi.mock("~/trpc/react", () => ({
                           owner: null,
                         },
                       ]
-                    : [],
+                    : state.pendingTutees,
                 isLoading: false,
                 error: null,
                 refetch: state.tuteesRefetch,
@@ -238,7 +269,7 @@ vi.mock("~/trpc/react", () => ({
       },
       crewApplications: {
         useQuery: () => ({
-          data: [],
+          data: state.crewApps,
           isLoading: false,
           error: state.disabledFeatureError ? new Error("disabled crew") : null,
           refetch: vi.fn(),
@@ -246,7 +277,7 @@ vi.mock("~/trpc/react", () => ({
       },
       crewRequests: {
         useQuery: () => ({
-          data: [],
+          data: state.crewReqs,
           isLoading: false,
           error: state.disabledFeatureError ? new Error("disabled crew") : null,
           refetch: vi.fn(),
@@ -271,7 +302,7 @@ vi.mock("~/trpc/react", () => ({
               refetch: state.featuresRefetch,
             };
           return {
-            data: { DISCIPLINE: false, CREW: false },
+            data: { DISCIPLINE: false, CREW: state.crewEnabled },
             isLoading: false,
             error: null,
             refetch: state.featuresRefetch,
@@ -294,11 +325,18 @@ afterEach(() => {
   state.featuresError = false;
   state.disabledFeatureError = false;
   state.pendingRequests = 0;
+  state.studentReviews = 0;
   state.unverifiedRequests = 0;
   state.sharedPendingSignups = 0;
   state.applicationStatus = "";
   state.invalidBacklog = false;
   state.unverifiedLegacyBacklog = false;
+  state.intakeRows = [];
+  state.pendingTutees = [];
+  state.crewEnabled = false;
+  state.crewApps = [];
+  state.crewReqs = [];
+  state.denied = false;
   state.summaryRefetch.mockClear();
   state.tuteesRefetch.mockClear();
   state.meRefetch.mockClear();
@@ -541,4 +579,70 @@ it("preserves fractional quarter-hour credits in recent attendance surveys (#105
   ).toBeTruthy();
   expect(document.body.textContent).not.toContain('"0.3"');
   expect(document.body.textContent).not.toContain('"2.3"');
+});
+
+it("links signup reviews to ?view=reviews, deep-links supported waiting rows, and renders Retry on denial", () => {
+  state.studentReviews = 2;
+  state.intakeRows = [
+    {
+      id: "survey_1",
+      name: "Survey Student",
+      submittedAt: "2026-10-12T00:00:00.000Z",
+      subjects: ["Math"],
+    },
+  ];
+  state.pendingTutees = [
+    {
+      id: "signup_2",
+      englishName: "Legacy Student",
+      status: "PENDING",
+      isInvalid: false,
+      email: "legacy@example.test",
+      createdAt: new Date("2026-10-11T00:00:00.000Z"),
+      user: {
+        email: "legacy@example.test",
+        emailVerifiedAt: new Date("2026-10-11T00:05:00.000Z"),
+        username: "legacystudent",
+      },
+      owner: null,
+      firstChoice: { name: "Physics" },
+    },
+  ];
+  state.applicationStatus = "PENDING";
+  state.crewEnabled = true;
+  state.crewApps = [
+    { id: "capp_1", name: "Crew Applicant", createdAt: "2026-10-10T00:00:00.000Z", gradeLevel: 11 },
+  ];
+  state.crewReqs = [
+    { id: "creq_1", member: "Crew Member", kind: "OPT_OUT", approvable: true, eligibleAt: null },
+  ];
+  const { rerender } = render(<ActivityPage />);
+
+  expect(
+    screen
+      .getByText("admin.activity.counters.signupReviews")
+      .closest("a")
+      ?.getAttribute("href"),
+  ).toBe("/admin/requests?view=reviews");
+  expect(
+    screen.getByText("Survey Student").closest("a")?.getAttribute("href"),
+  ).toBe("/admin/requests#request-survey-survey_1");
+  expect(
+    screen.getByText("Legacy Student").closest("a")?.getAttribute("href"),
+  ).toBe("/admin/requests#request-signup-signup_2");
+  expect(
+    screen.getByText("Synthetic applicant").closest("a")?.getAttribute("href"),
+  ).toBe("/admin/applications#application-application");
+  expect(
+    screen.getByText("Crew Applicant").closest("a")?.getAttribute("href"),
+  ).toBe("/admin/crew-review#application-capp_1");
+  expect(
+    screen.getByText("Crew Member").closest("a")?.getAttribute("href"),
+  ).toBe("/admin/crew-review#request-creq_1");
+
+  state.denied = true;
+  rerender(<ActivityPage />);
+  const retry = screen.getByRole("button", { name: /^managementRecovery\.retry/ });
+  fireEvent.click(retry);
+  expect(state.summaryRefetch).toHaveBeenCalledOnce();
 });

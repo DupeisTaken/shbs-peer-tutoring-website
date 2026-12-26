@@ -2,7 +2,7 @@
 
 import { useLocale, useTranslations } from "next-intl";
 import { useRouter } from "next/navigation";
-import { useTransition } from "react";
+import { useOptimistic, useTransition } from "react";
 
 import { setLocale } from "~/app/_actions/locale";
 import { useEnabledLanguages } from "~/app/_components/intl-provider";
@@ -27,12 +27,13 @@ export function LanguageSwitcher({
   const closeHeaderMenu = useHeaderMenuClose();
   const router = useRouter();
   const [pending, startTransition] = useTransition();
+  const [optimisticLocale, setOptimisticLocale] = useOptimistic(locale);
   // Server-provided enabled languages (30s TTL-cached in RootLayout) eliminate
   // a client tRPC round-trip and keep @trpc/@tanstack/superjson out of public routes.
   const options = useEnabledLanguages();
 
   const heightClass = embedded
-    ? "h-11 w-full text-sm"
+    ? "h-11 w-full text-base lg:text-sm"
     : compact
       ? "h-8 text-[13px]"
       : compactAtDesktop
@@ -44,22 +45,23 @@ export function LanguageSwitcher({
       aria-label={t("language")}
       className={`select py-0 font-medium text-slate-700 disabled:cursor-wait ${
         embedded
-          ? "h-11 w-full text-sm"
+          ? "h-11 w-full text-base lg:text-sm"
           : `control-compact field-auto rounded-full border-slate-200/90 bg-slate-50/90 ps-3 shadow-none enabled:hover:border-slate-300 enabled:hover:bg-slate-100 ${heightClass}`
       }`}
-      value={locale}
+      value={optimisticLocale}
       disabled={pending}
       onChange={(e) => {
         const next = e.target.value;
         closeHeaderMenu();
         startTransition(async () => {
+          setOptimisticLocale(next);
           await setLocale(next);
           router.refresh();
         });
       }}
     >
       {options.map((l) => (
-        <option key={l.code} value={l.code}>
+        <option key={l.code} value={l.code} lang={l.code} translate="no">
           {l.label}
         </option>
       ))}

@@ -22,6 +22,7 @@ const state = vi.hoisted(() => ({
   groups: vi.fn(),
   workload: vi.fn(),
   managementWorkload: vi.fn(),
+  matchingContext: vi.fn(),
   accepted: undefined as
     undefined | ((result: { released: number }) => Promise<void>),
 }));
@@ -36,7 +37,10 @@ vi.mock("~/trpc/react", () => ({
       studentWorkflow: { tutorRoster: { invalidate: state.roster } },
       sessionPlanning: { agenda: { invalidate: state.agenda } },
       pairingGroups: { mine: { invalidate: state.groups } },
-      admin: { assignmentWorkloads: { invalidate: state.managementWorkload } },
+      admin: {
+        assignmentWorkloads: { invalidate: state.managementWorkload },
+        assignmentMatchingContext: { invalidate: state.matchingContext },
+      },
     }),
     tutor: {
       myAvailability: {
@@ -86,7 +90,7 @@ const readers = () => [
 ];
 beforeEach(() => {
   vi.clearAllMocks();
-  for (const reader of [state.refetch, ...readers()])
+  for (const reader of [state.refetch, state.matchingContext, ...readers()])
     reader.mockReset().mockResolvedValue(undefined);
 });
 afterEach(cleanup);
@@ -107,15 +111,17 @@ it("refreshes affected mounted pairing, roster, agenda and workload readers afte
   mountAndSave();
   await act(async () => state.accepted!({ released: 1 }));
   expect(state.refetch).toHaveBeenCalledExactlyOnceWith({ throwOnError: true });
+  expect(state.matchingContext).toHaveBeenCalledTimes(1);
   for (const reader of readers()) expect(reader).toHaveBeenCalledTimes(1);
   expect(screen.queryByText(en.tutor.availability.refreshFailed)).toBeNull();
   expect(state.save).toHaveBeenCalledTimes(1);
 });
 
-it("does not refresh enrollment readers for a save without released assignments", async () => {
+it("invalidates assignmentMatchingContext without refreshing enrollment readers when no assignments were released", async () => {
   mountAndSave();
   await act(async () => state.accepted!({ released: 0 }));
   expect(state.refetch).toHaveBeenCalledTimes(1);
+  expect(state.matchingContext).toHaveBeenCalledTimes(1);
   for (const reader of readers()) expect(reader).not.toHaveBeenCalled();
 });
 

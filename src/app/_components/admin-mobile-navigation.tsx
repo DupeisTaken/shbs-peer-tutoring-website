@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { NavQueueCounts } from "~/lib/admin-nav-counts";
 import { NavSidebarClient, type NavSection } from "./nav-sidebar-client";
 import { NativeDialog } from "./ui/modal";
@@ -29,7 +29,22 @@ export function AdminMobileNavigation({
 }) {
   const titleId = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const drawerBodyRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    const body = drawerBodyRef.current;
+    if (!body) return;
+    const onLinkActivate = (event: MouseEvent) => {
+      if (event.target instanceof Element && event.target.closest("a")) {
+        setOpen(false);
+      }
+    };
+    body.addEventListener("click", onLinkActivate);
+    return () => body.removeEventListener("click", onLinkActivate);
+  }, [open]);
+
   return (
     <div
       className={embedded ? "no-print lg:hidden" : "no-print px-4 pb-2 lg:hidden"}
@@ -62,7 +77,7 @@ export function AdminMobileNavigation({
           closeOnBackdrop
           onClose={() => setOpen(false)}
           returnFocusFallback={() => triggerRef.current}
-          className="fixed inset-y-0 left-0 m-0 h-dvh max-h-dvh w-80 max-w-[calc(100vw-2rem)] border-0 bg-white p-0 text-slate-900 shadow-xl backdrop:bg-slate-950/40"
+          className="fixed inset-y-0 start-0 m-0 h-dvh max-h-dvh w-80 max-w-[calc(100vw-2rem)] border-0 bg-white p-0 text-slate-900 shadow-xl backdrop:bg-slate-950/40"
         >
           <div className="flex h-full min-h-0 flex-col">
             <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-200 p-4">
@@ -79,11 +94,8 @@ export function AdminMobileNavigation({
               </button>
             </div>
             <div
+              ref={drawerBodyRef}
               className="scrollbar-hidden min-h-0 flex-1 overflow-y-auto overscroll-contain p-4"
-              onClick={(event) => {
-                if (event.target instanceof Element && event.target.closest("a"))
-                  setOpen(false);
-              }}
             >
               <NavSidebarClient
                 sections={sections}

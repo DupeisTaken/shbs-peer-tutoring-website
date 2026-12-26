@@ -363,3 +363,54 @@ it("clamps the popover to both viewport edges on open and resize and resets on c
   expect(popover.style.transform).toBe("");
   expect(disconnect).toHaveBeenCalledOnce();
 });
+
+it("uses explicit property transitions instead of transition-all and recovers focus when active filter chips are removed", () => {
+  function Harness() {
+    const [value, setValue] = useState<Selection>({
+      include: ["ADMIN", "HEAD"],
+      exclude: [],
+    });
+    const options = [
+      { value: "ADMIN", label: "Admin" },
+      { value: "HEAD", label: "Head" },
+    ];
+    return (
+      <NextIntlClientProvider locale="en" messages={messages}>
+        <section>
+          <MultiFilter
+            label="Role"
+            defaultOpen
+            options={options}
+            value={value}
+            onChange={setValue}
+          />
+          <ActiveFilterChips
+            groups={[
+              {
+                id: "role",
+                label: "Role",
+                options,
+                value,
+                onChange: setValue,
+              },
+            ]}
+          />
+        </section>
+      </NextIntlClientProvider>
+    );
+  }
+
+  const { container } = render(<Harness />);
+  expect(container.innerHTML).not.toContain("transition-all");
+
+  const adminChip = screen.getByRole("button", { name: "Remove Role: Admin" });
+  const headChip = screen.getByRole("button", { name: "Remove Role: Head" });
+  adminChip.focus();
+  fireEvent.click(adminChip);
+  expect(document.activeElement).toBe(headChip);
+
+  fireEvent.click(headChip);
+  expect(document.activeElement).toBe(
+    screen.getByText("Role", { selector: "summary" }),
+  );
+});

@@ -24,9 +24,13 @@ const mocks = vi.hoisted(() => ({
   verify: vi.fn(),
   invalidate: vi.fn(),
   login: vi.fn(),
+  replace: vi.fn(),
   verified: undefined as undefined | ((result: { proof: string }) => void),
   verificationSettled: undefined as undefined | (() => void),
   completed: undefined as undefined | (() => void),
+}));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ replace: mocks.replace }),
 }));
 vi.mock("./actions", () => ({
   invitationSignIn: mocks.login,
@@ -172,6 +176,7 @@ it("shows reusable sign-in access only after completed tutee account review", as
     screen.queryByRole("button", { name: en.accountInvitation.accept }),
   ).toBeNull();
   expect(mocks.complete).not.toHaveBeenCalled();
+  expect(mocks.replace).not.toHaveBeenCalled();
 });
 it("shows exact staged answers and consent separately from canonical account identity before acceptance", async () => {
   render(view());
@@ -362,4 +367,46 @@ it("does not attach a late review to a different invitation or a reopened flow",
   await screen.findByText("Current Account");
   expect(screen.queryByText("Late private identity")).toBeNull();
   expect(mocks.complete).not.toHaveBeenCalled();
+});
+
+it("auto-navigates to /student strictly on newly completed confirmed TUTEE flows without gates", async () => {
+  mocks.inspect
+    .mockResolvedValueOnce(info)
+    .mockResolvedValueOnce({ ...info, completed: true });
+  render(view());
+  await screen.findByText("Canonical Account");
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.submit(
+    screen
+      .getByRole("button", { name: en.accountInvitation.accept })
+      .closest("form")!,
+  );
+  await act(async () => mocks.completed!());
+  await waitFor(() => expect(mocks.replace).toHaveBeenCalledWith("/student"));
+});
+
+it("omits empty optional fields and tucks policyRevision inside a collapsed disclosure in InvitationSignupReview", async () => {
+  mocks.inspect.mockResolvedValue({
+    ...info,
+    signupRequest: {
+      ...staged,
+      answers: {
+        ...staged.answers,
+        preferredName: "",
+        alternativeNames: "",
+        phone: "",
+        secondChoiceId: undefined,
+      },
+    },
+  });
+  render(view());
+  const review = await screen.findByRole("region", {
+    name: en.signupEditing.replacementReview,
+  });
+  expect(within(review).getByText("Exact saved consent")).toBeTruthy();
+  expect(within(review).queryByText(en.signupEditing.submittedPreferredName)).toBeNull();
+  expect(within(review).queryByText(en.public.signup.fields.phone)).toBeNull();
+  const details = review.querySelector("details");
+  expect(details?.open).toBe(false);
+  expect(details?.textContent).toContain("saved-policy");
 });

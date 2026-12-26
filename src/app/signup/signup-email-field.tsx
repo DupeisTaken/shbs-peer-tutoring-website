@@ -1,9 +1,17 @@
 "use client";
 
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type Ref,
+} from "react";
 import { useTranslations } from "next-intl";
 import { FieldRequirement } from "~/app/_components/field-requirement";
 import { FieldError } from "~/app/_components/ui/form-validation";
+import { shouldIgnorePopoverEscape } from "~/app/_components/popover-escape";
 import { useClampedPopover } from "~/app/_components/use-clamped-popover";
 
 /** A focusable field label exposes guidance without making the resting form taller. */
@@ -14,6 +22,7 @@ export function SignupEmailField({
   readOnly = false,
   invalid = false,
   errorMessage,
+  inputRef,
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -21,6 +30,7 @@ export function SignupEmailField({
   readOnly?: boolean;
   invalid?: boolean;
   errorMessage?: string;
+  inputRef?: Ref<HTMLInputElement>;
 }) {
   const t = useTranslations();
   const id = useId();
@@ -56,17 +66,33 @@ export function SignupEmailField({
   // just because the pointer or keyboard focus is still on the trigger.
   useEffect(() => {
     if (!open) return;
+    const root = rootRef.current;
     const outside = (event: PointerEvent) => {
-      if (!rootRef.current?.contains(event.target as Node)) setMode("closed");
+      if (!root?.contains(event.target as Node)) setMode("closed");
     };
     const escape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setMode("closed");
+      if (shouldIgnorePopoverEscape(root, event)) return;
+      setMode("closed");
+    };
+    const leave = () => {
+      if (!root?.contains(document.activeElement))
+        setMode((current) => (current === "transient" ? "closed" : current));
+    };
+    const focusOut = (event: FocusEvent) => {
+      const nextTarget = event.relatedTarget;
+      if (!(nextTarget instanceof Node) || !root?.contains(nextTarget)) {
+        setMode("closed");
+      }
     };
     document.addEventListener("pointerdown", outside);
     document.addEventListener("keydown", escape);
+    root?.addEventListener("mouseleave", leave);
+    root?.addEventListener("focusout", focusOut);
     return () => {
       document.removeEventListener("pointerdown", outside);
       document.removeEventListener("keydown", escape);
+      root?.removeEventListener("mouseleave", leave);
+      root?.removeEventListener("focusout", focusOut);
     };
   }, [open]);
 
@@ -91,20 +117,7 @@ export function SignupEmailField({
           <FieldRequirement state="required" />
         </span>
       ) : (
-        <div
-          ref={rootRef}
-          className="relative"
-          onMouseLeave={() => {
-            if (!rootRef.current?.contains(document.activeElement))
-              setMode((current) =>
-                current === "transient" ? "closed" : current,
-              );
-          }}
-          onBlur={(event) => {
-            if (!event.currentTarget.contains(event.relatedTarget))
-              setMode("closed");
-          }}
-        >
+        <div ref={rootRef} className="relative">
           <button
             type="button"
             disabled={disabled}
@@ -126,7 +139,7 @@ export function SignupEmailField({
               aria-hidden="true"
               viewBox="0 0 20 20"
               fill="none"
-              className="h-4 w-4 shrink-0 text-slate-400"
+              className="h-4 w-4 shrink-0 text-slate-500"
             >
               <circle
                 cx="10"
@@ -146,7 +159,7 @@ export function SignupEmailField({
             id={helpId}
             role="tooltip"
             hidden={!open}
-            className="absolute bottom-full left-0 z-30 w-72 max-w-[calc(100vw-2rem)] pb-2 data-[placement=below]:top-full data-[placement=below]:bottom-auto data-[placement=below]:pt-2 data-[placement=below]:pb-0"
+            className="absolute bottom-full start-0 z-30 w-72 max-w-[calc(100vw-2rem)] pb-2 data-[placement=below]:top-full data-[placement=below]:bottom-auto data-[placement=below]:pt-2 data-[placement=below]:pb-0"
           >
             <div className="rounded-lg border border-slate-200 bg-white p-3 text-sm leading-relaxed text-slate-600 shadow-lg">
               {t("survey.emailHelp")}
@@ -155,8 +168,10 @@ export function SignupEmailField({
         </div>
       )}
       <input
+        ref={inputRef}
         type="email"
         autoComplete="email"
+        spellCheck={false}
         aria-labelledby={labelId}
         aria-invalid={invalid || undefined}
         aria-describedby={describedBy}

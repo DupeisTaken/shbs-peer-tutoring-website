@@ -154,8 +154,8 @@ export default async function AdminHome() {
       )}
 
       {/* KPI tiles + the two proportion visualizations. */}
-      <div className="grid gap-4 lg:grid-cols-3">
-        <div className="grid grid-cols-2 gap-3 sm:gap-4">
+      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+        <div className="grid min-w-0 grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4 md:col-span-2 xl:col-span-1 xl:grid-cols-2">
           <Kpi
             label={t("admin.dashboard.stats.pairings")}
             value={pairings.length}
@@ -179,7 +179,7 @@ export default async function AdminHome() {
           />
         </div>
 
-        <section className="card p-4 text-center sm:p-5 sm:text-left">
+        <section className="card min-w-0 p-4 text-center sm:p-5 sm:text-start">
           <h2 className="section-title">
             {t("admin.dashboard.attendance.title")}
           </h2>
@@ -213,7 +213,7 @@ export default async function AdminHome() {
           />
         </section>
 
-        <section className="card p-4 text-center sm:p-5 sm:text-left">
+        <section className="card min-w-0 p-4 text-center sm:p-5 sm:text-start">
           <h2 className="section-title">{t("admin.dashboard.pipeline.title")}</h2>
           <p className="mt-1 mb-4 text-3xl font-bold text-slate-900 tabular-nums">
             {activeTutees}{" "}
@@ -384,12 +384,12 @@ function Kpi({
   return (
     <Link
       href={href}
-      className={`card flex min-h-28 flex-col justify-between p-3 text-center transition hover:shadow-md sm:p-4 sm:text-left ${
+      className={`card focus-visible:ring-focus-ring flex min-h-28 min-w-0 flex-col justify-between p-3 text-center [overflow-wrap:anywhere] transition hover:shadow-md focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden sm:p-4 sm:text-start ${
         highlight ? "ring-2 ring-amber-300" : ""
       }`}
     >
-      <p className="eyebrow">{label}</p>
-      <p className="mt-2 text-3xl font-bold text-slate-900 tabular-nums">
+      <p className="eyebrow min-w-0 [overflow-wrap:anywhere]">{label}</p>
+      <p className="mt-2 text-3xl font-bold [overflow-wrap:anywhere] text-slate-900 tabular-nums">
         {value}
       </p>
     </Link>

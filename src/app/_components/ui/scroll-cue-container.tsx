@@ -417,7 +417,7 @@ export function ScrollCueContainer({
         <div
           aria-hidden="true"
           data-scroll-focus-ring=""
-          className="ring-accent-500 pointer-events-none absolute inset-0 z-30 rounded-[inherit] opacity-0 ring-2 ring-inset transition-opacity duration-100 group-has-[>[data-scroll-viewport]:focus-visible]/scroll:opacity-100 forced-colors:hidden"
+          className="ring-focus-ring pointer-events-none absolute inset-0 z-30 rounded-[inherit] opacity-0 ring-2 ring-inset transition-opacity duration-100 group-has-[>[data-scroll-viewport]:focus-visible]/scroll:opacity-100 forced-colors:hidden"
         />
       )}
 
@@ -455,10 +455,10 @@ export function ScrollCueContainer({
           data-scroll-thumb=""
           className={`absolute top-0 left-1/2 w-1 -translate-x-1/2 rounded-full transition-colors duration-150 ease-out will-change-transform ${
             dragging
-              ? "bg-slate-900/55"
+              ? "bg-slate-900/65"
               : scrolling
-                ? "bg-slate-900/35 group-hover/rail:bg-slate-900/45!"
-                : "bg-slate-900/18 group-hover/scroll:bg-slate-900/30 group-hover/rail:bg-slate-900/45!"
+                ? "bg-slate-900/50 group-hover/rail:bg-slate-900/60!"
+                : "bg-slate-900/25 group-hover/scroll:bg-slate-900/50 group-hover/rail:bg-slate-900/60!"
           }`}
         />
       </div>

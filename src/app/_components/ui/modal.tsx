@@ -16,8 +16,12 @@ import {
 import { createPortal } from "react-dom";
 import * as nextIntl from "next-intl";
 import { useIdentityChecking } from "../identity-curtain";
+import { isUnsavedChangesPromptSuppressed } from "../use-unsaved-changes-guard";
 import { ScrollCueContainer } from "./scroll-cue-container";
-import { promoteTopNotifications } from "./top-toast";
+import {
+  registerModalToastHost,
+  updateModalToastHost,
+} from "./top-toast";
 
 const FOOTER_ACTIONS_LABELS: Record<string, string> = {
   en: "Dialog actions",
@@ -30,6 +34,66 @@ const FOOTER_ACTIONS_LABELS: Record<string, string> = {
   el: "Ενέργειες διαλόγου",
 };
 
+type DiscardCopy = {
+  title: string;
+  description: string;
+  keep: string;
+  discard: string;
+};
+
+const DISCARD_CHANGES_LABELS: Record<string, DiscardCopy> = {
+  en: {
+    title: "Discard Unsaved Changes?",
+    description: "Closing now will discard your unsaved edits.",
+    keep: "Keep editing",
+    discard: "Discard changes",
+  },
+  zh: {
+    title: "放弃未保存的更改？",
+    description: "现在关闭将放弃尚未保存的编辑内容。",
+    keep: "继续编辑",
+    discard: "放弃更改",
+  },
+  es: {
+    title: "¿Descartar los cambios sin guardar?",
+    description: "Si cierras ahora, se descartarán los cambios sin guardar.",
+    keep: "Seguir editando",
+    discard: "Descartar cambios",
+  },
+  fr: {
+    title: "Ignorer les modifications non enregistrées ?",
+    description:
+      "Fermer maintenant supprimera vos modifications non enregistrées.",
+    keep: "Continuer la modification",
+    discard: "Ignorer les modifications",
+  },
+  de: {
+    title: "Ungespeicherte Änderungen verwerfen?",
+    description:
+      "Beim Schließen gehen Ihre ungespeicherten Änderungen verloren.",
+    keep: "Weiter bearbeiten",
+    discard: "Änderungen verwerfen",
+  },
+  ja: {
+    title: "未保存の変更を破棄しますか？",
+    description: "今閉じると、保存されていない編集内容が破棄されます。",
+    keep: "編集を続ける",
+    discard: "変更を破棄",
+  },
+  ko: {
+    title: "저장하지 않은 변경 사항을 버릴까요?",
+    description: "지금 닫으면 저장하지 않은 편집 내용이 사라집니다.",
+    keep: "계속 편집",
+    discard: "변경 사항 버리기",
+  },
+  el: {
+    title: "Απόρριψη μη αποθηκευμένων αλλαγών;",
+    description: "Αν κλείσετε τώρα, οι μη αποθηκευμένες αλλαγές θα χαθούν.",
+    keep: "Συνέχεια επεξεργασίας",
+    discard: "Απόρριψη αλλαγών",
+  },
+};
+
 const readModalLocale: () => string = (() => {
   try {
     return typeof nextIntl.useLocale === "function"
@@ -40,12 +104,12 @@ const readModalLocale: () => string = (() => {
   }
 })();
 
-type ModalFooterTranslator = {
-  (key: "uiPatterns.dialogActions"): string;
-  has?: (key: "uiPatterns.dialogActions") => boolean;
+type ModalTranslator = {
+  (key: string): string;
+  has?: (key: string) => boolean;
 };
 
-const readModalTranslations: () => ModalFooterTranslator | null = (() => {
+const readModalTranslations: () => ModalTranslator | null = (() => {
   try {
     return typeof nextIntl.useTranslations === "function"
       ? () => nextIntl.useTranslations()
@@ -55,30 +119,79 @@ const readModalTranslations: () => ModalFooterTranslator | null = (() => {
   }
 })();
 
+function readOptionalCatalogKey(
+  t: ModalTranslator | null,
+  key: string,
+): string | null {
+  if (!t) return null;
+  try {
+    if (typeof t.has === "function" && !t.has(key)) return null;
+    const label = t(key);
+    if (label && label !== key) return label;
+  } catch {
+    // Provider-less tests or missing keys fall back cleanly.
+  }
+  return null;
+}
+
+function useSafeModalLocale(): string {
+  try {
+    return readModalLocale();
+  } catch {
+    return "en";
+  }
+}
+
+function useSafeModalTranslations(): ModalTranslator | null {
+  try {
+    return readModalTranslations();
+  } catch {
+    return null;
+  }
+}
+
 function useModalFooterLabel(): string {
-  let locale = "en";
-  try {
-    locale = readModalLocale();
-  } catch {
-    locale = "en";
-  }
-  try {
-    const t = readModalTranslations();
-    if (
-      t &&
-      (typeof t.has !== "function" || t.has("uiPatterns.dialogActions"))
-    ) {
-      const label = t("uiPatterns.dialogActions");
-      if (label && label !== "uiPatterns.dialogActions") {
-        return label;
-      }
-    }
-  } catch {
-    // Provider-less tests or providers without messages fall back to FOOTER_ACTIONS_LABELS.
-  }
+  const locale = useSafeModalLocale();
+  const t = useSafeModalTranslations();
+  const translated = readOptionalCatalogKey(t, "uiPatterns.dialogActions");
+  if (translated) return translated;
   const primary = locale.trim().toLowerCase().split(/[-_]/)[0] ?? "en";
   return FOOTER_ACTIONS_LABELS[primary] ?? FOOTER_ACTIONS_LABELS.en!;
 }
+
+function useDiscardChangesLabels(): DiscardCopy {
+  const locale = useSafeModalLocale();
+  const t = useSafeModalTranslations();
+  const primary = locale.trim().toLowerCase().split(/[-_]/)[0] ?? "en";
+  const fallback = DISCARD_CHANGES_LABELS[primary] ?? DISCARD_CHANGES_LABELS.en!;
+  return {
+    title:
+      readOptionalCatalogKey(t, "uiPatterns.discardChangesTitle") ??
+      fallback.title,
+    description:
+      readOptionalCatalogKey(t, "uiPatterns.discardChangesBody") ??
+      fallback.description,
+    keep:
+      readOptionalCatalogKey(t, "uiPatterns.keepEditing") ?? fallback.keep,
+    discard:
+      readOptionalCatalogKey(t, "uiPatterns.discardChanges") ??
+      fallback.discard,
+  };
+}
+
+/**
+ * Opt-in dirty-close confirmation config for dialogs whose dismissal discards
+ * unsaved local edits. Callers with retained drafts should omit this prop so
+ * Close stays immediate, and callers must never treat committed-but-refresh-failed
+ * receipts as dirty drafts.
+ */
+export type DirtyCloseConfirmConfig = {
+  dirty: boolean;
+  title?: string;
+  description?: string;
+  keepLabel?: string;
+  discardLabel?: string;
+};
 
 const DialogWork = createContext<{
   busy: boolean;
@@ -105,7 +218,9 @@ export function useDialogBusy(): boolean {
 function isVisibleAndEnabled(element: HTMLElement): boolean {
   if (
     element.matches(':disabled, input[type="hidden"]') ||
-    element.closest("[hidden], [inert], dialog:not([open])")
+    element.closest(
+      '[hidden], [inert], [data-exiting="true"], [data-mandatory-gate-blocked], dialog:not([open])',
+    )
   )
     return false;
   for (
@@ -139,7 +254,8 @@ export function canReceiveReturnFocus(
   );
 }
 
-/** Wrap Tab within visible enabled controls, respecting native radio-group tab stops. */
+/** Wrap Tab within visible enabled controls, respecting native radio-group tab stops
+ * and hosted top-layer toasts without letting background recovery links bypass mandatory gates. */
 function containFocus(event: KeyboardEvent<HTMLDialogElement>) {
   if (event.key !== "Tab") return;
   const dialog = event.currentTarget;
@@ -150,6 +266,7 @@ function containFocus(event: KeyboardEvent<HTMLDialogElement>) {
     event.target.closest("dialog") !== dialog
   )
     return;
+  const mandatoryGate = dialog.hasAttribute("data-mandatory-gate");
   const candidates = [
     ...dialog.querySelectorAll<HTMLElement>(
       'button, input, select, textarea, a[href], summary, [tabindex], [contenteditable]:not([contenteditable="false"]), iframe, audio[controls], video[controls]',
@@ -159,6 +276,11 @@ function containFocus(event: KeyboardEvent<HTMLDialogElement>) {
       (el.tabIndex >= 0 ||
         (el.isContentEditable && el.getAttribute("tabindex") !== "-1")) &&
       el.closest("dialog") === dialog &&
+      !(
+        mandatoryGate &&
+        el.matches("a[href]") &&
+        el.closest("[data-toast-viewport]") !== null
+      ) &&
       isVisibleAndEnabled(el),
   );
   const stops = candidates.filter((el) => {
@@ -196,6 +318,8 @@ function containFocus(event: KeyboardEvent<HTMLDialogElement>) {
 export function NativeDialog({
   children,
   onClose,
+  onRequestClose,
+  confirmDirtyClose,
   busy = false,
   localBusy = false,
   preventClose = false,
@@ -207,8 +331,14 @@ export function NativeDialog({
   closeOnBackdrop = false,
   returnFocusFallback,
 }: {
-  children: ReactNode | ((busy: boolean) => ReactNode);
+  children:
+    | ReactNode
+    | ((busy: boolean, requestClose: () => void) => ReactNode);
   onClose: () => void;
+  /** Optional single close-request path shared by Escape, backdrop, and header Close controls. */
+  onRequestClose?: () => void;
+  /** Optional destructive-exit dirty confirmation; omit when closing retains drafts. */
+  confirmDirtyClose?: DirtyCloseConfirmConfig;
   busy?: boolean;
   /** Locks this dialog's own aria-busy, close guard, focus recovery, and render prop without propagating to ancestor DialogWork. */
   localBusy?: boolean;
@@ -225,10 +355,18 @@ export function NativeDialog({
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const returnFocusFallbackNow = useRef(returnFocusFallback);
+  const dismissibleNow = useRef(dismissible);
+  const discardLabels = useDiscardChangesLabels();
   // Commit the latest target getter without restarting the native dialog lifetime.
   useLayoutEffect(() => {
     returnFocusFallbackNow.current = returnFocusFallback;
   }, [returnFocusFallback]);
+  useLayoutEffect(() => {
+    dismissibleNow.current = dismissible;
+    if (ref.current?.open) {
+      updateModalToastHost(ref.current, { dismissible });
+    }
+  }, [dismissible]);
   const [writes, setWrites] = useState<ReadonlySet<string>>(() => new Set());
   const register = useCallback((id: string) => {
     setWrites((current) => new Set(current).add(id));
@@ -245,23 +383,62 @@ export function NativeDialog({
   const checkingIdentity = useIdentityChecking();
   const blockClose =
     !dismissible || dialogBusy || preventClose || checkingIdentity;
+  const [confirmingDiscard, setConfirmingDiscard] = useState(false);
+  const dirtyPromptSuppressed = isUnsavedChangesPromptSuppressed();
+  const dirtyCloseActive = Boolean(
+    confirmDirtyClose?.dirty && !dirtyPromptSuppressed,
+  );
+  if (confirmingDiscard && !dirtyCloseActive) {
+    setConfirmingDiscard(false);
+  }
+  const showDiscardConfirm =
+    confirmingDiscard && dirtyCloseActive && !blockClose;
+  const performClose = onRequestClose ?? onClose;
+  const requestClose = useCallback(() => {
+    // (4) Pending writes, mandatory gates, and identity verification block dismissal.
+    if (blockClose) return;
+    // (3) Topmost nested discard confirmation owns dismissal while open.
+    if (showDiscardConfirm) return;
+    // (1) Authoritative identity discard bypasses dirty prompt.
+    // (5) Dirty destructive exit opens one confirmation while retained-draft Close stays immediate.
+    if (confirmDirtyClose?.dirty && !isUnsavedChangesPromptSuppressed()) {
+      setConfirmingDiscard(true);
+      return;
+    }
+    performClose();
+  }, [blockClose, showDiscardConfirm, confirmDirtyClose?.dirty, performClose]);
   const context = useMemo(
     () => ({ busy: effectiveBusy, register }),
     [effectiveBusy, register],
   );
+  const unregisterToastHostRef = useRef<(() => void) | null>(null);
+  const releaseToastHost = useCallback(() => {
+    const unregister = unregisterToastHostRef.current;
+    unregisterToastHostRef.current = null;
+    unregister?.();
+  }, []);
+  // Move the shared toast host out of this <dialog> synchronously before React
+  // removes the <dialog> node from the DOM on unmount (single idempotent path).
+  useLayoutEffect(() => () => releaseToastHost(), [releaseToastHost]);
   useEffect(() => {
     const trigger = document.activeElement as HTMLElement | null;
     // Keep the parent before a child write can remove its opener from the DOM.
     const parentDialog = trigger?.closest<HTMLDialogElement>("dialog");
     const dialog = ref.current;
     dialog?.showModal();
-    // Keep top-layer notifications stacked above the newly opened modal dialog.
-    promoteTopNotifications();
     const autofocus = dialog?.querySelector<HTMLElement>(
       "[data-dialog-autofocus]:not(:disabled)",
     );
     (autofocus ?? dialog)?.focus();
+    // Host and promote top-layer notifications inside the topmost open modal
+    // <dialog> so toasts remain non-inert (HTML §6.3.1) above the backdrop.
+    if (dialog) {
+      unregisterToastHostRef.current = registerModalToastHost(dialog, {
+        dismissible: dismissibleNow.current,
+      });
+    }
     return () => {
+      releaseToastHost();
       const active = document.activeElement;
       // A replacement surface may already own focus. The last resort below
       // must not take it back from another connected control or dialog.
@@ -284,7 +461,7 @@ export function NativeDialog({
         if (canReceiveReturnFocus(fallback)) fallback.focus();
       }
     };
-  }, []);
+  }, [releaseToastHost]);
   useEffect(() => {
     const active = document.activeElement;
     if (
@@ -305,6 +482,7 @@ export function NativeDialog({
         ref={ref}
         tabIndex={-1}
         data-tone={tone === "warning" ? "warning" : undefined}
+        data-mandatory-gate={dismissible ? undefined : ""}
         data-identity-checking={checkingIdentity ? "" : undefined}
         inert={checkingIdentity}
         aria-hidden={checkingIdentity || undefined}
@@ -316,6 +494,8 @@ export function NativeDialog({
         // be non-cancellable. The key/cancel handlers cover older browsers.
         closedby={blockClose ? "none" : "closerequest"}
         onKeyDown={(event) => {
+          // (2) Innermost popover Escape or already-handled key takes precedence.
+          if (event.defaultPrevented) return;
           // Repeated Escape requests can produce a non-cancellable native close.
           // Suppress the key's default action while this dialog owns pending work
           // or is concealed behind the privacy curtain.
@@ -405,19 +585,51 @@ export function NativeDialog({
         onCancel={(event) => {
           if (event.target !== event.currentTarget) return;
           event.preventDefault();
-          if (!blockClose) onClose();
+          requestClose();
         }}
         onClick={(event) => {
-          if (
-            closeOnBackdrop &&
-            !blockClose &&
-            event.target === event.currentTarget
-          )
-            onClose();
+          if (closeOnBackdrop && event.target === event.currentTarget) {
+            requestClose();
+          }
         }}
         className={className}
       >
-        {typeof children === "function" ? children(dialogBusy) : children}
+        {typeof children === "function"
+          ? children(dialogBusy, requestClose)
+          : children}
+        {showDiscardConfirm && (
+          <Modal
+            title={confirmDirtyClose?.title ?? discardLabels.title}
+            description={
+              confirmDirtyClose?.description ?? discardLabels.description
+            }
+            tone="warning"
+            busy={false}
+            onClose={() => setConfirmingDiscard(false)}
+            footer={
+              <>
+                <button
+                  type="button"
+                  data-dialog-autofocus
+                  className="btn-secondary min-h-11 lg:min-h-10"
+                  onClick={() => setConfirmingDiscard(false)}
+                >
+                  {confirmDirtyClose?.keepLabel ?? discardLabels.keep}
+                </button>
+                <button
+                  type="button"
+                  className="btn-danger min-h-11 lg:min-h-10"
+                  onClick={() => {
+                    setConfirmingDiscard(false);
+                    performClose();
+                  }}
+                >
+                  {confirmDirtyClose?.discardLabel ?? discardLabels.discard}
+                </button>
+              </>
+            }
+          />
+        )}
       </dialog>
     </DialogWork.Provider>,
     document.body,
@@ -433,9 +645,12 @@ export function Modal({
   children,
   footer,
   onClose,
+  onRequestClose,
+  confirmDirtyClose,
   busy = false,
   preventClose = false,
   dismissible = true,
+  closeOnBackdrop = false,
   wide = false,
   tone = "default",
   returnFocusFallback,
@@ -447,9 +662,12 @@ export function Modal({
   children?: ReactNode;
   footer: ReactNode;
   onClose: () => void;
+  onRequestClose?: () => void;
+  confirmDirtyClose?: DirtyCloseConfirmConfig;
   busy?: boolean;
   preventClose?: boolean;
   dismissible?: boolean;
+  closeOnBackdrop?: boolean;
   wide?: boolean;
   tone?: "default" | "warning";
   returnFocusFallback?: () => HTMLElement | null;
@@ -465,8 +683,11 @@ export function Modal({
       busy={busy}
       preventClose={preventClose}
       dismissible={dismissible}
+      closeOnBackdrop={closeOnBackdrop}
       tone={tone}
       onClose={onClose}
+      onRequestClose={onRequestClose}
+      confirmDirtyClose={confirmDirtyClose}
       returnFocusFallback={returnFocusFallback}
       className={`card fixed inset-0 m-auto max-h-[90dvh] w-[calc(100%_-_2rem)] overflow-hidden p-0 backdrop:bg-slate-900/50 open:flex open:flex-col ${warning ? "warning-surface" : "shadow-xl"} ${wide ? "max-w-2xl" : "max-w-md"}`}
     >

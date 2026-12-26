@@ -1,7 +1,8 @@
 {
   "helpNav": {
     "title": "도움말 센터",
-    "downloads": "PDF 설명서"
+    "downloads": "PDF 설명서",
+    "guideCount": "가이드 {count}개"
   },
   "recoveryWorkflow": {
     "adoptionPending": "신청서가 저장되었습니다. 이메일 확인을 완료해 주세요. 이전 초안을 연결하는 데 도움이 필요하면 운영진에게 알려 주세요.",
@@ -189,7 +190,7 @@
     "warningPopupHoldNote": "제출하면 관리자 검토가 완료될 때까지 이 세션의 봉사 시간이 0으로 설정되며, 본인과 관리자 모두에게 알림이 전송됩니다.",
     "warningPopupQuestion": "정말 제출하시겠습니까?",
     "warningPopupEdit": "수정",
-    "warningPopupSubmit": "제출",
+    "warningPopupSubmit": "그래도 제출",
     "warningReason": {
       "stale_cohort_version": "출석을 기록하는 동안 이 세션의 날짜 일정이 변경되었습니다.",
       "source_changed": "연결된 페어링 명단 또는 주간 일정이 변경되었습니다.",
@@ -262,8 +263,14 @@
     "excuseAfterMoreWillAwardRed": "이번 사유 결석 후 {count}회 더 사유 결석하면 레드카드가 발급됩니다. 가능하면 일정을 변경해 보세요.",
     "excuseAfterMoreWillAwardRedIfApproved": "이 마감 후 결석 신청이 승인되면 이후 {count}회 더 사유 결석하면 레드카드가 발급됩니다. 가능하면 일정을 변경해 보세요.",
     "excuseAfterMoreWillAwardRedAfterStart": "이 마감 후 결석 신청이 승인되면 이후 {count}회 더 사유 결석하면 레드카드가 발급됩니다.",
-    "dateAfterQuarterEnd": "분기 종료일({date}) 이전 날짜를 선택하세요.",
-    "extraQuarterEndHelp": "분기가 {date}에 종료됩니다. 추가 세션은 이 날짜까지 예약해야 합니다."
+    "dateAfterQuarterEnd": "기간 종료일({date}) 이전의 날짜를 선택하세요.",
+    "extraQuarterEndHelp": "현재 기간은 {date}에 종료됩니다. 추가 세션은 이 날짜 이전으로 예약해야 합니다.",
+    "durationMinutes": "{minutes}분",
+    "dateAfterPeriodEnd": "{date}(현재 튜터링 기간 종료일) 이전 날짜를 선택하세요.",
+    "extraPeriodEndHelp": "이번 기간의 추가 세션은 {date} 이전에 예약해야 합니다.",
+    "emptyFiltered": "이 필터와 일치하는 세션이 없습니다.",
+    "showAllSessions": "모든 세션 보기",
+    "historicalRequests": "이전 일정 요청"
   },
   "nextRecruitment": {
     "savedForTarget": "{name}의 시작 시간을 저장했습니다.",
@@ -522,7 +529,8 @@
     "savesAutomatically": "변경 사항이 자동으로 저장됩니다",
     "edit": "세부 정보 편집",
     "editTitle": "{tutor} · {subject}",
-    "refreshFailed": "변경 사항이 저장되었습니다. 다음 변경 전에 과목 기록을 새로 고침하세요."
+    "refreshFailed": "변경 사항이 저장되었습니다. 다음 변경 전에 과목 기록을 새로 고침하세요.",
+    "summaryLine": "자격 {qualified} · 가능 {willing} · 불가 {unwilling} · 미설정 {unknown}"
   },
   "messaging": {
     "privacyTitle": "비공개 메시지",
@@ -607,7 +615,14 @@
     "cancelReply": "답장 취소",
     "replyDraftHelp": "이전 초안은 유지됩니다. 취소해도 이 답장 초안은 현재 페이지에 유지됩니다.",
     "permissionsDestination": "프로그램 설정의 메시지 권한",
-    "privacyDetails": "이전 메시지 안내"
+    "privacyDetails": "이전 메시지 안내",
+    "newMessageJump": "새 메시지",
+    "filterAll": "전체",
+    "filterUnread": "읽지 않음",
+    "filterLabel": "메시지 필터",
+    "emptyUnread": "읽지 않은 메시지가 없습니다.",
+    "replyExcerptLabel": "답장 대상:",
+    "reviewOpened": "감독 검토를 위해 메시지를 열었습니다."
   },
   "common": {
     "cancel": "취소",
@@ -855,7 +870,9 @@
     "availability": {
       "title": "내 가능한 시간",
       "help": "수업 가능한 시간대를 표시하세요. 코디네이터가 일정을 잡는 데 활용합니다.",
-      "edit": "가능한 시간 수정"
+      "edit": "가능한 시간 수정",
+      "summarySlots": "{count}개 시간대 선택됨",
+      "summaryWorkloadLabel": "선호 최대치"
     },
     "attendance": {
       "title": "출석 제출",
@@ -942,7 +959,9 @@
       "delete": "삭제",
       "searchTutees": "학생 검색",
       "selectedTutees": "{count}명 선택됨",
-      "removeSelected": "{name} 선택 해제"
+      "removeSelected": "{name} 선택 해제",
+      "searchPairings": "매칭 검색",
+      "searchPlaceholder": "튜터, 튜티, 과목 또는 교실"
     },
     "tutors": {
       "title": "튜터 명단",
@@ -1701,7 +1720,13 @@
       "exemptInactive": "비활성",
       "markAllPresent": "미기록 모두 출석으로 표시",
       "periodCurrentBadge": "현재: {period}",
-      "countStatus": "{status}: {count}"
+      "countStatus": "{status}: {count}",
+      "codes": {
+        "present": "출",
+        "excusedAbsent": "공",
+        "unexcusedAbsent": "결",
+        "exempt": "면"
+      }
     },
     "timeslots": {
       "title": "시간대",
@@ -1844,7 +1869,8 @@
       "editSharedRule": "수정",
       "editSharedPeriods": "시간대 수정 ({count})",
       "manageTimeSlots": "시간대 편집",
-      "toggleSlotAvailability": "시간대를 클릭하면 이 교실의 허용 시간대를 바로 맞춤 설정할 수 있습니다."
+      "toggleSlotAvailability": "시간대를 클릭하면 이 교실의 허용 시간대를 바로 맞춤 설정할 수 있습니다.",
+      "timePlaceholder": "HH:MM"
     },
     "courses": {
       "title": "과목 및 수준",
@@ -1975,7 +2001,7 @@
         "bodyPlaceholder": "Markdown으로 정책 작성…",
         "notTranslated": "아직 번역되지 않음",
         "notTranslatedShort": "미번역",
-        "slugLabel": "슬러그",
+        "slugLabel": "정책 식별자",
         "lastEdited": "· Markdown · 마지막 편집: {date}",
         "editedBy": "{who} 편집",
         "saving": "저장 중…",
@@ -2761,7 +2787,9 @@
       "compactHelp": "여기에서 미완료 작업을 확인하세요. 각 요청은 개별적으로 검토하고 저장합니다.",
       "confirmScheduleEffective": "{subject} 일정을 「{slot}」(으)로 변경할까요? {date} 이전의 예정 세션은 그대로 유지되며 새 시간대는 {date}부터 적용됩니다. 대상 예정 세션은 일정에서 이동할 수 있습니다.",
       "awaitingVoteCount": "투표 대기 ({count})",
-      "readyForDecisionCount": "의장 결정 대기 ({count})"
+      "readyForDecisionCount": "의장 결정 대기 ({count})",
+      "overdueAttendance": "출석 미등록 세션 {count}건",
+      "pendingReschedules": "응답 대기 중인 일정 요청 {count}건"
     },
     "activate": {
       "title": "참여 여부 확인",
@@ -2863,7 +2891,10 @@
       "rejectLateExcuseOption": "무단 결석 (마감 후 신청 거절)",
       "lateExcusePendingSummary": "튜티가 마감 후 결석 신청을 제출함 (결정 대기)",
       "selfExcusedSummary": "튜티가 사유 결석을 제출함",
-      "selfExcuseHelp": "사유 결석은 튜티가 일정에서 직접 제출합니다. 제출된 사유 결석이 없으면 여기에서는 출석 또는 무단 결석만 선택할 수 있습니다."
+      "selfExcuseHelp": "사유 결석은 튜티가 일정에서 직접 제출합니다. 제출된 사유 결석이 없으면 여기에서는 출석 또는 무단 결석만 선택할 수 있습니다.",
+      "setStartNow": "시작 시간을 현재 시각으로 설정",
+      "setEndNow": "종료 시간을 현재 시각으로 설정",
+      "recordNextOverdue": "다음 미등록 세션 기록"
     },
     "pairings": {
       "loading": "불러오는 중…",
@@ -3325,7 +3356,8 @@
       "title": "알림",
       "markAllRead": "모두 읽음으로 표시",
       "empty": "아직 없습니다.",
-      "unreadLabel": "{title} (읽지 않음 {count}건)"
+      "unreadLabel": "{title} (읽지 않음 {count}건)",
+      "unread": "읽지 않음"
     },
     "signOut": {
       "label": "로그아웃"
@@ -3408,7 +3440,15 @@
     "addLanguageName": "이름 (예: Français)",
     "addLanguageBtn": "언어 추가",
     "newLanguageHint": "새 언어는 숨김 상태로 추가되며 번역이 준비되면 활성화할 수 있습니다.",
-    "back": "뒤로"
+    "back": "뒤로",
+    "filterLabel": "문자열 필터",
+    "filterAll": "전체",
+    "filterUntranslated": "미번역",
+    "filterEdited": "수정됨",
+    "clearSearch": "지우기",
+    "resetKey": "{key} 초기화",
+    "tooManyMatches": "일치하는 {total}개 중 {shown}개를 표시합니다. 더 보려면 검색어나 필터를 좁혀 주세요.",
+    "languageSaved": "언어 설정이 저장되었습니다."
   },
   "account": {
     "title": "계정",
@@ -3433,7 +3473,8 @@
       "notifications": "알림",
       "access": "접근 및 멤버십",
       "membership": "멤버십 및 접근"
-    }
+    },
+    "usernameManagedByStaff": "사용자 이름 — 운영진 관리"
   },
   "crew": {
     "brand": "{team} · 순찰조",
@@ -3475,7 +3516,16 @@
         "reasonLabel": "탈퇴 사유"
       },
       "statusLabel": "순찰조 상태",
-      "noteLabel": "순찰 메모"
+      "noteLabel": "순찰 메모",
+      "recordedAt": "{time} 기록됨",
+      "creditHint": "마지막 인정 순찰 이후 20분이 지나지 않았습니다. 다음 인정 시간은 약 {time}에 열리며, 관찰 기록은 언제든 제출할 수 있습니다.",
+      "manageInAccount": "계정 설정에서 순찰 멤버십 관리",
+      "membership": {
+        "title": "순찰 멤버십",
+        "statusActive": "활동 중인 순찰 멤버",
+        "statusOptedOut": "순찰대 탈퇴함",
+        "statusInactive": "비활성 순찰 멤버"
+      }
     }
   },
   "suspended": {
@@ -3618,7 +3668,15 @@
     "retryRead": "새로고침 재시도",
     "identityReadFailed": "계정 권한을 불러오지 못했습니다. 번역을 편집하기 전에 다시 시도하세요.",
     "rejectConfirmTitle": "번역 초안을 거절할까요?",
-    "rejectConfirmHelp": "이 초안을 게시하지 않고 거절할까요? 초안은 기록에 남으며 게시된 문구는 변경되지 않습니다."
+    "rejectConfirmHelp": "이 초안을 게시하지 않고 거절할까요? 초안은 기록에 남으며 게시된 문구는 변경되지 않습니다.",
+    "englishSource": "영어 원문",
+    "currentLive": "현재 게시 내용",
+    "proposedDraft": "제안된 초안",
+    "notSet": "설정되지 않음",
+    "previewMarkdown": "Markdown 미리보기",
+    "hidePreview": "미리보기 숨기기",
+    "editText": "편집",
+    "draftApproved": "초안이 게시되었습니다."
   },
   "workflows": {
     "interviewsDisabledHistory": "면접 기능이 비활성화되어 있습니다. 기존 기록은 계속 확인할 수 있으며, 완료를 기록하려면 면접을 활성화하세요.",
@@ -3824,7 +3882,9 @@
     "requestIncomplete": "등록 미완료",
     "requestConfirmed": "신청 확정",
     "incompleteHelp": "이메일 인증 또는 최종 계정 확인이 아직 필요합니다.",
-    "phoneReview": "전화: {phone}"
+    "phoneReview": "전화: {phone}",
+    "wrongEmailAction": "이메일이 잘못되었나요? 돌아가서 수정",
+    "wrongEmailNotice": "돌아가도 입력한 내용은 유지되므로 이메일을 수정해 다시 제출할 수 있습니다. 이전 미인증 신청은 만료될 때까지 유효합니다."
   },
   "workflow": {
     "actionFailed": "이 작업을 확인할 수 없습니다. 작성 중인 초안은 유지됩니다.",
@@ -3930,7 +3990,7 @@
     "approve": "신청 승인",
     "deny": "신청 반려",
     "denyConsequences": "현재 신청서나 튜터 배정을 변경하지 않고 이 요청을 종료합니다. 학생과 관련 튜터에게 알림이 전송됩니다.",
-    "approveAbortConsequences": "승인하면 이번 분기 전체 동안 이 학생의 참여가 종료되고 모든 튜터 배정이 해제되며 이 신청서가 영구 종료됩니다. 같은 분기 내 추가 신청이 차단되며 되돌릴 수 없습니다.",
+    "approveAbortConsequences": "승인하면 현재 기간 전체에 대한 이 튜티의 참여가 종료되고 모든 튜터 배정이 해제되며 요청이 영구적으로 닫힙니다. 같은 기간 내 재신청은 차단됩니다. 이 작업은 되돌릴 수 없습니다.",
     "approveScheduleConsequences": "이 매칭만 해제하고 해당 과목을 원래 우선순위로 매칭 대기로 되돌립니다. 다른 매칭은 유지됩니다.",
     "legacyRequests": "운영진 입력 / 이전 신청서",
     "policySetupTitle": "참여 정책이 준비되지 않았습니다",
@@ -3952,7 +4012,8 @@
       "applyAbort": "이번 학기 중도 포기 신청",
       "abortConsequences": "이번 학기 남은 기간 동안 튜터링에서 하차하도록 요청합니다. 운영진이 승인할 때까지 현재 세션은 계속됩니다. 승인되면 매칭이 종료되고 튜터에게 알림이 전송되며 이번 학기에는 다시 신청할 수 없습니다.",
       "approveAbortConsequences": "승인하면 이번 학기 전체 동안 이 학생의 참여가 종료되고 모든 튜터 배정이 해제되며 이 신청서가 영구 종료됩니다. 같은 학기 내 추가 신청이 차단되며 되돌릴 수 없습니다.",
-      "legacyWithdrawalHelp": "이번 학기의 모든 튜터링에서 하차하도록 운영진에게 요청할 수 있습니다. 승인 전까지 참여 상태는 유지되며, 승인 후에는 같은 학기에 다시 신청할 수 없습니다."
+      "legacyWithdrawalHelp": "이번 학기의 모든 튜터링에서 하차하도록 운영진에게 요청할 수 있습니다. 승인 전까지 참여 상태는 유지되며, 승인 후에는 같은 학기에 다시 신청할 수 없습니다.",
+      "stateAborted": "이번 학기 탈퇴함"
     },
     "selfServiceSource": "셀프 서비스",
     "unknownSource": "이전 등록",
@@ -4517,7 +4578,7 @@
         "admin_batchUpdateRoomUnavailabilities": "여러 교실의 사용 불가 시간대 일괄 수정",
         "program_setSignupContactOptions": "신청 연락 방법 및 예시 변경",
         "program_setTimingSettings": "프로그램 마감 기한 및 시간 간격 변경",
-        "program_setPeriodEndDate": "현재 분기 종료일 설정 또는 해제"
+        "program_setPeriodEndDate": "현재 기간 종료일 설정 또는 해제"
       },
       "decisionRequestHelp": "'승인 및 적용'은 원래 신청을 거부하는 작업을 포함하여 제안된 작업을 실행합니다. '피드백과 함께 거부'는 이 제안을 거부하고 변경하지 않습니다. 어느 쪽이든 결정 사유를 메모에 작성하세요.",
       "confirmPassword": "계정 비밀번호 확인",
@@ -5632,6 +5693,19 @@
       "refreshFailed": "가능 시간은 저장되었지만 새로고침에 실패했습니다. 다시 시도해 최신 시간대를 확인하세요.",
       "multiSubjectHelp": "신청에 활성 과목이 {count}개 포함되어 있으므로 최소 {count}개의 시간대를 선택하세요.",
       "selectAtLeastForSubjects": "활성 과목 {count}개에 맞춰 활성 시간대를 최소 {count}개 이상 선택하세요."
+    },
+    "requestStatus": {
+      "pendingVerification": "이메일 인증 대기 중",
+      "awaitingAssignment": "튜터 배정 대기 중",
+      "partialAssignment": "{total}개 과목 중 {assigned}개 배정됨",
+      "assigned": "튜터 배정 완료"
+    },
+    "whatHappensNext": {
+      "title": "다음 단계",
+      "pendingVerification": "이메일을 인증하여 신청을 확정하고 매칭 대기 순서를 유지하세요.",
+      "awaitingAssignment": "운영진이 접수 순서대로 신청을 검토하여 과목과 시간이 맞는 튜터를 배정합니다. 배정이 완료되면 알림을 보내드립니다.",
+      "partialAssignment": "배정된 과목은 일정 탭에 표시됩니다. 나머지 신청 과목은 다른 튜터가 배정될 때까지 대기열에 유지됩니다.",
+      "assigned": "튜터가 주간 시간과 교실을 확정할 예정입니다. 예정된 세션은 일정 탭에 표시됩니다."
     }
   },
   "accountProfile": {
@@ -5713,7 +5787,9 @@
     "verifiedNotice": "인증되었습니다. 로그인, 계정 복구 또는 기본 주소로 사용할 수 있습니다.",
     "saved": "이메일 설정이 저장되었습니다.",
     "optional": "보조 이메일은 선택 사항입니다. 기본 이메일만으로 계정을 설정하고 이용할 수 있습니다.",
-    "bindingDisabled": "프로그램 관리자가 보조 이메일 연결을 비활성화했습니다. 기존 주소는 로그인, 계정 복구, 기본 주소로 변경하거나 삭제하는 데 사용할 수 있지만 여기서 새 주소를 추가하거나 인증할 수는 없습니다."
+    "bindingDisabled": "프로그램 관리자가 보조 이메일 연결을 비활성화했습니다. 기존 주소는 로그인, 계정 복구, 기본 주소로 변경하거나 삭제하는 데 사용할 수 있지만 여기서 새 주소를 추가하거나 인증할 수는 없습니다.",
+    "passwordRequiredToResend": "인증 코드를 다시 보내려면 위에서 현재 비밀번호를 다시 입력하세요.",
+    "focusPassword": "현재 비밀번호 입력으로 이동"
   },
   "emailPreferences": {
     "language": "이메일 언어",
@@ -5816,7 +5892,7 @@
     "loadError": "자격을 불러올 수 없습니다. 새로고침 후 다시 시도하세요.",
     "warningTitle": "이 자격이 없는 튜터를 배정할까요?",
     "warningHelp": "아래 불일치 내용을 검토하세요. 2초 기다린 후 명시적으로 확인하거나 취소하세요. 일반 배정 및 일정 규칙은 계속 적용됩니다.",
-    "checking": "배정 확인 중",
+    "checking": "배정을 확인하는 중…",
     "checkingHelp": "이 튜터의 기록된 과목 자격을 확인하는 중입니다.",
     "mismatch": "{tutor}님은 {subject}에 대한 승인된 자격이 없습니다.",
     "cancel": "취소",
@@ -5824,7 +5900,13 @@
     "wait": "{seconds}초 후 확인",
     "working": "배정 중…",
     "retry": "다시 검토",
-    "confirmationExpired": "이 확인이 만료되었습니다. 확인하기 전에 다시 검토하세요."
+    "confirmationExpired": "이 확인이 만료되었습니다. 확인하기 전에 다시 검토하세요.",
+    "checkingTitle": "배정 확인",
+    "willing": "희망함",
+    "unwilling": "희망 안 함",
+    "willingnessUnknown": "희망 여부 ?",
+    "mutualSlots": "공통 가능 시간 {count}개",
+    "matchingUnknown": "매칭 ?"
   },
   "qualificationRequests": {
     "completedCount": "({count}건 완료)",
@@ -6077,7 +6159,11 @@
     "scrollTable": "모든 열을 비교하려면 가로로 스크롤하세요.",
     "deleteMeeting": "회의를 삭제할까요?",
     "deleteMeetingHelp": "‘{title}’ 회의와 출석 기록을 삭제할까요? 이 작업은 되돌릴 수 없습니다.",
-    "attendanceFor": "{name}의 출석"
+    "attendanceFor": "{name}의 출석",
+    "discardChangesTitle": "저장하지 않은 변경 사항을 버리시겠습니까?",
+    "discardChangesBody": "지금 닫으면 저장하지 않은 수정 내용이 사라집니다.",
+    "keepEditing": "계속 편집",
+    "discardChanges": "변경 사항 버리기"
   },
   "tablePatterns": {
     "actions": "작업",
@@ -6240,7 +6326,8 @@
     "changed": "다른 세션에서 이 설정이 변경되었습니다. 다시 시도하기 전에 상태를 새로고침하세요.",
     "billingBoundary": "이 옵션을 꺼도 여기에서의 확인만 중단되며 Aliyun 결제 요금제는 변경되지 않습니다.",
     "privacy": "인증은 중국 본토의 Aliyun을 사용하여 기기 및 상호작용 신호를 처리합니다.",
-    "privacyLink": "개인정보 처리 안내"
+    "privacyLink": "개인정보 처리 안내",
+    "retryHint": "이 오류를 지우고 새 확인 절차를 위해 다시 제출할 수 있습니다."
   },
   "pastTutors": {
     "show": "이전 튜터 표시",
@@ -6542,7 +6629,7 @@
     "revision": "개정 {revision}",
     "title": "학적 정정",
     "intro": "계정이 없는 사람을 포함하여 참여자 기록의 과거 학적 증거를 정정합니다. 원본 기록과 현재 계정의 학적 정보는 분리되어 유지됩니다.",
-    "atomicHelp": "각 일괄 작업은 모든 기록을 함께 저장합니다. 오래된 기록, 소유권 충돌 또는 저장 실패가 발생하면 전체 배치가 변경되지 않습니다.",
+    "atomicHelp": "각 일괄 작업은 모든 기록을 함께 저장합니다. 다른 곳에서 변경되었거나 소유권 충돌이 있거나 저장할 수 없는 기록이 하나라도 있으면 전체 일괄 작업이 변경되지 않습니다.",
     "coordinatorHelp": "관리자와 대표는 변경 사항을 직접 적용합니다. 코디네이터는 관리자 승인을 요청합니다.",
     "csvTitle": "CSV로 정정",
     "csvHelp": "선택한 기록(또는 이 페이지)을 다운로드하고 recordId와 expectedFingerprint를 변경하지 않은 채 값을 수정하고 근거와 사유를 추가하세요. 최대 50행 / 256 KiB 업로드 가능. 알 수 없는 학년·연도는 \\N을 사용하세요. 이름은 기록 일치에 사용되지 않습니다.",
@@ -6564,7 +6651,7 @@
     "next": "다음",
     "page": "{page}페이지",
     "selected": "선택된 기록 ({count})",
-    "draftHelp": "학년이나 연도를 비워 두면 알 수 없음을 의미합니다. 현재 학년도가 아니라 증거가 설명하는 기간을 입력하세요. 다른 학제의 원문 학년도 입력할 수 있습니다. 새로고침해도 초안이나 버전은 덮어쓰지 않습니다.",
+    "draftHelp": "학년이나 연도를 비워 두면 알 수 없음을 의미합니다. 현재 학년도가 아니라 기록이 가리키는 시기를 입력하세요. 다른 학제의 학년 표기도 입력할 수 있습니다. 새로고침해도 저장하지 않은 수정 내용은 유지됩니다.",
     "rawGrade": "당시 학년(원문)",
     "schoolYear": "기준 학년도",
     "evidence": "정정 근거",
@@ -6821,7 +6908,8 @@
     "verifyEmailHelp": "이 초대를 계정에 연결하려면 이메일을 인증하세요.",
     "sendVerification": "인증 코드 보내기",
     "addAccess": "초대로 액세스 추가",
-    "addAccessHelp": "초대 코드를 입력해 기존 계정에 튜터, 순찰조 또는 관리 권한을 추가하세요."
+    "addAccessHelp": "초대 코드를 입력해 기존 계정에 튜터, 순찰조 또는 관리 권한을 추가하세요.",
+    "redeemCode": "초대 코드 사용"
   },
   "unsubscribe": {
     "title": "이메일 설정",
@@ -7115,7 +7203,8 @@
     "droppedEditPriorityWarning": "포기한 과목의 변경 사항을 저장하면 이 항목의 잠금이 해제되고 매칭 우선순위가 현재 시각으로 초기화됩니다.",
     "managedNotice": "최후의 수단 운영진 재정의: 가능하면 학생이 학생 워크스페이스에서 본인의 정보, 가능 시간 또는 미배정 과목을 직접 수정하도록 안내하세요. 일반 워크플로로 해결할 수 없는 경우에만 이 편집기를 사용하세요.",
     "managedReasonLabel": "운영진 재정의 사유",
-    "managedReasonPlaceholder": "학생의 직접 수정이나 일반 검토로 해결할 수 없었던 이유를 설명하세요"
+    "managedReasonPlaceholder": "학생의 직접 수정이나 일반 검토로 해결할 수 없었던 이유를 설명하세요",
+    "viewSavedPolicy": "저장된 정책 전문 보기"
   },
   "signupAppeal": {
     "title": "표시된 신청 검토",
@@ -7806,7 +7895,7 @@
     "reloadFailed": "희망을 다시 불러올 수 없습니다. 초안과 원본 버전은 유지됩니다.",
     "countHeading": "배정된 블록",
     "preferenceHeading": "희망 최대치",
-    "staffHelp": "이번 분기 대략적인 업무량입니다. 일정 대기 그룹을 포함해 유효한 저장 그룹은 1개로 계산되며, 그 외 배정은 개별 계산됩니다.",
+    "staffHelp": "현재 기간의 대략적인 담당량입니다. 유효한 저장 그룹은 일정 대기 중을 포함해 1회로 계산하며, 다른 배정은 별도로 계산합니다.",
     "confirmTitle": "희망 수업 수를 초과해 배정할까요?",
     "continue": "계속",
     "reviewAssignment": "수업 배정 시도",
@@ -7863,7 +7952,8 @@
     "room": "교실",
     "versionConflict": "저장된 교실 배정이 변경되었습니다. 다시 저장하기 전에 매칭을 다시 불러오세요.",
     "groupScope": "교실만 변경해도 통합 그룹 전체에 적용됩니다: {subjects}.",
-    "needsRoomReservations": "교실 필요 (예약 {count}건)"
+    "needsRoomReservations": "교실 필요 (예약 {count}건)",
+    "noMatches": "현재 필터 또는 검색 조건에 일치하는 매칭이 없습니다."
   },
   "tutorUpcoming": {
     "interviewsTitle": "다가오는 면접",
@@ -8551,7 +8641,7 @@
     "help": "{source}에서 {target}로 이어갈 튜터링을 선택하세요.",
     "deadline": "{time}({zone}) 전까지 참여하세요.",
     "remaining": "{minutes}분 남음",
-    "loading": "이전 배정 불러오는 중",
+    "loading": "이전 매칭을 불러오는 중…",
     "loadFailed": "이전 배정을 불러오지 못했습니다.",
     "refreshReadFailed": "최신 정보를 확인하지 못했습니다. 선택한 내용은 유지됩니다.",
     "retry": "다시 시도",
@@ -8681,7 +8771,7 @@
     "addExtra": "추가 수업 만들기",
     "sessionsHelp": "활성 매칭 또는 예정된 수업을 선택하여 45분 추가 수업을 계획하세요.",
     "openPairings": "매칭 보기",
-    "noExtraSource": "추가 수업을 만들려면 현재 분기의 활성 매칭이 필요합니다.",
+    "noExtraSource": "추가 세션을 추가하려면 현재 기간의 활성 매칭이 필요합니다.",
     "upcoming": "예정 및 미완료",
     "upcomingHelp": "항목 세 개를 표시합니다. 조치가 필요한 항목을 먼저, 그다음 가까운 예정 항목을 표시합니다. 출석이 기록되지 않은 종료된 수업과 결정 대기 중인 면접은 계속 표시됩니다.",
     "nothingUpcoming": "미완료 항목이 없습니다.",
@@ -8709,7 +8799,8 @@
       "reviewMeeting": "예정된 회의"
     },
     "moreAttendance": "미완료 수업이 더 있습니다. 불러온 수업의 출석을 기록하면 이전 수업이 예정 및 미완료에 표시됩니다. 내역에서도 확인할 수 있습니다.",
-    "noExtraAfterQuarterEnd": "이 분기는 {date}에 종료되었습니다. 추가 세션은 분기 종료일까지만 사용할 수 있습니다."
+    "noExtraAfterQuarterEnd": "현재 기간이 {date}에 종료되었습니다. 추가 세션은 기간 종료일까지만 이용할 수 있습니다.",
+    "noExtraAfterPeriodEnd": "{date}(기간 종료일) 이후에는 추가 세션을 예약할 수 없습니다."
   },
   "notificationPreferences": {
     "title": "알림 환경설정",
@@ -9684,11 +9775,11 @@
   "programEndDate": {
     "title": "분기 종료일",
     "semesterTitle": "학기 종료일",
-    "help": "분기 새로고침과 별개로 {period}의 마지막 날을 설정합니다. 추가 세션 및 새 일정은 이 날짜까지만 가능하며, 변경해도 새로고침이 실행되거나 취소되지 않습니다.",
-    "loading": "분기 종료일 불러오는 중…",
+    "help": "프로그램 갱신과 별도로 {period}의 마지막 날짜를 설정합니다. 추가 세션 및 새 일정 예약은 이 날짜까지만 가능하며 변경해도 갱신이 실행되거나 취소되지 않습니다.",
+    "loading": "기간 종료일을 불러오는 중…",
     "dateLabel": "분기 마지막 날(당일 포함)",
     "semesterDateLabel": "학기 마지막 날(당일 포함)",
-    "extraCutoffHint": "이 날짜까지는 분기 중 긴 방학 기간에도 추가 세션을 예약할 수 있습니다.",
+    "extraCutoffHint": "현재 기간이 계속되는 동안 장기 방학을 포함해 이 날짜까지 세션과 추가 세션을 이용할 수 있습니다.",
     "currentBadge": "{date} 종료",
     "unsetBadge": "종료일 미설정",
     "independentRefreshNote": "{refreshAt}에 프로그램 새로고침이 예약되어 있습니다. 새로고침과 이 종료일은 독립적으로 동작하며, 새 세션에는 더 빠른 마감 기준이 적용됩니다.",
@@ -9696,9 +9787,14 @@
     "save": "종료일 저장",
     "savedDate": "종료일 {date}이(가) 저장되었습니다.",
     "savedWithClosedRequests": "종료일 {date}이(가) 저장되었고 이후 예정된 대기 요청 {count}건이 종료되었습니다.",
-    "clearedDate": "분기 종료일이 해제되었습니다.",
+    "clearedDate": "기간 종료일이 해제되었습니다.",
     "futureScheduledNotice": "{date} 이후로 이미 게시된 세션이 {count}건 있습니다. 기존 기록은 유지되며 {date} 이후에는 새 세션이나 추가 세션을 예약할 수 없습니다.",
     "invalidDate": "유효한 달력 날짜를 선택하세요.",
-    "beforeStartDate": "종료일은 기간 시작일({startDate})과 같거나 그 이후여야 합니다."
+    "beforeStartDate": "종료일은 기간 시작일({startDate})과 같거나 그 이후여야 합니다.",
+    "periodTitle": "기간 종료일",
+    "periodLoading": "기간 종료일을 불러오는 중…",
+    "semesterHelp": "학기 새로 고침과 별도로 {period}의 마지막 날을 설정합니다. 추가 세션 및 새 일정 예약은 이 날짜 이전까지만 가능하며 변경해도 새로 고침이 실행되거나 취소되지 않습니다.",
+    "semesterClearedDate": "학기 종료일을 지웠습니다.",
+    "semesterExtraCutoffHint": "이 날짜까지는 학기 중 여러 주간의 방학 기간을 포함해 세션과 추가 세션 등록이 가능합니다."
   }
 }

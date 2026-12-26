@@ -291,6 +291,8 @@ function UnsubscribeDraft({ token }: { token?: string }) {
       loadedState.status === "already-unsubscribed");
   const allLocked = loadedState.categories.every((item) => item.locked);
   const allUnlockedOff = activeUnlocked.length === 0;
+  const selectionInvalid =
+    !allLocked && !allUnlockedOff && attempted && selectedList.length === 0;
 
   async function submit() {
     if (!token || write.current) return;
@@ -453,7 +455,11 @@ function UnsubscribeDraft({ token }: { token?: string }) {
                       disabled={pending || !selectable}
                       onChange={() => toggleCategory(item.category)}
                       className={`${item.locked ? "checkbox-required" : "accent-accent-700"} mt-0.5 h-4 w-4 shrink-0`}
-                      aria-describedby={`${statusId} ${helpId}`}
+                      aria-describedby={
+                        selectionInvalid
+                          ? `${statusId} ${helpId} unsubscribe-selection-error`
+                          : `${statusId} ${helpId}`
+                      }
                     />
                     <span className="min-w-0 flex-1 break-words">
                       <span className="flex flex-wrap items-center gap-2">
@@ -524,8 +530,6 @@ function UnsubscribeDraft({ token }: { token?: string }) {
           ? t("confirmCategory")
           : t("confirmSelected", { count: selectedList.length });
 
-  const selectionInvalid = attempted && selectedList.length === 0;
-
   return (
     <form
       ref={containerRef}
@@ -585,7 +589,7 @@ function UnsubscribeDraft({ token }: { token?: string }) {
           className={selectionInvalid ? "field-group-invalid" : undefined}
         >
           {categoryGroupsView}
-          <FieldError>
+          <FieldError id="unsubscribe-selection-error">
             {selectionInvalid ? validationText("selectCategory") : null}
           </FieldError>
         </div>

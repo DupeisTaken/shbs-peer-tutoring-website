@@ -67,8 +67,10 @@ export default async function HelpArticlePage({
   return (
     <main
       id="main-content"
+      tabIndex={-1}
       lang={locale}
-      className="mx-auto max-w-6xl px-4 py-6 sm:py-10 lg:px-6"
+      dir="ltr"
+      className="focus-visible:outline-accent-500 mx-auto max-w-6xl px-4 py-6 focus-visible:outline-2 focus-visible:-outline-offset-2 sm:py-10 lg:px-6"
     >
       <Link
         href="/help"

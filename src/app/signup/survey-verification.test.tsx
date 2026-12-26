@@ -218,3 +218,39 @@ it.each(["en", "zh"] as const)(
     expect(state.verify).not.toHaveBeenCalled();
   },
 );
+
+it("offers the email-typo escape hatch only when onEditEmail is supplied and blocks it while busy", () => {
+  const onEditEmail = vi.fn();
+  const { rerender } = render(
+    <NextIntlClientProvider locale="en" messages={en}>
+      <SurveyVerification
+        email="typo@example.test"
+        intentId="exact-intent"
+        onEditEmail={onEditEmail}
+      />
+    </NextIntlClientProvider>,
+  );
+  const editButton = screen.getByRole<HTMLButtonElement>("button", {
+    name: /wrongEmailAction|Wrong email/i,
+  });
+  expect(editButton.disabled).toBe(false);
+  fireEvent.click(editButton);
+  expect(onEditEmail).toHaveBeenCalledOnce();
+  state.pending = true;
+  rerender(
+    <NextIntlClientProvider locale="en" messages={en}>
+      <SurveyVerification
+        email="typo@example.test"
+        intentId="exact-intent"
+        onEditEmail={onEditEmail}
+      />
+    </NextIntlClientProvider>,
+  );
+  expect(
+    screen
+      .getByRole<HTMLButtonElement>("button", {
+        name: /wrongEmailAction|Wrong email/i,
+      })
+      .matches(":disabled"),
+  ).toBe(true);
+});

@@ -23,5 +23,13 @@ export function tuteePeriodMessages(
     const value = variants[key];
     if (typeof value === "string") copy[key] = value;
   }
+  const stateAborted = variants.stateAborted;
+  if (
+    typeof stateAborted === "string" &&
+    copy.state &&
+    typeof copy.state === "object"
+  ) {
+    copy.state = { ...copy.state, ABORTED: stateAborted };
+  }
   return { ...messages, workflow: copy };
 }

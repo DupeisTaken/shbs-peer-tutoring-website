@@ -1,6 +1,7 @@
 "use client";
 
 import { InlineNotice } from "./ui/patterns";
+import { StatusToast } from "./ui/top-toast";
 import { FieldError, useFormValidation } from "./ui/form-validation";
 import { QueryFeedback } from "./ui/query-feedback";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -31,6 +32,7 @@ function LanguageRemoval({
       <button
         type="button"
         className="link-danger control-compact text-xs"
+        aria-label={`${t("localization.removeLanguage")}: ${label}`}
         disabled={disabled}
         onClick={async () => {
           if (disabled) return;
@@ -79,6 +81,7 @@ export function LanguagesPanel({
   const list = languages.data ?? [];
   const [refreshError, setRefreshError] = useState<Error | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [savedToastKey, setSavedToastKey] = useState(0);
   const admission = useRef(false);
   const readLock = useRef(false);
   const synchronizationAllowed = useRef(false);
@@ -125,19 +128,29 @@ export function LanguagesPanel({
     onSuccess: async () => {
       setCode("");
       setLabel("");
+      setSavedToastKey((value) => value + 1);
       await invalidate();
     },
   });
   const reorder = api.i18n.reorderLanguages.useMutation({
-    onSuccess: invalidate,
+    onSuccess: async () => {
+      setSavedToastKey((value) => value + 1);
+      await invalidate();
+    },
     onSettled: settled,
   });
   const del = api.i18n.deleteLanguage.useMutation({
-    onSuccess: invalidate,
+    onSuccess: async () => {
+      setSavedToastKey((value) => value + 1);
+      await invalidate();
+    },
     onSettled: settled,
   });
   const setEnabled = api.i18n.setLanguageEnabled.useMutation({
-    onSuccess: invalidate,
+    onSuccess: async () => {
+      setSavedToastKey((value) => value + 1);
+      await invalidate();
+    },
     onSettled: settled,
   });
 
@@ -344,6 +357,16 @@ export function LanguagesPanel({
 
   return (
     <section className="card space-y-3 p-5">
+      {savedToastKey > 0 && !refreshError && (
+        <StatusToast
+          key={savedToastKey}
+          tone="success"
+          announcement="status"
+          onDismiss={() => setSavedToastKey(0)}
+        >
+          {t("localization.languageSaved")}
+        </StatusToast>
+      )}
       <h2 className="section-title">{t("localization.languagesHeading")}</h2>
       {feedback}
       <div className="rounded-lg border border-sky-100 bg-sky-50 px-3 py-2 text-sm text-sky-900">
@@ -383,6 +406,7 @@ export function LanguagesPanel({
                 <button
                   type="button"
                   className="btn-secondary control-compact min-w-11 lg:min-w-9"
+                  aria-label={`${l.enabled ? t("localization.disableLanguage") : t("localization.enableLanguage")}: ${l.label}`}
                   disabled={l.code === "en" || catalogBusy}
                   onClick={() => {
                     if (
@@ -410,7 +434,7 @@ export function LanguagesPanel({
                 <button
                   type="button"
                   className="btn-secondary control-compact min-w-11 lg:min-w-9"
-                  aria-label={t("localization.moveUp")}
+                  aria-label={`${t("localization.moveUp")}: ${l.label}`}
                   disabled={i === 0 || catalogBusy}
                   onClick={() => move(i, -1)}
                 >
@@ -419,7 +443,7 @@ export function LanguagesPanel({
                 <button
                   type="button"
                   className="btn-secondary control-compact min-w-11 lg:min-w-9"
-                  aria-label={t("localization.moveDown")}
+                  aria-label={`${t("localization.moveDown")}: ${l.label}`}
                   disabled={i === list.length - 1 || catalogBusy}
                   onClick={() => move(i, 1)}
                 >
@@ -482,6 +506,8 @@ export function LanguagesPanel({
                 <span className="label">{t("localization.addLanguageCode")}</span>
                 <input
                   className="input lg:min-h-10"
+                  autoComplete="off"
+                  spellCheck={false}
                   value={code}
                   disabled={busy}
                   aria-invalid={attempted && !code.trim() ? true : undefined}

@@ -15,6 +15,10 @@ import {
   InlineNotice,
   StatePanel,
 } from "~/app/_components/ui/patterns";
+import {
+  FieldError,
+  useFormValidation,
+} from "~/app/_components/ui/form-validation";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
 import { StatusToast } from "~/app/_components/ui/top-toast";
 import { useDialogPending } from "~/app/_components/ui/modal";
@@ -199,6 +203,12 @@ function GroupActionDraft({
   const [refreshing, setRefreshing] = useState(false);
   const [refreshFailed, setRefreshFailed] = useState(false);
   const admitted = useRef(false);
+  const {
+    containerRef: editFormRef,
+    attempted: editAttempted,
+    markAttempted: markEditAttempted,
+    resetValidation: resetEditValidation,
+  } = useFormValidation<HTMLDivElement>();
 
   if (!snapshot && query.data && !query.isFetching && !query.error) {
     const initial = buildInitialDraft(action, query.data);
@@ -433,17 +443,20 @@ function GroupActionDraft({
     (draft.kind === "combine" && draft.staleSelection) ||
     (draft.kind === "split" && draft.missingGroup);
 
-  const invalid =
-    staleOrMissing ||
-    otherGroupNeedsRepair ||
-    (hasActiveGroup &&
-      (!activeEligibility?.eligible ||
-        !!activeConflict ||
+  const eligibilityInvalid = Boolean(
+    hasActiveGroup && !activeEligibility?.eligible,
+  );
+  const scheduleInvalid = Boolean(
+    hasActiveGroup &&
+      (!!activeConflict ||
         (draft.kind === "split" &&
           (draft.retainSchedule ?? false) &&
           !retainedMembershipMatches) ||
         (!!draft.slotId &&
-          !scheduleSlots.some((slot) => slot.id === draft.slotId))));
+          !scheduleSlots.some((slot) => slot.id === draft.slotId))),
+  );
+  const systemBlocked = staleOrMissing || otherGroupNeedsRepair;
+  const invalid = systemBlocked || eligibilityInvalid || scheduleInvalid;
 
   const reloadSaved = async () => {
     const fresh = await query.refetch();
@@ -630,30 +643,36 @@ function GroupActionDraft({
               }
             />
           ) : (
-            <FormSection
-              title={t("title")}
-              description={
-                draft.kind === "combine" ? t("combineHelp") : t("splitHelp")
-              }
-              busy={busy}
-              actions={
-                <>
-                  <Button onClick={onClose} disabled={busy}>
-                    {common("cancel")}
-                  </Button>
-                  <Button
-                    variant="primary"
-                    disabled={!active || invalid || !!query.error}
-                    onClick={() => {
-                      if (!active || invalid || query.error) return;
-                      setPhase("review");
-                    }}
-                  >
-                    {t("review")}
-                  </Button>
-                </>
-              }
-            >
+            <div ref={editFormRef}>
+              <FormSection
+                title={t("title")}
+                description={
+                  draft.kind === "combine" ? t("combineHelp") : t("splitHelp")
+                }
+                busy={busy}
+                actions={
+                  <>
+                    <Button onClick={onClose} disabled={busy}>
+                      {common("cancel")}
+                    </Button>
+                    <Button
+                      variant="primary"
+                      disabled={!active || systemBlocked || !!query.error}
+                      onClick={() => {
+                        if (!active || systemBlocked || query.error) return;
+                        if (invalid) {
+                          markEditAttempted();
+                          return;
+                        }
+                        resetEditValidation();
+                        setPhase("review");
+                      }}
+                    >
+                      {t("review")}
+                    </Button>
+                  </>
+                }
+              >
               {staleOrMissing && (
                 <InlineNotice
                   tone="warning"
@@ -694,7 +713,16 @@ function GroupActionDraft({
               )}
 
               {draft.kind === "combine" && !draft.staleSelection && (
-                <section className="space-y-3 rounded-lg border border-slate-200 p-3">
+                <section
+                  data-invalid={
+                    editAttempted && eligibilityInvalid ? "true" : undefined
+                  }
+                  className={`space-y-3 rounded-lg border p-3 ${
+                    editAttempted && eligibilityInvalid
+                      ? "field-group-invalid"
+                      : "border-slate-200"
+                  }`}
+                >
                   <h3 className="font-semibold text-wrap">
                     {[...new Set(draft.pairingIds.map(label))].join(" + ")}
                   </h3>
@@ -714,7 +742,24 @@ function GroupActionDraft({
               {draft.kind === "split" &&
                 draft.mode === "partial" &&
                 !draft.missingGroup && (
-                  <fieldset className="space-y-1 rounded-lg border border-slate-200 p-3">
+                  <fieldset
+                    data-invalid={
+                      editAttempted && eligibilityInvalid ? "true" : undefined
+                    }
+                    aria-invalid={
+                      editAttempted && eligibilityInvalid ? true : undefined
+                    }
+                    aria-describedby={
+                      editAttempted && eligibilityInvalid
+                        ? "pairing-group-members-error"
+                        : undefined
+                    }
+                    className={`space-y-1 rounded-lg border p-3 ${
+                      editAttempted && eligibilityInvalid
+                        ? "field-group-invalid"
+                        : "border-slate-200"
+                    }`}
+                  >
                     <legend className="label">{t("members")}</legend>
                     {draft.originalPairingIds.map((id) => {
                       const p = pairingById.get(id);
@@ -749,6 +794,11 @@ function GroupActionDraft({
                         </label>
                       );
                     })}
+                    <FieldError id="pairing-group-members-error">
+                      {editAttempted && eligibilityInvalid
+                        ? t(`eligibility.${activeEligibility?.reason ?? "size"}`)
+                        : null}
+                    </FieldError>
                   </fieldset>
                 )}
 
@@ -808,6 +858,14 @@ function GroupActionDraft({
                     <select
                       className="select"
                       aria-label={t("schedule")}
+                      aria-invalid={
+                        editAttempted && scheduleInvalid ? true : undefined
+                      }
+                      aria-describedby={
+                        editAttempted && scheduleInvalid
+                          ? "pairing-group-schedule-error"
+                          : undefined
+                      }
                       value={
                         draft.kind === "split" && draft.retainSchedule
                           ? "__retain__"
@@ -850,15 +908,27 @@ function GroupActionDraft({
                     </select>
                   </label>
 
-                  {activeConflict && (
+                  {activeConflict && !(editAttempted && scheduleInvalid) && (
                     <InlineNotice tone="warning">
                       {t("slotConflict", { subjects: activeConflict })}
                     </InlineNotice>
                   )}
+                  <FieldError id="pairing-group-schedule-error">
+                    {editAttempted && scheduleInvalid
+                      ? activeConflict
+                        ? t("slotConflict", { subjects: activeConflict })
+                        : draft.kind === "split" &&
+                            draft.retainSchedule &&
+                            !retainedMembershipMatches
+                          ? t("scheduleAfterMembershipChange")
+                          : t("selectionChanged")
+                      : null}
+                  </FieldError>
 
                   {draft.kind === "split" &&
                     draft.retainSchedule &&
-                    !retainedMembershipMatches && (
+                    !retainedMembershipMatches &&
+                    !(editAttempted && scheduleInvalid) && (
                       <InlineNotice tone="warning">
                         {t("scheduleAfterMembershipChange")}
                       </InlineNotice>
@@ -866,6 +936,7 @@ function GroupActionDraft({
                 </>
               )}
             </FormSection>
+            </div>
           )}
           {save.error && phase !== "saved" && (
             <InlineNotice

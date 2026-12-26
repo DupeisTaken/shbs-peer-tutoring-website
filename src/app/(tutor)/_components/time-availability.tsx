@@ -7,10 +7,23 @@ import { ProfileDialog } from "~/app/_components/profile-dialog";
 import { TutorWorkloadPreference } from "~/app/_components/tutor-workload-preference";
 import { AvailabilityEditor } from "./availability-editor";
 
+export type TimeAvailabilitySummary = {
+  selectedSlots: number;
+  /** `null` = explicitly unset; `undefined` = unavailable/omitted. */
+  preferredMaximum?: number | null;
+};
+
 /** Keep timetable and workload editing in an entrance card matching SubjectWillingness,
  * while retaining both independent form drafts across dialog close and reopen. */
-export function TimeAvailability({ active }: { active: boolean }) {
+export function TimeAvailability({
+  active,
+  summary = null,
+}: {
+  active: boolean;
+  summary?: TimeAvailabilitySummary | null;
+}) {
   const t = useTranslations("dashboard.availability");
+  const workloadText = useTranslations("tutorWorkload");
   const [open, setOpen] = useState(false);
   const [portalHost, setPortalHost] = useState<HTMLDivElement | null>(null);
   const [availabilityPending, setAvailabilityPending] = useState(false);
@@ -37,6 +50,23 @@ export function TimeAvailability({ active }: { active: boolean }) {
       container.appendChild(portalHost);
     }
   }, [open, portalHost]);
+
+  const summaryLine = summary ? (
+    <p className="mt-2 text-xs font-medium text-slate-700 tabular-nums">
+      {t("summarySlots", { count: summary.selectedSlots })}
+      {summary.preferredMaximum !== undefined && (
+        <>
+          {" · "}
+          {t("summaryWorkloadLabel")}:{" "}
+          {summary.preferredMaximum === null
+            ? workloadText("unset")
+            : workloadText("savedPreference", {
+                count: summary.preferredMaximum,
+              })}
+        </>
+      )}
+    </p>
+  ) : null;
 
   if (!active) {
     return (
@@ -67,6 +97,7 @@ export function TimeAvailability({ active }: { active: boolean }) {
         <p className="muted mt-1 max-w-xl text-sm leading-relaxed">
           {t("help")}
         </p>
+        {summaryLine}
       </div>
       <button
         ref={trigger}

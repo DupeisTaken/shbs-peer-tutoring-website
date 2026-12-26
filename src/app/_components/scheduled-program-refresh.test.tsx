@@ -442,7 +442,10 @@ it("shows the prepared tutee opening bound inline and blocks scheduling after it
     timeZone: "Asia/Shanghai",
   };
   render(tree({ next: prepared }));
-  fireEvent.change(screen.getByLabelText(en.scheduledRefresh.timeLabel), {
+  const timeInput = screen.getByLabelText<HTMLInputElement>(
+    en.scheduledRefresh.timeLabel,
+  );
+  fireEvent.change(timeInput, {
     target: { value: "2026-11-01T10:00" },
   });
   fireEvent.change(screen.getByLabelText(en.admin.program.confirmLabel), {
@@ -451,15 +454,21 @@ it("shows the prepared tutee opening bound inline and blocks scheduling after it
   expect(
     screen.getByText(en.scheduledRefresh.errors.SCHEDULED_REFRESH_AFTER_OPENING),
   ).toBeTruthy();
+  const reviewButton = screen.getByRole<HTMLButtonElement>("button", {
+    name: en.scheduledRefresh.review,
+  });
+  expect(reviewButton.disabled).toBe(false);
+  fireEvent.click(reviewButton);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(timeInput.getAttribute("aria-invalid")).toBe("true");
+  expect(document.activeElement).toBe(timeInput);
   expect(
-    screen.getByRole<HTMLButtonElement>("button", {
-      name: en.scheduledRefresh.review,
-    }).disabled,
-  ).toBe(true);
+    screen.getByText(en.scheduledRefresh.errors.SCHEDULED_REFRESH_AFTER_OPENING),
+  ).toBeTruthy();
   expect(mocks.save).not.toHaveBeenCalled();
 
   // Updating time to on or before the prepared tutee opening clears the warning.
-  fireEvent.change(screen.getByLabelText(en.scheduledRefresh.timeLabel), {
+  fireEvent.change(timeInput, {
     target: { value: "2026-11-01T09:00" },
   });
   expect(
@@ -467,11 +476,11 @@ it("shows the prepared tutee opening bound inline and blocks scheduling after it
       en.scheduledRefresh.errors.SCHEDULED_REFRESH_AFTER_OPENING,
     ),
   ).toBeNull();
-  expect(
-    screen.getByRole<HTMLButtonElement>("button", {
-      name: en.scheduledRefresh.review,
-    }).disabled,
-  ).toBe(false);
+  expect(timeInput.getAttribute("aria-invalid")).toBeNull();
+  expect(reviewButton.disabled).toBe(false);
+  fireEvent.click(reviewButton);
+  expect(screen.getByRole("dialog")).toBeTruthy();
+  expect(mocks.save).not.toHaveBeenCalled();
 });
 
 it.each(["en", "zh"] as const)(
@@ -533,15 +542,23 @@ it.each(["en", "zh"] as const)(
         copy.scheduledRefresh.errors.SCHEDULED_REFRESH_AFTER_OPENING,
       ),
     ).toBeTruthy();
+    const reviewButton = screen.getByRole<HTMLButtonElement>("button", {
+      name: copy.scheduledRefresh.review,
+    });
+    expect(reviewButton.disabled).toBe(false);
+    fireEvent.click(reviewButton);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(timeInput.getAttribute("aria-invalid")).toBe("true");
+    expect(document.activeElement).toBe(timeInput);
     expect(
-      screen.getByRole<HTMLButtonElement>("button", {
-        name: copy.scheduledRefresh.review,
-      }).disabled,
-    ).toBe(true);
+      screen.getByText(
+        copy.scheduledRefresh.errors.SCHEDULED_REFRESH_AFTER_OPENING,
+      ),
+    ).toBeTruthy();
     expect(mocks.save).not.toHaveBeenCalled();
 
     // Moving refresh time to 09:00 (on the earliest tutor opening) clears the warning.
-    fireEvent.change(screen.getByLabelText(copy.scheduledRefresh.timeLabel), {
+    fireEvent.change(timeInput, {
       target: { value: "2026-11-01T09:00" },
     });
     expect(
@@ -549,11 +566,11 @@ it.each(["en", "zh"] as const)(
         copy.scheduledRefresh.errors.SCHEDULED_REFRESH_AFTER_OPENING,
       ),
     ).toBeNull();
-    expect(
-      screen.getByRole<HTMLButtonElement>("button", {
-        name: copy.scheduledRefresh.review,
-      }).disabled,
-    ).toBe(false);
+    expect(timeInput.getAttribute("aria-invalid")).toBeNull();
+    expect(reviewButton.disabled).toBe(false);
+    fireEvent.click(reviewButton);
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(mocks.save).not.toHaveBeenCalled();
   },
 );
 

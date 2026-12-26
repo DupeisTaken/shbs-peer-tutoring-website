@@ -659,7 +659,9 @@ function ProfileRecords({ profiles }: { profiles: Profile[] }) {
                   )}
                 </p>
                 {profile.username && (
-                  <p className="muted text-xs">@{profile.username}</p>
+                  <p className="muted text-xs" translate="no">
+                    @{profile.username}
+                  </p>
                 )}
               </td>
               <td>{t(`usersDirectory.status.${profile.status}`)}</td>

@@ -29,6 +29,8 @@ const mocks = vi.hoisted(() => ({
   invalidateWorkloads: vi.fn(),
   legacy: vi.fn(),
   adminRequestsData: [] as unknown[],
+  adminRequestsError: null as null | { message: string; data?: { code: string } },
+  adminRequestsRefetch: vi.fn(),
   ready: true,
   accountId: "head",
 }));
@@ -176,6 +178,8 @@ vi.mock("~/trpc/react", () => ({
         useQuery: () => ({
           data: mocks.ready ? mocks.adminRequestsData : undefined,
           isLoading: !mocks.ready,
+          error: mocks.adminRequestsError,
+          refetch: mocks.adminRequestsRefetch,
         }),
       },
       legacyReviews: { useQuery: mocks.legacy },
@@ -211,6 +215,8 @@ beforeEach(() => {
   mocks.invalidateWorkloads.mockResolvedValue(undefined);
   mocks.ready = true;
   mocks.adminRequestsData = [];
+  mocks.adminRequestsError = null;
+  mocks.adminRequestsRefetch.mockReset();
   mocks.accountId = "head";
   mocks.legacy.mockReturnValue({ data: [] });
   window.sessionStorage.clear();
@@ -642,6 +648,8 @@ it("honors an early Assigned click through delayed queue reads and restores only
   expect(sessionStorage.getItem(key)).toBe(JSON.stringify("assigned"));
   mocks.ready = true;
   mocks.adminRequestsData = [];
+  mocks.adminRequestsError = null;
+  mocks.adminRequestsRefetch.mockReset();
   mocks.accountId = "head";
   mocks.legacy.mockReturnValue({ data: [] });
   view.rerender(page(true));
@@ -1364,4 +1372,48 @@ it("keeps a failed ReviewCard error visible in the open dialog, clears it on can
   );
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(mocks.resolveReset).toHaveBeenCalledTimes(5);
+});
+
+it("honors explicit ?view=reviews over restored session state while letting manual tab clicks win", () => {
+  const identity = "head-view";
+  const pathname = "/admin/requests";
+  writeViewState(
+    window.sessionStorage,
+    viewStateKey(identity, pathname, "requests.tab.v1", "term-1"),
+    "processed",
+  );
+  window.history.replaceState(null, "", `${pathname}?view=reviews`);
+
+  render(
+    <SessionViewProvider identity={identity} pathname={pathname} verified>
+      <StudentRequestBoard viewScope="term-1" />
+    </SessionViewProvider>,
+  );
+  expect(
+    screen.getByRole("tab", { name: "reviews 0" }).getAttribute("aria-selected"),
+  ).toBe("true");
+
+  // Subsequent manual tab change wins and stays active.
+  fireEvent.click(screen.getByRole("tab", { name: "assigned 0" }));
+  expect(
+    screen
+      .getByRole("tab", { name: "assigned 0" })
+      .getAttribute("aria-selected"),
+  ).toBe("true");
+});
+
+it("omits the empty state when a board query errors and offers Retry on access denial", () => {
+  mocks.adminRequestsError = { message: "Temporary failure" };
+  const { rerender } = render(<StudentRequestBoard />);
+  expect(screen.getByRole("alert").textContent).toContain("Temporary failure");
+  expect(screen.queryByText("emptySection")).toBeNull();
+
+  mocks.adminRequestsError = {
+    message: "FORBIDDEN",
+    data: { code: "FORBIDDEN" },
+  };
+  rerender(<StudentRequestBoard />);
+  const retry = screen.getByRole("button", { name: "retry" });
+  fireEvent.click(retry);
+  expect(mocks.adminRequestsRefetch).toHaveBeenCalledOnce();
 });

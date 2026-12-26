@@ -26,6 +26,10 @@ import type {
 const fixture = vi.hoisted(() => ({
   failRead: false,
   failOriginOnly: false,
+  failEnglishOnly: false,
+  denyEnglishOnly: false,
+  emptyEnglishSource: false,
+  englishReadGate: null as Promise<void> | null,
   failCatalog: false,
   role: "TUTOR",
   denyRead: false,
@@ -35,6 +39,7 @@ const fixture = vi.hoisted(() => ({
   readGate: null as Promise<void> | null,
   reads: vi.fn(),
   originFetches: vi.fn(),
+  pendingCountInvalidations: vi.fn(),
   saves:
     vi.fn<
       (
@@ -123,18 +128,27 @@ vi.mock("~/trpc/react", async () => {
     ),
     queryFn: async () => {
       fixture.reads(kind, locale);
+      if (kind === "content" && locale === "en" && fixture.englishReadGate)
+        await fixture.englishReadGate;
       if (fixture.readGate) await fixture.readGate;
-      if (fixture.denyRead)
+      if (fixture.denyRead || (kind === "content" && locale === "en" && fixture.denyEnglishOnly))
         throw Object.assign(new Error("Synthetic denied read"), {
           data: { code: "FORBIDDEN" },
         });
       if (fixture.nullRead) return null;
+      if (kind === "content" && locale === "en" && fixture.failEnglishOnly) {
+        fixture.failedReads();
+        throw new Error("Synthetic English source unavailable");
+      }
       if (
         fixture.failRead &&
         (!fixture.failOriginOnly || (kind === "content" && locale === "en"))
       ) {
         fixture.failedReads();
         throw new Error("Synthetic website refresh unavailable");
+      }
+      if (kind === "content" && locale === "en" && fixture.emptyEnglishSource) {
+        return [];
       }
       return [
         {
@@ -265,6 +279,16 @@ vi.mock("~/trpc/react", async () => {
                   queryKey: translationFixtureFamily("translationReview.list"),
                 }),
             },
+            pendingCount: {
+              invalidate: () => {
+                fixture.pendingCountInvalidations();
+                return client.invalidateQueries({
+                  queryKey: translationFixtureFamily(
+                    "translationReview.pendingCount",
+                  ),
+                });
+              },
+            },
           },
           home: {
             content: {
@@ -322,6 +346,10 @@ beforeEach(() => {
   vi.clearAllMocks();
   fixture.failRead = false;
   fixture.failOriginOnly = false;
+  fixture.failEnglishOnly = false;
+  fixture.denyEnglishOnly = false;
+  fixture.emptyEnglishSource = false;
+  fixture.englishReadGate = null;
   fixture.failCatalog = false;
   fixture.role = "TUTOR";
   fixture.denyRead = false;
@@ -362,7 +390,9 @@ async function fill(kind = "content") {
     fireEvent.change(screen.getByLabelText("contentType"), {
       target: { value: kind },
     });
-    await screen.findByRole("option", { name: "Original" });
+    await screen.findByRole("option", {
+      name: kind === "pages" ? "Original (Original)" : "Original",
+    });
   }
   fireEvent.change(screen.getByLabelText("target"), {
     target: { value: kind === "content" ? "tagline" : "destination" },
@@ -804,4 +834,106 @@ it("discovers a lost accepted website response by metadata GET without replaying
   ).toBe(true);
   expect(fixture.saves).toHaveBeenCalledTimes(1);
   expect(fixture.metadataReads).toHaveBeenCalledTimes(1);
+  expect(fixture.pendingCountInvalidations).toHaveBeenCalled();
+});
+
+it("shows loading and inline retry error for English reference without blocking drafts or falsely showing Not set", async () => {
+  const client = mount();
+  await screen.findByRole("option", { name: "Original" });
+  fireEvent.change(screen.getByLabelText("locale"), {
+    target: { value: "zh" },
+  });
+  await screen.findByRole("option", { name: "Original" });
+
+  // Remove cached English content so selecting a target triggers a fresh English read.
+  client.removeQueries({
+    queryKey: translationFixtureKey("home.content", { locale: "en" }),
+    exact: true,
+  });
+  let releaseEnglish!: () => void;
+  fixture.englishReadGate = new Promise<void>((resolve) => {
+    releaseEnglish = resolve;
+  });
+  fixture.failEnglishOnly = true;
+
+  fireEvent.change(screen.getByLabelText("target"), {
+    target: { value: "tagline" },
+  });
+  // While loading, English Source shows loading state and never "notSet".
+  const englishSection = screen.getByRole("region", { name: "englishSource" });
+  expect(englishSection.textContent).toContain("loading");
+  expect(englishSection.textContent).not.toContain("notSet");
+
+  // User's draft remains editable while English Source loads and fails.
+  fireEvent.change(screen.getByLabelText("translation"), {
+    target: { value: "中文草稿" },
+  });
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", { name: "submitDraft" })
+      .disabled,
+  ).toBe(false);
+
+  await act(async () => {
+    releaseEnglish();
+  });
+  await waitFor(() =>
+    expect(englishSection.textContent).toContain(
+      "Synthetic English source unavailable",
+    ),
+  );
+  expect(englishSection.textContent).not.toContain("notSet");
+  expect(
+    screen.getByLabelText<HTMLTextAreaElement>("translation").value,
+  ).toBe("中文草稿");
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", { name: "submitDraft" })
+      .disabled,
+  ).toBe(false);
+
+  // Clicking the inline Retry recovers the English source without losing the draft.
+  fixture.englishReadGate = null;
+  fixture.failEnglishOnly = false;
+  fireEvent.click(screen.getByRole("button", { name: "retryRead" }));
+  await waitFor(() => expect(englishSection.textContent).toContain("Original"));
+  expect(
+    screen.getByLabelText<HTMLTextAreaElement>("translation").value,
+  ).toBe("中文草稿");
+
+  // Only a confirmed successful read with an absent English entry renders "notSet".
+  fixture.emptyEnglishSource = true;
+  await act(async () => {
+    await client.invalidateQueries({
+      queryKey: translationFixtureKey("home.content", { locale: "en" }),
+      exact: true,
+    });
+  });
+  await waitFor(() => expect(englishSection.textContent).toContain("notSet"));
+});
+
+it("conceals the composer when the English reference read is denied and recovers on retryRead", async () => {
+  const client = mount();
+  await screen.findByRole("option", { name: "Original" });
+  fireEvent.change(screen.getByLabelText("locale"), {
+    target: { value: "zh" },
+  });
+  await screen.findByRole("option", { name: "Original" });
+
+  client.removeQueries({
+    queryKey: translationFixtureKey("home.content", { locale: "en" }),
+    exact: true,
+  });
+  fixture.denyEnglishOnly = true;
+  fireEvent.change(screen.getByLabelText("target"), {
+    target: { value: "tagline" },
+  });
+
+  await screen.findByText("noAccess");
+  expect(screen.queryByLabelText("translation")).toBeNull();
+
+  fixture.denyEnglishOnly = false;
+  fireEvent.click(screen.getByRole("button", { name: "retryRead" }));
+  await screen.findByLabelText("translation");
+  expect(
+    screen.getByRole("region", { name: "englishSource" }).textContent,
+  ).toContain("Original");
 });

@@ -131,7 +131,10 @@ it("opens an accessible person-scoped dialog on demand, with separate qualificat
   expect(
     screen.getByRole("dialog", { name: "User Details · Synthetic Tutor" }),
   ).toBeTruthy();
-  expect(mocks.details).toHaveBeenCalledWith({ tutorId: "synthetic-tutor" });
+  expect(mocks.details).toHaveBeenCalledWith(
+    { tutorId: "synthetic-tutor" },
+    { enabled: true },
+  );
   const rows = screen.getAllByRole("listitem");
   expect(within(rows[0]!).getByText("Approved")).toBeTruthy();
   expect(within(rows[0]!).getByText("Not willing")).toBeTruthy();
@@ -165,7 +168,10 @@ it.each(["known.handle", undefined])(
     expect(
       screen.getByRole("dialog", { name: `User Details · ${label}` }),
     ).toBeTruthy();
-    expect(mocks.details).toHaveBeenCalledWith({ tutorId: "original-id" });
+    expect(mocks.details).toHaveBeenCalledWith(
+      { tutorId: "original-id" },
+      { enabled: true },
+    );
   },
 );
 
@@ -220,10 +226,13 @@ it("loads exact acceptance history by linked account even with no email", () => 
   });
   show();
   open();
-  expect(mocks.history).toHaveBeenCalledWith({
-    userId: "synthetic-user",
-    page: 0,
-  });
+  expect(mocks.history).toHaveBeenCalledWith(
+    {
+      userId: "synthetic-user",
+      page: 0,
+    },
+    { enabled: true },
+  );
   expect(screen.getByText("Original consent words")).toBeTruthy();
   expect(screen.getByText(en.policyHistory.currentAccepted)).toBeTruthy();
   expect(screen.getAllByText(en.admin.users.roles.TUTOR)).toHaveLength(1);
@@ -237,10 +246,13 @@ it("preserves historical details and clearly identifies revoked tutoring access"
   show();
   open();
   expect(screen.getByText(en.tutorDetails.accessRevoked)).toBeTruthy();
-  expect(mocks.history).toHaveBeenCalledWith({
-    userId: "synthetic-user",
-    page: 0,
-  });
+  expect(mocks.history).toHaveBeenCalledWith(
+    {
+      userId: "synthetic-user",
+      page: 0,
+    },
+    { enabled: true },
+  );
 });
 
 it("announces loading and offers retry for a failed query", () => {

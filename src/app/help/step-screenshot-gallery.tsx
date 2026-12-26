@@ -78,7 +78,7 @@ export function StepScreenshotGallery({
                   : "p-3 sm:p-4"
               }
             >
-              <div className="overflow-hidden rounded-lg border border-slate-200/90 bg-white shadow-sm">
+              <div className="focus-within:ring-accent-500 overflow-hidden rounded-lg border border-slate-200/90 bg-white shadow-sm focus-within:ring-2 focus-within:ring-offset-2">
                 <AnnotatedScreenshot
                   step={frameStep}
                   screenshot={screenshot}

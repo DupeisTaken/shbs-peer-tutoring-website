@@ -7,9 +7,12 @@ import { api } from "~/trpc/react";
 import { groupAssignmentTutors } from "~/lib/assignment-qualification";
 import { queuedApprovalId } from "~/lib/approval-outcome";
 import { isInterviewChairRole } from "~/lib/interview-chair";
+import { localizeClientError } from "~/lib/account-error-message";
 import { localizedStaleRecordError } from "~/lib/stale-record-error";
 import { QueuedApprovalNotice } from "./queued-approval-notice";
+import { useSafeLocale } from "./use-safe-locale";
 import { Button } from "./ui/button";
+import { FieldError, useFormValidation } from "./ui/form-validation";
 import { FormActions, InlineNotice } from "./ui/patterns";
 import { StatusToast } from "./ui/top-toast";
 
@@ -82,9 +85,16 @@ function PanelEditorDraft({
   const t = useTranslations("admin.applications");
   const workflow = useTranslations("workflows");
   const saveErrors = useTranslations("saveErrors");
+  const errorRecovery = useTranslations("errorRecovery");
+  const validationText = useTranslations("formValidation");
   const participantNames = useTranslations("participantNames");
+  const locale = useSafeLocale();
   const helpId = useId();
   const reasonId = useId();
+  const panelErrorId = useId();
+  const reasonErrorId = useId();
+  const { containerRef, attempted, markAttempted, resetValidation } =
+    useFormValidation<HTMLDivElement>();
   const submitted = useRef(false);
   const reading = useRef(false);
   const [writePending, setWritePending] = useState(false);
@@ -195,10 +205,16 @@ function PanelEditorDraft({
     chosen.includes(head) &&
     chairIds.has(head) &&
     chosen.every((id) => eligible.some((tutor) => tutor.id === id));
-  const canAssign =
-    panelReady &&
-    (!repairing || (repairReason.length > 0 && repairReason.length <= 1000)) &&
-    !locked;
+  const repairReasonValid =
+    !repairing || (repairReason.length > 0 && repairReason.length <= 1000);
+  const canAssign = panelReady && repairReasonValid && !locked;
+  const chairMissing =
+    attempted &&
+    ready &&
+    chosen.length === picks.length &&
+    chosen.length >= 3 &&
+    (!chosen.includes(head) || !chairIds.has(head));
+  const repairReasonInvalid = attempted && repairing && !repairReasonValid;
   const labelFor = (tutor: PanelTutor) => {
     const names = subjects
       .filter((subject) =>
@@ -216,7 +232,7 @@ function PanelEditorDraft({
     return names.length ? `${name} — ${names.join(", ")}` : name;
   };
   return (
-    <div className="mt-3 space-y-3">
+    <div ref={containerRef} className="mt-3 space-y-3">
       <label className="block max-w-xl">
         <span className="label">{t("picker.subjectFocus")}</span>
         <select
@@ -253,7 +269,10 @@ function PanelEditorDraft({
           {t("picker.retry")}
         </button>
       )}
-      <div className="space-y-3">
+      <div
+        className="space-y-3"
+        data-invalid={chairMissing ? "true" : undefined}
+      >
         {picks.map((pick, index) => {
           const selectedTutor = eligible.find((tutor) => tutor.id === pick);
           // Preserve the label of historical/inactive selections instead of silently
@@ -271,6 +290,13 @@ function PanelEditorDraft({
                 participantNames("unnamed"),
               )
             : undefined;
+          const slotInvalid =
+            attempted &&
+            ready &&
+            (!pick ||
+              !eligible.some((tutor) => tutor.id === pick) ||
+              picks.indexOf(pick) !== index);
+          const slotErrorId = `${panelErrorId}-slot-${index}`;
           return (
             <div key={index}>
               <div className="flex flex-wrap items-end gap-3">
@@ -281,7 +307,10 @@ function PanelEditorDraft({
                   <select
                     className="select min-h-11 lg:min-h-10"
                     value={pick}
-                    aria-describedby={helpId}
+                    aria-invalid={slotInvalid || undefined}
+                    aria-describedby={
+                      slotInvalid ? `${helpId} ${slotErrorId}` : helpId
+                    }
                     disabled={!ready || locked}
                     onChange={(event) => {
                       const next = event.target.value;
@@ -326,15 +355,23 @@ function PanelEditorDraft({
                     name={`head-${applicationId}`}
                     checked={!!pick && head === pick}
                     disabled={!chairIds.has(pick) || !ready || locked}
+                    data-invalid-focus-target={
+                      chairMissing && chairIds.has(pick) ? "true" : undefined
+                    }
                     onChange={() =>
                       setDraft((current) => ({ ...current, head: pick }))
                     }
                     aria-label={t("picker.chairSlot", { n: index + 1 })}
-                    aria-describedby={helpId}
+                    aria-describedby={
+                      chairMissing ? `${helpId} ${panelErrorId}` : helpId
+                    }
                   />
                   {t("head")}
                 </label>
               </div>
+              <FieldError id={slotErrorId}>
+                {slotInvalid ? validationText("selectOption") : null}
+              </FieldError>
               {/* Native selects keep one line; expose the complete selected name
                   and qualifications below on narrow screens so nothing is lost. */}
               {(selectedTutor ?? retained) && (
@@ -348,6 +385,9 @@ function PanelEditorDraft({
           );
         })}
       </div>
+      <FieldError id={panelErrorId}>
+        {chairMissing ? t("pickRangeHint", { min: 3, max: 8 }) : null}
+      </FieldError>
       <div className="flex flex-wrap gap-3">
         <Button
           size="compact"
@@ -383,24 +423,33 @@ function PanelEditorDraft({
           <InlineNotice tone="warning">
             {t("panelRepair.consequence")}
           </InlineNotice>
-          <label className="block" htmlFor={reasonId}>
-            <span className="label">{t("panelRepair.reason")}</span>
-            <textarea
-              id={reasonId}
-              className="textarea w-full"
-              rows={3}
-              required
-              maxLength={1000}
-              disabled={locked}
-              value={draft.reason}
-              onChange={(event) =>
-                setDraft((current) => ({
-                  ...current,
-                  reason: event.target.value,
-                }))
-              }
-            />
-          </label>
+          <div>
+            <label className="block" htmlFor={reasonId}>
+              <span className="label">{t("panelRepair.reason")}</span>
+              <textarea
+                id={reasonId}
+                className="textarea w-full"
+                rows={3}
+                required
+                maxLength={1000}
+                disabled={locked}
+                aria-invalid={repairReasonInvalid || undefined}
+                aria-describedby={
+                  repairReasonInvalid ? reasonErrorId : undefined
+                }
+                value={draft.reason}
+                onChange={(event) =>
+                  setDraft((current) => ({
+                    ...current,
+                    reason: event.target.value,
+                  }))
+                }
+              />
+            </label>
+            <FieldError id={reasonErrorId}>
+              {repairReasonInvalid ? validationText("enterReason") : null}
+            </FieldError>
+          </div>
         </>
       )}
       {!accepted &&
@@ -450,9 +499,15 @@ function PanelEditorDraft({
       <FormActions>
         <Button
           variant="primary"
-          disabled={!canAssign}
+          disabled={!ready || locked}
           onClick={() => {
-            if (!canAssign || submitted.current || reading.current) return;
+            if (!ready || locked || submitted.current || reading.current)
+              return;
+            if (!canAssign) {
+              markAttempted();
+              return;
+            }
+            resetValidation();
             submitted.current = true;
             setWritePending(true);
             setDismissedError(null);
@@ -493,7 +548,11 @@ function PanelEditorDraft({
             onDismiss={() => setDismissedError(assign.error)}
           >
             {localizedStaleRecordError(assign.error.message, saveErrors) ??
-              assign.error.message}
+              localizeClientError(
+                assign.error.message,
+                locale,
+                errorRecovery("generic"),
+              )}
           </StatusToast>
         )}
     </div>

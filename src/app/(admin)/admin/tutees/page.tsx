@@ -48,7 +48,11 @@ import { SortHeader, compare } from "~/app/_components/sortable";
 import { useReadOnly } from "~/app/_components/read-only";
 import { Button, ChoiceButton } from "~/app/_components/ui/button";
 import { SectionTabs } from "~/app/_components/ui/section-tabs";
-import { FilterToolbar, StatePanel } from "~/app/_components/ui/patterns";
+import {
+  FilterToolbar,
+  InlineNotice,
+  StatePanel,
+} from "~/app/_components/ui/patterns";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
 import { InvalidityBadge } from "~/app/_components/request-invalidity";
 import { TuteeEditor } from "~/app/_components/tutee-editor";
@@ -159,8 +163,12 @@ export default function TuteesPage() {
   const creationPanel = useRef<HTMLElement>(null);
   const focusCreation = useRef(false);
   const addTrigger = useRef<HTMLButtonElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const tutorSearchInputRef = useRef<HTMLInputElement>(null);
   const restoreAddFocus = useRef(false);
   const creationSubmitting = useRef(false);
+  const [createRefreshing, setCreateRefreshing] = useState(false);
+  const [createRefreshFailed, setCreateRefreshFailed] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const utils = api.useUtils();
   const tutees = api.admin.tutees.useQuery();
@@ -224,8 +232,23 @@ export default function TuteesPage() {
     enabled: !denied,
   });
 
-  const invalidate = () => invalidateTuteeViews(utils);
-  const create = api.admin.createTutee.useMutation({ onSuccess: invalidate });
+  const invalidate = () => invalidateTuteeViews(utils, { reportErrors: true });
+  const recoverCreateRefresh = async () => {
+    setCreateRefreshing(true);
+    try {
+      await invalidate();
+      setCreateRefreshFailed(false);
+    } catch {
+      setCreateRefreshFailed(true);
+    } finally {
+      setCreateRefreshing(false);
+    }
+  };
+  const create = api.admin.createTutee.useMutation({
+    onSuccess: async () => {
+      await recoverCreateRefresh();
+    },
+  });
   const creationApprovalId = create.error?.data?.approvalId;
   const del = api.admin.deleteTutee.useMutation();
   const review = useActionReview();
@@ -743,6 +766,23 @@ export default function TuteesPage() {
           {t("admin.tutees.addSaved")}
         </StatusToast>
       )}
+      {createRefreshFailed && (
+        <InlineNotice
+          tone="warning"
+          announcement="status"
+          action={
+            <Button
+              size="compact"
+              disabled={createRefreshing}
+              onClick={() => void recoverCreateRefresh()}
+            >
+              {t("profileCompletion.retryRefresh")}
+            </Button>
+          }
+        >
+          {t("profileCompletion.refreshFailed")}
+        </InlineNotice>
+      )}
 
       {/* Bottom table — toggled between the tutee list and the tutor/pairings view */}
       <SectionTabs
@@ -788,6 +828,7 @@ export default function TuteesPage() {
                     {t("admin.tutees.searchTutorsPairings")}
                   </span>
                   <input
+                    ref={tutorSearchInputRef}
                     className="input control-compact min-h-11 w-full lg:min-h-8 lg:py-1"
                     type="search"
                     value={tutorSearch}
@@ -796,7 +837,13 @@ export default function TuteesPage() {
                   />
                 </label>
                 {tutorSearch && (
-                  <Button size="compact" onClick={() => setTutorSearch("")}>
+                  <Button
+                    size="compact"
+                    onClick={() => {
+                      setTutorSearch("");
+                      tutorSearchInputRef.current?.focus();
+                    }}
+                  >
                     {t("rosterSearch.clear")}
                   </Button>
                 )}
@@ -848,6 +895,19 @@ export default function TuteesPage() {
                               tutorSearch.trim() && totalPairingRows > 0
                                 ? h("noSearchMatches")
                                 : t("tablePatterns.records", { count: 0 })
+                            }
+                            action={
+                              tutorSearch.trim() ? (
+                                <Button
+                                  size="compact"
+                                  onClick={() => {
+                                    setTutorSearch("");
+                                    tutorSearchInputRef.current?.focus();
+                                  }}
+                                >
+                                  {t("userMultiFilters.clear")}
+                                </Button>
+                              ) : undefined
                             }
                           />
                         </td>
@@ -997,6 +1057,7 @@ export default function TuteesPage() {
                 <label className="min-w-0 flex-1 basis-56">
                   <span className="label">{h("searchRecords")}</span>
                   <input
+                    ref={searchInputRef}
                     className="input control-compact min-h-11 w-full lg:min-h-8 lg:py-1"
                     type="search"
                     value={search}
@@ -1005,7 +1066,13 @@ export default function TuteesPage() {
                   />
                 </label>
                 {search && (
-                  <Button size="compact" onClick={() => setSearch("")}>
+                  <Button
+                    size="compact"
+                    onClick={() => {
+                      setSearch("");
+                      searchInputRef.current?.focus();
+                    }}
+                  >
                     {t("rosterSearch.clear")}
                   </Button>
                 )}
@@ -1066,7 +1133,7 @@ export default function TuteesPage() {
                       </p>
                       {/* The display name already applies the program's additional-name setting. */}
                       {(t2.owner ?? t2.user)?.username && (
-                        <p className="muted text-xs">
+                        <p className="muted text-xs" translate="no">
                           @{(t2.owner ?? t2.user)?.username}
                         </p>
                       )}
@@ -1169,20 +1236,44 @@ export default function TuteesPage() {
                   !tutees.error &&
                   rows.length === 0 && (
                     <tr>
-                      <td colSpan={7} className="text-slate-500">
-                        {h(
-                          scopedRows.length > 0 && search.trim()
-                            ? "noSearchMatches"
-                            : rosterFilter === "historical"
-                              ? "emptyHistory"
-                              : rosterFilter === "unverified"
-                                ? "emptyUnverified"
-                                : rosterFilter === "invalid"
-                                  ? "emptyInvalid"
-                                  : rosterFilter === "current"
-                                    ? "emptyCurrent"
-                                    : "emptyAll",
-                        )}
+                      <td colSpan={7}>
+                        <StatePanel
+                          kind="empty"
+                          title={h(
+                            scopedRows.length > 0 && search.trim()
+                              ? "noSearchMatches"
+                              : rosterFilter === "historical"
+                                ? "emptyHistory"
+                                : rosterFilter === "unverified"
+                                  ? "emptyUnverified"
+                                  : rosterFilter === "invalid"
+                                    ? "emptyInvalid"
+                                    : rosterFilter === "current"
+                                      ? "emptyCurrent"
+                                      : "emptyAll",
+                          )}
+                          action={
+                            search.trim() || rosterFilter !== "current" ? (
+                              <Button
+                                size="compact"
+                                onClick={() => {
+                                  setSearch("");
+                                  setRosterFilter("current");
+                                  searchInputRef.current?.focus();
+                                }}
+                              >
+                                {t("userMultiFilters.clear")}
+                              </Button>
+                            ) : !readOnly ? (
+                              <Link
+                                href="/admin/requests"
+                                className="btn-secondary btn-sm"
+                              >
+                                {t("admin.tutees.signupRequests")}
+                              </Link>
+                            ) : undefined
+                          }
+                        />
                       </td>
                     </tr>
                   )}

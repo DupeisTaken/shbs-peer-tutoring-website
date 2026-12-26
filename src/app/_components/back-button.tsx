@@ -226,10 +226,10 @@ export function BackButton({
       onClick={handleClick}
       aria-label={accessibleLabel}
       title={accessibleLabel}
-      className="group/back focus-visible:ring-accent-500 inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-full focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden lg:h-8 lg:w-8"
+      className="group/back focus-visible:ring-focus-ring inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-full focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden lg:h-8 lg:w-8"
     >
-      <span className="flex h-9 w-9 items-center justify-center rounded-full border border-slate-200/90 bg-slate-100/80 text-slate-700 transition group-hover/back:border-slate-300 group-hover/back:bg-slate-200/70 group-hover/back:text-slate-950 group-active/back:scale-95 lg:h-8 lg:w-8">
-        <span className="inline-flex transition-transform duration-150 group-hover/back:-translate-x-0.5 motion-reduce:transform-none rtl:rotate-180 rtl:group-hover/back:translate-x-0.5">
+      <span className="flex h-9 w-9 items-center justify-center rounded-full border border-slate-200/90 bg-slate-100/80 text-slate-700 transition group-hover/back:border-slate-300 group-hover/back:bg-slate-200/70 group-hover/back:text-slate-950 motion-safe:group-active/back:scale-95 lg:h-8 lg:w-8">
+        <span className="inline-flex transition-transform duration-150 motion-safe:group-hover/back:-translate-x-0.5 motion-reduce:transform-none motion-reduce:transition-none rtl:rotate-180 motion-safe:rtl:group-hover/back:translate-x-0.5">
           <ChevronLeftIcon className="h-4 w-4 shrink-0" />
         </span>
       </span>

@@ -607,8 +607,8 @@ describe("availability choices", () => {
 describe("patrol headcount choices", () => {
   it("keeps a single selected count per named room and submits only recorded rooms", () => {
     render(<PatrolPage />, { wrapper });
-    const roomA = within(screen.getByRole("group", { name: "Room A" }));
-    const roomB = within(screen.getByRole("group", { name: "Room B" }));
+    const roomA = within(screen.getByRole("toolbar", { name: "Room A" }));
+    const roomB = within(screen.getByRole("toolbar", { name: "Room B" }));
     expect(roomA.queryAllByRole("button", { pressed: true })).toHaveLength(0);
     fireEvent.click(roomA.getByRole("button", { name: "1" }));
     fireEvent.click(roomA.getByRole("button", { name: "4+" }));
@@ -629,7 +629,7 @@ describe("patrol headcount choices", () => {
   it("keeps inactive crew outside the headcount controls", () => {
     state.crewStatus = "INACTIVE";
     render(<PatrolPage />, { wrapper });
-    expect(screen.queryByRole("group", { name: "Room A" })).toBeNull();
+    expect(screen.queryByRole("toolbar", { name: "Room A" })).toBeNull();
   });
 });
 

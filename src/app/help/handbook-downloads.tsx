@@ -1,3 +1,4 @@
+import * as nextIntl from "next-intl";
 import {
   HELP_ACCOUNT_SETUP_HANDBOOK,
   accountSetupHandbookSummary,
@@ -6,6 +7,33 @@ import {
 import { helpArticles, helpAudienceTitles } from "~/lib/help/catalogue";
 import type { HelpAudience, HelpLocale } from "~/lib/help/types";
 import { helpCopy } from "./copy";
+
+function useSafeHelpGuideCount(locale: HelpLocale): (count: number) => string {
+  const fallback = (count: number) =>
+    locale === "zh"
+      ? `${count} 篇指南`
+      : `${count} ${count === 1 ? "guide" : "guides"}`;
+  try {
+    const t = nextIntl.useTranslations("helpNav");
+    return (count: number) => {
+      try {
+        if (typeof t.has === "function" && !t.has("guideCount")) {
+          return fallback(count);
+        }
+        const formatted = t("guideCount", { count });
+        return formatted &&
+          formatted !== "guideCount" &&
+          formatted !== "helpNav.guideCount"
+          ? formatted
+          : fallback(count);
+      } catch {
+        return fallback(count);
+      }
+    };
+  } catch {
+    return fallback;
+  }
+}
 
 /** Shared offline handbook download cards used on Help Center (everyone's permitted
  * editions plus the public Account Setup & Program Conventions guide) and
@@ -20,6 +48,7 @@ export function HelpHandbookDownloads({
   headingLevel?: "h2" | "h3";
 }) {
   const copy = helpCopy[locale];
+  const formatGuideCount = useSafeHelpGuideCount(locale);
   const Heading = headingLevel;
   const available = audiences.filter((audience) =>
     helpArticles.some((article) => article.audience === audience),
@@ -80,8 +109,7 @@ export function HelpHandbookDownloads({
                 {helpAudienceTitles[audience][locale]}
               </Heading>
               <p className="mt-1.5 text-sm text-slate-600">
-                {count}{" "}
-                {locale === "en" ? (count === 1 ? "guide" : "guides") : "篇指南"}
+                {formatGuideCount(count)}
               </p>
             </div>
             <div

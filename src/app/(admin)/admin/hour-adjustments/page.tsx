@@ -216,7 +216,7 @@ export default function AdjustmentsPage() {
                 )}
                 {receipt.approvalId && (
                   <Link
-                    className="link ml-2"
+                    className="link ms-2"
                     href={`/admin/approvals?request=${encodeURIComponent(receipt.approvalId)}`}
                   >
                     {t("actionReview.viewRequest")}
@@ -314,18 +314,18 @@ export default function AdjustmentsPage() {
           label={t("admin.adjustments.title")}
           className={styles.records}
         >
-          <thead role="rowgroup">
-            <tr role="row">
-              <th role="columnheader" scope="col" className={styles.tutor}>
+          <thead>
+            <tr>
+              <th scope="col" className={styles.tutor}>
                 {t("admin.adjustments.table.tutor")}
               </th>
-              <th role="columnheader" scope="col">
+              <th scope="col">
                 {t("admin.adjustments.table.month")}
               </th>
-              <th role="columnheader" scope="col" className={styles.type}>
+              <th scope="col" className={styles.type}>
                 {t("admin.adjustments.table.type")}
               </th>
-              <th role="columnheader" scope="col" className="text-right">
+              <th scope="col" className="text-end">
                 {t("admin.adjustments.table.amount")}
               </th>
               <th scope="col" className="table-actions-heading">
@@ -333,18 +333,18 @@ export default function AdjustmentsPage() {
               </th>
             </tr>
           </thead>
-          <tbody role="rowgroup">
+          <tbody>
             {(list.data ?? []).map((a) => (
-              <tr role="row" key={a.id}>
-                <td role="cell" className={styles.tutor}>
+              <tr key={a.id}>
+                <td className={styles.tutor}>
                   {a.tutor.englishName}
                 </td>
-                <td role="cell">
+                <td>
                   <time dateTime={a.month} className={styles.month}>
                     {a.month}
                   </time>
                 </td>
-                <td role="cell" className={`text-slate-500 ${styles.type}`}>
+                <td className={`text-slate-500 ${styles.type}`}>
                   <div className="flex flex-wrap items-center gap-2">
                     <span>{t(`admin.adjustments.typeLabel.${a.type}`)}</span>
                     {a.source?.kind !== "INDEPENDENT" && (
@@ -354,7 +354,7 @@ export default function AdjustmentsPage() {
                     )}
                   </div>
                 </td>
-                <td role="cell" className="text-right">
+                <td className="text-end">
                   {/* Retain stored fractional hours in the list, details and review.
                       Keep the amount one token within the locally scrolling table. */}
                   <span className={styles.amount}>
@@ -609,6 +609,7 @@ function CreateAdjustmentForm({
               </span>
               <input
                 type="number"
+                inputMode="decimal"
                 aria-label={t("admin.adjustments.table.amount")}
                 step="0.5"
                 min="0"
@@ -656,6 +657,7 @@ function CreateAdjustmentForm({
             </FieldError>
           </div>
           <button
+            type="submit"
             className={`btn-danger ${styles.add}`}
             disabled={busy || waiting}
             aria-describedby={waiting ? delay.descriptionId : undefined}

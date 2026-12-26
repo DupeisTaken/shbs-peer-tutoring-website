@@ -194,7 +194,7 @@ describe("ProgramTermEndDateSettings", () => {
     expect(state.invalidateAgenda).toHaveBeenCalled();
     expect(screen.getByText("Ends 2027-01-24")).toBeTruthy();
     expect(
-      screen.getByText(/1 previously published session\(s\) are still scheduled/),
+      screen.getByText(/1 previously published session is still scheduled/),
     ).toBeTruthy();
 
     // Dismissing the transient success toast must keep the persistent warning visible.
@@ -203,7 +203,7 @@ describe("ProgramTermEndDateSettings", () => {
     });
     fireEvent.click(dismissBtn);
     expect(
-      screen.getByText(/1 previously published session\(s\) are still scheduled/),
+      screen.getByText(/1 previously published session is still scheduled/),
     ).toBeTruthy();
   });
 

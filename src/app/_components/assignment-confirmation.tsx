@@ -10,6 +10,9 @@ import {
 } from "react";
 import { useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
+import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
+import { formatClientError } from "~/lib/client-error-message";
+import { useSafeLocale } from "./use-safe-locale";
 import {
   assignmentIdentity,
   type AssignmentOperation,
@@ -28,6 +31,8 @@ export function AssignmentConfirmation(props: {
   operation: AssignmentOperation;
   payload: unknown;
   busy?: boolean;
+  /** True while a parent refresh or sibling write blocks admitting a new confirmation. */
+  confirmBlocked?: boolean;
   error?: string;
   onConfirm: (overrideTicket?: string) => unknown;
   onCancel: () => void;
@@ -47,6 +52,7 @@ function ConfirmationInstance({
   operation,
   payload,
   busy = false,
+  confirmBlocked = false,
   error,
   onConfirm,
   onCancel,
@@ -55,6 +61,8 @@ function ConfirmationInstance({
 }: Parameters<typeof AssignmentConfirmation>[0]) {
   const t = useTranslations("assignmentQualification");
   const workloadText = useTranslations("tutorWorkload");
+  const allText = useTranslations();
+  const locale = useSafeLocale();
   const statusId = useId();
   // The keyed instance owns one selection, including an equivalent payload
   // recreated by the parent while a ticket or accepted write is still pending.
@@ -66,18 +74,26 @@ function ConfirmationInstance({
   > | null>(null);
   const [anchor, setAnchor] = useState<AnchoredConfirmation | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [manualConfirmRequired, setManualConfirmRequired] = useState(false);
   const clock = useConfirmationClock(anchor);
   const submission = useConfirmationSubmission(busy, error);
   const automaticAttempt = useRef(false);
   const { run } = submission;
   const runAttempt = useCallback(
     (callback: () => unknown) =>
-      run(() => {
-        // Manual and automatic admission consume the same prepared attempt. Only
-        // explicit Review again/new preparation permits a later automatic write.
-        automaticAttempt.current = true;
-        return callback();
-      }),
+      run(
+        () => {
+          // Manual and automatic admission consume the same prepared attempt. Only
+          // explicit Review again/new preparation permits a later automatic write.
+          automaticAttempt.current = true;
+          return callback();
+        },
+        {
+          onDeclined: () => {
+            setManualConfirmRequired(true);
+          },
+        },
+      ),
     [run],
   );
   const callbacks = useRef({ onConfirm, onCancel, run: runAttempt });
@@ -106,6 +122,7 @@ function ConfirmationInstance({
         }
         ticketRef.current = data.ticket?.id ?? null;
         automaticAttempt.current = false;
+        setManualConfirmRequired(false);
         setAnchor(
           data.ticket
             ? {
@@ -126,14 +143,23 @@ function ConfirmationInstance({
         cancelTicket({ ticket: ticketRef.current });
     };
   }, [mutateAsync, cancelTicket, attempt, selection, submitted]);
+  const qualifiedReady =
+    Boolean(result) &&
+    !result!.mismatches.length &&
+    !workloadReview?.pending &&
+    !workloadReview?.warning;
+  if (qualifiedReady && confirmBlocked && !manualConfirmRequired) {
+    // Preparation finished while a parent refresh or sibling write blocked
+    // admission: keep the modal unlocked and require deliberate confirmation.
+    setManualConfirmRequired(true);
+  }
   useEffect(() => {
     // A fresh workload read must finish before the qualified fast path can submit.
     // A failed advisory read does not create a new permission or block assignment.
     if (
-      result &&
-      !result.mismatches.length &&
-      !workloadReview?.pending &&
-      !workloadReview?.warning &&
+      qualifiedReady &&
+      !confirmBlocked &&
+      !manualConfirmRequired &&
       !automaticAttempt.current &&
       !submitted.current
     ) {
@@ -141,7 +167,7 @@ function ConfirmationInstance({
       // not silently repeat this qualified fast path with the same intent.
       callbacks.current.run(() => callbacks.current.onConfirm());
     }
-  }, [result, workloadReview?.pending, workloadReview?.warning, submitted]);
+  }, [qualifiedReady, confirmBlocked, manualConfirmRequired, submitted]);
   useEffect(() => {
     // A queued approval is an accepted handoff, not a user dismissal. Keep this
     // lifecycle separate from Modal's pending-write Escape/backdrop protection.
@@ -178,7 +204,11 @@ function ConfirmationInstance({
           ? workloadReview.pending
             ? t("checking")
             : workloadText("continue")
-          : t("checking");
+          : manualConfirmRequired
+            ? confirmBlocked
+              ? t("checking")
+              : workloadText("continue")
+            : t("checking");
   return (
     <Modal
       busy={pending}
@@ -189,7 +219,7 @@ function ConfirmationInstance({
           ? t("warningTitle")
           : workloadReview?.warning
             ? workloadText("confirmTitle")
-            : t("checking")
+            : t("checkingTitle")
       }
       description={
         warning
@@ -207,13 +237,16 @@ function ConfirmationInstance({
           >
             {status}
           </p>
-          {(expired || !!prepare.error || (!warning && !!error)) && (
+          {(expired ||
+            !!prepare.error ||
+            (!warning && (!!error || manualConfirmRequired))) && (
             <Button
-              disabled={pending}
+              disabled={pending || confirmBlocked}
               onClick={() => {
                 prepare.reset();
                 setResult(null);
                 setAnchor(null);
+                setManualConfirmRequired(false);
                 setAttempt((value) => value + 1);
               }}
             >
@@ -223,7 +256,9 @@ function ConfirmationInstance({
           <Button data-dialog-autofocus disabled={pending} onClick={onCancel}>
             {t("cancel")}
           </Button>
-          {(warning || Boolean(workloadReview?.warning)) && (
+          {(warning ||
+            Boolean(workloadReview?.warning) ||
+            manualConfirmRequired) && (
             <Button
               variant="primary"
               className="whitespace-normal"
@@ -232,12 +267,14 @@ function ConfirmationInstance({
                 (warning && !clock.eligible) ||
                 Boolean(workloadReview?.pending) ||
                 pending ||
+                confirmBlocked ||
                 !result
               }
               onClick={() => {
                 if (
                   (!warning || clock.read().eligible) &&
                   !workloadReview?.pending &&
+                  !confirmBlocked &&
                   result &&
                   !pending
                 ) {
@@ -279,7 +316,13 @@ function ConfirmationInstance({
       )}
       {(error ?? prepare.error?.message) && (
         <p role="alert" className="text-sm text-red-700">
-          {error ?? prepare.error?.message}
+          {localizeAccountErrorOrFallback(
+            error ?? prepare.error?.message,
+            locale,
+            prepare.error
+              ? formatClientError(prepare.error, allText)
+              : allText("errorRecovery.generic"),
+          )}
         </p>
       )}
     </Modal>

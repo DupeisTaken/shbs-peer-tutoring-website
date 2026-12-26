@@ -497,3 +497,33 @@ it("allows unsplit legacyName users to satisfy another required name field witho
     },
   });
 });
+
+it("sets autoComplete=username, wires availability error via aria-describedby, and uses open:flex layout with ScrollCueContainer", () => {
+  renderGate();
+  const dialog = screen.getByRole("dialog");
+  expect(dialog.className).toContain("open:flex");
+  expect(dialog.className).toContain("open:flex-col");
+  expect(dialog.querySelector("[data-scroll-viewport]")).toBeTruthy();
+
+  const usernameInput = within(dialog).getByLabelText<HTMLInputElement>(
+    /^Username/,
+  );
+  expect(usernameInput.getAttribute("autocomplete")).toBe("username");
+
+  const proceed = within(dialog).getByRole<HTMLButtonElement>("button", {
+    name: en.profileCompletion.proceed,
+  });
+  fireEvent.click(proceed);
+
+  const availabilityGroup = within(dialog).getByRole("group", {
+    name: en.profileCompletion.sections.availability,
+  });
+  expect(availabilityGroup.getAttribute("data-invalid")).toBe("true");
+  const errorEl = within(availabilityGroup)
+    .getByText(en.profileCompletion.selectAtLeastOneSlot)
+    .closest("p")!;
+  expect(errorEl.id).toBeTruthy();
+  expect(availabilityGroup.getAttribute("aria-describedby")).toContain(
+    errorEl.id,
+  );
+});

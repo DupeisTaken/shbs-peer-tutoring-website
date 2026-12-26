@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import * as nextIntl from "next-intl";
 import { ScrollCueContainer } from "./scroll-cue-container";
 
@@ -131,6 +131,56 @@ function defaultLabelsForLocale(locale: string): CheckboxListboxLabels {
   return LOCALIZED_DEFAULT_LABELS[base] ?? DEFAULT_LABELS;
 }
 
+type PendingFocusRecovery =
+  | { kind: "chip"; preferredValues: string[] }
+  | { kind: "checkbox"; preferredValues: string[] }
+  | { kind: "clear" };
+
+function CheckboxListboxRow({
+  option,
+  checked,
+  disabled,
+  invalid,
+  onToggle,
+}: {
+  option: CheckboxListboxOption;
+  checked: boolean;
+  disabled: boolean;
+  invalid: boolean;
+  onToggle: (optionValue: string, source?: "checkbox" | "chip") => void;
+}) {
+  const rowDisabled = disabled || Boolean(option.disabled);
+  return (
+    <label
+      className={`flex min-h-11 items-start gap-2.5 px-3 py-2 text-sm transition-colors lg:min-h-9 ${
+        rowDisabled ? "cursor-not-allowed opacity-60" : "cursor-pointer"
+      } ${
+        checked
+          ? "bg-accent-50/60 font-medium text-slate-900"
+          : "bg-white text-slate-700 hover:bg-slate-50"
+      }`}
+    >
+      <input
+        type="checkbox"
+        data-option-value={option.value}
+        checked={checked}
+        disabled={rowDisabled}
+        aria-invalid={invalid || undefined}
+        onChange={() => onToggle(option.value, "checkbox")}
+        className="accent-accent-600 mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300"
+      />
+      <span className="min-w-0 flex-1 break-words">
+        <span className="block leading-5">{option.label}</span>
+        {option.description && (
+          <span className="mt-0.5 block text-xs font-normal text-slate-600">
+            {option.description}
+          </span>
+        )}
+      </span>
+    </label>
+  );
+}
+
 /**
  * Accessible multi-select listbox built on native checkboxes inside a bounded
  * scrollable container — replacing raw `<select multiple>` (which relies on
@@ -171,8 +221,22 @@ export function CheckboxListbox({
   const locale = useSafeLocale();
   const [query, setQuery] = useState("");
   const [selectedOnly, setSelectedOnly] = useState(false);
-  const searchId = useId();
+  const pendingFocusRef = useRef<PendingFocusRecovery | null>(null);
+  const baseId = useId();
+  const searchId = `${baseId}-search`;
   const copy = { ...defaultLabelsForLocale(locale), ...labels };
+
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const selectedOnlyRef = useRef<HTMLButtonElement>(null);
+  const chipRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const listRef = useRef<HTMLDivElement>(null);
+  const setChipRef = useCallback(
+    (optionValue: string, node: HTMLButtonElement | null) => {
+      if (node) chipRefs.current.set(optionValue, node);
+      else chipRefs.current.delete(optionValue);
+    },
+    [],
+  );
 
   const selectedSet = useMemo(() => new Set(value), [value]);
   const optionByValue = useMemo(
@@ -207,23 +271,151 @@ export function CheckboxListbox({
     });
   }, [options, query, selectedOnly, selectedSet]);
 
-  const toggle = (optionValue: string) => {
+  const groupedVisibleOptions = useMemo(() => {
+    const sections: Array<{
+      group: string | null;
+      items: CheckboxListboxOption[];
+    }> = [];
+    for (const opt of visibleOptions) {
+      const trimmedGroup = opt.group?.trim() ?? "";
+      const groupName = trimmedGroup.length > 0 ? trimmedGroup : null;
+      const last = sections[sections.length - 1];
+      if (last?.group === groupName) {
+        last.items.push(opt);
+      } else {
+        sections.push({ group: groupName, items: [opt] });
+      }
+    }
+    return sections;
+  }, [visibleOptions]);
+
+  const visibleSummary = selectedOptions.slice(0, maxVisibleSummary);
+  const overflowCount = Math.max(
+    0,
+    selectedOptions.length - visibleSummary.length,
+  );
+  const hasGroups = visibleOptions.some((opt) => Boolean(opt.group));
+
+  useEffect(() => {
+    const pendingFocus = pendingFocusRef.current;
+    if (!pendingFocus) return;
+    pendingFocusRef.current = null;
+
+    const findCheckbox = (optionValue: string) => {
+      const container = listRef.current;
+      if (!container) return null;
+      for (const input of container.querySelectorAll<HTMLInputElement>(
+        'input[type="checkbox"][data-option-value]',
+      )) {
+        if (input.dataset.optionValue === optionValue) return input;
+      }
+      return null;
+    };
+
+    const focusFallback = () => {
+      if (searchInputRef.current && !searchInputRef.current.disabled) {
+        searchInputRef.current.focus();
+        return;
+      }
+      if (selectedOnlyRef.current && !selectedOnlyRef.current.disabled) {
+        selectedOnlyRef.current.focus();
+        return;
+      }
+      for (const opt of visibleOptions) {
+        const cb = findCheckbox(opt.value);
+        if (cb && !cb.disabled) {
+          cb.focus();
+          return;
+        }
+      }
+    };
+
+    if (pendingFocus.kind === "chip") {
+      for (const candidateValue of pendingFocus.preferredValues) {
+        if (!selectedSet.has(candidateValue)) continue;
+        const chip = chipRefs.current.get(candidateValue);
+        if (chip && !chip.disabled) {
+          chip.focus();
+          return;
+        }
+      }
+      focusFallback();
+      return;
+    }
+
+    if (pendingFocus.kind === "checkbox") {
+      for (const candidateValue of pendingFocus.preferredValues) {
+        const cb = findCheckbox(candidateValue);
+        if (cb && !cb.disabled) {
+          cb.focus();
+          return;
+        }
+      }
+      if (selectedOnlyRef.current && !selectedOnlyRef.current.disabled) {
+        selectedOnlyRef.current.focus();
+        return;
+      }
+      focusFallback();
+      return;
+    }
+
+    focusFallback();
+  }, [selectedSet, visibleOptions]);
+
+  const toggle = (
+    optionValue: string,
+    source: "checkbox" | "chip" = "checkbox",
+  ) => {
     if (disabled || optionByValue.get(optionValue)?.disabled) return;
     if (selectedSet.has(optionValue)) {
+      if (source === "chip") {
+        const idx = visibleSummary.findIndex((o) => o.value === optionValue);
+        const preferredValues: string[] = [];
+        const remaining = selectedOptions.filter(
+          (o) => o.value !== optionValue && !o.disabled,
+        );
+        if (idx >= 0) {
+          const next = remaining[idx];
+          const prev = remaining[idx - 1];
+          if (next) preferredValues.push(next.value);
+          if (prev) preferredValues.push(prev.value);
+        }
+        for (const item of remaining) {
+          if (!preferredValues.includes(item.value)) {
+            preferredValues.push(item.value);
+          }
+        }
+        pendingFocusRef.current = { kind: "chip", preferredValues };
+      } else if (selectedOnly) {
+        const idx = visibleOptions.findIndex((o) => o.value === optionValue);
+        const remaining = visibleOptions.filter(
+          (o) => o.value !== optionValue && !o.disabled,
+        );
+        const preferredValues: string[] = [];
+        if (idx >= 0) {
+          const next = remaining[idx];
+          const prev = remaining[idx - 1];
+          if (next) preferredValues.push(next.value);
+          if (prev) preferredValues.push(prev.value);
+        }
+        for (const item of remaining) {
+          if (!preferredValues.includes(item.value)) {
+            preferredValues.push(item.value);
+          }
+        }
+        pendingFocusRef.current = { kind: "checkbox", preferredValues };
+      }
       onChange(value.filter((item) => item !== optionValue));
     } else {
       onChange([...value, optionValue]);
     }
   };
 
-  const visibleSummary = selectedOptions.slice(0, maxVisibleSummary);
-  const overflowCount = Math.max(0, selectedOptions.length - visibleSummary.length);
-  const hasGroups = visibleOptions.some((opt) => Boolean(opt.group));
-
   return (
     <fieldset
       disabled={disabled}
       aria-describedby={describedBy}
+      data-invalid={invalid ? "true" : undefined}
       className={`min-w-0 space-y-1.5 ${className}`}
     >
       <legend className="label">{label}</legend>
@@ -251,6 +443,7 @@ export function CheckboxListbox({
             </span>
             {showToolbar && (
               <button
+                ref={selectedOnlyRef}
                 type="button"
                 aria-pressed={selectedOnly}
                 disabled={disabled}
@@ -273,6 +466,7 @@ export function CheckboxListbox({
                 const preserved = value.filter(
                   (id) => optionByValue.get(id)?.disabled === true,
                 );
+                pendingFocusRef.current = { kind: "clear" };
                 onChange(preserved);
                 setSelectedOnly(false);
               }}
@@ -289,10 +483,14 @@ export function CheckboxListbox({
               {copy.searchLabel}
             </label>
             <input
+              ref={searchInputRef}
               id={searchId}
               type="search"
               value={query}
               disabled={disabled}
+              data-invalid-focus-target={
+                visibleOptions.length === 0 ? "true" : undefined
+              }
               placeholder={copy.searchPlaceholder}
               onChange={(event) => setQuery(event.target.value)}
               className="input control-compact w-full"
@@ -305,10 +503,11 @@ export function CheckboxListbox({
             {visibleSummary.map((opt) => (
               <button
                 key={opt.value}
+                ref={(node) => setChipRef(opt.value, node)}
                 type="button"
                 disabled={disabled || opt.disabled}
                 aria-label={copy.removeItem(opt.label)}
-                onClick={() => toggle(opt.value)}
+                onClick={() => toggle(opt.value, "chip")}
                 className="bg-accent-50 text-accent-800 border-accent-200 hover:bg-accent-100 focus-visible:ring-accent-500 inline-flex min-h-11 max-w-full items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium transition focus-visible:ring-2 focus-visible:outline-hidden disabled:cursor-not-allowed disabled:opacity-50 lg:min-h-7"
               >
                 <span className="min-w-0 truncate">{opt.label}</span>
@@ -338,53 +537,51 @@ export function CheckboxListbox({
           scrollClassName="focus-visible:ring-accent-500 max-h-60 divide-y divide-slate-100 scroll-pt-8 scroll-pb-7 focus-visible:ring-2 focus-visible:ring-inset focus-visible:outline-hidden forced-colors:focus-visible:-outline-offset-2"
         >
           {visibleOptions.length === 0 ? (
-            <p className="px-3 py-4 text-center text-sm text-slate-500">
+            <p
+              role="status"
+              className="px-3 py-4 text-center text-sm text-slate-500"
+            >
               {copy.noMatches}
             </p>
           ) : (
-            visibleOptions.map((opt, index) => {
-              const checked = selectedSet.has(opt.value);
-              const showGroup =
-                Boolean(opt.group) &&
-                opt.group !== visibleOptions[index - 1]?.group;
-              return (
-                <div key={opt.value}>
-                  {showGroup && (
-                    <div className="sticky top-0 z-10 border-b border-slate-100 bg-slate-50/95 px-3 py-1.5 text-[11px] font-semibold tracking-wider text-slate-600 uppercase backdrop-blur-xs">
-                      {opt.group}
-                    </div>
-                  )}
-                  <label
-                    className={`flex min-h-11 items-start gap-2.5 px-3 py-2 text-sm transition-colors lg:min-h-9 ${
-                      disabled || opt.disabled
-                        ? "cursor-not-allowed opacity-60"
-                        : "cursor-pointer"
-                    } ${
-                      checked
-                        ? "bg-accent-50/60 font-medium text-slate-900"
-                        : "bg-white text-slate-700 hover:bg-slate-50"
-                    }`}
+            <div ref={listRef} className="divide-y divide-slate-100">
+              {groupedVisibleOptions.map((section, sectionIndex) => {
+                const headingId = section.group
+                  ? `${baseId}-group-${sectionIndex}`
+                  : undefined;
+                return (
+                  <div
+                    key={
+                      section.group
+                        ? `${section.group}-${sectionIndex}`
+                        : `ungrouped-${sectionIndex}`
+                    }
+                    role={section.group ? "group" : undefined}
+                    aria-labelledby={headingId}
+                    className="divide-y divide-slate-100"
                   >
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      disabled={disabled || opt.disabled}
-                      aria-invalid={invalid || undefined}
-                      onChange={() => toggle(opt.value)}
-                      className="accent-accent-600 mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300"
-                    />
-                    <span className="min-w-0 flex-1 break-words">
-                      <span className="block leading-5">{opt.label}</span>
-                      {opt.description && (
-                        <span className="mt-0.5 block text-xs font-normal text-slate-600">
-                          {opt.description}
-                        </span>
-                      )}
-                    </span>
-                  </label>
-                </div>
-              );
-            })
+                    {section.group && (
+                      <div
+                        id={headingId}
+                        className="sticky top-0 z-10 border-b border-slate-100 bg-slate-50/95 px-3 py-1.5 text-[11px] font-semibold tracking-wider text-slate-600 uppercase backdrop-blur-xs"
+                      >
+                        {section.group}
+                      </div>
+                    )}
+                    {section.items.map((opt) => (
+                      <CheckboxListboxRow
+                        key={opt.value}
+                        option={opt}
+                        checked={selectedSet.has(opt.value)}
+                        disabled={disabled}
+                        invalid={invalid}
+                        onToggle={toggle}
+                      />
+                    ))}
+                  </div>
+                );
+              })}
+            </div>
           )}
         </ScrollCueContainer>
       </div>

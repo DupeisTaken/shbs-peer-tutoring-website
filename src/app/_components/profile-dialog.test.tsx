@@ -715,3 +715,60 @@ it("works standalone inside a dialog, clamps extreme ratios/0px clientHeight, an
     vi.unstubAllGlobals();
   }
 });
+
+it("routes visible Close button and Escape through the same confirmDirtyClose / onRequestClose path while keeping retained-draft Close immediate", () => {
+  const onClose = vi.fn();
+  const onRequestClose = vi.fn();
+
+  const view = render(
+    <NextIntlClientProvider locale="en" messages={en}>
+      <ProfileDialog
+        title="Unsaved profile editor"
+        onClose={onClose}
+        onRequestClose={onRequestClose}
+        confirmDirtyClose={{ dirty: true }}
+      >
+        <input aria-label="Note" defaultValue="Edited" />
+      </ProfileDialog>
+    </NextIntlClientProvider>,
+  );
+
+  // Clicking visible Close button opens the same single discard confirmation as Escape.
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  expect(onRequestClose).not.toHaveBeenCalled();
+  expect(
+    screen.getByRole("dialog", { name: "Discard Unsaved Changes?" }),
+  ).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "Keep editing" }));
+  expect(
+    screen.queryByRole("dialog", { name: "Discard Unsaved Changes?" }),
+  ).toBeNull();
+
+  // Escape also triggers the exact same confirmation.
+  const editorDialog = screen.getByRole("dialog", {
+    name: "Unsaved profile editor",
+  });
+  fireEvent(editorDialog, new Event("cancel", { cancelable: true }));
+  expect(
+    screen.getByRole("dialog", { name: "Discard Unsaved Changes?" }),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
+  expect(onRequestClose).toHaveBeenCalledTimes(1);
+  expect(onClose).not.toHaveBeenCalled();
+
+  // Omitting confirmDirtyClose keeps retained-draft Close immediate.
+  onClose.mockClear();
+  view.rerender(
+    <NextIntlClientProvider locale="en" messages={en}>
+      <ProfileDialog title="Retained editor" onClose={onClose}>
+        <input aria-label="Note" defaultValue="Retained" />
+      </ProfileDialog>
+    </NextIntlClientProvider>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  expect(
+    screen.queryByRole("dialog", { name: "Discard Unsaved Changes?" }),
+  ).toBeNull();
+  expect(onClose).toHaveBeenCalledTimes(1);
+});

@@ -10,6 +10,7 @@ import {
   isKnownLocalizedAccountError,
   localizeAccountError,
   localizeAccountErrorOrFallback,
+  localizeClientError,
 } from "./account-error-message";
 
 const NON_ENGLISH_LOCALES = LOCALES.filter((locale) => locale !== "en");
@@ -122,7 +123,7 @@ describe("localizeAccountError", () => {
     ],
     [
       "Update the first and last name fields to change this profile.",
-      "请通过名字和姓氏栏位来修改此个人资料。",
+      "请通过名字和姓氏字段来修改此个人资料。",
     ],
     [
       "Suspended accounts cannot change two-factor settings.",
@@ -405,7 +406,7 @@ describe("localizeAccountError", () => {
     [
       "NAME_FIELD_POLICY_CHANGED",
       "Name field policy changed. Reload settings and try again.",
-      "姓名栏位规则已变更，请重新加载设置后重试。",
+      "姓名字段规则已变更，请重新加载设置后重试。",
     ],
   ])(
     "maps %s to friendly localized copy in English, fallback locales, and all 7 non-English locales",
@@ -1673,11 +1674,11 @@ describe("localizeAccountError", () => {
       ],
       [
         "This field is locked or does not exist.",
-        "此栏位已锁定或不存在。",
+        "此字段已锁定或不存在。",
       ],
       [
         "The field changed. Reload settings and try again.",
-        "该栏位已变更，请重新加载设置后重试。",
+        "该字段已变更，请重新加载设置后重试。",
       ],
       [
         "Language management or translation access required.",
@@ -1968,38 +1969,38 @@ describe("localizeAccountError", () => {
       }
     }
 
-    // Preserves custom detail text while localizing framing, inner known phrases, and overflow counts.
+    // Replaces unmapped English Zod details with localized generic fallback so mixed-language sentences never leak.
     expect(
       localizeAccountError(
         "Please correct the highlighted field: Custom schedule note.",
         "zh",
       ),
-    ).toBe("请修正标记的栏位：Custom schedule note。");
+    ).toBe("请修正标记的字段：输入无效。");
     expect(
       localizeAccountError(
         "Please correct the highlighted field: Required.",
         "zh",
       ),
-    ).toBe("请修正标记的栏位：必填项。");
+    ).toBe("请修正标记的字段：必填项。");
     expect(
       localizeAccountError(
         "Please correct the highlighted fields: Invalid email; Choose recipients.",
         "zh",
       ),
-    ).toBe("请修正标记的栏位：邮箱格式无效；请选择收件人。");
+    ).toBe("请修正标记的字段：邮箱格式无效；请选择收件人。");
     expect(
       localizeAccountError(
         "Please correct the highlighted fields: Field A; Field B; Field C; 2 more issue(s).",
         "zh",
       ),
-    ).toBe("请修正标记的栏位：Field A；Field B；Field C；另有 2 项问题。");
+    ).toBe("请修正标记的字段：输入无效；另有 2 项问题。");
     expect(
       localizeAccountError(
         "Please correct the highlighted fields: Field A; Field B; Field C; 1 more issue.",
         "de",
       ),
     ).toBe(
-      "Bitte korrigieren Sie die hervorgehobenen Felder: Field A; Field B; Field C; 1 weiteres Problem.",
+      "Bitte korrigieren Sie die hervorgehobenen Felder: Ungültige Eingabe; 1 weiteres Problem.",
     );
   });
 
@@ -2224,13 +2225,13 @@ describe("localizeAccountError", () => {
         "Please correct the highlighted field: Custom contact methods must have a label.",
         "zh",
       ),
-    ).toBe("请修正标记的栏位：自定义联系方式必须填写名称。");
+    ).toBe("请修正标记的字段：自定义联系方式必须填写名称。");
     expect(
       localizeAccountError(
         "Please correct the highlighted field: Contact method IDs must be unique.",
         "zh",
       ),
-    ).toBe("请修正标记的栏位：联系方式 ID 不能重复。");
+    ).toBe("请修正标记的字段：联系方式 ID 不能重复。");
   });
 
   it("localizes every tutee-excuse TRPCError across all 7 non-English locales without falling back to Could not load sessions (#1364)", () => {
@@ -2414,19 +2415,19 @@ describe("localizeAccountError", () => {
         "Please correct the highlighted field: Give a reason for the tutor absence.",
         "zh",
       ),
-    ).toBe("请修正标记的栏位：请填写辅导伙伴的缺席原因。");
+    ).toBe("请修正标记的字段：请填写辅导伙伴的缺席原因。");
     expect(
       localizeAccountError(
         "Please correct the highlighted field: Explain the correction.",
         "zh",
       ),
-    ).toBe("请修正标记的栏位：请说明更正原因。");
+    ).toBe("请修正标记的字段：请说明更正原因。");
     expect(
       localizeAccountError(
         "Please correct the highlighted field: Comments are required.",
         "zh",
       ),
-    ).toBe("请修正标记的栏位：请填写备注说明。");
+    ).toBe("请修正标记的字段：请填写备注说明。");
   });
 
   it("maintains full 7-non-English-locale parity across every ACCOUNT_ERROR_CATALOG entry", () => {
@@ -2718,23 +2719,23 @@ describe("localizeAccountError", () => {
     const zodWrappedCases: ReadonlyArray<[string, string]> = [
       [
         "Please correct the highlighted field: Select at least one actual interview attendee..",
-        "请修正标记的栏位：请至少选择一位实际参加面试的成员。",
+        "请修正标记的字段：请至少选择一位实际参加面试的成员。",
       ],
       [
         "Please correct the highlighted field: Select at least one actual interview attendee.",
-        "请修正标记的栏位：请至少选择一位实际参加面试的成员。",
+        "请修正标记的字段：请至少选择一位实际参加面试的成员。",
       ],
       [
         "Please correct the highlighted field: Retained service requires approval and the recorded completion evidence..",
-        "请修正标记的栏位：保留已记录的服务时数需要批准申请并附带已记录的完成证明。",
+        "请修正标记的字段：保留已记录的服务时数需要批准申请并附带已记录的完成证明。",
       ],
       [
         "Please correct the highlighted fields: Select at least one actual interview attendee.; Retained service requires approval and the recorded completion evidence..",
-        "请修正标记的栏位：请至少选择一位实际参加面试的成员；保留已记录的服务时数需要批准申请并附带已记录的完成证明。",
+        "请修正标记的字段：请至少选择一位实际参加面试的成员；保留已记录的服务时数需要批准申请并附带已记录的完成证明。",
       ],
       [
         "Please correct the highlighted field: Use lowercase letters, numbers and hyphens..",
-        "请修正标记的栏位：请仅使用小写字母、数字和连字符。",
+        "请修正标记的字段：请仅使用小写字母、数字和连字符。",
       ],
     ];
     for (const [summary, expectedZh] of zodWrappedCases) {
@@ -2757,5 +2758,130 @@ describe("localizeAccountError", () => {
         ).toBe(localized);
       }
     }
+  });
+
+  it("localizes participant & staff TRPCError catalog additions across all 7 non-English locales, enforces 字段 terminology, and exposes localizeClientError", () => {
+    const newEntries: ReadonlyArray<[string, string]> = [
+      [
+        "This account cannot complete profile requirements right now.",
+        "此账号当前无法完成资料填写要求。",
+      ],
+      [
+        "This account already has a username. Reload to continue.",
+        "此账号已有用户名，请重新加载以继续。",
+      ],
+      ["Select at least one available time slot.", "请至少选择一个可用时间段。"],
+      [
+        "Complete all required profile fields before continuing.",
+        "请先完成所有必填的个人资料字段再继续。",
+      ],
+      [
+        "Multiple current requests need staff review before replacement.",
+        "当前存在多条申请，替换前需由管理团队审核。",
+      ],
+      [
+        "The policy changed. Read the current policy before submitting.",
+        "协议已变更，提交前请先阅读当前协议。",
+      ],
+      ["Complete the current required signup fields.", "请填写当前必填的报名字段。"],
+      [
+        "Keep at least one active subject on your request, or apply to leave this quarter.",
+        "请在申请中至少保留一个活跃科目，或申请退出本学期。",
+      ],
+      [
+        "This learner is no longer scheduled for this session.",
+        "该学习伙伴已不再安排于本次辅导场次。",
+      ],
+      [
+        "This learner is no longer active in the program.",
+        "该学习伙伴已不再是项目的活跃成员。",
+      ],
+      [
+        "This learner is no longer eligible for this session.",
+        "该学习伙伴已不再符合参加本次辅导场次的资格。",
+      ],
+      [
+        "Only Admin or Head may decide crew participation.",
+        "仅管理员或负责人可决定巡查队参与资格。",
+      ],
+      ["This application is already decided.", "该申请已作出决定。"],
+      ["You are already an active Crew member.", "你已经是活跃的巡查成员。"],
+      ["Request Crew reentry from your account.", "请从你的账号页面申请重新加入巡查队。"],
+      [
+        "Your Crew application is already approved. Refresh to activate your Crew access.",
+        "你的巡查队申请已获批准，请刷新页面以启用巡查队权限。",
+      ],
+      [
+        "Review the imported attendance warning before changing this slot.",
+        "修改此时间段前，请先查看导入考勤的警告提示。",
+      ],
+      ["This account is no longer active.", "此账号已不再活跃。"],
+      ["Patrol author account not found.", "未找到该巡查记录的提交人账号。"],
+      [
+        "Only Admin or Head may issue management invitations.",
+        "仅管理员或负责人可发放管理邀请。",
+      ],
+      [
+        "Management invitations cannot grant participation.",
+        "管理邀请不能直接授予参与身份。",
+      ],
+      ["Choose a password to finish account setup.", "请设置密码以完成账号创建。"],
+      [
+        "Your credentials changed. Sign in again before requesting a code.",
+        "你的登录凭据已变更，请重新登录后再获取验证码。",
+      ],
+      [
+        "This dated session's active subjects changed. Reload the session before submitting attendance.",
+        "本次辅导场次的活跃科目已变更，提交考勤前请先重新加载该场次。",
+      ],
+      [
+        "This disciplinary card changed while reviewing the appeal. Refresh the page.",
+        "审核申诉期间该纪律记录卡已变更，请刷新页面。",
+      ],
+    ];
+
+    // Guard against regressions to legacy 栏位 terminology in Chinese catalog entries.
+    for (const [key, entry] of Object.entries(ACCOUNT_ERROR_CATALOG)) {
+      expect(entry.zh, `catalog zh should use 字段 instead of 栏位: ${key}`).not.toContain(
+        "栏位",
+      );
+    }
+
+    for (const [english, expectedZh] of newEntries) {
+      expect(localizeAccountError(english, "en")).toBe(english);
+      expect(localizeAccountError(english, "zh")).toBe(expectedZh);
+      for (const locale of NON_ENGLISH_LOCALES) {
+        const localized = localizeAccountError(english, locale);
+        expect(localized, `${locale}: ${english}`).not.toBe(english);
+        expect(localized.trim().length, `${locale}: ${english}`).toBeGreaterThan(
+          0,
+        );
+        expect(localizeClientError(english, locale, "fallback")).toBe(localized);
+        expect(localizeClientError(localized, locale, "fallback")).toBe(localized);
+      }
+    }
+
+    // localizeClientError falls back to localized tRPC data.code or generic fallback in non-English locales.
+    expect(
+      localizeClientError(
+        { message: "Unmapped English failure", data: { code: "CONFLICT" } },
+        "zh",
+        "操作失败",
+      ),
+    ).toBe("此记录自加载以来已变更，请刷新后重试。");
+    expect(
+      localizeClientError(
+        { message: "Unmapped English failure" },
+        "zh",
+        "操作失败",
+      ),
+    ).toBe("操作失败");
+    expect(
+      localizeClientError(
+        { message: "Unmapped English failure" },
+        "en",
+        "Action failed",
+      ),
+    ).toBe("Unmapped English failure");
   });
 });

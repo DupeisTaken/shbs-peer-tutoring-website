@@ -490,7 +490,7 @@ export const accountSetupGuideContent: AccountSetupGuideContent = {
           ),
           t(
             "Visible Name Fields: Fill every required name field (First Name, Last Name, Preferred Name, Name in Another Language). Fields requiring Latin letters allow accented letters such as José, Zoë, and Chloé, plus spaces, apostrophes, and hyphens.",
-            "可见姓名字段：填写学校要求显示的姓名栏位（名、姓、常用名、其他语言姓名）。要求拉丁字母的栏位允许重音字母以及空格、撇号和连字符。",
+            "可见姓名字段：填写学校要求显示的姓名字段（名、姓、常用名、其他语言姓名）。要求拉丁字母的字段允许重音字母以及空格、撇号和连字符。",
           ),
           t(
             "Academic Status Confirmation: Choose School Grade (1–12) (and select your current grade), Graduated, or Not Applicable. Grades NEVER auto-advance across school years — update your grade yourself when a new year begins.",
@@ -755,7 +755,7 @@ export const accountSetupGuideContent: AccountSetupGuideContent = {
           ),
           t(
             "Pre-Submission Review Warnings & Pending Attendance Flags: Eight conditions trigger a review warning — (1) dated session schedule changed while recording, (2) underlying pairing roster or weekly schedule changed, (3) submitted date or pairing differed from the dated session, (4) combined pairing group needed repair, (5) selected room no longer existed (saved without a room), (6) overlaps another saved attendance block for the tutor, (7) unusually long session duration over 135 minutes (3× regular time), or (8) submitted tutee list differed from the current active roster. On any held submission of at least 5 minutes—or a non-held 00:00–00:00 record (such as an unexcused no-show) with non-time warnings—triggering a review warning creates a pending Attendance Flag that temporarily holds service hours at 0 until staff dismiss or resolve it. Held sessions shorter than 5 minutes do not trigger review warnings.",
-            "提交前审核警告与待处理考勤标记：八类情况会触发审核警告——（1）记录期间该次辅导安排发生变化，（2）对应配对名单或每周安排已变更，（3）提交的日期或配对与计划辅导不一致，（4）组合配对存在待修复问题，（5）所选教室已不存在（已按未填教室保存），（6）与该辅导伙伴同日另一条已保存出勤时段重叠，（7）辅导时长异常偏长（超过 135 分钟，即 3 节常规课时长），或（8）提交的学习伙伴名单与当前在册名单不一致。对于时长至少 5 分钟的实际授课（或命中非时间类警告的 00:00–00:00 未实际授课记录，例如学习伙伴无故缺席），触发警告会生成待处理的考勤标记并将该次服务时数暂计为 0，等待工作人员核查。时长不足 5 分钟的实际授课不会触发审核警告。",
+            "提交前审核警告与待处理考勤标记：八类情况会触发审核警告——（1）记录期间该次辅导安排发生变化，（2）对应配对名单或每周安排已变更，（3）提交的日期或配对与计划辅导不一致，（4）组合配对存在待修复问题，（5）所选教室已不存在（已按未填教室保存），（6）与该辅导伙伴同日另一条已保存出勤时段重叠，（7）辅导时长异常偏长（超过 135 分钟，即 3 节常规课时长），或（8）提交的学习伙伴名单与当前在册名单不一致。对于时长至少 5 分钟的实际辅导（或命中非时间类警告的 00:00–00:00 未实际辅导记录，例如学习伙伴无故缺席），触发警告会生成待处理的考勤标记并将该次服务时数暂计为 0，等待工作人员核查。时长不足 5 分钟的实际辅导不会触发审核警告。",
           ),
           t(
             "Automatic Restoration on Dismissal: When staff review and dismiss a pending Attendance Flag, your computed service hours restore automatically — you do not need to re-submit.",

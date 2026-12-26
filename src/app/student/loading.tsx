@@ -1,11 +1,14 @@
 import { getTranslations } from "next-intl/server";
-import { StatePanel } from "~/app/_components/ui/patterns";
+import { DashboardSkeleton } from "~/app/_components/ui/skeleton";
 
 export default async function StudentLoading() {
   const t = await getTranslations("pageRecovery");
   return (
-    <div className="py-4">
-      <StatePanel kind="loading" title={t("loadingTitle")} />
-    </div>
+    <DashboardSkeleton
+      label={t("loadingTitle")}
+      showMasthead
+      kpiCount={2}
+      sectionCount={2}
+    />
   );
 }

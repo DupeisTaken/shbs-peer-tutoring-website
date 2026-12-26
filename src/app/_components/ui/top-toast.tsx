@@ -57,30 +57,121 @@ export function useToastDismissLabel(): string {
 }
 
 /* ---------------------------------------------------------------------------
- * Shared top-layer viewport registry.
- * Allows declarative <StatusToast> instances anywhere in the React tree to
- * portal into the single top-center popover viewport while keeping isolated
- * unit tests (without <NotificationViewport>) rendering cleanly in-place.
+ * Shared top-layer viewport & modal toast host registry.
+ *
+ * Maintains ONE stable dedicated DOM toast host (`viewportEl` + `stackEl`)
+ * moved imperatively between `document.body` and the topmost open modal
+ * `<dialog>` (HTML §6.3.1). Because `stackEl` never changes identity across
+ * reparenting, portaled `<StatusToast>`, `<SaveNotifications>`, and
+ * `<ApprovalNotice>` cards stay interactive over `showModal()` dialogs and
+ * NEVER remount or lose timers, dismissal signatures, or queue state.
  * ------------------------------------------------------------------------- */
 type ViewportListener = () => void;
+type ModalToastHostEntry = {
+  dialog: HTMLDialogElement;
+  dismissible: boolean;
+};
 
+let activeViewportElement: HTMLDivElement | null = null;
 let activeStackElement: HTMLDivElement | null = null;
-let promoteViewportCallback: (() => void) | null = null;
+let syncViewportTopLayerCallback: ((repromote?: boolean) => void) | null = null;
+let viewportIsTopMost = false;
+let viewportTopMostForDialog: Element | null = null;
 const viewportListeners = new Set<ViewportListener>();
 
+const modalDialogStack: ModalToastHostEntry[] = [];
+let mandatoryGateActive = false;
+const mandatoryGateListeners = new Set<ViewportListener>();
+
+// Last focused control outside the toast viewport so keyboard Dismiss returns
+// focus cleanly within the current layer when no remaining toast exists.
+let lastFocusBeforeToast: HTMLElement | null = null;
+
 // Track component-level <StatusToast> entries currently shown in the shared
-// viewport so generic global "Changes saved" notices do not duplicate a
-// specific component confirmation emitted for the same save.
+// viewport so generic global "Changes saved" / "Could not save changes" notices
+// do not duplicate a specific component confirmation or error for the same save.
 const activeSpecificSuccessIds = new Set<symbol>();
 let lastSpecificSuccessAt = 0;
 const specificSuccessListeners = new Set<ViewportListener>();
+
+export type SpecificErrorIdentity = {
+  /** Explicit operation/submission or raw error code key when known. */
+  key?: string | null;
+  /** Optional single raw error message alias (merged with `messages`). */
+  rawMessage?: string | null;
+  /** Raw and/or localized error messages representing this toast. */
+  messages?: readonly (string | null | undefined)[];
+};
+
+type NormalizedSpecificError = {
+  key: string | null;
+  messages: Set<string>;
+};
+
+type SpecificErrorListener = (identity: SpecificErrorIdentity) => void;
+
+export function normalizeErrorToastIdentity(
+  value: string | null | undefined,
+): string | null {
+  if (typeof value !== "string") return null;
+  const normalized = value.trim().replace(/\s+/g, " ").toLocaleLowerCase();
+  return normalized.length > 0 ? normalized : null;
+}
+
+function normalizeSpecificErrorIdentity(
+  identity: SpecificErrorIdentity,
+): NormalizedSpecificError {
+  const key = normalizeErrorToastIdentity(identity.key);
+  const messages = new Set<string>();
+  const raw = normalizeErrorToastIdentity(identity.rawMessage);
+  if (raw) messages.add(raw);
+  for (const message of identity.messages ?? []) {
+    const normalized = normalizeErrorToastIdentity(message);
+    if (normalized) messages.add(normalized);
+  }
+  return { key, messages };
+}
+
+function normalizedSpecificErrorIdentitiesMatch(
+  normA: NormalizedSpecificError,
+  normB: NormalizedSpecificError,
+): boolean {
+  if (normA.key && normB.key) {
+    return normA.key === normB.key;
+  }
+  for (const message of normA.messages) {
+    if (normB.messages.has(message)) return true;
+  }
+  return false;
+}
+
+export function specificErrorIdentitiesMatch(
+  a: SpecificErrorIdentity,
+  b: SpecificErrorIdentity,
+): boolean {
+  return normalizedSpecificErrorIdentitiesMatch(
+    normalizeSpecificErrorIdentity(a),
+    normalizeSpecificErrorIdentity(b),
+  );
+}
+
+const activeSpecificErrors = new Map<symbol, NormalizedSpecificError>();
+const specificErrorListeners = new Set<SpecificErrorListener>();
 
 function emitViewportChange() {
   for (const listener of viewportListeners) listener();
 }
 
+function emitMandatoryGateChange() {
+  for (const listener of mandatoryGateListeners) listener();
+}
+
 function emitSpecificSuccessChange() {
   for (const listener of specificSuccessListeners) listener();
+}
+
+function emitSpecificErrorChange(identity: SpecificErrorIdentity) {
+  for (const listener of specificErrorListeners) listener(identity);
 }
 
 function subscribeViewportStack(listener: ViewportListener) {
@@ -96,6 +187,39 @@ function getViewportStackSnapshot(): HTMLDivElement | null {
 
 function getServerViewportStackSnapshot(): HTMLDivElement | null {
   return null;
+}
+
+/** Subscribe to the single stable `[data-toast-stack]` DOM host element. */
+export function useNotificationStack(): HTMLDivElement | null {
+  return useSyncExternalStore(
+    subscribeViewportStack,
+    getViewportStackSnapshot,
+    getServerViewportStackSnapshot,
+  );
+}
+
+function subscribeMandatoryGate(listener: ViewportListener) {
+  mandatoryGateListeners.add(listener);
+  return () => {
+    mandatoryGateListeners.delete(listener);
+  };
+}
+
+function getMandatoryGateSnapshot(): boolean {
+  return mandatoryGateActive;
+}
+
+function getServerMandatoryGateSnapshot(): boolean {
+  return false;
+}
+
+/** Returns true while the topmost open modal dialog is a `dismissible={false}` mandatory gate. */
+export function useMandatoryGateActive(): boolean {
+  return useSyncExternalStore(
+    subscribeMandatoryGate,
+    getMandatoryGateSnapshot,
+    getServerMandatoryGateSnapshot,
+  );
 }
 
 /** Subscribe to notifications when a specific component success toast mounts inside the shared viewport. */
@@ -115,9 +239,142 @@ export function hasRecentSpecificSuccessToast(windowMs = 250): boolean {
   );
 }
 
+/** Subscribe to notifications when a specific component error toast mounts inside the shared viewport. */
+export function subscribeSpecificErrorMount(listener: SpecificErrorListener) {
+  specificErrorListeners.add(listener);
+  return () => {
+    specificErrorListeners.delete(listener);
+  };
+}
+
+/** Returns true if an active specific component error toast matches the given error identity. */
+export function hasMatchingSpecificErrorToast(
+  candidate: SpecificErrorIdentity,
+): boolean {
+  if (activeStackElement === null) return false;
+  const normCandidate = normalizeSpecificErrorIdentity(candidate);
+  if (!normCandidate.key && normCandidate.messages.size === 0) return false;
+  for (const entry of activeSpecificErrors.values()) {
+    if (normalizedSpecificErrorIdentitiesMatch(normCandidate, entry)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function getTopmostOpenModalEntry(): ModalToastHostEntry | null {
+  for (let i = modalDialogStack.length - 1; i >= 0; i--) {
+    const entry = modalDialogStack[i]!;
+    if (entry.dialog.isConnected && entry.dialog.open) {
+      return entry;
+    }
+    modalDialogStack.splice(i, 1);
+  }
+  return null;
+}
+
+function syncMandatoryGateLinks(
+  stack: HTMLDivElement | null,
+  blocked: boolean,
+) {
+  if (!stack) return;
+  const links = stack.querySelectorAll<HTMLAnchorElement>("a[href]");
+  for (const link of links) {
+    if (blocked) {
+      if (!link.hasAttribute("data-mandatory-gate-blocked")) {
+        const previousTabIndex = link.getAttribute("tabindex");
+        if (previousTabIndex !== null) {
+          link.setAttribute("data-prev-tabindex", previousTabIndex);
+        }
+        link.setAttribute("data-mandatory-gate-blocked", "");
+        link.setAttribute("aria-disabled", "true");
+        link.tabIndex = -1;
+      }
+    } else if (link.hasAttribute("data-mandatory-gate-blocked")) {
+      link.removeAttribute("data-mandatory-gate-blocked");
+      link.removeAttribute("aria-disabled");
+      const previousTabIndex = link.getAttribute("data-prev-tabindex");
+      if (previousTabIndex !== null) {
+        link.setAttribute("tabindex", previousTabIndex);
+        link.removeAttribute("data-prev-tabindex");
+      } else {
+        link.removeAttribute("tabindex");
+      }
+    }
+  }
+}
+
+function syncToastHostParent(repromote = false) {
+  const topEntry = getTopmostOpenModalEntry();
+  const nextMandatory = Boolean(topEntry && !topEntry.dismissible);
+  if (nextMandatory !== mandatoryGateActive) {
+    mandatoryGateActive = nextMandatory;
+    emitMandatoryGateChange();
+  }
+
+  const viewport = activeViewportElement;
+  if (!viewport || typeof document === "undefined") return;
+
+  viewport.toggleAttribute("data-mandatory-gate", nextMandatory);
+  syncMandatoryGateLinks(activeStackElement, nextMandatory);
+
+  const desiredParent: HTMLElement = topEntry?.dialog ?? document.body;
+  let moved = false;
+  if (viewport.parentElement !== desiredParent && desiredParent.isConnected) {
+    desiredParent.appendChild(viewport);
+    moved = true;
+    viewportIsTopMost = false;
+  }
+  if (repromote || moved) {
+    syncViewportTopLayerCallback?.(true);
+  } else {
+    syncViewportTopLayerCallback?.(false);
+  }
+}
+
+/** Register an open modal `<dialog>` as the current toast host (moved cleanly back on close). */
+export function registerModalToastHost(
+  dialog: HTMLDialogElement,
+  options?: { dismissible?: boolean; promote?: boolean },
+): () => void {
+  const dismissible = options?.dismissible ?? true;
+  const existingIdx = modalDialogStack.findIndex(
+    (entry) => entry.dialog === dialog,
+  );
+  if (existingIdx !== -1) {
+    modalDialogStack.splice(existingIdx, 1);
+  }
+  modalDialogStack.push({ dialog, dismissible });
+  viewportIsTopMost = false;
+  if (options?.promote ?? true) {
+    syncToastHostParent(true);
+  }
+  return () => unregisterModalToastHost(dialog);
+}
+
+/** Update whether an already-registered open modal `<dialog>` is a mandatory gate. */
+export function updateModalToastHost(
+  dialog: HTMLDialogElement,
+  options: { dismissible: boolean },
+) {
+  const entry = modalDialogStack.find((item) => item.dialog === dialog);
+  if (!entry || entry.dismissible === options.dismissible) return;
+  entry.dismissible = options.dismissible;
+  syncToastHostParent(false);
+}
+
+/** Unregister a closing/unmounting modal `<dialog>` and restore the toast host to the previous dialog or document viewport. */
+export function unregisterModalToastHost(dialog: HTMLDialogElement) {
+  const idx = modalDialogStack.findIndex((entry) => entry.dialog === dialog);
+  if (idx === -1) return;
+  modalDialogStack.splice(idx, 1);
+  viewportIsTopMost = false;
+  syncToastHostParent(true);
+}
+
 /** Promote the shared top-layer notification viewport above open modal <dialog> elements. */
 export function promoteTopNotifications() {
-  promoteViewportCallback?.();
+  syncToastHostParent(true);
 }
 
 function supportsPopoverApi(
@@ -133,6 +390,146 @@ function supportsPopoverApi(
   );
 }
 
+function isFocusTargetUsable(
+  element: HTMLElement | null | undefined,
+): element is HTMLElement {
+  if (!element?.isConnected) return false;
+  if (
+    element.matches(':disabled, input[type="hidden"]') ||
+    element.closest(
+      '[hidden], [inert], [data-exiting="true"], [data-mandatory-gate-blocked], dialog:not([open])',
+    )
+  ) {
+    return false;
+  }
+  if (
+    element.tabIndex < 0 &&
+    !element.hasAttribute("tabindex") &&
+    !element.isContentEditable
+  ) {
+    return false;
+  }
+  for (
+    let node: HTMLElement | null = element;
+    node;
+    node = node.parentElement
+  ) {
+    const style = getComputedStyle(node);
+    if (style.display === "none" || style.visibility === "hidden") return false;
+  }
+  for (
+    let closed = element.closest("details:not([open])");
+    closed;
+    closed = closed.parentElement?.closest("details:not([open])") ?? null
+  ) {
+    const directSummary = closed.querySelector(":scope > summary");
+    if (!directSummary?.contains(element)) return false;
+  }
+  return true;
+}
+
+function findUsableControlInToast(
+  card: HTMLElement,
+  blockLinks: boolean,
+): HTMLElement | null {
+  const controls = Array.from(
+    card.querySelectorAll<HTMLElement>(
+      'button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
+    ),
+  );
+  for (const control of controls) {
+    if (blockLinks && control.matches("a[href]")) continue;
+    if (isFocusTargetUsable(control)) return control;
+  }
+  return null;
+}
+
+function resolveFocusAfterToastDismiss(
+  dismissedCard: HTMLElement,
+): HTMLElement | null {
+  const activeDialog =
+    dismissedCard.closest<HTMLDialogElement>("dialog[open]") ??
+    getTopmostOpenModalEntry()?.dialog ??
+    null;
+  const blockLinks =
+    (activeDialog?.hasAttribute("data-mandatory-gate") ?? false) ||
+    mandatoryGateActive;
+
+  // 1. Next remaining toast in stack (or previous remaining toast if dismissed was last).
+  const container =
+    dismissedCard.closest<HTMLElement>("[data-toast-stack]") ??
+    dismissedCard.parentElement;
+  if (container) {
+    const cards = Array.from(
+      container.querySelectorAll<HTMLElement>(".toast-card"),
+    );
+    const currentIndex = cards.indexOf(dismissedCard);
+    const orderedSiblings =
+      currentIndex >= 0
+        ? [
+            ...cards.slice(currentIndex + 1),
+            ...cards.slice(0, currentIndex).reverse(),
+          ]
+        : cards.filter((card) => card !== dismissedCard);
+    for (const sibling of orderedSiblings) {
+      if (sibling.getAttribute("data-exiting") === "true") continue;
+      const target = findUsableControlInToast(sibling, blockLinks);
+      if (target) return target;
+    }
+  }
+
+  // 2. Previous usable control in the current layer.
+  const previous = lastFocusBeforeToast;
+  if (previous && isFocusTargetUsable(previous)) {
+    const sameLayer = activeDialog
+      ? previous.closest("dialog") === activeDialog
+      : !previous.closest("dialog");
+    if (sameLayer && !previous.closest("[data-toast-viewport]")) {
+      return previous;
+    }
+  }
+
+  // 3. Active dialog safe destination.
+  if (activeDialog?.isConnected && activeDialog.open) {
+    const autofocusCandidates = Array.from(
+      activeDialog.querySelectorAll<HTMLElement>(
+        "[data-dialog-autofocus]:not(:disabled)",
+      ),
+    );
+    for (const candidate of autofocusCandidates) {
+      if (
+        !candidate.closest("[data-toast-viewport]") &&
+        candidate.closest("dialog") === activeDialog &&
+        isFocusTargetUsable(candidate)
+      ) {
+        return candidate;
+      }
+    }
+    if (isFocusTargetUsable(activeDialog)) {
+      return activeDialog;
+    }
+  }
+
+  return null;
+}
+
+function syncIdentityCurtainOnViewport(
+  viewport: HTMLDivElement | null,
+  checkingIdentity: boolean,
+) {
+  if (!viewport) return;
+  viewport.toggleAttribute("data-identity-checking", checkingIdentity);
+  viewport.inert = checkingIdentity;
+  viewport.toggleAttribute("inert", checkingIdentity);
+  if (checkingIdentity) {
+    viewport.setAttribute("aria-hidden", "true");
+    viewport.style.visibility = "hidden";
+  } else {
+    viewport.removeAttribute("aria-hidden");
+    viewport.style.visibility = "";
+  }
+}
+
 /** One bounded top-center top-layer viewport prevents saved, error, and approval
  * popups from overlapping each other or falling behind modal <dialog> backdrops. */
 export function NotificationViewport({
@@ -140,60 +537,115 @@ export function NotificationViewport({
 }: {
   children?: ReactNode;
 }) {
-  const viewportRef = useRef<HTMLDivElement>(null);
-  const stackRef = useRef<HTMLDivElement>(null);
   const checkingIdentity = useIdentityChecking();
+  const stack = useNotificationStack();
+  const viewportRef = useRef<HTMLDivElement | null>(null);
 
-  const syncTopLayer = useCallback((repromote = false) => {
-    const viewport = viewportRef.current;
-    const stack = stackRef.current;
-    if (!viewport || !stack || !supportsPopoverApi(viewport)) return;
-    if (!viewport.hasAttribute("popover")) {
-      viewport.setAttribute("popover", "manual");
-    }
-    const hasContent = stack.childElementCount > 0;
-    try {
-      const isOpen = viewport.matches(":popover-open");
-      if (hasContent) {
-        if (repromote && isOpen) {
-          viewport.hidePopover();
-        }
-        if (!viewport.matches(":popover-open")) {
-          viewport.showPopover();
-        }
-      } else if (isOpen) {
-        viewport.hidePopover();
+  const syncTopLayer = useCallback(
+    (
+      viewport: HTMLDivElement | null,
+      stack: HTMLDivElement | null,
+      repromote = false,
+    ) => {
+      if (!viewport || !stack || !supportsPopoverApi(viewport)) return;
+      if (!viewport.hasAttribute("popover")) {
+        viewport.setAttribute("popover", "manual");
       }
-    } catch {
-      // Ignore synthetic/detached DOM exceptions during teardown.
-    }
-  }, []);
+      const hasContent = stack.childElementCount > 0;
+      try {
+        const isOpen = viewport.matches(":popover-open");
+        if (hasContent) {
+          const currentTopDialog =
+            getTopmostOpenModalEntry()?.dialog ??
+            Array.from(document.querySelectorAll("dialog[open]")).at(-1) ??
+            null;
+          const alreadyTopMost =
+            viewportIsTopMost && currentTopDialog === viewportTopMostForDialog;
+          const focusInsideViewport =
+            typeof document !== "undefined" &&
+            document.activeElement instanceof Node &&
+            viewport.contains(document.activeElement);
+          if (repromote && isOpen && !alreadyTopMost && !focusInsideViewport) {
+            viewport.hidePopover();
+            viewportIsTopMost = false;
+          }
+          if (!viewport.matches(":popover-open")) {
+            viewport.showPopover();
+            viewportIsTopMost = true;
+            viewportTopMostForDialog = currentTopDialog;
+          }
+        } else if (isOpen) {
+          viewport.hidePopover();
+          viewportIsTopMost = false;
+          viewportTopMostForDialog = null;
+        }
+      } catch {
+        // Ignore synthetic/detached DOM exceptions during teardown.
+      }
+    },
+    [],
+  );
 
   useLayoutEffect(() => {
-    const stack = stackRef.current;
-    const viewport = viewportRef.current;
-    if (!stack || !viewport) return;
-    if (supportsPopoverApi(viewport) && !viewport.hasAttribute("popover")) {
+    if (typeof document === "undefined") return;
+    const viewport = document.createElement("div");
+    viewport.setAttribute("data-toast-viewport", "");
+    viewport.className = "toast-viewport no-print";
+    if (supportsPopoverApi(viewport)) {
       viewport.setAttribute("popover", "manual");
     }
+
+    const stack = document.createElement("div");
+    stack.setAttribute("data-toast-stack", "");
+    stack.className =
+      "scrollbar-hidden mx-auto flex max-h-[min(70dvh,32rem)] w-full max-w-lg flex-col items-center gap-2 overflow-y-auto px-3 pt-3 pb-4 sm:pt-4";
+    viewport.appendChild(stack);
+
+    const onClickCapture = (event: MouseEvent) => {
+      if (!mandatoryGateActive) return;
+      const target = event.target;
+      if (target instanceof Element && target.closest("a[href]")) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
+    viewport.addEventListener("click", onClickCapture, true);
+
+    viewportRef.current = viewport;
+    activeViewportElement = viewport;
     activeStackElement = stack;
-    promoteViewportCallback = () => syncTopLayer(true);
+    viewportIsTopMost = false;
+    viewportTopMostForDialog = null;
+    syncViewportTopLayerCallback = (repromote = false) =>
+      syncTopLayer(viewport, stack, repromote);
+    syncToastHostParent(true);
     emitViewportChange();
-    syncTopLayer(true);
 
     const observer = new MutationObserver((mutations) => {
-      const addedNodes = mutations.some((mutation) => mutation.addedNodes.length > 0);
+      syncMandatoryGateLinks(stack, mandatoryGateActive);
+      const addedNodes = mutations.some(
+        (mutation) => mutation.addedNodes.length > 0,
+      );
       const hasOpenModal =
         addedNodes && document.querySelector("dialog[open]") !== null;
-      syncTopLayer(hasOpenModal);
+      syncTopLayer(viewport, stack, hasOpenModal);
     });
-    observer.observe(stack, { childList: true });
+    observer.observe(stack, { childList: true, subtree: true });
 
     return () => {
       observer.disconnect();
+      viewport.removeEventListener("click", onClickCapture, true);
+      if (viewportRef.current === viewport) {
+        viewportRef.current = null;
+      }
+      if (activeViewportElement === viewport) {
+        activeViewportElement = null;
+      }
       if (activeStackElement === stack) {
         activeStackElement = null;
-        promoteViewportCallback = null;
+        syncViewportTopLayerCallback = null;
+        viewportIsTopMost = false;
+        viewportTopMostForDialog = null;
         emitViewportChange();
       }
       if (supportsPopoverApi(viewport)) {
@@ -203,27 +655,19 @@ export function NotificationViewport({
           // Ignore teardown errors.
         }
       }
+      viewport.remove();
     };
   }, [syncTopLayer]);
 
-  return (
-    <div
-      ref={viewportRef}
-      data-toast-viewport=""
-      data-identity-checking={checkingIdentity ? "" : undefined}
-      aria-hidden={checkingIdentity || undefined}
-      style={checkingIdentity ? { visibility: "hidden" } : undefined}
-      className="toast-viewport no-print"
-    >
-      <div
-        ref={stackRef}
-        data-toast-stack=""
-        className="scrollbar-hidden mx-auto flex max-h-[min(70dvh,32rem)] w-full max-w-lg flex-col items-center gap-2 overflow-y-auto px-3 pt-3 pb-4 sm:pt-4"
-      >
-        {children}
-      </div>
-    </div>
-  );
+  // Synchronize identity-curtain concealment and inertness directly onto the
+  // dedicated viewport host regardless of whether it currently lives in
+  // document.body or an open modal <dialog>.
+  useLayoutEffect(() => {
+    syncIdentityCurtainOnViewport(viewportRef.current, checkingIdentity);
+  }, [checkingIdentity]);
+
+  if (!stack) return null;
+  return createPortal(children, stack);
 }
 
 function ToneIcon({ tone }: { tone: ToastTone }) {
@@ -328,6 +772,7 @@ export type ToastCardProps = {
   dismissible?: boolean;
   dismissLabel?: string;
   onDismiss?: () => void;
+  contentRef?: React.Ref<HTMLDivElement>;
 };
 
 /** Visual notification card shared by global save/approval popups and declarative <StatusToast>. */
@@ -343,10 +788,13 @@ export function ToastCard({
   dismissible = true,
   dismissLabel,
   onDismiss,
+  contentRef,
 }: ToastCardProps) {
   const defaultDismissLabel = useToastDismissLabel();
   const resolvedDismissLabel = dismissLabel ?? defaultDismissLabel;
-  const [paused, setPaused] = useState(false);
+  const cardRef = useRef<HTMLElement>(null);
+  const [hovered, setHovered] = useState(false);
+  const [focusedWithin, setFocusedWithin] = useState(false);
   const [exitingForMs, setExitingForMs] = useState<number | null>(null);
   const onDismissRef = useRef(onDismiss);
   useLayoutEffect(() => {
@@ -359,6 +807,8 @@ export function ToastCard({
       : null;
   const exiting =
     effectiveAutoDismissMs !== null && exitingForMs === effectiveAutoDismissMs;
+  const paused =
+    effectiveAutoDismissMs !== null && !exiting && (hovered || focusedWithin);
   const remainingRef = useRef<number>(effectiveAutoDismissMs ?? 0);
   const startedAtRef = useRef<number>(0);
 
@@ -387,6 +837,19 @@ export function ToastCard({
       remainingRef.current = Math.max(0, remainingRef.current - elapsed);
     };
   }, [effectiveAutoDismissMs, paused]);
+
+  const handleExplicitDismiss = useCallback(() => {
+    const card = cardRef.current;
+    const active =
+      typeof document !== "undefined" ? document.activeElement : null;
+    const ownedFocus = Boolean(card && active && card.contains(active));
+    const nextFocusTarget =
+      ownedFocus && card ? resolveFocusAfterToastDismiss(card) : null;
+    onDismissRef.current?.();
+    if (nextFocusTarget && isFocusTargetUsable(nextFocusTarget)) {
+      nextFocusTarget.focus();
+    }
+  }, []);
 
   const toneClass: Record<ToastTone, string> = {
     success: "toast-tone-success",
@@ -419,27 +882,34 @@ export function ToastCard({
 
   return (
     <aside
+      ref={cardRef}
       id={id}
       role={role}
       data-toast-tone={tone}
       data-paused={paused ? "true" : undefined}
       data-exiting={exiting ? "true" : undefined}
       onMouseEnter={() => {
-        if (effectiveAutoDismissMs !== null && !exiting) setPaused(true);
+        if (effectiveAutoDismissMs !== null && !exiting) setHovered(true);
       }}
       onMouseLeave={() => {
-        if (effectiveAutoDismissMs !== null && !exiting) setPaused(false);
+        setHovered(false);
       }}
-      onFocus={() => {
-        if (effectiveAutoDismissMs !== null && !exiting) setPaused(true);
+      onFocus={(event) => {
+        const from = event.relatedTarget;
+        if (
+          from instanceof HTMLElement &&
+          from !== document.body &&
+          from !== document.documentElement &&
+          !from.closest("[data-toast-viewport]") &&
+          !from.closest(".toast-card")
+        ) {
+          lastFocusBeforeToast = from;
+        }
+        if (effectiveAutoDismissMs !== null && !exiting) setFocusedWithin(true);
       }}
       onBlur={(event) => {
-        if (
-          effectiveAutoDismissMs !== null &&
-          !exiting &&
-          !event.currentTarget.contains(event.relatedTarget)
-        ) {
-          setPaused(false);
+        if (!event.currentTarget.contains(event.relatedTarget)) {
+          setFocusedWithin(false);
         }
       }}
       className={`toast-card ${toneClass[tone]} ${
@@ -461,6 +931,7 @@ export function ToastCard({
         ) : null}
         {children !== undefined && children !== null && children !== false ? (
           <div
+            ref={contentRef}
             className={
               title
                 ? "mt-0.5 text-[13px] leading-relaxed text-slate-600"
@@ -480,7 +951,7 @@ export function ToastCard({
         <button
           type="button"
           aria-label={resolvedDismissLabel}
-          onClick={() => onDismissRef.current?.()}
+          onClick={handleExplicitDismiss}
           className={`focus-visible:ring-accent-500 inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-900/5 hover:text-slate-900 focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:outline-hidden lg:min-h-7 lg:min-w-7 ${
             compact ? "" : "-mt-1"
           }`}
@@ -521,6 +992,7 @@ export function StatusToast({
   compact,
   autoDismiss,
   autoDismissMs,
+  errorKey,
   onDismiss,
 }: {
   id?: string;
@@ -533,13 +1005,12 @@ export function StatusToast({
   /** Defaults to true for transient success and error notices without recovery actions. */
   autoDismiss?: boolean;
   autoDismissMs?: number;
+  /** Optional explicit error/operation identity used to scope global error deduplication. */
+  errorKey?: string;
   onDismiss?: () => void;
 }) {
-  const stack = useSyncExternalStore(
-    subscribeViewportStack,
-    getViewportStackSnapshot,
-    getServerViewportStackSnapshot,
-  );
+  const stack = useNotificationStack();
+  const contentRef = useRef<HTMLDivElement | null>(null);
   const [dismissedSignature, setDismissedSignature] = useState<string | null>(
     null,
   );
@@ -549,13 +1020,16 @@ export function StatusToast({
     tone === "error" && typeof children === "string"
       ? localizeAccountError(children, locale)
       : children;
+  const rawStringMessage = typeof children === "string" ? children : null;
+  const resolvedStringMessage =
+    typeof resolvedChildren === "string" ? resolvedChildren : null;
 
   // Scope dismissal to the current message signature so a subsequent save or
   // new error message re-presents cleanly even if the caller reuses the slot.
   const messageSignature =
     typeof resolvedChildren === "string" || typeof resolvedChildren === "number"
-      ? `${tone}:${typeof title === "string" || typeof title === "number" ? String(title) : ""}:${String(resolvedChildren)}`
-      : `${tone}:${typeof title === "string" || typeof title === "number" ? String(title) : ""}`;
+      ? `${tone}:${errorKey ?? ""}:${typeof title === "string" || typeof title === "number" ? String(title) : ""}:${String(resolvedChildren)}`
+      : `${tone}:${errorKey ?? ""}:${typeof title === "string" || typeof title === "number" ? String(title) : ""}`;
   const dismissed = dismissedSignature === messageSignature;
 
   const shouldAutoDismiss =
@@ -577,20 +1051,46 @@ export function StatusToast({
   const resolvedCompact =
     compact ?? (!title && !action && tone === "success");
 
-  // Register active specific success popups inside the shared viewport so
-  // global SaveNotifications does not show a duplicate generic "Changes saved".
+  // Register active specific success/error popups inside the shared viewport so
+  // global SaveNotifications does not show a duplicate generic popup for the same failure.
   useLayoutEffect(() => {
     if (dismissed || !stack) return;
-    promoteTopNotifications();
-    if (tone !== "success") return;
-    const token = Symbol("status-toast");
-    activeSpecificSuccessIds.add(token);
-    lastSpecificSuccessAt = Date.now();
-    emitSpecificSuccessChange();
-    return () => {
-      activeSpecificSuccessIds.delete(token);
-    };
-  }, [dismissed, stack, tone, messageSignature]);
+    syncToastHostParent(false);
+    if (tone === "success") {
+      const token = Symbol("status-toast-success");
+      activeSpecificSuccessIds.add(token);
+      lastSpecificSuccessAt = Date.now();
+      emitSpecificSuccessChange();
+      return () => {
+        activeSpecificSuccessIds.delete(token);
+      };
+    }
+    if (tone === "error") {
+      const token = Symbol("status-toast-error");
+      const messages: string[] = [];
+      if (rawStringMessage) messages.push(rawStringMessage);
+      if (resolvedStringMessage) messages.push(resolvedStringMessage);
+      const renderedText = contentRef.current?.textContent;
+      if (renderedText) messages.push(renderedText);
+      const identity: SpecificErrorIdentity = {
+        key: errorKey ?? null,
+        messages,
+      };
+      activeSpecificErrors.set(token, normalizeSpecificErrorIdentity(identity));
+      emitSpecificErrorChange(identity);
+      return () => {
+        activeSpecificErrors.delete(token);
+      };
+    }
+  }, [
+    dismissed,
+    stack,
+    tone,
+    messageSignature,
+    errorKey,
+    rawStringMessage,
+    resolvedStringMessage,
+  ]);
 
   const handleDismiss = useCallback(() => {
     setDismissedSignature(messageSignature);
@@ -613,6 +1113,7 @@ export function StatusToast({
       autoDismissMs={shouldAutoDismiss ? resolvedAutoDismissMs : null}
       dismissible={showDismissButton}
       onDismiss={handleDismiss}
+      contentRef={contentRef}
     >
       {resolvedChildren}
     </ToastCard>

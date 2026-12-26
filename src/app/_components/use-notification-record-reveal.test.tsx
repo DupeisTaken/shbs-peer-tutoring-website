@@ -344,3 +344,44 @@ it("uses a targeted attributeFilter and disconnects the observer after a bounded
     vi.useRealTimers();
   }
 });
+
+it("waits while an unrelated modal <dialog open> owns interaction, then reveals and applies a blur-cleared highlight once closed", async () => {
+  const dialog = document.createElement("dialog");
+  dialog.setAttribute("open", "");
+  document.body.append(dialog);
+  try {
+    render(<Page />);
+    const record = screen.getByText("Exact request");
+    expect(scroll).not.toHaveBeenCalled();
+    expect(document.activeElement).not.toBe(record);
+
+    act(() => {
+      dialog.removeAttribute("open");
+    });
+
+    await waitFor(() => expect(document.activeElement).toBe(record));
+    expect(scroll).toHaveBeenCalledOnce();
+    expect(record.getAttribute("data-notification-revealed")).toBe("true");
+    expect(record.classList.contains("ring-2")).toBe(true);
+
+    fireEvent.blur(record);
+    expect(record.getAttribute("data-notification-revealed")).toBeNull();
+    expect(record.classList.contains("ring-2")).toBe(false);
+  } finally {
+    dialog.remove();
+  }
+});
+
+it("does not reveal or complete arrival for an inert target", () => {
+  function InertPage() {
+    useNotificationRecordReveal(first, true, cancel);
+    return (
+      <main id="admin-content" inert>
+        <article id="request-signup-123">Inert request</article>
+      </main>
+    );
+  }
+  render(<InertPage />);
+  expect(scroll).not.toHaveBeenCalled();
+  expect(document.activeElement).not.toBe(screen.getByText("Inert request"));
+});

@@ -284,7 +284,7 @@ export async function assertIntakeEligibility(
     throw new TRPCError({
       code: "FORBIDDEN",
       message:
-        "You left the program this quarter and cannot submit another request until a new quarter.",
+        "You left the program for the current period and cannot submit another request until a new period.",
     });
   if (account) {
     const owned = await ownedStudentIds(tx, account.id);

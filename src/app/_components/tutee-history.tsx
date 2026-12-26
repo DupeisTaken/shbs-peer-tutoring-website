@@ -153,7 +153,10 @@ export function TuteeHistoryContent({
               <h4 className="mb-2 font-semibold">{t("currentAcademics")}</h4>
               {data.owner ? (
                 <>
-                  <p className="mb-2 text-sm">
+                  <p
+                    className="mb-2 text-sm"
+                    translate={data.owner.username ? "no" : undefined}
+                  >
                     {data.owner.username
                       ? `@${data.owner.username}`
                       : (data.owner.name ?? t("linkedAccount"))}

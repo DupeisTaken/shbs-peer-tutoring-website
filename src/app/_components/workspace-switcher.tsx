@@ -165,7 +165,7 @@ export function WorkspaceSwitcher({
         href={href}
         title={title}
         aria-label={hideTitle ? title : undefined}
-        className="focus-visible:ring-accent-500 flex min-h-11 max-w-full min-w-0 items-center gap-2 rounded-lg py-1 pr-2 pl-1 text-xl font-bold tracking-tight text-slate-900 transition hover:bg-slate-100/80 hover:text-slate-800 focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden lg:-ml-1 lg:min-h-8 lg:shrink-0 lg:gap-2.5 lg:text-lg"
+        className="focus-visible:ring-focus-ring flex min-h-11 max-w-full min-w-0 items-center gap-2 rounded-lg py-1 ps-1 pe-2 text-xl font-bold tracking-tight text-slate-900 transition hover:bg-slate-100/80 hover:text-slate-800 focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden lg:-ms-1 lg:min-h-8 lg:shrink-0 lg:gap-2.5 lg:text-lg"
       >
         <BrandMark className="h-8 w-8" />
         {!hideTitle ? <span className="min-w-0 truncate">{title}</span> : null}
@@ -185,18 +185,18 @@ export function WorkspaceSwitcher({
   ];
 
   return (
-    /* Keep desktop optical offset (`lg:-ml-1`) on `<details>`, never `<summary>`: a negative
+    /* Keep desktop optical offset (`lg:-ms-1`) on `<details>`, never `<summary>`: a negative
        margin on `<summary>` shrinks `<details>`'s flex max-content box by 4px while `max-w-full`
        clamps `<summary>` to that narrower box, clipping workspace titles (e.g. "Tutor" -> "Tut…"). */
-    <details className="group relative max-w-full min-w-0 lg:-ml-1">
+    <details className="group relative max-w-full min-w-0 lg:-ms-1">
       <DetailsAutoClose />
       <summary
         aria-label={hideTitle ? `${title} — ${menuLabel}` : `${title} — ${menuLabel}`}
         title={menuLabel}
-        className={`focus-visible:ring-accent-500 group-open:bg-accent-50 group-open:text-accent-800 group-open:ring-accent-200/80 flex min-h-11 max-w-full min-w-0 cursor-pointer list-none items-center rounded-lg text-xl font-bold tracking-tight text-slate-900 transition hover:bg-slate-100/90 group-open:ring-1 focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden lg:min-h-8 lg:text-lg [&::-webkit-details-marker]:hidden ${
+        className={`focus-visible:ring-focus-ring group-open:bg-accent-50 group-open:text-accent-800 group-open:ring-accent-200/80 flex min-h-11 max-w-full min-w-0 cursor-pointer list-none items-center rounded-lg text-xl font-bold tracking-tight text-slate-900 transition hover:bg-slate-100/90 group-open:ring-1 focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden lg:min-h-8 lg:text-lg [&::-webkit-details-marker]:hidden ${
           hideTitle
-            ? "gap-1.5 py-1 pr-2 pl-1"
-            : "gap-2 py-1 pr-2.5 pl-1 lg:gap-2.5"
+            ? "gap-1.5 py-1 ps-1 pe-2"
+            : "gap-2 py-1 ps-1 pe-2.5 lg:gap-2.5"
         }`}
       >
         <BrandMark className="h-8 w-8" />
@@ -206,7 +206,7 @@ export function WorkspaceSwitcher({
 
       <nav
         aria-label={menuLabel}
-        className="popover-surface scrollbar-hidden absolute left-1/2 z-30 mt-2 max-h-[calc(100dvh-5rem)] w-[min(15.5rem,calc(100vw-2rem))] -translate-x-1/2 overflow-y-auto p-1.5 lg:left-0 lg:mt-4 lg:translate-x-0"
+        className="popover-surface scrollbar-hidden absolute left-1/2 z-30 mt-2 max-h-[calc(100dvh-5rem)] w-[min(15.5rem,calc(100vw-2rem))] -translate-x-1/2 overflow-y-auto overscroll-contain p-1.5 lg:left-auto lg:start-0 lg:mt-4 lg:translate-x-0"
       >
         <div className="divide-y divide-slate-100">
           {sections.map((section, sectionIndex) => (
@@ -233,7 +233,7 @@ export function WorkspaceSwitcher({
                     key={item.id}
                     href={item.href}
                     prefetch={false}
-                    className="group/item focus-visible:ring-accent-500 flex min-h-11 items-center gap-2.5 rounded-lg px-2 py-1.5 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100/80 hover:text-slate-950 focus-visible:ring-2 focus-visible:outline-hidden lg:min-h-9 lg:text-[13.5px]"
+                    className="group/item focus-visible:ring-focus-ring flex min-h-11 items-center gap-2.5 rounded-lg px-2 py-1.5 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100/80 hover:text-slate-950 focus-visible:ring-2 focus-visible:outline-hidden lg:min-h-9 lg:text-[13.5px]"
                   >
                     <span className="group-hover/item:bg-accent-50 group-hover/item:text-accent-700 flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-slate-100 text-slate-600 transition">
                       <AreaIcon id={item.id} />

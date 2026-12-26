@@ -1,52 +1,12 @@
 "use client";
 
-import { Component, useEffect, type ReactNode } from "react";
-import Link from "next/link";
-import * as nextIntl from "next-intl";
+import { Component, type ReactNode } from "react";
 
 import { PublicHeader } from "~/app/_components/public-header";
-import { Button } from "~/app/_components/ui/button";
-import { FormActions, StatePanel } from "~/app/_components/ui/patterns";
-
-const FALLBACK_COPY = {
-  skipToContent: "Skip to main content",
-  errorTitle: "Could Not Load Page",
-  errorBody: "We could not load this page. Try again or return to the home page.",
-  retry: "Try again",
-  home: "Home",
-} as const;
-
-function sanitizeDigest(digest: unknown): string | null {
-  if (typeof digest !== "string") return null;
-  const trimmed = digest.trim();
-  if (!trimmed) return null;
-  return trimmed.slice(0, 64);
-}
-
-/** Guard against missing or broken next-intl provider inside an error boundary. */
-function useSafeRouteErrorCopy() {
-  try {
-    const t = nextIntl.useTranslations();
-    const read = (key: string, fallback: string) => {
-      try {
-        if (typeof t.has === "function" && !t.has(key)) return fallback;
-        const value = t(key);
-        return value && value !== key ? value : fallback;
-      } catch {
-        return fallback;
-      }
-    };
-    return {
-      skipToContent: read("common.skipToContent", FALLBACK_COPY.skipToContent),
-      errorTitle: read("pageRecovery.errorTitle", FALLBACK_COPY.errorTitle),
-      errorBody: read("pageRecovery.errorBody", FALLBACK_COPY.errorBody),
-      retry: read("uiPatterns.retry", FALLBACK_COPY.retry),
-      home: read("workflows.home", FALLBACK_COPY.home),
-    };
-  } catch {
-    return FALLBACK_COPY;
-  }
-}
+import {
+  RouteErrorPanel,
+  useSafeRouteErrorCopy,
+} from "~/app/_components/route-error-panel";
 
 /** Isolate header rendering so broken Branding/tRPC/intl providers cannot crash the error boundary. */
 class ErrorHeaderBoundary extends Component<
@@ -71,21 +31,14 @@ export default function RouteError({
   reset: () => void;
 }) {
   const copy = useSafeRouteErrorCopy();
-  const digest = sanitizeDigest(error?.digest);
-
-  useEffect(() => {
-    if (digest) {
-      console.error("[RouteError]", { digest });
-    }
-  }, [digest]);
 
   const minimalHeader = (
     <header className="no-print w-full border-t-[2.5px] border-t-[color:var(--action-background)] border-b border-slate-200 bg-white/95">
-      <div className="mx-auto flex w-full max-w-7xl items-center px-4 py-3 lg:px-6">
+      <div className="mx-auto flex w-full max-w-7xl items-center px-4 py-2 lg:px-6 lg:py-3">
         {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- fallback header when providers/router fail inside error boundary */}
         <a
           href="/"
-          className="text-lg font-bold tracking-tight text-slate-900 hover:underline"
+          className="focus-visible:ring-accent-500 inline-flex min-h-11 items-center rounded-md px-1 text-lg font-bold tracking-tight text-slate-900 hover:underline focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden lg:min-h-8"
         >
           {copy.home}
         </a>
@@ -102,27 +55,7 @@ export default function RouteError({
           skipLabel={copy.skipToContent}
         />
       </ErrorHeaderBoundary>
-      <main
-        id="main-content"
-        className="mx-auto max-w-lg px-4 pt-10 pb-12 sm:px-6"
-      >
-        <StatePanel kind="error" as="h1" title={copy.errorTitle}>
-          <p>{copy.errorBody}</p>
-          {digest && (
-            <p className="mt-2 font-mono text-xs text-slate-500">
-              {digest}
-            </p>
-          )}
-          <FormActions>
-            <Button variant="primary" onClick={() => reset()}>
-              {copy.retry}
-            </Button>
-            <Link href="/" className="btn-secondary control-standard">
-              {copy.home}
-            </Link>
-          </FormActions>
-        </StatePanel>
-      </main>
+      <RouteErrorPanel error={error} reset={reset} wrapInMain />
     </div>
   );
 }

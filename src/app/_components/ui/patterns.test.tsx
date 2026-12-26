@@ -225,6 +225,8 @@ it("keeps comparison tables in a named keyboard reachable scroll region", () => 
   );
   const region = screen.getByRole("region", { name: "Weekly availability" });
   expect(region.tabIndex).toBe(0);
+  expect(region.className).toContain("overscroll-x-contain");
+  expect(region.className).toContain("focus-visible:ring-focus-ring");
   expect(region.className).toContain("focus-visible:ring-inset");
   expect(region.className).toContain(
     "forced-colors:focus-visible:-outline-offset-2",
@@ -432,7 +434,7 @@ it("gives SectionTabs tabpanel a visible focus-visible outline and Switch reduce
   expect(panel.tabIndex).toBe(0);
   expect(panel.className).toContain("focus-visible:outline-2");
   expect(panel.className).toContain("focus-visible:outline-offset-2");
-  expect(panel.className).toContain("focus-visible:outline-accent-500");
+  expect(panel.className).toContain("focus-visible:outline-focus-ring");
 
   const tablist = screen.getByRole("tablist", { name: "Sections" });
   expect(tablist.className).toContain("gap-x-6");

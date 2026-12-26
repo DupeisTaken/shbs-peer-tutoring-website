@@ -12,7 +12,7 @@ import {
   participantNameLabel,
 } from "~/app/_components/participant-name";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { getQueryKey } from "@trpc/react-query";
 import { useFormatter, useTranslations } from "next-intl";
@@ -63,6 +63,15 @@ export default function TutorRequestsPage() {
   });
   const denied = useSessionAccessDenied(accessState(requests));
   if (accessDenied !== denied) setAccessDenied(denied);
+  const queueRef = useRef<HTMLDivElement>(null);
+  const pageHeadingRef = useRef<HTMLHeadingElement>(null);
+  const returnFocusFallback = useCallback(
+    () =>
+      queueRef.current?.querySelector<HTMLElement>("button:not(:disabled)") ??
+      pageHeadingRef.current ??
+      null,
+    [],
+  );
   const review = useActionReview();
   const revokeReview = review.revoke;
   useEffect(() => {
@@ -207,6 +216,7 @@ export default function TutorRequestsPage() {
           () => invalidateIfPresent(utils.tutor?.myStatusRequest),
         ]),
       approvalId: queuedApprovalId,
+      returnFocusFallback,
       renderError: (message) => <AcademicError message={message} />,
     });
   };
@@ -236,7 +246,9 @@ export default function TutorRequestsPage() {
     <div className="space-y-6">
       {!readOnly && review.dialog}
       <div>
-        <h1 className="page-title">{t("admin.tutorRequests.title")}</h1>
+        <h1 ref={pageHeadingRef} tabIndex={-1} className="page-title">
+          {t("admin.tutorRequests.title")}
+        </h1>
         <p className="muted mt-1">{t("admin.tutorRequests.help")}</p>
       </div>
 
@@ -323,6 +335,7 @@ export default function TutorRequestsPage() {
                       () => invalidateIfPresent(utils.tutor?.workloadPreference),
                     ]),
                   approvalId: queuedApprovalId,
+                  returnFocusFallback,
                   renderError: (message) => <AcademicError message={message} />,
                 });
               }}
@@ -344,7 +357,7 @@ export default function TutorRequestsPage() {
         </div>
       )}
 
-      <div className="space-y-3">
+      <div ref={queueRef} className="space-y-3">
         {list.map((req) => (
           <div
             key={req.id}

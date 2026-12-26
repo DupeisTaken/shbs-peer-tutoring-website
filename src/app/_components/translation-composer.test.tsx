@@ -24,8 +24,11 @@ const state = vi.hoisted(() => ({
   queries: undefined as StaticTranslationQueryFixture | undefined,
   locale: "en",
   role: "COORDINATOR",
+  canTranslate: true,
   mutate: vi.fn<(input: ComposerInput) => Promise<ComposerResult>>(),
   reset: vi.fn(),
+  invalidateReviewList: vi.fn(),
+  invalidatePendingCount: vi.fn(),
   pending: false,
   error: null as null | { message: string; data?: { code?: string } },
   intentClient: undefined as
@@ -63,7 +66,11 @@ vi.mock("~/trpc/react", async () => {
     api: {
       account: {
         me: queries.read("account.me", () => ({
-          data: { id: "composer-actor", role: state.role, canTranslate: true },
+          data: {
+            id: "composer-actor",
+            role: state.role,
+            canTranslate: state.canTranslate,
+          },
         })),
       },
       i18n: {
@@ -118,7 +125,10 @@ vi.mock("~/trpc/react", async () => {
             }),
           },
         },
-        translationReview: { list: { invalidate: vi.fn() } },
+        translationReview: {
+          list: { invalidate: state.invalidateReviewList },
+          pendingCount: { invalidate: state.invalidatePendingCount },
+        },
         home: { invalidate: vi.fn(), content: { fetch: async () => [] } },
       }),
     },
@@ -152,9 +162,12 @@ beforeEach(() => {
   state.queries!.reset();
   vi.clearAllMocks();
   state.role = "COORDINATOR";
+  state.canTranslate = true;
   state.locale = "en";
   state.pending = false;
   state.error = null;
+  state.invalidateReviewList.mockResolvedValue(undefined);
+  state.invalidatePendingCount.mockResolvedValue(undefined);
   sessionStorage.clear();
   state.intentClient = createTranslationIntentClient(() => sessionStorage);
   state.mutate.mockImplementation(async (input): Promise<ComposerResult> => ({
@@ -197,6 +210,8 @@ it("submits a Coordinator translation with its selected destination", async () =
       screen.getByLabelText<HTMLTextAreaElement>("translation").disabled,
     ).toBe(false),
   );
+  expect(state.invalidateReviewList).toHaveBeenCalled();
+  expect(state.invalidatePendingCount).toHaveBeenCalled();
 });
 it("clears the destination and text when changing language", () => {
   render(<TranslationComposer />);
@@ -209,10 +224,14 @@ it("clears the destination and text when changing language", () => {
   expect(screen.getByLabelText<HTMLTextAreaElement>("translation").value).toBe(
     "",
   );
+  // Submit stays enabled for inline form validation and blocks submission when target is empty.
+  fireEvent.click(
+    screen.getByRole<HTMLButtonElement>("button", { name: "submitDraft" }),
+  );
+  expect(state.mutate).not.toHaveBeenCalled();
   expect(
-    screen.getByRole<HTMLButtonElement>("button", { name: "submitDraft" })
-      .disabled,
-  ).toBe(true);
+    screen.getByLabelText("target").getAttribute("aria-invalid"),
+  ).toBe("true");
   expect(state.reset).toHaveBeenCalled();
 });
 it("restores independent drafts after locale and content-type round trips", () => {
@@ -293,6 +312,8 @@ it("locks input while a draft submission is pending", async () => {
       screen.getByLabelText<HTMLTextAreaElement>("translation").disabled,
     ).toBe(false),
   );
+  expect(state.invalidateReviewList).toHaveBeenCalled();
+  expect(state.invalidatePendingCount).toHaveBeenCalled();
 });
 
 it("localizes mutation errors using the active UI locale even when editing another language", () => {
@@ -315,4 +336,93 @@ it("localizes mutation errors using the active UI locale even when editing anoth
   };
   view.rerender(<TranslationComposer />);
   expect(screen.getByRole("alert").textContent).toBe("你没有权限执行此操作。");
+});
+
+function dispatchBeforeUnload() {
+  const event = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(event);
+  return event.defaultPrevented;
+}
+
+it("keeps beforeunload guard active across retained drafts when switching destinations, and clears on revert, acceptance, or revocation", async () => {
+  const view = render(<TranslationComposer />);
+  expect(dispatchBeforeUnload()).toBe(false);
+
+  // Edit English destination A.
+  fireEvent.change(screen.getByLabelText("target"), {
+    target: { value: "tagline" },
+  });
+  fireEvent.change(screen.getByLabelText("translation"), {
+    target: { value: "Dirty English draft" },
+  });
+  expect(dispatchBeforeUnload()).toBe(true);
+
+  // Switch to clean Chinese destination B: guard must stay active because draft A is retained.
+  fireEvent.change(screen.getByLabelText("locale"), {
+    target: { value: "zh" },
+  });
+  expect(dispatchBeforeUnload()).toBe(true);
+
+  // Switch content type to clean news: guard must still stay active.
+  fireEvent.change(screen.getByLabelText("contentType"), {
+    target: { value: "news" },
+  });
+  expect(dispatchBeforeUnload()).toBe(true);
+
+  // Switch back to draft A and revert to its loaded baseline: guard clears immediately.
+  fireEvent.change(screen.getByLabelText("contentType"), {
+    target: { value: "content" },
+  });
+  fireEvent.change(screen.getByLabelText("locale"), {
+    target: { value: "en" },
+  });
+  expect(dispatchBeforeUnload()).toBe(true);
+  fireEvent.change(screen.getByLabelText("translation"), {
+    target: { value: "Original" },
+  });
+  expect(dispatchBeforeUnload()).toBe(false);
+
+  // Switching away after reverting keeps the guard cleared.
+  fireEvent.change(screen.getByLabelText("locale"), {
+    target: { value: "zh" },
+  });
+  expect(dispatchBeforeUnload()).toBe(false);
+
+  // Edit zh draft, switch back to en (clean), then switch back to zh and submit: acceptance clears guard.
+  fireEvent.change(screen.getByLabelText("target"), {
+    target: { value: "tagline" },
+  });
+  fireEvent.change(screen.getByLabelText("translation"), {
+    target: { value: "中文新草稿" },
+  });
+  expect(dispatchBeforeUnload()).toBe(true);
+  fireEvent.change(screen.getByLabelText("locale"), {
+    target: { value: "en" },
+  });
+  expect(dispatchBeforeUnload()).toBe(true);
+  fireEvent.change(screen.getByLabelText("locale"), {
+    target: { value: "zh" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "submitDraft" }));
+  await screen.findByText("submitted");
+  await waitFor(() => expect(dispatchBeforeUnload()).toBe(false));
+
+  // Dirty draft retained while viewing another locale is cleared on capability revocation.
+  fireEvent.change(screen.getByLabelText("translation"), {
+    target: { value: "Unsent zh draft" },
+  });
+  fireEvent.change(screen.getByLabelText("locale"), {
+    target: { value: "en" },
+  });
+  expect(dispatchBeforeUnload()).toBe(true);
+
+  state.role = "TUTOR";
+  state.canTranslate = false;
+  view.rerender(<TranslationComposer />);
+  expect(dispatchBeforeUnload()).toBe(false);
+
+  // Restoring capability after revocation must not re-arm the pruned draft's guard.
+  state.canTranslate = true;
+  view.rerender(<TranslationComposer />);
+  expect(dispatchBeforeUnload()).toBe(false);
 });

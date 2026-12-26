@@ -189,7 +189,8 @@ export function StudentPortal({
         {recovery("accessDeniedHelp")}
       </StatePanel>
     );
-  if (!data.data) return feedback;
+  if (!data.data && data.error) return feedback;
+  const isInitialLoading = !data.data;
   const {
     schedule,
     sessions,
@@ -199,7 +200,16 @@ export function StudentPortal({
     cardsMore,
     appeals,
     appealsMore,
-  } = data.data;
+  } = data.data ?? {
+    schedule: [],
+    sessions: [],
+    sessionsMore: false,
+    selfExcuses: [],
+    cards: [],
+    cardsMore: false,
+    appeals: [],
+    appealsMore: false,
+  };
   const selectedCard = cards.find((card) => card.id === appealingCard);
   const appealAllowed =
     !readBlocked &&
@@ -338,24 +348,30 @@ export function StudentPortal({
             <h2 className="section-title">{portal("weeklyArrangements")}</h2>
             <ProgramCalendarNotice />
             <SchoolCalendarNotice />
-            {!schedule.length && (
-              <p className="muted">{portal("scheduleEmpty")}</p>
-            )}
-            {schedule.map((p) => (
-              <div key={p.id} className="space-y-1 rounded-lg bg-slate-50 p-4">
-                <p className="font-semibold">
-                  {p.subject} ·{" "}
-                  <ParticipantName
-                    name={p.tutor.englishName}
-                    username={p.tutor.user?.username}
-                  />
-                </p>
-                <p className="muted">
-                  {pairingScheduleText(p, scheduling("awaiting"), locale)}
-                </p>
-                <RoomAllocationStatus pairing={p} />
+            {isInitialLoading ? (
+              <div className="space-y-2" aria-hidden="true">
+                <div className="h-16 animate-pulse rounded-lg bg-slate-100 motion-reduce:animate-none" />
+                <div className="h-16 animate-pulse rounded-lg bg-slate-100 motion-reduce:animate-none" />
               </div>
-            ))}
+            ) : !schedule.length ? (
+              <p className="muted">{portal("scheduleEmpty")}</p>
+            ) : (
+              schedule.map((p) => (
+                <div key={p.id} className="space-y-1 rounded-lg bg-slate-50 p-4">
+                  <p className="font-semibold">
+                    {p.subject} ·{" "}
+                    <ParticipantName
+                      name={p.tutor.englishName}
+                      username={p.tutor.user?.username}
+                    />
+                  </p>
+                  <p className="muted">
+                    {pairingScheduleText(p, scheduling("awaiting"), locale)}
+                  </p>
+                  <RoomAllocationStatus pairing={p} />
+                </div>
+              ))
+            )}
           </div>
         </section>
       )}
@@ -389,36 +405,46 @@ export function StudentPortal({
               {t("feedbackVisibilityLoading")}
             </p>
           )}
-          {!sessions.length && <p>{t("empty")}</p>}
-          {sessions.map((row) => (
-            <div
-              key={row.session.id}
-              className="rounded-lg border border-slate-200 p-4"
-            >
-              <p className="font-medium">
-                {programFormat.dateTime(row.session.date, {
-                  dateStyle: "medium",
-                  timeZone: "UTC",
-                })}{" "}
-                · {row.session.pairing.subject} · {attendance(row.status)}
-              </p>
-              {row.absenceReason && (
-                <p className="muted mt-1 break-words text-sm">
-                  {t("excuseReasonValue", { reason: row.absenceReason })}
-                </p>
-              )}
-              <FeedbackForm
-                sessionId={row.session.id}
-                initial={row.feedback}
-                readBlocked={readBlocked}
-              />
+          {isInitialLoading ? (
+            <div className="space-y-2" aria-hidden="true">
+              <div className="h-20 animate-pulse rounded-lg bg-slate-100 motion-reduce:animate-none" />
+              <div className="h-20 animate-pulse rounded-lg bg-slate-100 motion-reduce:animate-none" />
             </div>
-          ))}
+          ) : (
+            <>
+              {!sessions.length && <p>{t("empty")}</p>}
+              {sessions.map((row) => (
+                <div
+                  key={row.session.id}
+                  className="rounded-lg border border-slate-200 p-4"
+                >
+                  <p className="font-medium">
+                    {programFormat.dateTime(row.session.date, {
+                      dateStyle: "medium",
+                      timeZone: "UTC",
+                    })}{" "}
+                    · {row.session.pairing.subject} · {attendance(row.status)}
+                  </p>
+                  {row.absenceReason && (
+                    <p className="muted mt-1 break-words text-sm">
+                      {t("excuseReasonValue", { reason: row.absenceReason })}
+                    </p>
+                  )}
+                  <FeedbackForm
+                    sessionId={row.session.id}
+                    initial={row.feedback}
+                    readBlocked={readBlocked}
+                  />
+                </div>
+              ))}
+            </>
+          )}
           <Pager
             label={t("attendance")}
             page={page}
             setPage={setPage}
             more={sessionsMore}
+            disabled={isInitialLoading}
           />
           {selfExcuses.length > 0 && (
             <div className="space-y-3 border-t border-slate-200 pt-4">
@@ -468,8 +494,14 @@ export function StudentPortal({
         <>
           <section className="card space-y-4 p-6">
             <h2 className="section-title">{t("cards")}</h2>
-            {!cards.length && <p className="muted">{t("empty")}</p>}
-            {cards.map((card) => {
+            {isInitialLoading ? (
+              <div className="space-y-2" aria-hidden="true">
+                <div className="h-20 animate-pulse rounded-lg bg-slate-100 motion-reduce:animate-none" />
+              </div>
+            ) : (
+              <>
+                {!cards.length && <p className="muted">{t("empty")}</p>}
+                {cards.map((card) => {
               const alreadyAppealed =
                 card.hasExistingAppeal || acceptedAppeals.has(card.id);
               const canAppeal =
@@ -552,16 +584,23 @@ export function StudentPortal({
                 </div>
               );
             })}
+              </>
+            )}
             <Pager
               label={t("cards")}
               page={cardsPage}
               setPage={setCardsPage}
               more={cardsMore}
+              disabled={isInitialLoading}
             />
           </section>
           <section className="card space-y-4 p-6">
             <h2 className="section-title">{t("appeals")}</h2>
-            {!appeals.length ? (
+            {isInitialLoading ? (
+              <div className="space-y-2" aria-hidden="true">
+                <div className="h-16 animate-pulse rounded-lg bg-slate-100 motion-reduce:animate-none" />
+              </div>
+            ) : !appeals.length ? (
               <p className="muted mt-2">{t("empty")}</p>
             ) : (
               <div className="mt-4 divide-y divide-slate-100 border-t border-slate-100">
@@ -591,6 +630,7 @@ export function StudentPortal({
               page={appealsPage}
               setPage={setAppealsPage}
               more={appealsMore}
+              disabled={isInitialLoading}
             />
           </section>
         </>
@@ -692,6 +732,7 @@ function FeedbackForm({
                 id={`${fieldId}-rating`}
                 className="input w-24"
                 type="number"
+                inputMode="numeric"
                 name="rating"
                 min={1}
                 max={5}
@@ -761,5 +802,4 @@ function FeedbackForm({
     </details>
   );
 }
-
 export { Pager };

@@ -240,20 +240,20 @@ export const participantArticles: HelpArticle[] = [
       {
         title: t("Finish the shared account review (guests only)", "完成统一账号确认（仅限访客）"),
         body: t(
-          "In the guest invitation popup choose Finish account review. Review this submission's answers and signed policy; create only missing credentials. Existing accounts that submitted while signed out complete normal sign-in and any two-factor check, then explicitly accept the request.",
-          "在访客邀请弹窗中选择“完成账号确认”，核对本次答案与已签政策，仅补充缺少的登录资料。未登录提交但邮箱属于已有账号时，需完成正常登录与双重验证，再明确接受本次申请。",
+          "After verifying your email, your browser automatically continues to shared account review (/register-account). If automatic handoff is interrupted, email delivery failed, or you want to finish later or on another device, use Finish account review on the backup receipt screen or open the backup invitation code modal to copy or email the code and continue manually. On the review page, check this submission's answers and signed policy and create only missing credentials; existing accounts that submitted while signed out complete normal sign-in and any two-factor check, then explicitly accept the request.",
+          "验证邮箱后，浏览器会自动跳转至统一账号确认页面（/register-account）。如果自动跳转中断、邮件发送失败，或你需要稍后在其他设备继续，可在备用回执页面点击“完成账号确认”，或打开备用邀请码弹窗复制、邮件发送邀请码以手动继续。在确认页面核对本次答案与已签政策，仅补充缺少的登录资料；未登录提交但邮箱属于已有账号时，需完成正常登录与双重验证，再明确接受本次申请。",
         ),
         screenshot: "invitation",
         focus: t(
-          "The shared account-review page (/register-account) opened from your invitation popup or code",
-          "通过邀请弹窗或邀请码进入的统一账号确认页面（/register-account）",
+          "The shared account-review page (/register-account) reached automatically after verification or via your backup invitation receipt or code",
+          "验证后自动进入、或通过备用邀请回执或邀请码打开的统一账号确认页面（/register-account）",
         ),
       },
       {
         title: t("Check the confirmed request", "查看确认后的申请"),
         body: t(
-          "Select View my requests or open Tutee → Requests from the top-bar workspace switcher. Check request confirmation separately from tutor assignment and schedule status. Guests may close and reopen the invitation receipt without repeating mailbox verification while it remains valid.",
-          "点击“查看我的申请”，或从顶部工作区切换菜单打开“学习伙伴”→“申请”。分别查看申请确认、辅导伙伴分配和排课状态。访客在邀请仍有效时，可以关闭并重新打开邀请回执，无需重复邮箱验证。",
+          "Select View my requests or open Tutee → Requests from the top-bar workspace switcher. Check request confirmation separately from tutor assignment and schedule status. If confirmation was paused before finishing account review, guests can use the backup receipt or emailed invitation code while it remains valid.",
+          "点击“查看我的申请”，或从顶部工作区切换菜单打开“学习伙伴”→“申请”。分别查看申请确认、辅导伙伴分配和排课状态。若在完成账号确认前暂停了流程，访客可在有效期内使用备用回执或邮件中的邀请码继续。",
         ),
       },
     ],
@@ -439,8 +439,8 @@ export const participantArticles: HelpArticle[] = [
       {
         title: t("Accept approved access", "接受获批权限"),
         body: t(
-          "For signed-out status checks, an approved usable invitation opens a popup where you can Copy code, optionally Email code, or continue through the prefilled account review link. Signed-in accounts see Activate Crew access when approved and usable, opening that pre-verified receipt directly without a mailbox code. Existing accounts add approved Crew access while retaining credentials and other eligible access.",
-          "未登录查询到已获批且可用的邀请时会打开弹窗，可复制邀请码、选择发送至邮箱，或通过预填链接继续账号确认。已登录账号在获批且邀请可用时会看到“启用巡查队权限”，点击后无需邮箱验证码即可直接打开已预核验的邀请回执。已有账号会添加获批巡查权限，并保留登录资料及其他符合条件的权限。",
+          "For signed-out status checks, an approved usable invitation automatically continues to account review in your browser; if automatic handoff pauses or you plan to finish later, use the backup receipt screen's continuation link or backup code modal to Copy code or optionally Email me this code. Signed-in accounts see Activate Crew access when approved and usable, opening that pre-verified receipt directly without a mailbox code. Existing accounts add approved Crew access while retaining credentials and other eligible access.",
+          "未登录查询到已获批且可用的邀请时，浏览器会自动跳转至账号确认；如果自动跳转中断或需要稍后继续，可使用备用回执页的继续链接或备用邀请码弹窗复制邀请码、选择发送至邮箱。已登录账号在获批且邀请可用时会看到“启用巡查队权限”，点击后无需邮箱验证码即可直接打开已预核验的邀请回执。已有账号会添加获批巡查权限，并保留登录资料及其他符合条件的权限。",
         ),
       },
     ],
@@ -509,8 +509,8 @@ export const participantArticles: HelpArticle[] = [
       {
         title: t("Continue from the invitation", "通过邀请继续"),
         body: t(
-          "Use the invitation popup's continuation link. A new account reviews the prefilled details and creates missing credentials. You can copy or optionally email its separate invitation code.",
-          "使用邀请弹窗中的继续链接。新账号需核对预填信息并补充缺少的登录资料；也可复制或选择通过邮件发送单独的邀请码。",
+          "After verifying your email, your browser automatically continues to account review; if automatic handoff pauses or you want to finish later, use the backup receipt screen's continuation link or backup code modal to copy or optionally email its separate invitation code. A new account reviews the prefilled details and creates missing credentials.",
+          "验证邮箱后，浏览器会自动跳转至账号确认；如果自动跳转中断或需要稍后继续，可使用备用回执页的继续链接或备用邀请码弹窗，复制或选择通过邮件发送单独的邀请码。新账号需核对预填信息并补充缺少的登录资料。",
         ),
       },
       {
@@ -608,7 +608,7 @@ export const participantArticles: HelpArticle[] = [
     explanation: [
       t(
         "Staff-issued registration keys (Tutor admission, Crew admission, Coordinator/Admin, or staff-issued setup keys) remain valid for 7 days (maximum 10 attempts) unless used, revoked or replaced. Onscreen self-service receipt invitations (shown after Tutee signup, Viewer signup, Alumni history claim or Crew status-check verification) last up to 15 minutes (maximum 6 attempts), capped earlier if the underlying authorization or verification deadline expires first. A copied receipt invitation in another browser needs recipient mailbox proof. Management invitations retain the higher rank, never grant Head, and participation invitations do not bypass suspension or reviewed school-return rules.",
-        "工作人员签发的注册密钥（辅导伙伴录取、巡查成员录取、协调员/管理员或工作人员签发设置码）有效期为 7 天（最多尝试 10 次），直至已使用、被撤销或被替换。自助流程屏幕回执邀请码（学习伙伴报名、观察员注册、校友历史认领或巡查状态查询验证后显示的弹窗代码）最长有效 15 分钟（最多尝试 6 次），若原授权或核验期限到期更早，则以较早时间为准。复制到另一浏览器的回执邀请码需要收件人邮箱验证。管理邀请保留更高的现有职级，不能授予负责人权限；参与邀请也不能绕过停用或返校审核。",
+        "工作人员签发的注册密钥（辅导伙伴录取、巡查成员录取、协调员/管理员或工作人员签发设置码）有效期为 7 天（最多尝试 10 次），直至已使用、被撤销或被替换。自助流程屏幕回执邀请码（学习伙伴报名、观察员注册、校友历史认领或巡查状态查询验证后提供的备用回执邀请码）最长有效 15 分钟（最多尝试 6 次），若原授权或核验期限到期更早，则以较早时间为准。复制到另一浏览器的回执邀请码需要收件人邮箱验证。管理邀请保留更高的现有职级，不能授予负责人权限；参与邀请也不能绕过停用或返校审核。",
       ),
       t(
         "An authorized participation or management addition replaces exclusive Viewer access after review. Historical access requires its separate exact-record linking confirmation.",
@@ -1627,8 +1627,8 @@ export const participantArticles: HelpArticle[] = [
           "受邀时接受指定历史权限",
         ),
         body: t(
-          "An alumnus without a login can verify the exact invited mailbox, continue from the invitation popup through account review, then review the listed source record and choose Link My History. Existing accounts use normal sign-in/recovery.",
-          "没有登录账号的校友可验证邀请指定邮箱，经邀请弹窗完成账号确认，再核对列出的源记录并选择关联我的历史。已有账号使用正常登录或恢复。",
+          "An alumnus without a login can verify the exact invited mailbox, continue automatically (or via the backup invitation receipt or code) through account review, then review the listed source record and choose Link My History. Existing accounts use normal sign-in/recovery.",
+          "没有登录账号的校友可验证邀请指定邮箱，验证后自动（或通过备用邀请回执或邀请码）进入账号确认，再核对列出的源记录并选择关联我的历史。已有账号使用正常登录或恢复。",
         ),
       },
     ],
@@ -2555,7 +2555,7 @@ export const participantArticles: HelpArticle[] = [
         title: t("Open Edit availability", "打开编辑可用时间"),
         body: t(
           "Open Preferences → My Time Availability and choose Edit availability to open the editor dialog. Select the catalogue weekday/time slots you can teach and choose Save Availability. Cancel restores the last loaded time selection; closing and reopening the dialog retains unsaved drafts.",
-          "打开偏好→我的可用时间，选择编辑可用时间以打开编辑对话框。选择可授课的目录星期及时间段，再选择保存可用时间。取消会恢复上次读取的选择；关闭并重新打开对话框会保留未保存草稿。",
+          "打开偏好→我的可用时间，选择编辑可用时间以打开编辑对话框。选择可辅导的目录星期及时间段，再选择保存可用时间。取消会恢复上次读取的选择；关闭并重新打开对话框会保留未保存草稿。",
         ),
         screenshot: "tutor-availability",
       },
@@ -2905,7 +2905,7 @@ export const participantArticles: HelpArticle[] = [
         title: t("Complete every attendance row", "填写每人的出勤"),
         body: t(
           "Record your attendance and every student's actual attendance. Tutees submit excused absences from their own schedule: students without an active self-excuse can only be marked Present or Unexcused Absent here. Pre-excused students default to Excused Absent (switchable to Present if they attended). For a pending late excuse, you can approve or decline it on your Schedule, or decide it inline in the attendance form by choosing Excused Absent (Approve Late Excuse), Unexcused Absent (Decline Late Excuse), or Present (which automatically cancels the pending late excuse). With discipline enabled, approving a late excuse evaluates the configured excused-absence red-card threshold (default 3, configurable in Program Settings; 0 disables automatic excuse cards) and may automatically issue a valid red card. Supply comments, session ratings and reasons for requested disciplinary cards. Combined lessons count distinct students once and retain captured subjects.",
-          "填写本人及每位学生实际出勤。请假由学习伙伴在自己的日程中自助提交：未提交有效请假的学习伙伴此处仅可选择“出席”或“无故缺席”。已自助请假的学生默认显示为“请假缺席”（如实际出席可改为“出席”）。对于待审核的截止后请假，可在日程中批准或拒绝，或在考勤表单中直接选择批准请假（记为请假缺席）、拒绝请假（记为无故缺席）或“出席”（记为“出席”会自动取消该待审核请假）。启用纪律模块时，批准截止后请假会检查项目配置的有故缺席自动红牌次数（默认 3 次，可在项目设置中调整，设为 0 则关闭自动发卡），并可能自动签发一张有效红牌。填写评论、课次评分及纪律卡申请原因。组合课次中不同学生各计一次，并保留捕获科目。",
+          "填写本人及每位学生实际出勤。请假由学习伙伴在自己的日程中自助提交：未提交有效请假的学习伙伴此处仅可选择“出席”或“无故缺席”。已自助请假的学生默认显示为“请假缺席”（如实际出席可改为“出席”）。对于待审核的截止后请假，可在日程中批准或拒绝，或在考勤表单中直接选择批准请假（记为请假缺席）、拒绝请假（记为无故缺席）或“出席”（记为“出席”会自动取消该待审核请假）。启用纪律模块时，批准截止后请假会检查项目配置的请假缺席自动红牌次数（默认 3 次，可在项目设置中调整，设为 0 则关闭自动发卡），并可能自动签发一张有效红牌。填写评论、课次评分及纪律卡申请原因。组合课次中不同学生各计一次，并保留捕获科目。",
         ),
       },
       {
@@ -2915,7 +2915,7 @@ export const participantArticles: HelpArticle[] = [
         ),
         body: t(
           "Before saving, the form checks for manually edited times outside 06:00–22:00 and server review warnings (overlapping saved attendance on the same date, duration over 135 minutes, missing room, stale schedule version, or roster/schedule drift). When any apply, Confirm Attendance Submission opens with Edit and Submit. Confirming a submission with server review warnings for a held session of at least 5 minutes—or a non-held 00:00–00:00 entry with a non-time warning—holds its service hours at 0, creates a pending Attendance Flag on /admin/session-flags, and notifies both you and management (odd-hour-only edits prompt without holding hours; held sessions under 5 minutes do not trigger review warnings); if management dismisses the flag as valid, the computed hours are restored. Submit once and read the saved receipt. The accepted entry is locked, the session leaves Upcoming and moves immediately into History (even when submitted earlier on the same day before the planned end time), and any open scheduling requests or unused time suggestions on that session are closed automatically. Submit Another starts a new entry. If totals fail to refresh use Retry refresh. Ask management for corrections to a saved or unplanned historical lesson.",
-          "保存前，表单会检查手动修改的时间是否超出 06:00–22:00，以及服务器审核提示（同日考勤时段重叠、时长超过 135 分钟、所选教室不存在、课表版本过期或名单／排期变更）。命中任意提示时，会弹出“确认提交考勤记录”，提供“修改”和“提交”。若本次实际授课时长至少 5 分钟，或未实际授课（00:00–00:00）记录命中非时间类提示，在存在服务器审核提示的情况下确认提交时，服务时数将暂记为 0，系统会在 /admin/session-flags 创建待审核的考勤标记并通知你和管理人员（仅非常规时间提示不会暂扣时数；不足 5 分钟的实际授课不触发审核提示）；若管理人员确认有效并撤销该标记，计算所得服务时数会自动恢复。确认后仅提交一次并查看回执。已接受记录会锁定，该课次会立即离开“近期”并移入“历史”（即使在计划结束时间前的当日提前提交也是如此），该课次上未完成的时间安排申请和未使用的时间建议也会自动关闭。“再提交一条”用于新记录。总数刷新失败时使用“重试刷新”。已存记录或未计划历史课次的更正需联系管理团队。",
+          "保存前，表单会检查手动修改的时间是否超出 06:00–22:00，以及服务器审核提示（同日考勤时段重叠、时长超过 135 分钟、所选教室不存在、课表版本过期或名单／排期变更）。命中任意提示时，会弹出“确认提交考勤记录”，提供“修改”和“提交”。若本次实际辅导时长至少 5 分钟，或未实际辅导（00:00–00:00）记录命中非时间类提示，在存在服务器审核提示的情况下确认提交时，服务时数将暂记为 0，系统会在 /admin/session-flags 创建待审核的考勤标记并通知你和管理人员（仅非常规时间提示不会暂扣时数；不足 5 分钟的实际辅导不触发审核提示）；若管理人员确认有效并撤销该标记，计算所得服务时数会自动恢复。确认后仅提交一次并查看回执。已接受记录会锁定，该课次会立即离开“近期”并移入“历史”（即使在计划结束时间前的当日提前提交也是如此），该课次上未完成的时间安排申请和未使用的时间建议也会自动关闭。“再提交一条”用于新记录。总数刷新失败时使用“重试刷新”。已存记录或未计划历史课次的更正需联系管理团队。",
         ),
       },
     ],
@@ -3034,8 +3034,8 @@ export const participantArticles: HelpArticle[] = [
         "改期改变具体日期安排；加课保留常规课。项目配置的自动接受窗口（默认 24 小时，可在项目设置中调整）仅在邮件传输接受必需通知后开始。短窗口需在较早开始前明确同意；课次开始后才处理的延迟情况需审核，不会追溯改课。",
       ),
       t(
-        "Add Extra Session opens a source picker showing your active pairings (including during multi-week school breaks while the quarter continues, when no regular session appears in the two-week window) and any eligible paused occurrences for Arrange exception. When management sets a quarter end date, Add Extra Session is only available on or before that date. Choose Choose session to continue. Fully paused or cancelled commitments leave Upcoming (use All or History to inspect their retained cancellation evidence), and lessons with recorded attendance move immediately into History and close any open scheduling requests or suggestions on them. These controls do not change your private calendar subscription settings.",
-        "添加额外辅导会打开来源选择器，显示你当前学期的有效配对（包括在学期继续的较长假期期间、两周窗口内没有常规课时），以及可供安排例外辅导的暂停来源；若管理团队设置了学期结束日期，则仅可在该日期及之前添加额外辅导；点击选择辅导继续。完全暂停或取消的约定不再显示于“近期”（可在“全部”或“历史”中检查保留的取消证据）；已记录考勤的课次也会立即移入“历史”，并关闭该课次上未完成的时间安排申请与时间建议。这些控件不会改变私密日历订阅设置。",
+        "Add Extra Session opens a source picker showing your active pairings (including during multi-week school breaks while the current period continues, when no regular session appears in the two-week window) and any eligible paused occurrences for Arrange exception. When management sets a period end date, Add Extra Session is only available on or before that date. Choose Choose session to continue. Fully paused or cancelled commitments leave Upcoming (use All or History to inspect their retained cancellation evidence), and lessons with recorded attendance move immediately into History and close any open scheduling requests or suggestions on them. These controls do not change your private calendar subscription settings.",
+        "添加额外辅导会打开来源选择器，显示你当前周期的有效配对（包括在当前周期继续的较长假期期间、两周窗口内没有常规课时），以及可供安排例外辅导的暂停来源；若管理团队设置了结束日期，则仅可在该日期及之前添加额外辅导；点击选择辅导继续。完全暂停或取消的约定不再显示于“近期”（可在“全部”或“历史”中检查保留的取消证据）；已记录考勤的课次也会立即移入“历史”，并关闭该课次上未完成的时间安排申请与时间建议。这些控件不会改变私密日历订阅设置。",
       ),
     ],
     troubleshooting: [

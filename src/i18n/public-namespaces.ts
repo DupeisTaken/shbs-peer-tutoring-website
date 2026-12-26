@@ -20,6 +20,7 @@ export const PUBLIC_CLIENT_MESSAGE_NAMESPACES = [
   "combineRecords",
   "common",
   "components",
+  "errorRecovery",
   "formPosition",
   "formValidation",
   "helpNav",

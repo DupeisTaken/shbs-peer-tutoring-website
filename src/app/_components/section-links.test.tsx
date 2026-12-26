@@ -62,8 +62,17 @@ describe("SectionLinks", () => {
 
       const nav = screen.getByRole("navigation", { name: "Tutee sections" });
       expect(nav.className).toContain("scrollbar-hidden");
+      expect(nav.className).toContain("overscroll-x-contain");
       expect(nav.className).not.toContain("[scrollbar-width:none]");
       expect(nav.className).not.toContain("[&::-webkit-scrollbar]:hidden");
+      const wrapper = nav.parentElement!;
+      expect(wrapper.className).toContain("relative");
+      expect(
+        wrapper.querySelector('[data-scroll-fade="start"]')?.className,
+      ).toContain("forced-colors:hidden");
+      expect(
+        wrapper.querySelector('[data-scroll-fade="end"]')?.className,
+      ).toContain("forced-colors:hidden");
       const active = screen.getByRole("link", { name: "Requests" });
       expect(active.getAttribute("aria-current")).toBe("page");
       expect(active.className).toContain("whitespace-nowrap");

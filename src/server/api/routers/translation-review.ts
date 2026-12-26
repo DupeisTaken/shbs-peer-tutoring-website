@@ -31,10 +31,33 @@ import {
   pageTitleReference,
   type TranslationReviewPageTarget,
 } from "~/lib/page-title-reference";
+import { interfaceMessageBases } from "~/server/i18n/interface-message-validation";
+import { isHomeFieldKey, storageLocale } from "~/server/home/content";
+import { landingDefault } from "~/server/home/defaults";
+
+export type TranslationReviewComparison = {
+  locale: string;
+  englishSource: { title?: string | null; value: string | null } | null;
+  currentLive: { title?: string | null; value: string | null } | null;
+  proposed: { title?: string | null; value: string | null };
+  isRichText: boolean;
+};
 
 /** Approval runs the original validated staff mutation and the decision in the same transaction.
  * The called text-only mutations use transaction-compatible delegates, never nested $transaction. */
 export const translationReviewRouter = createTRPCRouter({
+  /** Separately scoped pending draft count for the review tab badge. */
+  pendingCount: translationReviewerProcedure.query(async ({ ctx }) => {
+    const count = await ctx.db.translationDraft.count({
+      where: {
+        state: "PENDING",
+        authorId: ["HEAD", "ADMIN", "COORDINATOR"].includes(ctx.session.role)
+          ? undefined
+          : { in: await accountHistoryIds(ctx.db, ctx.session.user.id) },
+      },
+    });
+    return { count };
+  }),
   list: translationReviewerProcedure
     .input(
       z
@@ -82,6 +105,137 @@ export const translationReviewRouter = createTRPCRouter({
           })
         : [];
       const pagesById = new Map(pages.map((page) => [page.id, page]));
+
+      // Batch-fetch live comparison context strictly for this authorized page batch.
+      const stringKeys = [
+        ...new Set(
+          visibleRows.flatMap((row) =>
+            row.operation === "localization.setString" &&
+            typeof row.payload.key === "string"
+              ? [row.payload.key]
+              : [],
+          ),
+        ),
+      ];
+      const stringLocales = [
+        ...new Set(
+          visibleRows.flatMap((row) =>
+            row.operation === "localization.setString" &&
+            typeof row.payload.locale === "string"
+              ? [row.payload.locale]
+              : [],
+          ),
+        ),
+      ];
+      const contentKeys = [
+        ...new Set(
+          visibleRows.flatMap((row) =>
+            row.operation === "home.setContent" &&
+            typeof row.payload.key === "string"
+              ? [row.payload.key]
+              : [],
+          ),
+        ),
+      ];
+      const contentLocales = [
+        ...new Set(
+          visibleRows.flatMap((row) =>
+            row.operation === "home.setContent" &&
+            typeof row.payload.locale === "string"
+              ? [row.payload.locale, "en"]
+              : [],
+          ),
+        ),
+      ];
+      const newsIds = [
+        ...new Set(
+          visibleRows.flatMap((row) =>
+            row.operation === "home.setNewsTranslation" &&
+            typeof row.payload.postId === "string"
+              ? [row.payload.postId]
+              : [],
+          ),
+        ),
+      ];
+      const sectionIds = [
+        ...new Set(
+          visibleRows.flatMap((row) =>
+            row.operation === "home.setSectionTranslation" &&
+            typeof row.payload.sectionId === "string"
+              ? [row.payload.sectionId]
+              : [],
+          ),
+        ),
+      ];
+
+      const [
+        stringOverrides,
+        homeContents,
+        newsTranslations,
+        sectionTranslations,
+      ] = await Promise.all([
+        stringKeys.length && stringLocales.length
+          ? ctx.db.messageOverride.findMany({
+              where: {
+                key: { in: stringKeys },
+                locale: { in: [...new Set([...stringLocales, "en"])] },
+              },
+              select: { locale: true, key: true, value: true },
+            })
+          : [],
+        contentKeys.length
+          ? ctx.db.homeContent.findMany({
+              where: {
+                key: { in: contentKeys },
+                locale: { in: contentLocales },
+              },
+              select: { key: true, locale: true, value: true },
+            })
+          : [],
+        newsIds.length
+          ? ctx.db.newsTranslation.findMany({
+              where: { postId: { in: newsIds } },
+              select: { postId: true, locale: true, title: true, body: true },
+            })
+          : [],
+        sectionIds.length
+          ? ctx.db.landingSectionTranslation.findMany({
+              where: { sectionId: { in: sectionIds } },
+              select: {
+                sectionId: true,
+                locale: true,
+                title: true,
+                body: true,
+              },
+            })
+          : [],
+      ]);
+
+      const stringOverrideMap = new Map(
+        stringOverrides.map((o) => [`${o.locale}:${o.key}`, o.value]),
+      );
+      const stringBasesCache = new Map<
+        string,
+        ReturnType<typeof interfaceMessageBases>
+      >();
+      const basesFor = (loc: string) => {
+        let cached = stringBasesCache.get(loc);
+        if (!cached) {
+          cached = interfaceMessageBases(loc);
+          stringBasesCache.set(loc, cached);
+        }
+        return cached;
+      };
+      const homeContentMap = new Map(
+        homeContents.map((c) => [`${c.locale}:${c.key}`, c.value]),
+      );
+      const newsMap = new Map(
+        newsTranslations.map((n) => [`${n.postId}:${n.locale}`, n]),
+      );
+      const sectionMap = new Map(
+        sectionTranslations.map((s) => [`${s.sectionId}:${s.locale}`, s]),
+      );
+
       const items = visibleRows.map((row) => {
         let pageTarget: TranslationReviewPageTarget | null = null;
         if (
@@ -96,7 +250,124 @@ export const translationReviewRouter = createTRPCRouter({
             address: page ? `/p/${encodeURIComponent(page.slug)}` : null,
           };
         }
-        return { ...row, pageTarget };
+        let comparison: TranslationReviewComparison | null = null;
+        const loc =
+          typeof row.payload.locale === "string" ? row.payload.locale : "en";
+        if (
+          row.operation === "localization.setString" &&
+          typeof row.payload.key === "string"
+        ) {
+          const key = row.payload.key;
+          const bases = basesFor(loc);
+          const enVal =
+            stringOverrideMap.get(`en:${key}`) ??
+            (Object.hasOwn(bases.english, key) ? bases.english[key]! : null);
+          const liveVal =
+            stringOverrideMap.get(`${loc}:${key}`) ??
+            (Object.hasOwn(bases.local, key) ? bases.local[key]! : enVal);
+          comparison = {
+            locale: loc,
+            englishSource: { value: enVal },
+            currentLive: { value: liveVal },
+            proposed: {
+              value:
+                typeof row.payload.value === "string" ? row.payload.value : "",
+            },
+            isRichText: false,
+          };
+        } else if (
+          row.operation === "home.setContent" &&
+          typeof row.payload.key === "string"
+        ) {
+          const key = row.payload.key;
+          const enStorage = isHomeFieldKey(key) ? storageLocale(key, "en") : "en";
+          const locStorage = isHomeFieldKey(key) ? storageLocale(key, loc) : loc;
+          const enDefault = isHomeFieldKey(key) ? landingDefault("en", key) : null;
+          const locDefault = isHomeFieldKey(key) ? landingDefault(loc, key) : null;
+          const enVal = homeContentMap.get(`${enStorage}:${key}`) ?? enDefault;
+          const liveVal =
+            homeContentMap.get(`${locStorage}:${key}`) ?? locDefault ?? enVal;
+          comparison = {
+            locale: loc,
+            englishSource: { value: enVal },
+            currentLive: { value: liveVal },
+            proposed: {
+              value:
+                typeof row.payload.value === "string" ? row.payload.value : "",
+            },
+            isRichText: false,
+          };
+        } else if (
+          row.operation === "home.setNewsTranslation" &&
+          typeof row.payload.postId === "string"
+        ) {
+          const enRow = newsMap.get(`${row.payload.postId}:en`);
+          const liveRow = newsMap.get(`${row.payload.postId}:${loc}`);
+          comparison = {
+            locale: loc,
+            englishSource: enRow
+              ? { title: enRow.title, value: enRow.body }
+              : null,
+            currentLive: liveRow
+              ? { title: liveRow.title, value: liveRow.body }
+              : null,
+            proposed: {
+              title:
+                typeof row.payload.title === "string" ? row.payload.title : "",
+              value:
+                typeof row.payload.body === "string" ? row.payload.body : "",
+            },
+            isRichText: true,
+          };
+        } else if (
+          row.operation === "home.setSectionTranslation" &&
+          typeof row.payload.sectionId === "string"
+        ) {
+          const enRow = sectionMap.get(`${row.payload.sectionId}:en`);
+          const liveRow = sectionMap.get(`${row.payload.sectionId}:${loc}`);
+          comparison = {
+            locale: loc,
+            englishSource: enRow
+              ? { title: enRow.title, value: enRow.body }
+              : null,
+            currentLive: liveRow
+              ? { title: liveRow.title, value: liveRow.body }
+              : null,
+            proposed: {
+              title:
+                typeof row.payload.title === "string" ? row.payload.title : "",
+              value:
+                typeof row.payload.body === "string" ? row.payload.body : "",
+            },
+            isRichText: true,
+          };
+        } else if (
+          row.operation === "home.setPageTitle" &&
+          typeof row.payload.id === "string"
+        ) {
+          const page = pagesById.get(row.payload.id);
+          const titles =
+            page && page.title && typeof page.title === "object"
+              ? (page.title as Record<string, unknown>)
+              : null;
+          const enVal =
+            titles && typeof titles.en === "string" ? titles.en : null;
+          const liveVal =
+            titles && typeof titles[loc] === "string"
+              ? titles[loc]
+              : null;
+          comparison = {
+            locale: loc,
+            englishSource: enVal !== null ? { value: enVal } : null,
+            currentLive: liveVal !== null ? { value: liveVal } : null,
+            proposed: {
+              value:
+                typeof row.payload.value === "string" ? row.payload.value : "",
+            },
+            isRichText: false,
+          };
+        }
+        return { ...row, pageTarget, comparison };
       });
       return { items, hasMore };
     }),

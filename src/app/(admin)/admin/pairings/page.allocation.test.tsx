@@ -9,7 +9,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
-import { NextIntlClientProvider } from "next-intl";
+import { createTranslator, NextIntlClientProvider } from "next-intl";
 import { QueryClientProvider } from "@tanstack/react-query";
 import en from "../../../../../messages/en.json";
 import zh from "../../../../../messages/zh.json";
@@ -229,6 +229,9 @@ afterEach(() => {
   state.refresh.mockResolvedValue(undefined);
   state.setRoom.mockResolvedValue({ roomOutcome: "ASSIGNED" });
 });
+const enT = createTranslator({ locale: "en", messages: en });
+const needsRoomLabel = (count: number) =>
+  enT("roomAllocation.needsRoomReservations", { count });
 const element = (locale: "en" | "zh" = "en") => (
   <QueryClientProvider client={createTestQueryClient()}>
     <NextIntlClientProvider
@@ -447,11 +450,11 @@ it.each(["AUTO", "NONE", "LEGACY"])(
     ).toBeTruthy();
     fireEvent.click(
       screen.getByRole("button", {
-        name: en.roomAllocation.needsRoomReservations.replace("{count}", "0"),
+        name: needsRoomLabel(0),
       }),
     );
     expect(screen.queryByText("Sample Tutor")).toBeNull();
-    expect(screen.getByText(en.roomAllocation.empty)).toBeTruthy();
+    expect(screen.getByText(en.roomAllocation.noMatches)).toBeTruthy();
   },
 );
 
@@ -485,7 +488,7 @@ it("reviews all eligible reservations independently of the shortage filter and c
   render(element());
   fireEvent.click(
     screen.getByRole("button", {
-      name: en.roomAllocation.needsRoomReservations.replace("{count}", "1"),
+      name: needsRoomLabel(1),
     }),
   );
   expect(within(screen.getByRole("table")).getAllByRole("cell")).toHaveLength(
@@ -813,7 +816,7 @@ it("shortage filtering remains available to observers without allocation control
   render(element());
   fireEvent.click(
     screen.getByRole("button", {
-      name: en.roomAllocation.needsRoomReservations.replace("{count}", "1"),
+      name: needsRoomLabel(1),
     }),
   );
   expect(screen.getByText("Sample Tutor")).toBeTruthy();
@@ -893,7 +896,7 @@ it("shows the complete shared room unit in edit and retry review while counting 
   render(element());
   expect(
     screen.getByRole("button", {
-      name: en.roomAllocation.needsRoomReservations.replace("{count}", "1"),
+      name: needsRoomLabel(1),
     }),
   ).toBeTruthy();
   const editor = openEditor();

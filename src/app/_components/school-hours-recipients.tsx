@@ -180,7 +180,7 @@ export function SchoolHoursRecipients({
           )}
           className="space-y-3 border-t border-slate-200 bg-slate-50 p-4"
           onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing) return;
+            if (event.defaultPrevented || event.nativeEvent.isComposing) return;
             if (
               event.key === "Enter" &&
               event.target instanceof HTMLInputElement

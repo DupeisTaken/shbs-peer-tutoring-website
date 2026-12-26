@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
 import { CodeDisplay } from "~/app/_components/ui/code-field";
@@ -18,6 +19,14 @@ export type InvitationReceiptData = {
   email?: string;
 };
 
+function useOptionalRouter(): ReturnType<typeof useRouter> | null {
+  try {
+    return useRouter();
+  } catch {
+    return null;
+  }
+}
+
 /** Mailbox verification issues a receipt here; account review still follows. The primary path
  * continues directly in this browser, while the backup invitation code opens in a dedicated modal
  * on demand (or automatically if the browser handoff fails). */
@@ -30,12 +39,15 @@ export function InvitationReceipt({
 }) {
   const t = useTranslations("accountInvitation");
   const survey = useTranslations("survey");
+  const router = useOptionalRouter();
+  const routerRef = useRef(router);
   const title = tuteeSignup ? survey("reviewTitle") : t("receiptTitle");
   const help = tuteeSignup ? survey("reviewHelp") : t("receiptHelp");
   const continueLabel = tuteeSignup
     ? survey("stepReview")
     : t("continueSignup");
   const [open, setOpen] = useState(false);
+  const openRef = useRef(false);
   const reopen = useRef<HTMLButtonElement>(null);
   const [ready, setReady] = useState(!invitation.proof);
   const [copied, setCopied] = useState(false);
@@ -46,6 +58,14 @@ export function InvitationReceipt({
       sending.current = false;
     },
   });
+  const pendingRef = useRef(send.isPending);
+  useLayoutEffect(() => {
+    routerRef.current = router;
+    pendingRef.current = send.isPending;
+  }, [router, send.isPending]);
+  // Never place proof tokens in URLs; proof travels strictly in the HttpOnly cookie
+  // bound to /register-account. The optional code parameter supports manual fallback.
+  const href = `/register-account?invitation=${encodeURIComponent(invitation.invitationId)}${invitation.code ? `&code=${encodeURIComponent(invitation.code)}` : ""}`;
   useEffect(() => {
     let active = true;
     if (!invitation.proof) return;
@@ -53,9 +73,21 @@ export function InvitationReceipt({
       invitationId: invitation.invitationId,
       proof: invitation.proof,
     })
+      .then(() => {
+        if (
+          active &&
+          !openRef.current &&
+          !sending.current &&
+          !pendingRef.current &&
+          routerRef.current
+        ) {
+          routerRef.current.replace(href);
+        }
+      })
       .catch(() => {
         if (active) {
           setHandoffFailed(true);
+          openRef.current = true;
           setOpen(true);
         }
       })
@@ -65,9 +97,13 @@ export function InvitationReceipt({
     return () => {
       active = false;
     };
-  }, [invitation.invitationId, invitation.proof]);
-  const href = `/register?invitation=${encodeURIComponent(invitation.invitationId)}${invitation.code ? `&code=${encodeURIComponent(invitation.code)}` : ""}`;
+  }, [invitation.invitationId, invitation.proof, href]);
+  const openReceipt = () => {
+    openRef.current = true;
+    setOpen(true);
+  };
   const closeReceipt = () => {
+    openRef.current = false;
     setOpen(false);
     requestAnimationFrame(() => reopen.current?.focus());
   };
@@ -135,7 +171,7 @@ export function InvitationReceipt({
           ref={reopen}
           type="button"
           className="group text-accent-700 hover:text-accent-800 focus-visible:ring-accent-500 inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium transition hover:bg-slate-50 focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden lg:min-h-10"
-          onClick={() => setOpen(true)}
+          onClick={openReceipt}
         >
           <span>{t("backupCodeHelp")}</span>
           <svg
@@ -216,6 +252,11 @@ export function InvitationReceipt({
                 {t(send.isSuccess ? "emailed" : "emailCode")}
               </Button>
             </div>
+            {copied && (
+              <p role="status" className="sr-only">
+                {t("copied")}
+              </p>
+            )}
             {send.isSuccess && (
               <p role="status" className="text-center text-sm text-slate-600">
                 {t("emailSent")}

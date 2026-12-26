@@ -1,4 +1,5 @@
 /** @vitest-environment jsdom */
+import { useState } from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -6,6 +7,7 @@ import {
   CheckboxListbox,
   type CheckboxListboxOption,
 } from "./checkbox-listbox";
+import { focusFirstInvalid } from "./form-validation";
 
 afterEach(cleanup);
 
@@ -204,5 +206,75 @@ describe("CheckboxListbox", () => {
     for (const checkbox of screen.getAllByRole("checkbox")) {
       expect(checkbox.getAttribute("aria-invalid")).toBeNull();
     }
+  });
+
+  it("marks fieldset data-invalid, announces empty filter matches via role=status, and falls back focus to search input when filtered empty", () => {
+    const { container } = render(
+      <CheckboxListbox
+        label="Courses"
+        options={longOptions}
+        value={[]}
+        onChange={vi.fn()}
+        invalid
+      />,
+    );
+
+    const fieldset = container.querySelector("fieldset")!;
+    expect(fieldset.getAttribute("data-invalid")).toBe("true");
+
+    // Named internal category groups expose accessible group landmarks.
+    expect(screen.getByRole("group", { name: "AP" })).toBeTruthy();
+    expect(screen.getByRole("group", { name: "Honors" })).toBeTruthy();
+
+    const search = screen.getByRole("searchbox", { name: "Filter options" });
+    fireEvent.change(search, { target: { value: "nonexistent-course" } });
+
+    const statuses = screen.getAllByRole("status");
+    expect(
+      statuses.some((node) =>
+        node.textContent?.includes("No options match this filter."),
+      ),
+    ).toBe(true);
+
+    expect(search.getAttribute("data-invalid-focus-target")).toBe("true");
+    expect(focusFirstInvalid(container)).toBe(true);
+    expect(document.activeElement).toBe(search);
+  });
+
+  it("recovers focus after removing a summary chip or unchecking an item in selectedOnly mode", () => {
+    function Controlled() {
+      const [selected, setSelected] = useState(["calc-ab", "calc-bc"]);
+      return (
+        <CheckboxListbox
+          label="Courses"
+          options={longOptions}
+          value={selected}
+          onChange={setSelected}
+        />
+      );
+    }
+
+    render(<Controlled />);
+
+    const removeFirstChip = screen.getByRole("button", {
+      name: "Remove AP Calculus AB",
+    });
+    removeFirstChip.focus();
+    fireEvent.click(removeFirstChip);
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Remove AP Calculus BC" }),
+    );
+
+    // Activate selectedOnly and uncheck the last remaining checkbox -> focus recovers to Selected only toggle.
+    const selectedOnlyBtn = screen.getByRole("button", {
+      name: "Selected only",
+    });
+    fireEvent.click(selectedOnlyBtn);
+    const remainingCheckbox = screen.getByRole("checkbox", {
+      name: "AP Calculus BC",
+    });
+    remainingCheckbox.focus();
+    fireEvent.click(remainingCheckbox);
+    expect(document.activeElement).toBe(selectedOnlyBtn);
   });
 });

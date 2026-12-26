@@ -1,7 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useId, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { useFormatter, useLocale, useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
 import { formatWeekday, hmToMin, minToHm } from "~/lib/time";
@@ -163,8 +170,18 @@ function SharedBlockedPeriodsCard({
   onRefresh: () => Promise<unknown>;
 }) {
   const t = useTranslations("admin.rooms");
+  const validationText = useTranslations("formValidation");
   const locale = useLocale();
   const regionId = useId();
+  const {
+    formRef: bulkFormRef,
+    attempted: bulkAttempted,
+    markAttempted: markBulkAttempted,
+    resetValidation: resetBulkValidation,
+  } = useFormValidation<HTMLFormElement>();
+  const timePlaceholder = t.has("timePlaceholder")
+    ? t("timePlaceholder")
+    : "HH:MM";
   const [rulesOpen, setRulesOpen] = useState(false);
   const [expandedRules, setExpandedRules] = useState<Record<string, boolean>>(
     {},
@@ -250,7 +267,7 @@ function SharedBlockedPeriodsCard({
               type="button"
               className={`btn-secondary gap-2 ${control}`}
               aria-expanded={rulesOpen}
-              aria-controls={regionId}
+              aria-controls={rulesOpen ? regionId : undefined}
               onClick={() => setRulesOpen((open) => !open)}
             >
               <DisclosureIcon open={rulesOpen} />
@@ -260,9 +277,16 @@ function SharedBlockedPeriodsCard({
         </div>
       </div>
 
-      {bulkDraft && !readOnly && (
+      {bulkDraft && !readOnly && (() => {
+        const bulkTimeInvalid =
+          bulkAttempted &&
+          !isValidTimeRange(bulkDraft.start, bulkDraft.end);
+        const bulkTimeErrorId = `${regionId}-bulk-time-error`;
+        return (
         <div className="border-t border-slate-200 bg-slate-50 p-4 sm:p-5">
           <form
+            ref={bulkFormRef}
+            noValidate
             aria-label={bulkDraft.ids ? t("bulkEditTitle") : t("bulkAddTitle")}
             className="space-y-4"
             onSubmit={(event) => {
@@ -272,13 +296,16 @@ function SharedBlockedPeriodsCard({
                 bulkDraft.roomIds.length === 0 ||
                 bulkDraft.daysOfWeek.length === 0
               ) {
+                markBulkAttempted();
                 setFeedback({ message: t("selectRoomsAndDays"), error: true });
                 return;
               }
               if (!isValidTimeRange(bulkDraft.start, bulkDraft.end)) {
+                markBulkAttempted();
                 setFeedback({ message: t("invalidRange"), error: true });
                 return;
               }
+              resetBulkValidation();
               setFeedback(null);
               const payload = {
                 roomIds: bulkDraft.roomIds,
@@ -298,6 +325,9 @@ function SharedBlockedPeriodsCard({
               {bulkDraft.ids ? t("bulkEditTitle") : t("bulkAddTitle")}
             </h3>
             <fieldset disabled={busy} className="space-y-4">
+              <legend className="sr-only">
+                {bulkDraft.ids ? t("bulkEditTitle") : t("bulkAddTitle")}
+              </legend>
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-sm font-medium text-slate-800">
@@ -426,26 +456,37 @@ function SharedBlockedPeriodsCard({
                     required
                     type="time"
                     value={bulkDraft.start}
+                    aria-invalid={bulkTimeInvalid || undefined}
                     onChange={(event) =>
                       setBulkDraft({ ...bulkDraft, start: event.target.value })
                     }
                     className={`input mt-1 ${control}`}
                   />
                 </label>
-                <label className="min-w-0 text-sm font-medium">
-                  {t("end")}
-                  <input
-                    required
-                    type="text"
-                    value={bulkDraft.end}
-                    placeholder="HH:MM"
-                    aria-describedby={`${regionId}-bulk-time-help`}
-                    onChange={(event) =>
-                      setBulkDraft({ ...bulkDraft, end: event.target.value })
-                    }
-                    className={`input mt-1 ${control}`}
-                  />
-                </label>
+                <div className="min-w-0">
+                  <label className="block min-w-0 text-sm font-medium">
+                    {t("end")}
+                    <input
+                      required
+                      type="text"
+                      value={bulkDraft.end}
+                      placeholder={timePlaceholder}
+                      aria-invalid={bulkTimeInvalid || undefined}
+                      aria-describedby={
+                        bulkTimeInvalid
+                          ? `${regionId}-bulk-time-help ${bulkTimeErrorId}`
+                          : `${regionId}-bulk-time-help`
+                      }
+                      onChange={(event) =>
+                        setBulkDraft({ ...bulkDraft, end: event.target.value })
+                      }
+                      className={`input mt-1 ${control}`}
+                    />
+                  </label>
+                  <FieldError id={bulkTimeErrorId}>
+                    {bulkTimeInvalid ? validationText("invalidTimeRange") : null}
+                  </FieldError>
+                </div>
                 <label className="min-w-0 text-sm font-medium">
                   {t("reasonLabel")}
                   <input
@@ -466,7 +507,11 @@ function SharedBlockedPeriodsCard({
               </p>
             </fieldset>
             <div className="flex flex-wrap gap-2">
-              <button className={`btn-primary ${control}`} disabled={busy}>
+              <button
+                type="submit"
+                className={`btn-primary ${control}`}
+                disabled={busy}
+              >
                 {busy
                   ? t("saving")
                   : coordinator
@@ -478,6 +523,7 @@ function SharedBlockedPeriodsCard({
                 className={`btn-secondary ${control}`}
                 disabled={busy}
                 onClick={() => {
+                  resetBulkValidation();
                   setBulkDraft(null);
                   setFeedback(null);
                 }}
@@ -487,7 +533,8 @@ function SharedBlockedPeriodsCard({
             </div>
           </form>
         </div>
-      )}
+        );
+      })()}
 
       {rulesOpen && sharedRules.length > 0 && (
         <div id={regionId} className="border-t border-slate-200 p-4 sm:p-5">
@@ -718,18 +765,41 @@ function RoomCard({
   orderControls?: ReactNode;
 }) {
   const t = useTranslations("admin.rooms");
+  const validationText = useTranslations("formValidation");
   const recovery = useTranslations("managementRecovery");
   const errorRecovery = useTranslations("errorRecovery");
   const academics = useTranslations("academics");
   const format = useFormatter();
   const locale = useLocale();
   const regionId = useId();
+  const draftDaySelectRef = useRef<HTMLSelectElement>(null);
+  const {
+    formRef: periodFormRef,
+    attempted: periodAttempted,
+    markAttempted: markPeriodAttempted,
+    resetValidation: resetPeriodValidation,
+  } = useFormValidation<HTMLFormElement>();
+  const {
+    formRef: renameFormRef,
+    attempted: renameAttempted,
+    markAttempted: markRenameAttempted,
+    resetValidation: resetRenameValidation,
+  } = useFormValidation<HTMLFormElement>();
+  const timePlaceholder = t.has("timePlaceholder")
+    ? t("timePlaceholder")
+    : "HH:MM";
   const [open, setOpen] = useState(false);
   const [viewMode, setViewMode] = useState<"reason" | "day">("reason");
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>(
     {},
   );
   const [draft, setDraft] = useState<Draft | null>(null);
+  const draftOpen = draft !== null;
+  useEffect(() => {
+    if (draftOpen) {
+      draftDaySelectRef.current?.focus();
+    }
+  }, [draftOpen]);
   const [availDraft, setAvailDraft] = useState<AvailabilityDraft | null>(null);
   const [removing, setRemoving] = useState<Block | null>(null);
   const [feedback, setFeedback] = useState<Feedback>(null);
@@ -1018,7 +1088,7 @@ function RoomCard({
             type="button"
             className={`btn-secondary gap-2 ${control}`}
             aria-expanded={open}
-            aria-controls={regionId}
+            aria-controls={open ? regionId : undefined}
             onClick={() => setOpen(!open)}
           >
             <DisclosureIcon open={open} />
@@ -1479,17 +1549,26 @@ function RoomCard({
               </ul>
             )}
 
-            {draft && !readOnly && (
+            {draft && !readOnly && (() => {
+              const periodTimeInvalid =
+                periodAttempted &&
+                !isValidTimeRange(draft.start, draft.end);
+              const periodTimeErrorId = `${regionId}-period-time-error`;
+              return (
               <form
+                ref={periodFormRef}
+                noValidate
                 aria-label={draft.id ? t("editPeriod") : t("addPeriod")}
                 className="space-y-4 rounded-lg border border-slate-300 bg-slate-50 p-4"
                 onSubmit={(event) => {
                   event.preventDefault();
                   if (busy) return;
                   if (!isValidTimeRange(draft.start, draft.end)) {
+                    markPeriodAttempted();
                     setFeedback({ message: t("invalidRange"), error: true });
                     return;
                   }
+                  resetPeriodValidation();
                   setFeedback(null);
                   const input = {
                     dayOfWeek: draft.dayOfWeek,
@@ -1508,10 +1587,13 @@ function RoomCard({
                   disabled={busy}
                   className="grid min-w-0 gap-3 sm:grid-cols-3"
                 >
+                  <legend className="sr-only">
+                    {draft.id ? t("editPeriod") : t("addPeriod")}
+                  </legend>
                   <label className="min-w-0 text-sm font-medium">
                     {t("day")}
                     <select
-                      autoFocus
+                      ref={draftDaySelectRef}
                       aria-label={t("day")}
                       value={draft.dayOfWeek}
                       onChange={(event) =>
@@ -1535,26 +1617,39 @@ function RoomCard({
                       required
                       type="time"
                       value={draft.start}
+                      aria-invalid={periodTimeInvalid || undefined}
                       onChange={(event) =>
                         setDraft({ ...draft, start: event.target.value })
                       }
                       className={`input mt-1 ${control}`}
                     />
                   </label>
-                  <label className="min-w-0 text-sm font-medium">
-                    {t("end")}
-                    <input
-                      required
-                      type="text"
-                      value={draft.end}
-                      placeholder="HH:MM"
-                      aria-describedby={`${regionId}-time-help`}
-                      onChange={(event) =>
-                        setDraft({ ...draft, end: event.target.value })
-                      }
-                      className={`input mt-1 ${control}`}
-                    />
-                  </label>
+                  <div className="min-w-0">
+                    <label className="block min-w-0 text-sm font-medium">
+                      {t("end")}
+                      <input
+                        required
+                        type="text"
+                        value={draft.end}
+                        placeholder={timePlaceholder}
+                        aria-invalid={periodTimeInvalid || undefined}
+                        aria-describedby={
+                          periodTimeInvalid
+                            ? `${regionId}-time-help ${periodTimeErrorId}`
+                            : `${regionId}-time-help`
+                        }
+                        onChange={(event) =>
+                          setDraft({ ...draft, end: event.target.value })
+                        }
+                        className={`input mt-1 ${control}`}
+                      />
+                    </label>
+                    <FieldError id={periodTimeErrorId}>
+                      {periodTimeInvalid
+                        ? validationText("invalidTimeRange")
+                        : null}
+                    </FieldError>
+                  </div>
                   <label className="min-w-0 text-sm font-medium sm:col-span-3">
                     {t("reasonLabel")}
                     <input
@@ -1574,7 +1669,11 @@ function RoomCard({
                   {t("timeHelp")}
                 </p>
                 <div className="flex flex-wrap gap-2">
-                  <button className={`btn-primary ${control}`} disabled={busy}>
+                  <button
+                    type="submit"
+                    className={`btn-primary ${control}`}
+                    disabled={busy}
+                  >
                     {busy
                       ? t("saving")
                       : coordinator
@@ -1586,6 +1685,7 @@ function RoomCard({
                     className={`btn-secondary ${control}`}
                     disabled={busy}
                     onClick={() => {
+                      resetPeriodValidation();
                       setDraft(null);
                       setFeedback(null);
                     }}
@@ -1594,7 +1694,8 @@ function RoomCard({
                   </button>
                 </div>
               </form>
-            )}
+              );
+            })()}
 
             {removing && !readOnly && (
               <div className="space-y-3 rounded-lg border border-amber-200 bg-amber-50 p-4">
@@ -1646,7 +1747,9 @@ function RoomCard({
                 {t("roomSettings")}
               </summary>
               <form
-                className="mt-3 flex flex-wrap items-end gap-2"
+                ref={renameFormRef}
+                noValidate
+                className="mt-3 flex flex-wrap items-start gap-2"
                 onSubmit={(event) => {
                   event.preventDefault();
                   const trimmed = name.trim();
@@ -1657,10 +1760,14 @@ function RoomCard({
                     review.blocked(room.id) ||
                     renameAdmittedRef.current ||
                     reloadNameInFlightRef.current ||
-                    !trimmed ||
                     trimmed === nameBaseline
                   )
                     return;
+                  if (!trimmed) {
+                    markRenameAttempted();
+                    return;
+                  }
+                  resetRenameValidation();
                   setFeedback(null);
                   setRenameReloadFailedVersion(null);
                   renameAdmittedRef.current = true;
@@ -1676,29 +1783,44 @@ function RoomCard({
                   });
                 }}
               >
-                <label className="min-w-0 flex-1 text-sm font-medium">
-                  {t("colName")}
-                  <input
-                    className={`input mt-1 ${control}`}
-                    value={name}
-                    disabled={
-                      busy ||
-                      renameRefreshing ||
-                      reloadingName ||
-                      review.blocked(room.id)
-                    }
-                    onChange={(event) => setName(event.target.value)}
-                    required
-                  />
-                </label>
+                <div className="min-w-0 flex-1">
+                  <label className="block min-w-0 text-sm font-medium">
+                    {t("colName")}
+                    <input
+                      className={`input mt-1 ${control}`}
+                      value={name}
+                      aria-invalid={
+                        renameAttempted && !name.trim() ? true : undefined
+                      }
+                      aria-describedby={
+                        renameAttempted && !name.trim()
+                          ? `${regionId}-rename-error`
+                          : undefined
+                      }
+                      disabled={
+                        busy ||
+                        renameRefreshing ||
+                        reloadingName ||
+                        review.blocked(room.id)
+                      }
+                      onChange={(event) => setName(event.target.value)}
+                      required
+                    />
+                  </label>
+                  <FieldError id={`${regionId}-rename-error`}>
+                    {renameAttempted && !name.trim()
+                      ? validationText("enterName")
+                      : null}
+                  </FieldError>
+                </div>
                 <button
-                  className={`btn-secondary ${control}`}
+                  type="submit"
+                  className={`btn-secondary mt-6 ${control}`}
                   disabled={
                     busy ||
                     renameRefreshing ||
                     reloadingName ||
                     review.blocked(room.id) ||
-                    !name.trim() ||
                     name.trim() === nameBaseline
                   }
                 >
@@ -1706,7 +1828,7 @@ function RoomCard({
                 </button>
                 <button
                   type="button"
-                  className={`btn-ghost text-red-700 ${control}`}
+                  className={`btn-ghost mt-6 text-red-700 ${control}`}
                   disabled={busy || review.blocked(room.id)}
                   onClick={() =>
                     review.open({
@@ -1799,9 +1921,11 @@ export default function RoomsPage() {
   // The management booking grid and crew patrol order consume room changes;
   // invalidate both so Pairings and Patrol Order stay in sync after live writes.
   const invalidate = () =>
-    Promise.all([
-      utils.admin.rooms.invalidate(),
-      utils.admin.patrolOrder?.invalidate(),
+    settleRefreshes([
+      () => invalidateAndReport(utils.admin.rooms),
+      ...(utils.admin.patrolOrder
+        ? [() => invalidateAndReport(utils.admin.patrolOrder)]
+        : []),
     ]);
   const validationText = useTranslations("formValidation");
   const { containerRef, attempted, markAttempted, resetValidation } =
@@ -1925,6 +2049,7 @@ export default function RoomsPage() {
             </FieldError>
           </div>
           <button
+            type="submit"
             className={`btn-primary mt-6 ${control}`}
             disabled={create.isPending}
           >

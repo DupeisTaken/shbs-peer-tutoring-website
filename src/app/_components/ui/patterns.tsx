@@ -243,7 +243,7 @@ export function ScrollTable({
         role="region"
         aria-label={label}
         tabIndex={0}
-        className="focus-visible:ring-accent-500 max-w-full overflow-x-auto rounded-lg focus-visible:ring-2 focus-visible:ring-inset focus-visible:outline-hidden forced-colors:focus-visible:-outline-offset-2"
+        className="focus-visible:ring-focus-ring max-w-full overflow-x-auto overscroll-x-contain rounded-lg focus-visible:ring-2 focus-visible:ring-inset focus-visible:outline-hidden forced-colors:focus-visible:-outline-offset-2"
       >
         {children}
       </div>

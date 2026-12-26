@@ -171,3 +171,17 @@ it("omits the account-setup email tooltip trigger and panel when readOnly (signe
   expect(input.value).toBe("signedin@example.test");
   expect(input.getAttribute("aria-describedby")).toBeNull();
 });
+
+it("keeps spellCheck off, uses logical start-0 positioning, and does not steal focus from the email input on hover-opened Escape", () => {
+  renderField();
+  const input = screen.getByRole<HTMLInputElement>("textbox");
+  expect(input.getAttribute("spellcheck")).toBe("false");
+  act(() => input.focus());
+  fireEvent.mouseEnter(trigger());
+  const tooltip = screen.getByRole("tooltip");
+  expect(tooltip.className).toContain("start-0");
+  expect(tooltip.className).not.toContain("left-0");
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  expect(document.activeElement).toBe(input);
+});

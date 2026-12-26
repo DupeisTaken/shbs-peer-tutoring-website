@@ -63,7 +63,9 @@ export function TuteeDetailsDialog({
                 </span>
               </div>
               {owner?.username && (
-                <p className="muted text-sm">@{owner.username}</p>
+                <p className="muted text-sm" translate="no">
+                  @{owner.username}
+                </p>
               )}
             </div>
             <dl className="text-sm">

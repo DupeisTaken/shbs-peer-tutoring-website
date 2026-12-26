@@ -2,6 +2,7 @@
 import { CodeInput } from "~/app/_components/ui/code-field";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import { useFormatter, useLocale, useTranslations } from "next-intl";
 import { api, type RouterOutputs } from "~/trpc/react";
@@ -56,29 +57,40 @@ export function InvitationSignupReview({
     locale,
   );
   const subject = (id: string | undefined) =>
-    request.subjects.find((value) => value.id === id)?.name ??
-    id ??
-    t("notProvided");
-  const fields = [
-    [t("submittedName"), answers.englishName],
-    [t("submittedFirstName"), answers.firstName],
-    [t("submittedLastName"), answers.lastName],
-    [t("submittedPreferredName"), answers.preferredName],
-    [t("submittedAlternativeNames"), answers.alternativeNames],
-    [t("submittedLatinName"), answers.preferredLatinName],
-    [labels("survey.emailLabel"), answers.email],
-    [labels("public.signup.fields.gradeLevel"), answers.gradeLevel],
-    [labels("public.signup.fields.phone"), answers.phone],
-    [labels("signupFields.labels.preferredContact"), answers.preferredContact],
-    [
-      labels("public.signup.fields.firstChoice"),
-      subject(answers.firstChoiceId),
-    ],
-    [
-      labels("public.signup.fields.secondChoice"),
-      subject(answers.secondChoiceId),
-    ],
-  ];
+    id
+      ? (request.subjects.find((value) => value.id === id)?.name ?? id)
+      : undefined;
+  const fields: ReadonlyArray<
+    readonly [string, string | null | undefined, boolean]
+  > = [
+      [t("submittedName"), answers.englishName, false],
+      [t("submittedFirstName"), answers.firstName, false],
+      [t("submittedLastName"), answers.lastName, false],
+      [t("submittedPreferredName"), answers.preferredName, false],
+      [t("submittedAlternativeNames"), answers.alternativeNames, false],
+      [t("submittedLatinName"), answers.preferredLatinName, false],
+      [labels("survey.emailLabel"), answers.email ?? undefined, true],
+      [labels("public.signup.fields.gradeLevel"), answers.gradeLevel ?? undefined, false],
+      [labels("public.signup.fields.phone"), answers.phone ?? undefined, false],
+      [
+        labels("signupFields.labels.preferredContact"),
+        answers.preferredContact,
+        false,
+      ],
+      [
+        labels("public.signup.fields.firstChoice"),
+        subject(answers.firstChoiceId),
+        true,
+      ],
+      [
+        labels("public.signup.fields.secondChoice"),
+        subject(answers.secondChoiceId),
+        false,
+      ],
+    ];
+  const visibleFields = fields.filter(
+    ([, value, required]) => required || Boolean(value?.trim()),
+  );
   return (
     <section
       aria-label={t("replacementReview")}
@@ -97,7 +109,7 @@ export function InvitationSignupReview({
         })}
       </p>
       <dl className="grid gap-3 text-sm sm:grid-cols-2">
-        {fields.map(([label, value]) => (
+        {visibleFields.map(([label, value]) => (
           <div key={label} className="min-w-0">
             <dt className="font-medium">{label}</dt>
             <dd className="break-words whitespace-pre-wrap">
@@ -128,23 +140,37 @@ export function InvitationSignupReview({
       </div>
       <div className="border-accent-200 border-t pt-3">
         <h3 className="text-sm font-medium">{t("submittedConsent")}</h3>
-        <p className="mt-1 text-sm break-words">
-          {answers.signatureName ? answers.signatureName : t("notProvided")}
-        </p>
-        <p className="muted mt-1 text-xs break-all">
-          {t("policyRevision")}: {answers.policyRevision}
-        </p>
+        {answers.signatureName?.trim() && (
+          <p className="mt-1 text-sm break-words">{answers.signatureName}</p>
+        )}
         {document ? (
-          <details className="mt-2">
-            <summary className="flex min-h-11 cursor-pointer items-center text-sm font-medium lg:min-h-8">
+          <div className="mt-2 space-y-1">
+            <p className="text-sm font-medium text-slate-900">
               {document.title}
+            </p>
+            <details>
+              <summary className="flex min-h-11 cursor-pointer items-center text-sm font-medium text-slate-700 lg:min-h-8">
+                {t("viewSavedPolicy")}
+              </summary>
+              <div className="mt-2 space-y-2">
+                <p className="text-sm break-words whitespace-pre-wrap">
+                  {document.body}
+                </p>
+                <p className="muted text-xs break-all">
+                  {t("policyRevision")}: {answers.policyRevision}
+                </p>
+              </div>
+            </details>
+          </div>
+        ) : (
+          <details className="mt-2">
+            <summary className="flex min-h-11 cursor-pointer items-center text-sm font-medium text-slate-700 lg:min-h-8">
+              {t("policyRevision")}
             </summary>
-            <p className="mt-2 text-sm break-words whitespace-pre-wrap">
-              {document.body}
+            <p className="muted mt-1 text-xs break-all">
+              {t("policyRevision")}: {answers.policyRevision}
             </p>
           </details>
-        ) : (
-          <p className="muted mt-2 text-sm">{t("notProvided")}</p>
         )}
       </div>
     </section>
@@ -189,6 +215,14 @@ export function invitationDestination(
   }
 }
 
+function useOptionalRouter(): ReturnType<typeof useRouter> | null {
+  try {
+    return useRouter();
+  } catch {
+    return null;
+  }
+}
+
 function InvitationRedemptionFlow({
   invitationId,
   signedIn = false,
@@ -201,6 +235,7 @@ function InvitationRedemptionFlow({
   const survey = useTranslations("survey");
   const participantText = useTranslations("participantNames");
   const validationText = useTranslations("formValidation");
+  const router = useOptionalRouter();
   const utils = api.useUtils();
   const policy = useProfilePolicy();
   const {
@@ -228,11 +263,15 @@ function InvitationRedemptionFlow({
   const [reviewed, setReviewed] = useState(false);
   const [seeded, setSeeded] = useState(false);
   const [loginFailed, setLoginFailed] = useState(false);
+  const [mfaGate, setMfaGate] = useState(false);
+  const [signedInAfterCompletion, setSignedInAfterCompletion] = useState(false);
   const [completedLogin, setCompletedLogin] = useState(false);
   const [signingIn, setSigningIn] = useState(false);
   const [sessionPending, startSession] = useTransition();
   const admitted = useRef(false);
   const verifying = useRef(false);
+  const newlyCompletedRef = useRef(false);
+  const navigatedRef = useRef(false);
   const { mutateAsync: readReview, isPending: reading } =
     api.accountInvitation.review.useMutation();
   const [reviewData, setReviewData] = useState<
@@ -300,9 +339,13 @@ function InvitationRedemptionFlow({
   }
   const effectiveProof = proof || (info?.completionProof ?? "");
   const loginSequence = useRef(0);
-  function login(recipientProof: string) {
+  function login(
+    recipientProof: string,
+    { afterComplete = false }: { afterComplete?: boolean } = {},
+  ) {
     const sequence = ++loginSequence.current;
     setLoginFailed(false);
+    setMfaGate(false);
     setSigningIn(true);
     startSession(async () => {
       try {
@@ -312,7 +355,11 @@ function InvitationRedemptionFlow({
         });
         if (sequence !== loginSequence.current) return;
         setLoginFailed(!result.signedIn);
+        setMfaGate(Boolean(result.mfaRequired));
         setCompletedLogin(Boolean(result.completedLogin));
+        if (afterComplete && result.signedIn && !result.mfaRequired) {
+          setSignedInAfterCompletion(true);
+        }
       } catch {
         if (sequence === loginSequence.current) setLoginFailed(true);
       } finally {
@@ -339,13 +386,15 @@ function InvitationRedemptionFlow({
   });
   const complete = api.accountInvitation.complete.useMutation({
     onSuccess: () => {
+      newlyCompletedRef.current = true;
+      setSignedInAfterCompletion(false);
       if (info?.kind === "TUTEE")
         void utils.studentWorkflow.continuationStatus
           .reset()
           .catch(() => undefined);
       setPassword("");
       setConfirm("");
-      login(effectiveProof);
+      login(effectiveProof, { afterComplete: true });
     },
     onSettled: () => {
       admitted.current = false;
@@ -378,6 +427,34 @@ function InvitationRedemptionFlow({
   const step = saved ? 2 : info ? 1 : 0;
   const titles = [t("enterCode"), t("reviewTitle"), t("doneTitle")];
   const completedKind = complete.data?.kind ?? info?.kind;
+  const academicConfirmationRequired =
+    complete.data?.academicConfirmationRequired === true ||
+    info?.academicConfirmationRequired === true;
+  // Auto-continue to /student strictly for newly completed, confirmed TUTEE flows
+  // with settled explicit sign-in, completed review, and no academic/MFA/recovery gate.
+  const shouldAutoNavigateStudent =
+    saved &&
+    completedKind === "TUTEE" &&
+    signedInAfterCompletion &&
+    !sessionEstablishing &&
+    !loginFailed &&
+    !mfaGate &&
+    !reading &&
+    !reviewError &&
+    info?.completed === true &&
+    !academicConfirmationRequired;
+  useEffect(() => {
+    if (
+      !shouldAutoNavigateStudent ||
+      !newlyCompletedRef.current ||
+      navigatedRef.current ||
+      !router
+    ) {
+      return;
+    }
+    navigatedRef.current = true;
+    router.replace("/student");
+  }, [shouldAutoNavigateStudent, router]);
   const nextHref = invitationDestination(completedKind, invitationId);
   const signInUrl = `/signin?callbackUrl=${encodeURIComponent(`/register?invitation=${invitationId}`)}`;
   const postSaveSignInUrl = `/signin?callbackUrl=${encodeURIComponent(nextHref)}`;
@@ -779,6 +856,7 @@ function InvitationRedemptionFlow({
                   className="input"
                   type="email"
                   autoComplete="email"
+                  spellCheck={false}
                   required
                   maxLength={254}
                   aria-invalid={

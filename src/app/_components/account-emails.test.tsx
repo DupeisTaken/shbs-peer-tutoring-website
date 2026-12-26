@@ -68,15 +68,36 @@ vi.mock("~/trpc/react", () => ({
         }),
       },
       requestSecondaryEmail: {
-        useMutation: () => ({ mutate: mocks.request, reset: vi.fn() }),
+        useMutation: (opts?: { onSettled?: () => void }) => ({
+          mutate: (...args: unknown[]) => {
+            mocks.request(...args);
+            opts?.onSettled?.();
+          },
+          reset: vi.fn(),
+        }),
       },
       confirmSecondaryEmail: {
-        useMutation: () => ({ mutate: mocks.confirm, reset: vi.fn() }),
+        useMutation: (opts?: { onSettled?: () => void }) => ({
+          mutate: (...args: unknown[]) => {
+            mocks.confirm(...args);
+            opts?.onSettled?.();
+          },
+          reset: vi.fn(),
+        }),
       },
       manageSecondaryEmail: {
-        useMutation: (opts?: { onSuccess?: () => Promise<void> }) => {
+        useMutation: (opts?: {
+          onSuccess?: () => Promise<void>;
+          onSettled?: () => void;
+        }) => {
           mocks.manageSuccess = opts?.onSuccess ?? null;
-          return { mutate: mocks.manage, reset: vi.fn() };
+          return {
+            mutate: (...args: unknown[]) => {
+              mocks.manage(...args);
+              opts?.onSettled?.();
+            },
+            reset: vi.fn(),
+          };
         },
       },
       requestEmailChange: {

@@ -400,7 +400,11 @@ export async function LandingView({
         />
       )}
 
-      <main id="main-content" className="flex-1">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="focus-visible:outline-accent-500 flex-1 focus-visible:outline-2 focus-visible:-outline-offset-2"
+      >
         {!primaryHero && <h1 className="sr-only">{APP_TITLE}</h1>}
         {layout.map((block) => (
           <div key={block.id}>{renderBlock(block)}</div>
@@ -516,7 +520,7 @@ function GradientTitle({
   // contrast in every accent theme (including amber, sky and emerald) and across EN/ZH scripts.
   return (
     <Heading
-      className={`${centered ? "mx-auto max-w-sm sm:max-w-none" : ""} text-3xl leading-tight font-extrabold tracking-tight text-balance sm:text-5xl lg:text-[3.25rem] lg:leading-[1.1]`}
+      className={`${centered ? "mx-auto max-w-sm sm:max-w-none" : ""} text-3xl leading-tight font-extrabold tracking-tight break-words text-balance sm:text-5xl lg:text-[3.25rem] lg:leading-[1.1]`}
     >
       <span className="from-accent-800 via-accent-700 to-accent-600 bg-gradient-to-r bg-clip-text text-transparent forced-colors:text-[CanvasText]">
         {text}

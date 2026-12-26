@@ -105,11 +105,11 @@ Open: `/tutee-signup`
 
 2. **Verify this submission (guests only)** If you applied while signed out, enter the four-digit emailed verification code, keeping leading zeros, or open and explicitly confirm an emailed confirmation link. Use the code step's resend if mail is missing. Verified signed-in accounts skip this step and immediately see Tutoring Request Confirmed.
 
-3. **Finish the shared account review (guests only)** In the guest invitation popup choose Finish account review. Review this submission's answers and signed policy; create only missing credentials. Existing accounts that submitted while signed out complete normal sign-in and any two-factor check, then explicitly accept the request.
+3. **Finish the shared account review (guests only)** After verifying your email, your browser automatically continues to shared account review (/register-account). If automatic handoff is interrupted, email delivery failed, or you want to finish later or on another device, use Finish account review on the backup receipt screen or open the backup invitation code modal to copy or email the code and continue manually. On the review page, check this submission's answers and signed policy and create only missing credentials; existing accounts that submitted while signed out complete normal sign-in and any two-factor check, then explicitly accept the request.
 
-   Look for: The shared account-review page (/register-account) opened from your invitation popup or code
+   Look for: The shared account-review page (/register-account) reached automatically after verification or via your backup invitation receipt or code
 
-4. **Check the confirmed request** Select View my requests or open Tutee → Requests from the top-bar workspace switcher. Check request confirmation separately from tutor assignment and schedule status. Guests may close and reopen the invitation receipt without repeating mailbox verification while it remains valid.
+4. **Check the confirmed request** Select View my requests or open Tutee → Requests from the top-bar workspace switcher. Check request confirmation separately from tutor assignment and schedule status. If confirmation was paused before finishing account review, guests can use the backup receipt or emailed invitation code while it remains valid.
 
 ### What happens next
 
@@ -179,7 +179,7 @@ Open: `/crew-signup`
 
 2. **Check an existing application** Signed-out applicants enter their email in Check Existing Application and verify a fresh mailbox code. Verified signed-in accounts see their live application status immediately on /crew-signup and can use Refresh status without email verification. Pending and rejected applications show their status without an invitation (signed-in users with a rejected application can reapply inline).
 
-3. **Accept approved access** For signed-out status checks, an approved usable invitation opens a popup where you can Copy code, optionally Email code, or continue through the prefilled account review link. Signed-in accounts see Activate Crew access when approved and usable, opening that pre-verified receipt directly without a mailbox code. Existing accounts add approved Crew access while retaining credentials and other eligible access.
+3. **Accept approved access** For signed-out status checks, an approved usable invitation automatically continues to account review in your browser; if automatic handoff pauses or you plan to finish later, use the backup receipt screen's continuation link or backup code modal to Copy code or optionally Email me this code. Signed-in accounts see Activate Crew access when approved and usable, opening that pre-verified receipt directly without a mailbox code. Existing accounts add approved Crew access while retaining credentials and other eligible access.
 
 ### What happens next
 
@@ -209,7 +209,7 @@ Open: `/viewer-signup`
 
 1. **Enter Viewer details** While signed out, choose Follow the Program on the homepage (or Register as a Viewer on the sign-in page), supply the requested name, affiliation and email, and verify the initial emailed code. If you are already signed in, /viewer-signup shows an existing-account notice with Return to workspace and Sign out to register a Viewer account instead of the form.
 
-2. **Continue from the invitation** Use the invitation popup's continuation link. A new account reviews the prefilled details and creates missing credentials. You can copy or optionally email its separate invitation code.
+2. **Continue from the invitation** After verifying your email, your browser automatically continues to account review; if automatic handoff pauses or you want to finish later, use the backup receipt screen's continuation link or backup code modal to copy or optionally email its separate invitation code. A new account reviews the prefilled details and creates missing credentials.
 
 3. **Read the permitted summaries** Open the read-only management area. If a signed-out visitor enters an email that already belongs to an account, this public flow signs into that existing account without adding Viewer or changing its access.
 

@@ -203,6 +203,7 @@ function CreateMeetingCard({
   const [date, setDate] = useState(() => programDateKey(new Date(), timeZone));
   const [time, setTime] = useState("12:00");
   const [inputError, setInputError] = useState("");
+  const [refreshFailed, setRefreshFailed] = useState(false);
   const [createdBanner, setCreatedBanner] = useState<{
     title: string;
     periodLabel: string | null;
@@ -210,26 +211,14 @@ function CreateMeetingCard({
 
   const invalidate = () =>
     settleRefreshes([
-      () => utils.admin.meetings.invalidate(),
-      () => utils.admin.meetingPeriods.invalidate(),
-      ...(utils.admin?.periodSummary
-        ? [() => utils.admin.periodSummary.invalidate()]
-        : []),
-      ...(utils.tutor?.myMeetings
-        ? [() => utils.tutor.myMeetings.invalidate()]
-        : []),
-      ...(utils.tutor?.meetingRecords
-        ? [() => utils.tutor.meetingRecords.invalidate()]
-        : []),
-      ...(utils.tutor?.meetingPeriods
-        ? [() => utils.tutor.meetingPeriods.invalidate()]
-        : []),
-      ...(utils.personalSchedule?.meetings
-        ? [() => utils.personalSchedule.meetings.invalidate()]
-        : []),
-      ...(utils.personalSchedule?.meetingDetail
-        ? [() => utils.personalSchedule.meetingDetail.invalidate()]
-        : []),
+      () => invalidateAndReport(utils.admin.meetings),
+      () => invalidateAndReport(utils.admin.meetingPeriods),
+      () => invalidateIfPresent(utils.admin?.periodSummary),
+      () => invalidateIfPresent(utils.tutor?.myMeetings),
+      () => invalidateIfPresent(utils.tutor?.meetingRecords),
+      () => invalidateIfPresent(utils.tutor?.meetingPeriods),
+      () => invalidateIfPresent(utils.personalSchedule?.meetings),
+      () => invalidateIfPresent(utils.personalSchedule?.meetingDetail),
     ]);
 
   const create = api.admin.createMeeting.useMutation({
@@ -250,7 +239,12 @@ function CreateMeetingCard({
         : previewPeriod?.label ?? null;
       setTitle("");
       setCreatedBanner({ title: createdTitle, periodLabel });
-      await invalidate();
+      setRefreshFailed(false);
+      try {
+        await invalidate();
+      } catch {
+        setRefreshFailed(true);
+      }
     },
     onError: (error) => {
       if (queuedApprovalId(error)) setTitle("");
@@ -305,7 +299,7 @@ function CreateMeetingCard({
       <form
         ref={containerRef}
         noValidate
-        className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_auto_auto_auto] lg:items-end"
+        className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_auto_auto_auto] xl:items-end"
         onSubmit={(e) => {
           e.preventDefault();
           if (create.isPending) return;
@@ -328,6 +322,7 @@ function CreateMeetingCard({
             return;
           }
           setInputError("");
+          setRefreshFailed(false);
           setCreatedBanner(null);
           resetValidation();
           create.mutate({
@@ -338,7 +333,7 @@ function CreateMeetingCard({
       >
         {/* Preferred widths shrink to the form width at enlarged text sizes;
             fixed rem minimums would override the controls' max-width. */}
-        <div className="min-w-0 max-w-full sm:col-span-2 lg:col-span-1">
+        <div className="min-w-0 max-w-full sm:col-span-2 xl:col-span-1">
           <label htmlFor={`${fieldId}-title`} className="block">
             <span className="label">{t("admin.meetings.titlePlaceholder")}</span>
             <input
@@ -368,8 +363,15 @@ function CreateMeetingCard({
             aria-label={t("uiPatterns.meetingDate")}
             type="date"
             value={date}
-            onChange={(e) => setDate(e.target.value)}
-            className="input field-auto-bounded [--field-min-width:9rem] !w-full lg:!w-auto"
+            aria-invalid={inputError ? true : undefined}
+            aria-describedby={
+              inputError ? `${fieldId}-datetime-error` : undefined
+            }
+            onChange={(e) => {
+              setDate(e.target.value);
+              if (inputError) setInputError("");
+            }}
+            className="input field-auto-bounded [--field-min-width:9rem] !w-full xl:!w-auto"
           />
         </label>
         <label htmlFor={`${fieldId}-time`} className="min-w-0 max-w-full">
@@ -378,15 +380,22 @@ function CreateMeetingCard({
             id={`${fieldId}-time`}
             type="time"
             value={time}
-            onChange={(e) => setTime(e.target.value)}
+            aria-invalid={inputError ? true : undefined}
+            aria-describedby={
+              inputError ? `${fieldId}-datetime-error` : undefined
+            }
+            onChange={(e) => {
+              setTime(e.target.value);
+              if (inputError) setInputError("");
+            }}
             aria-label={t("admin.meetings.timeLabel")}
-            className="input field-auto-bounded [--field-min-width:7rem] !w-full lg:!w-auto"
+            className="input field-auto-bounded [--field-min-width:7rem] !w-full xl:!w-auto"
           />
         </label>
         <Button
           type="submit"
           variant="primary"
-          className="w-full sm:col-span-2 lg:col-span-1 lg:w-auto"
+          className="w-full sm:col-span-2 xl:col-span-1 xl:w-auto"
           disabled={create.isPending}
         >
           {t("admin.meetings.create")}
@@ -394,9 +403,28 @@ function CreateMeetingCard({
       </form>
 
       {inputError && (
-        <p role="alert" className="text-sm text-red-700">
+        <p id={`${fieldId}-datetime-error`} role="alert" className="text-sm text-red-700">
           {inputError}
         </p>
+      )}
+      {refreshFailed && (
+        <InlineNotice
+          tone="warning"
+          announcement="alert"
+          action={
+            <Button
+              size="compact"
+              onClick={() => {
+                setRefreshFailed(false);
+                void invalidate().catch(() => setRefreshFailed(true));
+              }}
+            >
+              {t("uiPatterns.retry")}
+            </Button>
+          }
+        >
+          {t("admin.meetings.refreshFailed")}
+        </InlineNotice>
       )}
       {createApprovalId ? (
         <QueuedApprovalNotice approvalId={createApprovalId} />
@@ -472,6 +500,8 @@ function MeetingPeriodPanel({
   const del = api.admin.deleteMeeting.useMutation();
   useMeetingPeriodBusy(del.isPending || review.busy);
 
+  const panelIdPrefix = useId();
+  const summaryPanelId = `${panelIdPrefix}-summary`;
   const [selected, setSelected] = useState<string | null>(null);
   const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set());
   const [busyMeetings, setBusyMeetings] = useState<ReadonlySet<string>>(
@@ -569,6 +599,7 @@ function MeetingPeriodPanel({
           variant="secondary"
           size="compact"
           aria-expanded={showSummary}
+          aria-controls={showSummary ? summaryPanelId : undefined}
           onClick={() => setShowSummary((v) => !v)}
         >
           {showSummary
@@ -578,7 +609,12 @@ function MeetingPeriodPanel({
       </div>
 
       {showSummary && (
-        <MeetingSummary meetings={meetingList} tutors={tutorOpts} now={now} />
+        <MeetingSummary
+          id={summaryPanelId}
+          meetings={meetingList}
+          tutors={tutorOpts}
+          now={now}
+        />
       )}
 
       <QueryFeedback
@@ -660,14 +696,19 @@ function MeetingPeriodPanel({
                           setSelected(isSelected ? null : m.id);
                         }}
                         aria-expanded={isSelected}
-                        className="group focus-visible:ring-accent-500 flex min-h-11 min-w-0 flex-1 items-start gap-2.5 rounded-md text-left focus-visible:ring-2 focus-visible:outline-hidden lg:min-h-8"
+                        aria-controls={
+                          isSelected
+                            ? `${panelIdPrefix}-meeting-${m.id}`
+                            : undefined
+                        }
+                        className="group focus-visible:ring-focus-ring flex min-h-11 min-w-0 flex-1 items-start gap-2.5 rounded-md text-start focus-visible:ring-2 focus-visible:outline-hidden lg:min-h-8"
                       >
                         <svg
                           aria-hidden="true"
                           viewBox="0 0 20 20"
                           fill="currentColor"
                           className={`mt-0.5 h-4 w-4 shrink-0 text-slate-500 transition-transform ${
-                            isSelected ? "rotate-90 text-slate-700" : ""
+                            isSelected ? "rotate-90 text-slate-700" : "rtl:rotate-180"
                           }`}
                         >
                           <path
@@ -677,7 +718,7 @@ function MeetingPeriodPanel({
                           />
                         </svg>
                         <span className="min-w-0 flex-1">
-                          <span className="group-hover:text-accent-600 block font-medium break-words text-slate-900">
+                          <span className="group-hover:text-accent-700 block font-medium break-words text-slate-900">
                             {m.title} ·{" "}
                             <span className="font-normal text-slate-600">
                               {programFormat.dateTime(meetingDate, {
@@ -703,7 +744,8 @@ function MeetingPeriodPanel({
                                 {presentCount > 0 && (
                                   <span className="text-green-700">
                                     <span aria-hidden="true">
-                                      {presentCount} P
+                                      {presentCount}{" "}
+                                      {t("admin.meetings.codes.present")}
                                     </span>
                                     <span className="sr-only">
                                       {t("admin.meetings.countStatus", {
@@ -718,7 +760,8 @@ function MeetingPeriodPanel({
                                 {excusedCount > 0 && (
                                   <span className="text-amber-700">
                                     <span aria-hidden="true">
-                                      {excusedCount} EA
+                                      {excusedCount}{" "}
+                                      {t("admin.meetings.codes.excusedAbsent")}
                                     </span>
                                     <span className="sr-only">
                                       {t("admin.meetings.countStatus", {
@@ -733,7 +776,8 @@ function MeetingPeriodPanel({
                                 {unexcusedCount > 0 && (
                                   <span className="text-red-700">
                                     <span aria-hidden="true">
-                                      {unexcusedCount} UA
+                                      {unexcusedCount}{" "}
+                                      {t("admin.meetings.codes.unexcusedAbsent")}
                                     </span>
                                     <span className="sr-only">
                                       {t("admin.meetings.countStatus", {
@@ -748,7 +792,8 @@ function MeetingPeriodPanel({
                                 {exemptCount > 0 && (
                                   <span className="text-slate-600">
                                     <span aria-hidden="true">
-                                      {exemptCount} X
+                                      {exemptCount}{" "}
+                                      {t("admin.meetings.codes.exempt")}
                                     </span>
                                     <span className="sr-only">
                                       {t("admin.meetings.countStatus", {
@@ -862,6 +907,7 @@ function MeetingPeriodPanel({
                         another meeting is selected or this disclosure is collapsed. */}
                     {opened.has(m.id) && (
                       <div
+                        id={`${panelIdPrefix}-meeting-${m.id}`}
                         hidden={!isSelected}
                         className="mt-3.5 min-w-0 space-y-3"
                       >
@@ -965,31 +1011,31 @@ function TutorMeetingStats({
           <thead>
             <tr>
               <th>{t("admin.meetings.stats.tutor")}</th>
-              <th className="!px-2 text-right">
+              <th className="!px-2 text-end">
                 <abbr title={t("admin.meetings.status.present")} aria-hidden="true">
-                  P
+                  {t("admin.meetings.codes.present")}
                 </abbr>
                 <span className="sr-only">
                   {t("admin.meetings.status.present")}
                 </span>
               </th>
-              <th className="!px-2 text-right">
+              <th className="!px-2 text-end">
                 <abbr
                   title={t("admin.meetings.status.excusedAbsent")}
                   aria-hidden="true"
                 >
-                  EA
+                  {t("admin.meetings.codes.excusedAbsent")}
                 </abbr>
                 <span className="sr-only">
                   {t("admin.meetings.status.excusedAbsent")}
                 </span>
               </th>
-              <th className="!px-2 text-right">
+              <th className="!px-2 text-end">
                 <abbr
                   title={t("admin.meetings.status.unexcusedAbsent")}
                   aria-hidden="true"
                 >
-                  UA
+                  {t("admin.meetings.codes.unexcusedAbsent")}
                 </abbr>
                 <span className="sr-only">
                   {t("admin.meetings.status.unexcusedAbsent")}
@@ -1013,21 +1059,21 @@ function TutorMeetingStats({
                 >
                   <ParticipantName name={r.englishName} username={r.username} />
                   {!r.active && (
-                    <span className="badge-slate ml-2">
+                    <span className="badge-slate ms-2">
                       {t("admin.summary.inactive")}
                     </span>
                   )}
                 </td>
-                <td className="!px-2 text-right tabular-nums text-green-700">
+                <td className="!px-2 text-end tabular-nums text-green-700">
                   {r.present}
                 </td>
                 <td
-                  className={`!px-2 text-right tabular-nums ${r.excused > 0 ? "text-amber-700" : "text-slate-600"}`}
+                  className={`!px-2 text-end tabular-nums ${r.excused > 0 ? "text-amber-700" : "text-slate-600"}`}
                 >
                   {r.excused}
                 </td>
                 <td
-                  className={`!px-2 text-right font-semibold tabular-nums ${
+                  className={`!px-2 text-end font-semibold tabular-nums ${
                     r.unexcused > 0 ? "text-red-700" : "text-slate-600"
                   }`}
                 >
@@ -1058,7 +1104,7 @@ function TutorMeetingStats({
   );
 }
 
-/** Visible legend explaining P/EA/UA/X attendance abbreviations in every meeting view. */
+/** Visible legend explaining localized attendance codes in every meeting view. */
 function AttendanceCodeLegend({ className = "" }: { className?: string }) {
   const t = useTranslations();
   return (
@@ -1066,32 +1112,42 @@ function AttendanceCodeLegend({ className = "" }: { className?: string }) {
       className={`flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600 ${className}`.trim()}
     >
       <span>
-        <strong className="font-semibold text-green-700">P</strong>:{" "}
-        {t("admin.meetings.status.present")}
+        <strong className="font-semibold text-green-700">
+          {t("admin.meetings.codes.present")}
+        </strong>
+        : {t("admin.meetings.status.present")}
       </span>
       <span>
-        <strong className="font-semibold text-amber-700">EA</strong>:{" "}
-        {t("admin.meetings.status.excusedAbsent")}
+        <strong className="font-semibold text-amber-700">
+          {t("admin.meetings.codes.excusedAbsent")}
+        </strong>
+        : {t("admin.meetings.status.excusedAbsent")}
       </span>
       <span>
-        <strong className="font-semibold text-red-700">UA</strong>:{" "}
-        {t("admin.meetings.status.unexcusedAbsent")}
+        <strong className="font-semibold text-red-700">
+          {t("admin.meetings.codes.unexcusedAbsent")}
+        </strong>
+        : {t("admin.meetings.status.unexcusedAbsent")}
       </span>
       <span>
-        <strong className="font-semibold text-slate-700">X</strong>:{" "}
-        {t("admin.meetings.status.exempt")}
+        <strong className="font-semibold text-slate-700">
+          {t("admin.meetings.codes.exempt")}
+        </strong>
+        : {t("admin.meetings.status.exempt")}
       </span>
     </p>
   );
 }
 
 /** Recorded evidence takes precedence over today's membership. Active tutors who
- *  did not yet have an account when a meeting occurred show as Exempt (X). */
+ *  did not yet have an account when a meeting occurred show as Exempt. */
 function MeetingSummary({
+  id,
   meetings,
   tutors,
   now,
 }: {
+  id?: string;
   meetings: MeetingRecord[];
   tutors: TutorOption[];
   now: Date;
@@ -1116,7 +1172,7 @@ function MeetingSummary({
             ? `${t("admin.meetings.status.exempt")} · ${t("admin.meetings.exemptNoAccount")}`
             : t("admin.meetings.status.exempt");
         return {
-          text: "X",
+          text: t("admin.meetings.codes.exempt"),
           cls: "text-slate-600",
           title: label,
           label,
@@ -1125,7 +1181,7 @@ function MeetingSummary({
       case "PRESENT": {
         const label = t("admin.meetings.status.present");
         return {
-          text: "P",
+          text: t("admin.meetings.codes.present"),
           cls: "text-green-700",
           title: label,
           label,
@@ -1134,7 +1190,7 @@ function MeetingSummary({
       case "EXCUSED_ABSENT": {
         const label = t("admin.meetings.status.excusedAbsent");
         return {
-          text: "EA",
+          text: t("admin.meetings.codes.excusedAbsent"),
           cls: "text-amber-700",
           title: label,
           label,
@@ -1143,7 +1199,7 @@ function MeetingSummary({
       case "UNEXCUSED_ABSENT": {
         const label = t("admin.meetings.status.unexcusedAbsent");
         return {
-          text: "UA",
+          text: t("admin.meetings.codes.unexcusedAbsent"),
           cls: "text-red-700",
           title: label,
           label,
@@ -1157,7 +1213,7 @@ function MeetingSummary({
   };
 
   return (
-    <div className="card overflow-hidden">
+    <div id={id} className="card overflow-hidden">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3 sm:px-5">
         <h3 className="section-title">{t("admin.meetings.summary.title")}</h3>
         <AttendanceCodeLegend />
@@ -1165,7 +1221,7 @@ function MeetingSummary({
       <SummaryTable sortable label={t("admin.meetings.summary.show")}>
         <thead>
           <tr>
-            <th className="sticky left-0 z-10 bg-white">
+            <th className="table-sticky-start">
               {t("admin.meetings.summary.tutor")}
             </th>
             {meetings.map((m) => (
@@ -1194,14 +1250,19 @@ function MeetingSummary({
                   "",
                 )}
                 scope="row"
-                className="sticky left-0 z-10 bg-white text-left font-medium whitespace-nowrap text-slate-700"
+                className="table-sticky-start font-medium text-slate-700"
               >
-                <ParticipantName name={tu.englishName} username={tu.username} />
-                {!tu.active && (
-                  <span className="badge-slate ml-2">
-                    {t("admin.summary.inactive")}
-                  </span>
-                )}
+                <span className="table-sticky-start-inner">
+                  <ParticipantName
+                    name={tu.englishName}
+                    username={tu.username}
+                  />
+                  {!tu.active && (
+                    <span className="badge-slate ms-2">
+                      {t("admin.summary.inactive")}
+                    </span>
+                  )}
+                </span>
               </th>
               {meetings.map((m) => {
                 const effective = resolveEffectiveMeetingStatus(

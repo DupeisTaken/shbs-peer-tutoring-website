@@ -166,8 +166,8 @@ const VALIDATION_SUMMARY_COPY: Record<
   ValidationSummaryCopy
 > = {
   zh: {
-    single: "请修正标记的栏位：{details}{suffix}",
-    plural: "请修正标记的栏位：{details}{suffix}",
+    single: "请修正标记的字段：{details}{suffix}",
+    plural: "请修正标记的字段：{details}{suffix}",
     moreOne: "；另有 1 项问题。",
     moreMany: "；另有 {count} 项问题。",
     end: "。",
@@ -502,7 +502,7 @@ function localizeValidationDetail(
         : undefined
     : undefined;
   if (exact) return stripTrailingSentencePunctuation(exact);
-  return trimmed;
+  return VALIDATION_DETAIL_PHRASES["Invalid input"]![locale];
 }
 
 type DynamicAccountError =
@@ -522,10 +522,13 @@ const DYNAMIC_ACCOUNT_ERRORS: readonly DynamicAccountError[] = [
       /^Please correct the highlighted (field|fields): (.+?)(?:; (\d+) more issue(?:\(s\)|s)?)?\.$/,
     localize: (match, locale) => {
       const copy = VALIDATION_SUMMARY_COPY[locale];
-      const details = (match[2] ?? "")
-        .split("; ")
-        .map((part) => localizeValidationDetail(part, locale))
-        .join(copy.separator);
+      const details = [
+        ...new Set(
+          (match[2] ?? "")
+            .split("; ")
+            .map((part) => localizeValidationDetail(part, locale)),
+        ),
+      ].join(copy.separator);
       const moreCount = match[3] ? Number.parseInt(match[3], 10) : 0;
       const suffix =
         moreCount === 1
@@ -745,6 +748,54 @@ export function localizeAccountErrorOrFallback(
   }
   if (isEnglishErrorLocale(locale)) {
     return message!;
+  }
+  return fallback;
+}
+
+export type LocalizableClientError =
+  | string
+  | {
+      name?: string | null;
+      message?: string | null;
+      data?: { code?: string | null } | null;
+    }
+  | null
+  | undefined;
+
+/**
+ * Shared client error localizer for inline notices, toasts, and query panels.
+ * Localizes known catalog/dynamic server messages (falling back to a localized
+ * tRPC error code when available) and guarantees non-English locales never
+ * leak unmapped raw English text by returning `fallback`.
+ */
+export function localizeClientError(
+  error: LocalizableClientError,
+  locale: string,
+  fallback: string,
+): string {
+  const rawMessage = typeof error === "string" ? error : error?.message;
+  const trimmed = rawMessage?.trim();
+  if (trimmed) {
+    const localized = localizeAccountError(trimmed, locale);
+    if (localized !== trimmed || isKnownLocalizedAccountError(trimmed, locale)) {
+      return localized;
+    }
+    if (isEnglishErrorLocale(locale)) {
+      return rawMessage!;
+    }
+  }
+  const code =
+    typeof error === "object" && error !== null
+      ? error.data?.code?.trim()
+      : undefined;
+  if (code) {
+    const localizedCode = localizeAccountError(code, locale);
+    if (
+      localizedCode !== code ||
+      isKnownLocalizedAccountError(code, locale)
+    ) {
+      return localizedCode;
+    }
   }
   return fallback;
 }

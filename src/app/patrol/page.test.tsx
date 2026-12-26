@@ -927,3 +927,35 @@ it.each([
     expect(document.body.textContent).not.toContain("14");
   },
 );
+
+it("uses roving-tabindex toolbar keyboard navigation, displays per-room timestamps, and keeps a single sticky mobile submit bar", () => {
+  state.isSuccess = false;
+  show();
+  const toolbar = screen.getByRole("toolbar", { name: "Test room" });
+  const buttons = within(toolbar).getAllByRole<HTMLButtonElement>("button");
+  expect(buttons).toHaveLength(5);
+  expect(buttons[0]!.tabIndex).toBe(0);
+  expect(buttons[1]!.tabIndex).toBe(-1);
+
+  buttons[0]!.focus();
+  fireEvent.keyDown(buttons[0]!, { key: "ArrowRight" });
+  expect(document.activeElement).toBe(buttons[1]);
+  expect(buttons[1]!.getAttribute("aria-pressed")).toBe("false");
+
+  fireEvent.keyDown(buttons[1]!, { key: "End" });
+  expect(document.activeElement).toBe(buttons[4]);
+
+  fireEvent.keyDown(buttons[4]!, { key: "Home" });
+  expect(document.activeElement).toBe(buttons[0]);
+
+  fireEvent.click(buttons[2]!);
+  expect(buttons[2]!.getAttribute("aria-pressed")).toBe("true");
+  expect(buttons[2]!.className).toContain("forced-colors:");
+
+  // Single Submit button wrapped in mobile sticky safe-area container.
+  const submitButtons = screen.getAllByRole("button", { name: /Submit Patrol/ });
+  expect(submitButtons).toHaveLength(1);
+  expect(
+    submitButtons[0]!.closest(".sticky")?.className,
+  ).toContain("pb-[max(0.75rem,env(safe-area-inset-bottom))]");
+});

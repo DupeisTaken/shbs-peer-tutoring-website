@@ -43,25 +43,38 @@ it("uses a text-only trigger on desktop and retains the circular initials avatar
   const summary = container.querySelector("summary");
   expect(summary).toBeTruthy();
 
-  // Mobile circular initials badge uses --action-background for WCAG AA contrast across all 6 themes.
+  // Mobile circular initials badge uses --action-background for WCAG AA contrast across all 6 themes
+  // and is hidden from AT in favor of a mobile-only sr-only full-name span.
   const mobileAvatar = summary!.querySelector("span.rounded-full");
   expect(mobileAvatar?.textContent).toBe("AU");
+  expect(mobileAvatar?.getAttribute("aria-hidden")).toBe("true");
   expect(mobileAvatar?.className).toContain("lg:hidden");
   expect(mobileAvatar?.className).toContain("bg-[var(--action-background)]");
   expect(mobileAvatar?.className).not.toContain("bg-accent-600");
+  const mobileSrName = summary!.querySelector("span.sr-only.lg\\:hidden");
+  expect(mobileSrName?.textContent).toBe("Admin User");
 
   // WCAG 2.5.3 Label-in-Name: summary does not override visible text with aria-label.
   expect(summary!.getAttribute("aria-label")).toBeNull();
   expect(summary!.textContent).toContain("Admin User");
   expect(summary!.textContent).toContain("Account");
 
-  // Desktop trigger shows the two-line account identity + chevron (hidden below lg).
+  // Desktop trigger shows the two-line account identity + chevron (hidden below lg)
+  // and wraps only @username in translate="no".
   const desktopIdentity = summary!.querySelector("span.hidden.lg\\:block");
   expect(desktopIdentity?.textContent).toContain("Admin User");
   expect(desktopIdentity?.textContent).toContain("@admin · Crew");
+  const noTranslateUsername = desktopIdentity?.querySelector(
+    'span[translate="no"]',
+  );
+  expect(noTranslateUsername?.textContent).toBe("@admin");
   const chevron = summary!.querySelector("svg");
   expect(chevron?.getAttribute("class")).toContain("hidden");
   expect(chevron?.getAttribute("class")).toContain("lg:block");
+
+  // Dropdown panel contains scroll cleanly with overscroll-contain.
+  const panel = container.querySelector(".popover-surface");
+  expect(panel?.className).toContain("overscroll-contain");
 });
 
 it("groups links into Workspaces, Tools and Account and keeps Help in the header instead", async () => {

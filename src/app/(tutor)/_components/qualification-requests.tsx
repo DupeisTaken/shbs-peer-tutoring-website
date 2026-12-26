@@ -132,6 +132,8 @@ export function QualificationRequests({
     ]);
   const [submitSeq, setSubmitSeq] = useState(0);
   const [recallSeq, setRecallSeq] = useState(0);
+  const submitAdmitted = useRef(false);
+  const recallAdmitted = useRef(false);
   const recall = api.qualificationApplication.recall.useMutation({
     onSuccess: async () => {
       submit.reset?.();
@@ -139,6 +141,9 @@ export function QualificationRequests({
       await refreshRecall();
     },
     onError: refreshRecall,
+    onSettled: () => {
+      recallAdmitted.current = false;
+    },
   });
   const submit = api.qualificationApplication.submit.useMutation({
     onSuccess: async () => {
@@ -148,6 +153,9 @@ export function QualificationRequests({
       resetValidation();
       setSubmitSeq((value) => value + 1);
       await utils.qualificationApplication.mine.invalidate();
+    },
+    onSettled: () => {
+      submitAdmitted.current = false;
     },
   });
   return (
@@ -232,11 +240,12 @@ export function QualificationRequests({
                 className="space-y-4"
                 onSubmit={(event) => {
                   event.preventDefault();
-                  if (submit.isPending) return;
+                  if (submitAdmitted.current || submit.isPending) return;
                   if (!subjectId || !reason.trim()) {
                     markAttempted();
                     return;
                   }
+                  submitAdmitted.current = true;
                   submit.mutate({ subjectId, reason });
                 }}
               >
@@ -518,6 +527,7 @@ export function QualificationRequests({
                       className="btn-secondary mt-3 min-h-11 max-w-full whitespace-normal lg:min-h-8 lg:py-0"
                       disabled={recall.isPending}
                       onClick={async () => {
+                        if (recallAdmitted.current || recall.isPending) return;
                         if (
                           await confirm({
                             title: t("recallTitle"),
@@ -527,11 +537,14 @@ export function QualificationRequests({
                             confirmLabel: t("recall"),
                             cancelLabel: t("keepRequest"),
                           })
-                        )
+                        ) {
+                          if (recallAdmitted.current || recall.isPending) return;
+                          recallAdmitted.current = true;
                           recall.mutate({
                             id: request.id,
                             expectedUpdatedAt: request.updatedAt,
                           });
+                        }
                       }}
                     >
                       {recall.isPending && recall.variables?.id === request.id

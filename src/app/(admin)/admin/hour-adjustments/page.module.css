@@ -64,15 +64,18 @@
 }
 
 @media (min-width: 1024px) {
-  .form {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
   .form > * {
     min-height: 2.5rem;
   }
   .form label > input,
   .form label > select {
     min-height: 2.5rem;
+  }
+}
+
+@media (min-width: 1280px) {
+  .form {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
   .reasonInput {
     grid-column: span 3;

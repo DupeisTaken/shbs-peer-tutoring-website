@@ -2,8 +2,14 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
-import { Modal, NativeDialog } from "./modal";
+import { Modal, NativeDialog, useDialogPending } from "./modal";
 import { ProfileDialog } from "../profile-dialog";
+import { NotificationViewport, StatusToast } from "./top-toast";
+import { IdentityCurtainContext } from "../identity-curtain";
+import {
+  resetUnsavedChangesPromptSuppression,
+  suppressUnsavedChangesPrompts,
+} from "../use-unsaved-changes-guard";
 
 beforeEach(() => {
   // jsdom has no browser top layer: exercise our handlers while the runtime suite
@@ -24,6 +30,7 @@ beforeEach(() => {
 const outsideRoots: HTMLElement[] = [];
 afterEach(() => {
   cleanup();
+  resetUnsavedChangesPromptSuppression();
   outsideRoots.splice(0).forEach((root) => root.remove());
   vi.restoreAllMocks();
 });
@@ -901,4 +908,234 @@ it("forwards ArrowDown/PageDown/Home/End keyboard scrolling to the inner viewpor
   fireEvent.keyDown(dialog, { key: "Home" });
   expect(viewport.scrollTop).toBe(0);
   expect(document.activeElement).toBe(dialog);
+});
+
+it("includes hosted toast controls in containFocus on dismissible modals while excluding background recovery links on mandatory gates", () => {
+  const view = render(
+    <>
+      <Modal
+        title="Dismissible dialog"
+        onClose={vi.fn()}
+        footer={<button type="button">Done</button>}
+      >
+        <button type="button">Primary field</button>
+      </Modal>
+      <StatusToast
+        tone="warning"
+        autoDismiss={false}
+        action={<a href="/admin/approvals?request=9">View Request</a>}
+      >
+        Approval queued
+      </StatusToast>
+      <NotificationViewport />
+    </>,
+  );
+
+  const primary = screen.getByRole("button", { name: "Primary field" });
+  const dismissToast = screen.getByRole("button", {
+    name: "Dismiss notification",
+  });
+  // Wrapping backward from first dialog stop reaches the last stop (hosted toast dismiss button).
+  primary.focus();
+  fireEvent.keyDown(primary, { key: "Tab", shiftKey: true });
+  expect(document.activeElement).toBe(dismissToast);
+  // Wrapping forward from last hosted toast stop returns to first dialog stop.
+  fireEvent.keyDown(dismissToast, { key: "Tab" });
+  expect(document.activeElement).toBe(primary);
+
+  // Switch to dismissible={false}: Tab must skip the background recovery link inside the toast.
+  view.rerender(
+    <>
+      <Modal
+        title="Mandatory gate"
+        dismissible={false}
+        onClose={vi.fn()}
+        footer={<button type="button">Sign Out</button>}
+      />
+      <StatusToast
+        tone="warning"
+        autoDismiss={false}
+        action={<a href="/admin/approvals?request=9">View Request</a>}
+      >
+        Approval queued
+      </StatusToast>
+      <NotificationViewport />
+    </>,
+  );
+  const signOut = screen.getByRole("button", { name: "Sign Out" });
+  const link = document.querySelector<HTMLAnchorElement>(
+    "[data-toast-viewport] a[href]",
+  )!;
+  signOut.focus();
+  fireEvent.keyDown(signOut, { key: "Tab", shiftKey: true });
+  expect(document.activeElement).not.toBe(link);
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Dismiss notification" }),
+  );
+});
+
+it("enforces unified modal close precedence: dirty confirm, retained immediate close, pending/identity block, and authoritative discard bypass", () => {
+  const onRequestClose = vi.fn();
+  const onClose = vi.fn();
+
+  function PendingChild({ pending }: { pending: boolean }) {
+    useDialogPending(pending);
+    return <input aria-label="Editor draft" />;
+  }
+
+  const tree = (opts: {
+    dirty: boolean;
+    pending?: boolean;
+    checkingIdentity?: boolean;
+  }) => (
+    <IdentityCurtainContext.Provider value={opts.checkingIdentity ?? false}>
+      <Modal
+        title="Destructive editor"
+        closeOnBackdrop
+        onClose={onClose}
+        onRequestClose={onRequestClose}
+        confirmDirtyClose={{ dirty: opts.dirty }}
+        footer={<button type="button">Save</button>}
+      >
+        <PendingChild pending={opts.pending ?? false} />
+      </Modal>
+    </IdentityCurtainContext.Provider>
+  );
+
+  // 1. Dirty exit opens ONE confirmation dialog; repeated cancel does not stack.
+  const view = render(tree({ dirty: true }));
+  const parentDialog = screen.getByRole("dialog", {
+    name: "Destructive editor",
+  });
+  fireEvent(parentDialog, new Event("cancel", { cancelable: true }));
+  expect(onRequestClose).not.toHaveBeenCalled();
+  expect(
+    screen.getByRole("dialog", { name: "Discard Unsaved Changes?" }),
+  ).toBeTruthy();
+
+  // Keep editing closes only the discard confirmation.
+  fireEvent.click(screen.getByRole("button", { name: "Keep editing" }));
+  expect(
+    screen.queryByRole("dialog", { name: "Discard Unsaved Changes?" }),
+  ).toBeNull();
+  expect(onRequestClose).not.toHaveBeenCalled();
+
+  // Backdrop click while dirty also goes through the single close-request path.
+  fireEvent.click(parentDialog);
+  const confirmDialog = screen.getByRole("dialog", {
+    name: "Discard Unsaved Changes?",
+  });
+  // Escape on topmost nested discard confirm closes only the confirmation.
+  fireEvent(confirmDialog, new Event("cancel", { cancelable: true }));
+  expect(
+    screen.queryByRole("dialog", { name: "Discard Unsaved Changes?" }),
+  ).toBeNull();
+  expect(onRequestClose).not.toHaveBeenCalled();
+
+  // Pending write blocks close request completely (no discard prompt opened).
+  view.rerender(tree({ dirty: true, pending: true }));
+  fireEvent(parentDialog, new Event("cancel", { cancelable: true }));
+  expect(
+    screen.queryByRole("dialog", { name: "Discard Unsaved Changes?" }),
+  ).toBeNull();
+  expect(onRequestClose).not.toHaveBeenCalled();
+
+  // Identity verification also blocks close request.
+  view.rerender(tree({ dirty: true, checkingIdentity: true }));
+  fireEvent(parentDialog, new Event("cancel", { cancelable: true }));
+  expect(
+    screen.queryByRole("dialog", { name: "Discard Unsaved Changes?" }),
+  ).toBeNull();
+
+  // Confirming Discard changes invokes onRequestClose once.
+  view.rerender(tree({ dirty: true }));
+  fireEvent(parentDialog, new Event("cancel", { cancelable: true }));
+  fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
+  expect(onRequestClose).toHaveBeenCalledTimes(1);
+
+  // Authoritative identity discard (suppressUnsavedChangesPrompts) bypasses dirty prompt.
+  onRequestClose.mockClear();
+  const release = suppressUnsavedChangesPrompts();
+  try {
+    fireEvent(parentDialog, new Event("cancel", { cancelable: true }));
+    expect(
+      screen.queryByRole("dialog", { name: "Discard Unsaved Changes?" }),
+    ).toBeNull();
+    expect(onRequestClose).toHaveBeenCalledTimes(1);
+  } finally {
+    release();
+  }
+
+  // Clean/retained-draft close stays immediate (no discard prompt).
+  onRequestClose.mockClear();
+  view.rerender(tree({ dirty: false }));
+  fireEvent(parentDialog, new Event("cancel", { cancelable: true }));
+  expect(
+    screen.queryByRole("dialog", { name: "Discard Unsaved Changes?" }),
+  ).toBeNull();
+  expect(onRequestClose).toHaveBeenCalledTimes(1);
+});
+
+it("unregisters the modal toast host once via a single idempotent cleanup path on unmount", () => {
+  let popoverOpen = false;
+  const origMatches = Object.getOwnPropertyDescriptor(
+    Element.prototype,
+    "matches",
+  )?.value as ((this: Element, selector: string) => boolean) | undefined;
+  const showPopover = vi.fn(() => {
+    popoverOpen = true;
+  });
+  const hidePopover = vi.fn(() => {
+    popoverOpen = false;
+  });
+  Object.defineProperties(HTMLElement.prototype, {
+    showPopover: { configurable: true, value: showPopover },
+    hidePopover: { configurable: true, value: hidePopover },
+  });
+  vi.spyOn(Element.prototype, "matches").mockImplementation(function (
+    this: Element,
+    selector: string,
+  ) {
+    if (selector === ":popover-open") {
+      return this.hasAttribute("data-toast-viewport") && popoverOpen;
+    }
+    return origMatches ? origMatches.call(this, selector) : false;
+  });
+
+  try {
+    const tree = (showModal: boolean) => (
+      <>
+        {showModal && (
+          <Modal
+            title="Hosted modal"
+            onClose={vi.fn()}
+            footer={<button type="button">Close</button>}
+          />
+        )}
+        <StatusToast tone="info" autoDismiss={false}>
+          Persistent notice
+        </StatusToast>
+        <NotificationViewport />
+      </>
+    );
+    const view = render(tree(true));
+    const viewport = document.querySelector("[data-toast-viewport]")!;
+    expect(viewport.parentElement).toBe(
+      screen.getByRole("dialog", { name: "Hosted modal" }),
+    );
+
+    hidePopover.mockClear();
+    showPopover.mockClear();
+
+    // Unmount only the modal while keeping the NotificationViewport mounted.
+    view.rerender(tree(false));
+
+    expect(viewport.parentElement).toBe(document.body);
+    // Single-path unregistration repromotes the viewport back to document.body at most once.
+    expect(hidePopover).toHaveBeenCalledTimes(1);
+    expect(showPopover).toHaveBeenCalledTimes(1);
+  } finally {
+    delete (HTMLElement.prototype as { showPopover?: unknown }).showPopover;
+    delete (HTMLElement.prototype as { hidePopover?: unknown }).hidePopover;
+  }
 });

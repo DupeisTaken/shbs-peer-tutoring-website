@@ -49,6 +49,9 @@ it("renders one set of compact utilities with a wrapping configured brand", () =
   });
   expect(brandLink.getAttribute("href")).toBe("/");
   expect(
+    brandLink.querySelector('span[translate="no"]')?.textContent,
+  ).toBe("Long translated programme title");
+  expect(
     brandLink
       .querySelector<HTMLImageElement>("[data-brand-mark] img")
       ?.getAttribute("src"),
@@ -125,7 +128,7 @@ it("unifies < [Logo] Title on desktop while keeping the symmetric circular back 
   );
 
   const backButton = screen.getByRole("button", { name: "Go back" });
-  const brandLink = screen.getByRole("link", { name: "Signup Forms" });
+  const brandLink = screen.getByRole("link", { name: /Signup Forms/ });
   const mobileBackSlot = backButton.parentElement!;
   const row1 = mobileBackSlot.parentElement!;
   expect(mobileBackSlot.className).toContain("lg:hidden");
@@ -133,10 +136,18 @@ it("unifies < [Logo] Title on desktop while keeping the symmetric circular back 
     "grid-cols-[2.75rem_minmax(0,1fr)_2.75rem]",
   );
   expect(row1.className).toContain("lg:contents");
-  expect(brandLink.className).toContain("lg:-ml-2");
+  expect(brandLink.className).toContain("lg:-ms-2");
   expect(brandLink.className).toContain("lg:py-1.5");
   expect(brandLink.className).toContain("lg:rounded-xl");
   expect(brandLink.querySelector("svg")).toBeTruthy();
+  // Desktop-only sr-only Back context on the lockup; localized route title does NOT get translate="no".
+  expect(
+    brandLink.querySelector("span.sr-only.hidden.lg\\:inline")?.textContent,
+  ).toContain("Go back");
+  expect(brandLink.querySelector('[translate="no"]')).toBeNull();
+  expect(brandLink.innerHTML).toContain(
+    "motion-safe:group-hover/brand:-translate-x-0.5",
+  );
 
   const controls = [
     ...container.querySelectorAll("header a, header button, header select"),
@@ -170,7 +181,7 @@ it("triggers onDesktopBack on normal desktop clicks while preserving modified ne
       />,
     );
 
-    const brandLink = screen.getByRole("link", { name: "About" });
+    const brandLink = screen.getByRole("link", { name: /About/ });
     fireEvent.click(brandLink, { ctrlKey: true });
     expect(onDesktopBack).not.toHaveBeenCalled();
 
