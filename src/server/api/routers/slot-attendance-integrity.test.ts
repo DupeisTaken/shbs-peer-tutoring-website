@@ -1978,46 +1978,13 @@ it("guards pairing-fallback zero-window no-shows when session.timeSlotId is null
   });
   await editSlot(900, 990);
 
-  // Restore timeSlotId: null and mark pairing superseded: does NOT block.
+  // Verify cohort precedence (planningCohortId !== null) does NOT block.
   await db.timeSlot.update({ where: { id: slotId }, data: { endMin: 960 } });
   await db.pairing.update({ where: { id: pairingId }, data: { endMin: 960 } });
   await db.session.update({
     where: { id: fallback.id },
     data: { timeSlotId: null },
   });
-  const successor = await db.pairing.create({
-    data: {
-      id: "successor-pairing",
-      tutorId,
-      termId: "integrity-term",
-      subject: "Integrity subject",
-      timeSlotId: otherSlotId,
-      scheduleConfirmed: true,
-      dayOfWeek: 1,
-      startMin: 960,
-      endMin: 1020,
-    },
-  });
-  await db.pairingExecutionSuccessor.create({
-    data: {
-      sourcePairingId: pairingId,
-      targetPairingId: successor.id,
-      receiptId: "transfer-receipt",
-      effectiveAt: new Date("2026-01-01T00:00:00Z"),
-    },
-  });
-  await editSlot(900, 990);
-  expect(
-    await db.pairing.findUniqueOrThrow({ where: { id: pairingId } }),
-  ).toMatchObject({ endMin: 960 });
-
-  // Clean up successor pairing and verify cohort precedence (planningCohortId !== null) does NOT block.
-  await db.pairingExecutionSuccessor.deleteMany({
-    where: { sourcePairingId: pairingId },
-  });
-  await db.pairing.delete({ where: { id: successor.id } });
-  await db.timeSlot.update({ where: { id: slotId }, data: { endMin: 960 } });
-  await db.pairing.update({ where: { id: pairingId }, data: { endMin: 960 } });
   await db.sessionPlan.create({
     data: {
       id: "fallback-plan",
@@ -2126,6 +2093,51 @@ it("guards pairing-fallback zero-window no-shows when session.timeSlotId is null
   expect(
     await db.pairing.findUniqueOrThrow({ where: { id: pairingId } }),
   ).toMatchObject({ timeSlotId: null, endMin: 960 });
+});
+
+it("does not block pairing-fallback zero-window no-shows on a superseded pairing", async () => {
+  await db.session.create({
+    data: {
+      ...sessionData("superseded-fallback", 0, 0, null),
+      shFactor: 0,
+      shCount: 0,
+      tutees: { create: { tuteeId, status: "UNEXCUSED_ABSENT" } },
+      flags: {
+        create: {
+          tutorId,
+          expected: -1,
+          observed: -1,
+          state: "PENDING",
+          decisionNote: "Superseded pairing no-show",
+        },
+      },
+    },
+  });
+  const successor = await db.pairing.create({
+    data: {
+      id: "successor-pairing",
+      tutorId,
+      termId: "integrity-term",
+      subject: "Integrity subject",
+      timeSlotId: otherSlotId,
+      scheduleConfirmed: true,
+      dayOfWeek: 1,
+      startMin: 960,
+      endMin: 1020,
+    },
+  });
+  await db.pairingExecutionSuccessor.create({
+    data: {
+      sourcePairingId: pairingId,
+      targetPairingId: successor.id,
+      receiptId: "transfer-receipt",
+      effectiveAt: new Date("2026-01-01T00:00:00Z"),
+    },
+  });
+  await editSlot(900, 990);
+  expect(
+    await db.pairing.findUniqueOrThrow({ where: { id: pairingId } }),
+  ).toMatchObject({ endMin: 960 });
 });
 
 it.each(["WARNED", "PENALIZED", "ESCALATED"] as const)(
