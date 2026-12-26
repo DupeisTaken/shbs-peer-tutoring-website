@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   transaction: vi.fn(),
   tokenCreate: vi.fn(),
   tokenFindUnique: vi.fn(),
+  tokenUpdateMany: vi.fn(),
   sendEmail: vi.fn(),
 }));
 
@@ -14,7 +15,10 @@ vi.mock("~/server/db", () => ({
   db: {
     user: { findFirst: mocks.findFirst },
     tutor: { findUnique: mocks.tutorFindUnique },
-    passwordResetToken: { findUnique: mocks.tokenFindUnique },
+    passwordResetToken: {
+      findUnique: mocks.tokenFindUnique,
+      updateMany: mocks.tokenUpdateMany,
+    },
     $transaction: mocks.transaction,
   },
 }));
@@ -29,9 +33,11 @@ vi.mock("~/server/email/direct-delivery", () => ({
   sendEmailWithReceipt: async (
     message: unknown,
     receipt: { emailed: boolean },
+    onAccepted?: (ctx: { deferred: boolean }) => Promise<void>,
   ) => {
     await mocks.sendEmail(message);
     receipt.emailed = true;
+    if (onAccepted) await onAccepted({ deferred: false });
   },
 }));
 vi.mock("~/server/email/urls", () => ({
@@ -647,4 +653,276 @@ it("issueOnboardingSetup refuses token creation and reports emailed: false for s
     expect(tokenCreate, scenario.label).not.toHaveBeenCalled();
     expect(mocks.sendEmail, scenario.label).not.toHaveBeenCalled();
   }
+});
+
+it("P2-5 scopes supersession by explicit purpose column so public RESET never revokes active 7-day staff or 60-minute onboarding SETUP links", async () => {
+  const stored: Array<{
+    id: string;
+    userId: string;
+    purpose: string;
+    consumedAt: Date | null;
+  }> = [];
+  const updateMany = mocks.tokenUpdateMany.mockImplementation(
+    async ({
+      where,
+      data,
+    }: {
+      where: {
+        userId: string;
+        purpose: string;
+        consumedAt: null;
+        id?: { not?: string };
+      };
+      data: { consumedAt: Date };
+    }) => {
+      let count = 0;
+      for (const row of stored) {
+        if (
+          row.userId === where.userId &&
+          row.purpose === where.purpose &&
+          row.consumedAt === null &&
+          row.id !== where.id?.not
+        ) {
+          row.consumedAt = data.consumedAt;
+          count += 1;
+        }
+      }
+      return { count };
+    },
+  );
+  const create = vi.fn(
+    async ({
+      data,
+    }: {
+      data: { userId: string; purpose: string; targetEmail: string };
+    }) => {
+      const row = {
+        id: `tok-${stored.length + 1}`,
+        userId: data.userId,
+        purpose: data.purpose,
+        consumedAt: null,
+      };
+      stored.push(row);
+      return row;
+    },
+  );
+  const user = {
+    id: "user-p25",
+    email: "p25@example.test",
+    emailLocale: "en",
+    emailVerifiedAt: null,
+    mustChangePassword: true,
+    suspendedAt: null,
+    mergedIntoId: null,
+    recoveryVoidedAt: null,
+    emails: [],
+  };
+  mocks.findFirst.mockResolvedValue(user);
+  const txObj = {
+    $executeRaw: vi.fn().mockResolvedValue(1),
+    $queryRaw: vi.fn().mockResolvedValue([{ id: user.id }]),
+    accountEmail: {
+      findUnique: vi.fn().mockResolvedValue({
+        userId: user.id,
+        verifiedAt: null,
+      }),
+    },
+    user: {
+      findUnique: vi.fn().mockResolvedValue({
+        id: "actor-1",
+        role: "ADMIN",
+        suspendedAt: null,
+        mergedIntoId: null,
+        recoveryVoidedAt: null,
+      }),
+      findUniqueOrThrow: vi.fn().mockResolvedValue(user),
+    },
+    passwordResetToken: {
+      count: vi.fn().mockResolvedValue(0),
+      updateMany,
+      create,
+    },
+  };
+  mocks.transaction.mockImplementation(
+    async (fn: (tx: unknown) => Promise<unknown>) => fn(txObj),
+  );
+
+  // 1. Issue a 60-minute onboarding SETUP link (same TTL as RESET, distinguished by explicit purpose).
+  await expect(issueOnboardingSetup(user.id)).resolves.toEqual({
+    emailed: true,
+  });
+  expect(stored).toHaveLength(1);
+  expect(stored[0]).toMatchObject({ purpose: "SETUP", consumedAt: null });
+
+  // 2. Ordinary public RESET request must NOT revoke the 60-minute onboarding SETUP link.
+  updateMany.mockClear();
+  await issuePasswordReset(user.email);
+  expect(updateMany).toHaveBeenCalledWith({
+    where: {
+      userId: user.id,
+      purpose: "RESET",
+      consumedAt: null,
+      id: { not: "tok-2" },
+    },
+    data: { consumedAt: expect.any(Date) as Date },
+  });
+  expect(stored[0]!.consumedAt).toBeNull();
+  expect(stored[1]).toMatchObject({ purpose: "RESET", consumedAt: null });
+
+  // 3. A second public RESET supersedes only the first RESET token, still sparing the SETUP link.
+  await issuePasswordReset(user.email);
+  expect(stored[0]!.consumedAt).toBeNull();
+  expect(stored[1]!.consumedAt).toBeInstanceOf(Date);
+  expect(stored[2]).toMatchObject({ purpose: "RESET", consumedAt: null });
+
+  // 4. Staff SETUP (issueAccountVerification) supersedes only prior SETUP tokens, leaving RESET untouched.
+  updateMany.mockClear();
+  await issueAccountVerification(user.id, "actor-1");
+  expect(updateMany).toHaveBeenCalledWith({
+    where: {
+      userId: user.id,
+      purpose: "SETUP",
+      consumedAt: null,
+      id: { not: "tok-4" },
+    },
+    data: { consumedAt: expect.any(Date) as Date },
+  });
+  expect(stored[0]!.consumedAt).toBeInstanceOf(Date);
+  expect(stored[2]!.consumedAt).toBeNull();
+  expect(stored[3]).toMatchObject({ purpose: "SETUP", consumedAt: null });
+
+  // 5. Alternate 60-minute setup mode (issuePasswordReset with mode: "setup") also persists purpose "SETUP".
+  await issuePasswordReset(user.email, { mode: "setup" });
+  expect(stored[3]!.consumedAt).toBeInstanceOf(Date);
+  expect(stored[2]!.consumedAt).toBeNull();
+  expect(stored[4]).toMatchObject({ purpose: "SETUP", consumedAt: null });
+
+  // 6. Failed SMTP delivery must NOT supersede prior usable grants.
+  updateMany.mockClear();
+  mocks.sendEmail.mockRejectedValueOnce(new Error("SMTP rejected"));
+  await expect(
+    issuePasswordReset(user.email, { mode: "setup" }),
+  ).rejects.toThrow("SMTP rejected");
+  expect(updateMany).not.toHaveBeenCalled();
+  expect(stored[4]!.consumedAt).toBeNull();
+});
+
+it("A2 ordinary RESET never supersedes pre-migration LEGACY password reset/setup tokens", async () => {
+  const stored: Array<{
+    id: string;
+    userId: string;
+    purpose: string;
+    consumedAt: Date | null;
+  }> = [
+    {
+      id: "tok-pre-migration-setup",
+      userId: "user-legacy-a2",
+      purpose: "LEGACY",
+      consumedAt: null,
+    },
+  ];
+  const updateMany = mocks.tokenUpdateMany.mockImplementation(
+    async ({
+      where,
+      data,
+    }: {
+      where: {
+        userId: string;
+        purpose: string;
+        consumedAt: null;
+        id?: { not?: string };
+      };
+      data: { consumedAt: Date };
+    }) => {
+      let count = 0;
+      for (const row of stored) {
+        if (
+          row.userId === where.userId &&
+          row.purpose === where.purpose &&
+          row.consumedAt === null &&
+          row.id !== where.id?.not
+        ) {
+          row.consumedAt = data.consumedAt;
+          count += 1;
+        }
+      }
+      return { count };
+    },
+  );
+  const create = vi.fn(
+    async ({
+      data,
+    }: {
+      data: { userId: string; purpose: string; targetEmail: string };
+    }) => {
+      const row = {
+        id: `tok-${stored.length + 1}`,
+        userId: data.userId,
+        purpose: data.purpose,
+        consumedAt: null,
+      };
+      stored.push(row);
+      return row;
+    },
+  );
+  const user = {
+    id: "user-legacy-a2",
+    email: "legacy-a2@example.test",
+    emailLocale: "en",
+    emailVerifiedAt: null,
+    mustChangePassword: true,
+    suspendedAt: null,
+    mergedIntoId: null,
+    recoveryVoidedAt: null,
+    emails: [],
+  };
+  mocks.findFirst.mockResolvedValue(user);
+  mocks.transaction.mockImplementation(
+    async (fn: (tx: unknown) => Promise<unknown>) =>
+      fn({
+        $executeRaw: vi.fn().mockResolvedValue(1),
+        $queryRaw: vi.fn().mockResolvedValue([{ id: user.id }]),
+        accountEmail: {
+          findUnique: vi.fn().mockResolvedValue({
+            userId: user.id,
+            verifiedAt: null,
+          }),
+        },
+        user: {
+          findUniqueOrThrow: vi.fn().mockResolvedValue(user),
+        },
+        passwordResetToken: {
+          updateMany,
+          create,
+        },
+      }),
+  );
+
+  await issuePasswordReset(user.email);
+
+  expect(updateMany).toHaveBeenCalledWith({
+    where: {
+      userId: user.id,
+      purpose: "RESET",
+      consumedAt: null,
+      id: { not: "tok-2" },
+    },
+    data: { consumedAt: expect.any(Date) as Date },
+  });
+  expect(stored[0]).toMatchObject({
+    id: "tok-pre-migration-setup",
+    purpose: "LEGACY",
+    consumedAt: null,
+  });
+  expect(stored[1]).toMatchObject({
+    purpose: "RESET",
+    consumedAt: null,
+  });
+});
+
+it("P2-3 rejects common weak passwords in resetPassword before DB lookup", async () => {
+  await expect(
+    resetPassword("a".repeat(64), "password123"),
+  ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  expect(mocks.tokenFindUnique).not.toHaveBeenCalled();
 });

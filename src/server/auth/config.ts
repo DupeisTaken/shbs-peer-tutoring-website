@@ -9,6 +9,40 @@ import { type DefaultJWT } from "next-auth/jwt";
 export type Role =
   "STUDENT" | "VIEWER" | "CREW" | "TUTOR" | "COORDINATOR" | "ADMIN" | "HEAD";
 
+/** Rolling idle window for Auth.js JWT cookies (7 days). */
+export const SESSION_IDLE_MAX_AGE_SECONDS = 7 * 24 * 60 * 60;
+/** Absolute maximum lifetime from initial authentication for management roles (7 days). */
+export const MANAGEMENT_SESSION_ABSOLUTE_MAX_MS = 7 * 24 * 60 * 60_000;
+/** Absolute maximum lifetime from initial authentication for participant/viewer roles (30 days). */
+export const PARTICIPANT_SESSION_ABSOLUTE_MAX_MS = 30 * 24 * 60 * 60_000;
+/** Maximum permitted forward clock skew for `authTime` (5 minutes). */
+const MAX_AUTH_TIME_FUTURE_SKEW_MS = 5 * 60_000;
+
+export function sessionAbsoluteMaxAgeMs(role: Role): number {
+  return role === "HEAD" || role === "ADMIN" || role === "COORDINATOR"
+    ? MANAGEMENT_SESSION_ABSOLUTE_MAX_MS
+    : PARTICIPANT_SESSION_ABSOLUTE_MAX_MS;
+}
+
+/** Fail-closed absolute session expiry check against immutable `authTime` (ms). */
+export function isSessionAbsoluteExpired(
+  authTime: unknown,
+  role: Role,
+  now = Date.now(),
+): boolean {
+  if (
+    typeof authTime !== "number" ||
+    !Number.isFinite(authTime) ||
+    authTime <= 0
+  ) {
+    return true;
+  }
+  if (authTime > now + MAX_AUTH_TIME_FUTURE_SKEW_MS) {
+    return true;
+  }
+  return now - authTime >= sessionAbsoluteMaxAgeMs(role);
+}
+
 /**
  * Module augmentation: attach resolved `role` + `tutorId` (and user id) to the session so the
  * server can authorize without extra lookups.
@@ -35,6 +69,8 @@ declare module "next-auth/jwt" {
     /** Missing on pre-migration sessions, which must sign in again. */
     sessionVersion?: number;
     historyAccessRevision?: number;
+    /** Immutable timestamp (ms since epoch) stamped at initial sign-in. */
+    authTime?: number;
     role: Role;
     tutorId: string | null;
   }
@@ -55,7 +91,10 @@ declare module "next-auth/jwt" {
  */
 export const authConfig = {
   providers: [],
-  session: { strategy: "jwt" },
+  session: {
+    strategy: "jwt",
+    maxAge: SESSION_IDLE_MAX_AGE_SECONDS,
+  },
   pages: {
     signIn: "/signin",
   },

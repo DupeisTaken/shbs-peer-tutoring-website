@@ -147,6 +147,7 @@ type BootstrapTx = {
         passwordHash: string;
         mustChangePassword: false;
         emailVerifiedAt: Date;
+        profileVersion: { increment: 1 };
       };
       create: {
         email: string;
@@ -158,6 +159,23 @@ type BootstrapTx = {
       };
       select: { id: true; email: true; role: true };
     }) => Promise<{ id: string; email: string; role: string }>;
+  };
+  auditLog: {
+    create: (args: {
+      data: {
+        userId: null;
+        userName: string;
+        action: "CLI_BOOTSTRAP_ADMIN";
+        entity: "User";
+        entityId: string;
+        operation: "cli.createAdmin";
+        details: {
+          outcome: "CREATED" | "UPDATED";
+          role: "HEAD" | "ADMIN";
+          previousRole: string | null;
+        };
+      };
+    }) => Promise<unknown>;
   };
 };
 
@@ -229,6 +247,9 @@ export async function bootstrapAdminInTransaction(
   const role = resolveBootstrapAdminRole(existing, liveHeadCount);
   await initProgram(tx, params.schoolYear, params.quarter);
   const verifiedAt = now();
+  // PostgreSQL trigger `advance_account_session_version()` already increments
+  // `sessionVersion` whenever `passwordHash` changes; increment `profileVersion`
+  // here so profile/role caches invalidate immediately without double-bumping sessions.
   const account = await tx.user.upsert({
     where: { email: params.email },
     update: {
@@ -237,6 +258,7 @@ export async function bootstrapAdminInTransaction(
       passwordHash: params.passwordHash,
       mustChangePassword: false,
       emailVerifiedAt: verifiedAt,
+      profileVersion: { increment: 1 },
     },
     create: {
       email: params.email,
@@ -249,6 +271,21 @@ export async function bootstrapAdminInTransaction(
     select: { id: true, email: true, role: true },
   });
   await initPersonSource(tx, { kind: "USER", id: account.id });
+  await tx.auditLog.create({
+    data: {
+      userId: null,
+      userName: "CLI Operator",
+      action: "CLI_BOOTSTRAP_ADMIN",
+      entity: "User",
+      entityId: account.id,
+      operation: "cli.createAdmin",
+      details: {
+        outcome: existing ? "UPDATED" : "CREATED",
+        role,
+        previousRole: existing?.role ?? null,
+      },
+    },
+  });
   return account;
 }
 

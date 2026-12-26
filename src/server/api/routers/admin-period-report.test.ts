@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { db as database } from "~/server/db";
+import { resetRateLimitsForTest } from "~/server/rate-limit";
+import { resetFullPeriodReportGuardForTest } from "./admin";
 
 vi.mock("~/server/auth", () => ({ auth: async () => null }));
 // No live database is instantiated, even if a local .env exists.
@@ -1018,5 +1020,97 @@ describe("admin.periodReport crewStats merge-chain folding", () => {
       maskPii: false,
     });
     expect(observerReport.signups[0]?.contact).toBeNull();
+  });
+
+  it("enforces the 2-slot concurrency guard and 10/15min rate limit on full periodReport while keeping summary reads fast", async () => {
+    resetRateLimitsForTest();
+    resetFullPeriodReportGuardForTest();
+    let releaseFirst!: () => void;
+    let releaseSecond!: () => void;
+    const gate1 = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const gate2 = new Promise<void>((resolve) => {
+      releaseSecond = resolve;
+    });
+
+    const f1 = createFixture("ADMIN");
+    const f2 = createFixture("ADMIN");
+    const f3 = createFixture("ADMIN");
+    const fSummary = createFixture("ADMIN");
+    f1.mock.term.findFirst.mockImplementation(async () => {
+      await gate1;
+      return {
+        id: "term-q1",
+        schoolYear: "26-27",
+        quarter: "Q1",
+        name: "26-27 Q1",
+        active: true,
+        createdAt: TERM_DATE,
+      };
+    });
+    f2.mock.term.findFirst.mockImplementation(async () => {
+      await gate2;
+      return {
+        id: "term-q1",
+        schoolYear: "26-27",
+        quarter: "Q1",
+        name: "26-27 Q1",
+        active: true,
+        createdAt: TERM_DATE,
+      };
+    });
+
+    const p1 = f1.caller.admin.periodReport({
+      schoolYear: "26-27",
+      quarter: "Q1",
+      depth: "full",
+    });
+    const p2 = f2.caller.admin.periodReport({
+      schoolYear: "26-27",
+      quarter: "Q1",
+      depth: "full",
+    });
+    // Wait a tick so both enter the full-report guard.
+    await new Promise((r) => setTimeout(r, 20));
+
+    // 3rd concurrent full report is rejected with TOO_MANY_REQUESTS.
+    await expect(
+      f3.caller.admin.periodReport({
+        schoolYear: "26-27",
+        quarter: "Q1",
+        depth: "full",
+      }),
+    ).rejects.toMatchObject({ code: "TOO_MANY_REQUESTS" });
+
+    // Summary reads are unaffected while full slots are saturated.
+    await expect(
+      fSummary.caller.admin.periodReport({
+        schoolYear: "26-27",
+        quarter: "Q1",
+        depth: "summary",
+      }),
+    ).resolves.toBeDefined();
+
+    releaseFirst();
+    releaseSecond();
+    await Promise.all([p1, p2]);
+
+    // Exhaust the remaining 8 calls in the 10 / 15 min per-user window, then assert the 11th rejects.
+    const fRate = createFixture("ADMIN");
+    for (let i = 0; i < 8; i++) {
+      await fRate.caller.admin.periodReport({
+        schoolYear: "26-27",
+        quarter: "Q1",
+        depth: "full",
+      });
+    }
+    await expect(
+      fRate.caller.admin.periodReport({
+        schoolYear: "26-27",
+        quarter: "Q1",
+        depth: "full",
+      }),
+    ).rejects.toMatchObject({ code: "TOO_MANY_REQUESTS" });
   });
 });

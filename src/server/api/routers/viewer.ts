@@ -1,4 +1,5 @@
 import { isEmailCodeFormat } from "~/lib/registration-code";
+import { PASSWORD_MAX_LENGTH } from "~/lib/password-contract";
 import { continueInEmailedInvitation } from "~/server/auth/legacy-invitation";
 import { optionalPersonNameFields } from "~/lib/person-name";
 import { captchaGrantInput } from "~/lib/captcha";
@@ -106,8 +107,8 @@ export const viewerRouter = createTRPCRouter({
                 ...codeEmailCopy({
                   locale: staged.locale,
                   preview: emailText(staged.locale, {
-                    en: `Enter this 4-digit code within ${VIEWER_CODE_TTL_MINUTES} minutes to finish Viewer signup.`,
-                    zh: `请在 ${VIEWER_CODE_TTL_MINUTES} 分钟内输入 4 位验证码以完成观察员注册。`,
+                    en: `Enter this 6-digit code within ${VIEWER_CODE_TTL_MINUTES} minutes to finish Viewer signup.`,
+                    zh: `请在 ${VIEWER_CODE_TTL_MINUTES} 分钟内输入 6 位验证码以完成观察员注册。`,
                   }),
                   subject: emailText(staged.locale, {
                     en: "Verify Viewer Signup",
@@ -119,8 +120,8 @@ export const viewerRouter = createTRPCRouter({
                     zh: "邮箱验证",
                   }),
                   body: emailText(staged.locale, {
-                    en: `Enter this 4-digit code to finish signing up for a read-only Viewer account. It expires in ${VIEWER_CODE_TTL_MINUTES} minutes.\n\nDidn't request this? Ignore this email.`,
-                    zh: `输入此 4 位验证码以完成只读观察员账号注册，${VIEWER_CODE_TTL_MINUTES} 分钟内有效。\n\n如非本人申请，忽略此邮件即可。`,
+                    en: `Enter this 6-digit code to finish signing up for a read-only Viewer account. It expires in ${VIEWER_CODE_TTL_MINUTES} minutes.\n\nDidn't request this? Ignore this email.`,
+                    zh: `输入此 6 位验证码以完成只读观察员账号注册，${VIEWER_CODE_TTL_MINUTES} 分钟内有效。\n\n如非本人申请，忽略此邮件即可。`,
                   }),
                 }),
               });
@@ -233,7 +234,7 @@ export const viewerRouter = createTRPCRouter({
     .input(
       z.object({
         email: z.string().trim().email().max(254),
-        password: z.string().min(8).max(200),
+        password: z.string().min(8).max(PASSWORD_MAX_LENGTH),
         completionProof: z.string().regex(/^[a-f0-9]{64}$/),
       }),
     )

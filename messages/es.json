@@ -639,7 +639,7 @@
       "title": "Código de verificación",
       "sent": "Enviamos un código de inicio de sesión a {email}.",
       "code": "Código de verificación por correo",
-      "help": "Introduce los 4 dígitos de tu correo. Los códigos emitidos anteriormente siguen siendo válidos.",
+      "help": "Introduce los 6 dígitos de tu correo. Los códigos emitidos anteriormente siguen siendo válidos.",
       "verify": "Verificar e iniciar sesión",
       "verifying": "Verificando…",
       "invalid": "El código es incorrecto o ha caducado. Solicita un nuevo código de inicio de sesión.",
@@ -662,7 +662,13 @@
         "refreshFailed": "No se pudo actualizar la configuración de dos pasos. Se conserva tu contraseña escrita; inténtalo de nuevo antes de guardar.",
         "refreshing": "Actualizando configuración de dos pasos…",
         "accessDenied": "La configuración de dos pasos no está disponible.",
-        "savedRefreshFailed": "Guardado, pero no se pudo actualizar la configuración de dos pasos. Intenta actualizar."
+        "savedRefreshFailed": "Guardado, pero no se pudo actualizar la configuración de dos pasos. Intenta actualizar.",
+        "stepUpSent": "Enviamos un código de verificación a {email}. Introdúcelo abajo para desactivar la verificación en dos pasos.",
+        "confirmDisable": "Verificar y desactivar 2FA",
+        "resendCode": "Reenviar código",
+        "sendingCode": "Enviando código…",
+        "savedReauth": "Configuración de verificación en dos pasos actualizada. Por seguridad, se cerraron todas las sesiones activas. Inicia sesión de nuevo para continuar.",
+        "signInAgain": "Iniciar sesión de nuevo"
       },
       "resend": "Reenviar código",
       "resendCooldown": "Reenviar código ({seconds} s)",
@@ -706,7 +712,10 @@
       "errors": {
         "invalidLink": "Este enlace de restablecimiento no es válido o ha caducado.",
         "mismatch": "Las contraseñas no coinciden.",
-        "rateLimited": "Demasiados intentos. Espera unos minutos e inténtalo de nuevo."
+        "rateLimited": "Demasiados intentos. Espera unos minutos e inténtalo de nuevo.",
+        "passwordTooCommon": "Elige una contraseña menos común.",
+        "passwordMatchesIdentity": "La contraseña no puede coincidir con tu correo electrónico ni con tu nombre de usuario.",
+        "passwordPolicy": "Elige una contraseña más segura."
       }
     },
     "onboarding": {
@@ -3202,7 +3211,7 @@
       "lookupHint": "Usa el correo de tu solicitud original. Lo verificaremos antes de mostrar el estado de la revisión.",
       "sendCode": "Enviar código de verificación",
       "sent": "Hemos enviado un código de verificación a {email}.",
-      "verifyHint": "Introduce el código de cuatro dígitos. La verificación del correo envía una nueva solicitud para su revisión; no concede acceso a la ronda.",
+      "verifyHint": "Introduce el código de 6 dígitos. La verificación del correo envía una nueva solicitud para su revisión; no concede acceso a la ronda.",
       "emailCode": "Código de verificación por correo",
       "verify": "Verificar correo",
       "resend": "Reenviar código",
@@ -3542,7 +3551,11 @@
     "success": "Se ha cambiado tu correo.",
     "sentTo": "Introduce el código de verificación enviado a {email}.",
     "changeAddress": "Usar otro correo",
-    "savedRefreshFailed": "El correo cambió, pero no se pudieron actualizar los datos de la cuenta. Intenta recargar."
+    "savedRefreshFailed": "El correo cambió, pero no se pudieron actualizar los datos de la cuenta. Intenta recargar.",
+    "stepUpSent": "Enviamos un código de verificación de seguridad a {email}. Introdúcelo abajo para continuar cambiando tu correo.",
+    "stepUpConfirm": "Verificar y enviar código al nuevo correo",
+    "resendStepUp": "Reenviar código",
+    "sendingCode": "Enviando código…"
   },
   "profileCorrection": {
     "edit": "Editar detalles",
@@ -3769,7 +3782,7 @@
     "emailLabel": "Correo para iniciar sesión",
     "emailHelp": "Usa un correo al que tengas acceso. Enviaremos allí tu enlace de configuración y lo usarás para iniciar sesión.",
     "savedTitle": "Solicitud guardada — verifica tu correo para continuar",
-    "savedBody": "Introduce el código de verificación de cuatro dígitos para {email}.",
+    "savedBody": "Introduce el código de verificación de 6 dígitos para {email}.",
     "mailFailed": "Tu solicitud está guardada, pero no pudimos enviar el correo de verificación. Reenvíalo abajo; se conserva la hora original de envío.",
     "resend": "Reenviar correo de verificación",
     "resent": "Si existe una solicitud abierta, se ha enviado un nuevo correo de verificación. Tu hora de envío original no cambia.",
@@ -5713,7 +5726,9 @@
     "verifiedNotice": "Correo verificado. Ya puedes usarlo para acceder, recuperar la cuenta o hacerlo principal.",
     "saved": "Correos guardados.",
     "optional": "Los correos secundarios son opcionales. El correo principal basta para configurar y usar la cuenta.",
-    "bindingDisabled": "La administración ha desactivado la vinculación de correos secundarios. Los existentes siguen disponibles para iniciar sesión, recuperar la cuenta, establecerlos como principal o eliminarlos; aquí no se pueden añadir ni verificar nuevos correos."
+    "bindingDisabled": "La administración ha desactivado la vinculación de correos secundarios. Los existentes siguen disponibles para iniciar sesión, recuperar la cuenta, establecerlos como principal o eliminarlos; aquí no se pueden añadir ni verificar nuevos correos.",
+    "stepUpSent": "Enviamos un código de verificación de seguridad a {email}. Introdúcelo abajo para confirmar este cambio de correo.",
+    "stepUpConfirm": "Verificar y continuar"
   },
   "emailPreferences": {
     "language": "Idioma del correo",
@@ -6389,7 +6404,7 @@
     "recordId": "ID de registro: {id}",
     "scrollHint": "Desplaza la tabla horizontalmente para ver todas las columnas.",
     "createAccount": "Crear cuenta solo de historial",
-    "accountSetupHelp": "Ingresa tu correo invitado para recibir un código de verificación de 4 dígitos y luego elige una contraseña en el siguiente paso. Tu nombre proviene del registro histórico.",
+    "accountSetupHelp": "Ingresa tu correo invitado para recibir un código de verificación de 6 dígitos y luego elige una contraseña en el siguiente paso. Tu nombre proviene del registro histórico.",
     "accountConfirm": "Soy el destinatario previsto. Entiendo que esto crea una cuenta para ver mis registros pasados y no me inscribe en tutorías actuales.",
     "accountReady": "Tu acceso está listo",
     "accountReadyHelp": "Inicia sesión con tu correo verificado y contraseña, luego revisa y reclama el registro invitado. Si cerraste esta página tras la configuración, inicia sesión con la misma cuenta; no crees otro acceso.",
@@ -8131,7 +8146,7 @@
     "invitationLabel": "Código de invitación",
     "emailLabel": "Código de verificación por correo",
     "invitationHelp": "Introduce 5 caracteres combinando letras y números. Los códigos emitidos anteriormente siguen siendo válidos.",
-    "emailHelp": "Introduce los 4 dígitos de tu correo. Los códigos emitidos anteriormente siguen siendo válidos.",
+    "emailHelp": "Introduce los 6 dígitos de tu correo. Los códigos emitidos anteriormente siguen siendo válidos.",
     "lettersKeyboard": "Introducir un código con letras",
     "numericKeyboard": "Usar teclado numérico"
   },
@@ -9539,7 +9554,7 @@
     "selectAtLeastOneSlot": "Selecciona al menos un horario.",
     "agreePolicy": "Lee y acepta la política antes de enviar.",
     "enterSignature": "Ingresa tu nombre para firmar.",
-    "enterCode": "Ingresa el código de verificación de 4 caracteres.",
+    "enterCode": "Ingresa el código de verificación de 6 dígitos.",
     "enterInvitationCode": "Ingresa tu código de invitación.",
     "enterPassword": "Ingresa tu contraseña.",
     "passwordMinLength": "Usa al menos {min} caracteres.",

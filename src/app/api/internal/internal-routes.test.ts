@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { resetInternalAccessForTest } from "~/server/internal-access";
 import {
   resetObservabilityForTest,
   registerDbPoolMetricsProvider,
 } from "~/server/observability/metrics";
+import { resetRateLimitsForTest } from "~/server/rate-limit";
 import { resetQueueBacklogCacheForTest } from "~/server/observability/queue-backlog";
 import {
   recordWorkerStart,
@@ -50,6 +52,8 @@ const healthyQueueRow = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  resetRateLimitsForTest();
+  resetInternalAccessForTest();
   resetObservabilityForTest();
   resetWorkerMonitorForTest();
   resetQueueBacklogCacheForTest();
@@ -68,6 +72,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetRateLimitsForTest();
+  resetInternalAccessForTest();
   resetObservabilityForTest();
   resetWorkerMonitorForTest();
   resetQueueBacklogCacheForTest();

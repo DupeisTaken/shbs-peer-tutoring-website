@@ -5,6 +5,9 @@ const PURPOSE = "shbs:optional-email-unsubscribe:v1";
 export const UNSUBSCRIBE_TTL_SECONDS = 90 * 24 * 60 * 60;
 export const MAX_UNSUBSCRIBE_TOKEN_LENGTH = 512;
 
+const ISO_TIMESTAMP_RE =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
+
 function signingSecret() {
   const secret = process.env.AUTH_SECRET;
   if (!secret?.trim())
@@ -14,9 +17,24 @@ function signingSecret() {
   return secret;
 }
 
-function signature(payload: string) {
+/**
+ * Optional scoped previous-key grace period for already-sent email links during key rotation.
+ * Active ONLY when BOTH a >=32-char secret AND a valid future ISO timestamp are configured.
+ */
+function previousCapabilitySecret(now: number): string | null {
+  const previous = process.env.EMAIL_CAPABILITY_PREVIOUS_SECRET;
+  const expiresRaw = process.env.EMAIL_CAPABILITY_PREVIOUS_SECRET_EXPIRES_AT;
+  if (!previous || previous.length < 32 || !expiresRaw) return null;
+  const trimmed = expiresRaw.trim();
+  if (!ISO_TIMESTAMP_RE.test(trimmed)) return null;
+  const expiresAtMs = Date.parse(trimmed);
+  if (!Number.isFinite(expiresAtMs) || expiresAtMs <= now) return null;
+  return previous;
+}
+
+function signature(payload: string, secret = signingSecret()) {
   // Purpose separation prevents another signed application token from authorizing this action.
-  return createHmac("sha256", signingSecret())
+  return createHmac("sha256", secret)
     .update(`${PURPOSE}\n${payload}`)
     .digest();
 }
@@ -44,15 +62,23 @@ export function verifyUnsubscribeToken(
   const expires = Number(expiry);
   if (expires <= Math.floor(now / 1000)) return null;
   const actual = Buffer.from(encodedSignature!, "base64url");
-  const expected = signature(payload!);
   // Require canonical encoding, as Buffer accepts alternate encodings of trailing bits.
-  if (
-    actual.toString("base64url") !== encodedSignature ||
-    actual.length !== expected.length ||
-    !timingSafeEqual(actual, expected)
-  )
-    return null;
-  return id!;
+  if (actual.toString("base64url") !== encodedSignature) return null;
+  const expected = signature(payload!);
+  if (actual.length === expected.length && timingSafeEqual(actual, expected)) {
+    return id!;
+  }
+  const previous = previousCapabilitySecret(now);
+  if (previous) {
+    const previousExpected = signature(payload!, previous);
+    if (
+      actual.length === previousExpected.length &&
+      timingSafeEqual(actual, previousExpected)
+    ) {
+      return id!;
+    }
+  }
+  return null;
 }
 
 export function notificationUnsubscribeUrl(deliveryId: string) {

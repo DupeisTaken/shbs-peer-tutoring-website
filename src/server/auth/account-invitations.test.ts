@@ -46,6 +46,7 @@ import {
 } from "~/server/history-account-setup";
 import { claimTuteeHistory } from "~/server/tutee-history";
 import {
+  CURRENT_SURVEY_EMAIL_CODE_VERSION,
   submitSurvey,
   surveyInput,
   verifySurveyEmail,
@@ -114,6 +115,7 @@ async function owner(extra = {}) {
       emailVerifiedAt: new Date(),
       ...extra,
     },
+    omit: { passwordHash: false },
   });
 }
 async function staff(
@@ -196,9 +198,9 @@ it("keeps invalid application reasons private and preserves completed invitation
   await expect(inspectAccountInvitation(db, invite)).rejects.toMatchObject(
     privateFailure,
   );
-  await expect(
-    consumeInvitationLogin(invite.invitationId, invite.proof),
-  ).rejects.toMatchObject(privateFailure);
+  expect(
+    await consumeInvitationLogin(invite.invitationId, invite.proof),
+  ).toBeNull();
   await expect(
     redeemAccountInvitation(db, { ...profile, ...invite }, account.id),
   ).rejects.toMatchObject(privateFailure);
@@ -210,7 +212,10 @@ it("keeps invalid application reasons private and preserves completed invitation
     ).usedAt,
   ).toBeNull();
   expect(
-    await db.user.findUniqueOrThrow({ where: { id: account.id } }),
+    await db.user.findUniqueOrThrow({
+      where: { id: account.id },
+      omit: { passwordHash: false },
+    }),
   ).toEqual(account);
   await change(false, 1);
   await redeemAccountInvitation(db, { ...profile, ...invite }, account.id);
@@ -391,7 +396,10 @@ it("a fresh Admin Crew invitation preserves an existing opt-out", async () => {
   const invitation = await staff("CREW", email, true);
   await redeemAccountInvitation(db, { ...profile, ...invitation }, account.id);
   expect(
-    await db.user.findUniqueOrThrow({ where: { id: account.id } }),
+    await db.user.findUniqueOrThrow({
+      where: { id: account.id },
+      omit: { passwordHash: false },
+    }),
   ).toMatchObject({
     crewStatus: "OPTED_OUT",
     passwordHash: account.passwordHash,
@@ -451,7 +459,10 @@ it("retains an existing nameless identity when accepting management access", asy
   ).toMatchObject({ existing: true, acceptedIdentity: true });
   await redeemAccountInvitation(db, { ...profile, ...invite }, account.id);
   expect(
-    await db.user.findUniqueOrThrow({ where: { id: account.id } }),
+    await db.user.findUniqueOrThrow({
+      where: { id: account.id },
+      omit: { passwordHash: false },
+    }),
   ).toMatchObject({
     role: "ADMIN",
     // Posted invitation names are not an edit of the existing shared profile.
@@ -498,7 +509,10 @@ it("rolls back invitation receipt, source redemption, access and their audit evi
     }),
   ).toMatchObject({ usedAt: null, usedByUserId: null });
   expect(
-    await db.user.findUniqueOrThrow({ where: { id: account.id } }),
+    await db.user.findUniqueOrThrow({
+      where: { id: account.id },
+      omit: { passwordHash: false },
+    }),
   ).toMatchObject({
     role: "VIEWER",
     crewStatus: null,
@@ -558,7 +572,10 @@ it("rank-only management invitations do not require returning to school particip
   const invite = await staff("ADMIN");
   await redeemAccountInvitation(db, { ...profile, ...invite }, account.id);
   expect(
-    await db.user.findUniqueOrThrow({ where: { id: account.id } }),
+    await db.user.findUniqueOrThrow({
+      where: { id: account.id },
+      omit: { passwordHash: false },
+    }),
   ).toMatchObject({
     role: "ADMIN",
     tutorId: null,
@@ -1179,6 +1196,7 @@ it.each(["TUTOR", "CREW", "ADMIN", "COORDINATOR"] as const)(
     );
     const after = await db.user.findUniqueOrThrow({
       where: { id: account.id },
+      omit: { passwordHash: false },
     });
     expect(after).toMatchObject({
       role: kind,
@@ -1200,7 +1218,10 @@ it("an already granted tutor capability is reused and lower management invitatio
   const coordinator = await staff("COORDINATOR");
   await redeemAccountInvitation(db, { ...profile, ...coordinator }, account.id);
   expect(
-    await db.user.findUniqueOrThrow({ where: { id: account.id } }),
+    await db.user.findUniqueOrThrow({
+      where: { id: account.id },
+      omit: { passwordHash: false },
+    }),
   ).toMatchObject({
     role: "ADMIN",
     tutorId: tutor,
@@ -1213,8 +1234,8 @@ it("tutee mailbox codes preserve priority, commit failed guesses and rotate on r
   await stagedSurvey(email);
   const before = await db.studentSurvey.findFirstOrThrow({ where: { email } });
   const initial = surveyEmailCode(before.tokenHash, before.emailCodeVersion);
-  expect(before.emailCodeVersion).toBe(1);
-  expect(initial).toMatch(/^[0-9]{4}$/);
+  expect(before.emailCodeVersion).toBe(CURRENT_SURVEY_EMAIL_CODE_VERSION);
+  expect(initial).toMatch(/^[0-9]{6}$/);
   expect(mail.send.mock.calls.at(-1)?.[0].text).toContain(initial);
   await expect(verifySurveyEmail(db, email, "WRONG")).rejects.toThrow();
   expect(
@@ -1252,7 +1273,11 @@ it("keeps issued legacy survey codes exact until a successfully delivered replac
   expect(legacy).toMatch(/^[0-9A-F]{6}$/);
   expect((await verifySurveyEmail(db, email, legacy)).id).toBe(old.id);
   await expect(
-    verifySurveyEmail(db, email, surveyEmailCode(old.tokenHash, 1)),
+    verifySurveyEmail(
+      db,
+      email,
+      surveyEmailCode(old.tokenHash, CURRENT_SURVEY_EMAIL_CODE_VERSION),
+    ),
   ).rejects.toThrow();
   mail.send.mockRejectedValueOnce(new Error("mail unavailable"));
   expect(await resendSurvey(db, email, false)).toBe(false);
@@ -1261,7 +1286,10 @@ it("keeps issued legacy survey codes exact until a successfully delivered replac
   const replacement = await db.studentSurvey.findUniqueOrThrow({
     where: { id: old.id },
   });
-  expect(replacement.emailCodeVersion).toBe(1);
+  expect(replacement.emailCodeVersion).toBe(CURRENT_SURVEY_EMAIL_CODE_VERSION);
+  expect(
+    surveyEmailCode(replacement.tokenHash, replacement.emailCodeVersion),
+  ).toMatch(/^[0-9]{6}$/);
   await expect(verifySurveyEmail(db, email, legacy)).rejects.toThrow();
   expect(
     (
@@ -1280,14 +1308,16 @@ it.each(["TUTOR", "CREW"] as const)(
     const account = await owner();
     const invitation = await staff(kind);
     expect(
-      await db.user.findUniqueOrThrow({ where: { id: account.id } }),
+      await db.user.findUniqueOrThrow({
+        where: { id: account.id },
+        omit: { passwordHash: false },
+      }),
     ).toEqual(account);
     await expect(
       redeemAccountInvitation(db, { ...profile, ...invitation }),
     ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
-    expect(
-      await consumeInvitationLogin(invitation.invitationId, invitation.proof),
-    ).toMatchObject({ id: account.id });
+    // P1-1: password-bearing accounts must authenticate via /signin; email-only
+    // invitation proof must never create a passwordless session.
     expect(
       await consumeInvitationLogin(invitation.invitationId, invitation.proof),
     ).toBeNull();
@@ -1298,6 +1328,7 @@ it.each(["TUTOR", "CREW"] as const)(
     );
     const after = await db.user.findUniqueOrThrow({
       where: { id: account.id },
+      omit: { passwordHash: false },
     });
     expect(after.name).toBe(account.name);
     expect(after.passwordHash).toBe(account.passwordHash);
@@ -1323,6 +1354,7 @@ it.each(["TUTOR", "VIEWER"] as const)(
     await redeemAccountInvitation(db, { ...profile, ...invite }, account.id);
     const after = await db.user.findUniqueOrThrow({
       where: { id: account.id },
+      omit: { passwordHash: false },
     });
     expect(after.emailVerifiedAt).toBeInstanceOf(Date);
     expect(after).toMatchObject({
@@ -1342,7 +1374,10 @@ it("adding Tutor participation preserves an existing Crew role and membership", 
   });
   const invite = await staff();
   await redeemAccountInvitation(db, { ...profile, ...invite }, account.id);
-  const after = await db.user.findUniqueOrThrow({ where: { id: account.id } });
+  const after = await db.user.findUniqueOrThrow({
+    where: { id: account.id },
+    omit: { passwordHash: false },
+  });
   expect(after.tutorId).toBeTruthy();
   expect(after).toMatchObject({
     role: "CREW",
@@ -1379,7 +1414,10 @@ it("sign-in-only completion consumes a Viewer source once and rejects participat
     (await db.viewerSignup.findUniqueOrThrow({ where: { email } })).usedAt,
   ).toBeInstanceOf(Date);
   expect(
-    await db.user.findUniqueOrThrow({ where: { id: account.id } }),
+    await db.user.findUniqueOrThrow({
+      where: { id: account.id },
+      omit: { passwordHash: false },
+    }),
   ).toMatchObject({
     role: "STUDENT",
     passwordHash: account.passwordHash,
@@ -1406,16 +1444,22 @@ it("resolves verified secondary email without replacing the primary identity or 
     },
   });
   const invite = await staff("CREW", "alias@example.test");
+  // P1-1: verified secondary email on an established password-bearing account
+  // must not allow passwordless invitation sign-in.
   expect(
     await consumeInvitationLogin(invite.invitationId, invite.proof),
-  ).toMatchObject({ id: account.id, email });
+  ).toBeNull();
   await redeemAccountInvitation(db, { ...profile, ...invite }, account.id);
   expect(await db.user.count({ where: { email: "alias@example.test" } })).toBe(
     0,
   );
   expect(
-    (await db.user.findUniqueOrThrow({ where: { id: account.id } }))
-      .passwordHash,
+    (
+      await db.user.findUniqueOrThrow({
+        where: { id: account.id },
+        omit: { passwordHash: false },
+      })
+    ).passwordHash,
   ).toBe(account.passwordHash);
   expect(
     (await db.user.findUniqueOrThrow({ where: { id: account.id } }))
@@ -1474,7 +1518,10 @@ it.each(["TUTOR", "CREW"] as const)(
       }),
     ).toEqual(before);
     expect(
-      await db.user.findUniqueOrThrow({ where: { id: account.id } }),
+      await db.user.findUniqueOrThrow({
+        where: { id: account.id },
+        omit: { passwordHash: false },
+      }),
     ).toMatchObject({
       name: account.name,
       gradeLevel: 11,
@@ -1539,7 +1586,10 @@ it("uses a distinct Viewer invitation and creates credentials only after its exp
   expect(invite.secret).not.toBe(invite.initialCode);
   expect(await db.user.findUnique({ where: { email } })).toBeNull();
   await redeemAccountInvitation(db, { ...profile, ...invite });
-  const account = await db.user.findUniqueOrThrow({ where: { email } });
+  const account = await db.user.findUniqueOrThrow({
+    where: { email },
+    omit: { passwordHash: false },
+  });
   expect(account).toMatchObject({
     role: "VIEWER",
     tutorId: null,
@@ -1646,7 +1696,10 @@ it.each(["HEAD", "STUDENT", "VIEWER"] as const)(
   async (role) => {
     const account =
       role === "HEAD"
-        ? await db.user.findUniqueOrThrow({ where: { id: "head" } })
+        ? await db.user.findUniqueOrThrow({
+            where: { id: "head" },
+            omit: { passwordHash: false },
+          })
         : await owner({ role });
     const invite = await viewer(account.email);
     const review = await inspectAccountInvitation(db, {
@@ -1656,7 +1709,10 @@ it.each(["HEAD", "STUDENT", "VIEWER"] as const)(
     expect(review.kind).toBe("LOGIN");
     await redeemAccountInvitation(db, { ...profile, ...invite }, account.id);
     expect(
-      await db.user.findUniqueOrThrow({ where: { id: account.id } }),
+      await db.user.findUniqueOrThrow({
+        where: { id: account.id },
+        omit: { passwordHash: false },
+      }),
     ).toEqual(account);
   },
 );
@@ -1689,7 +1745,10 @@ it("finishes missing credentials but does not overwrite an established forced-ch
   });
   const invite = await staff("CREW");
   await redeemAccountInvitation(db, { ...profile, ...invite });
-  const after = await db.user.findUniqueOrThrow({ where: { id: account.id } });
+  const after = await db.user.findUniqueOrThrow({
+    where: { id: account.id },
+    omit: { passwordHash: false },
+  });
   expect(after.mustChangePassword).toBe(false);
   expect(verifyPassword(profile.password, after.passwordHash!)).toBe(true);
   await db.user.update({
@@ -1699,7 +1758,10 @@ it("finishes missing credentials but does not overwrite an established forced-ch
   const next = await viewer();
   await redeemAccountInvitation(db, { ...profile, ...next }, account.id);
   expect(
-    await db.user.findUniqueOrThrow({ where: { id: account.id } }),
+    await db.user.findUniqueOrThrow({
+      where: { id: account.id },
+      omit: { passwordHash: false },
+    }),
   ).toMatchObject({
     passwordHash: after.passwordHash,
     mustChangePassword: true,
@@ -1715,7 +1777,10 @@ it.each(["ADMIN", "COORDINATOR"] as const)(
       redeemAccountInvitation(db, { ...profile, ...invite }, account.id),
     ).resolves.toMatchObject({ ok: true });
     expect(
-      await db.user.findUniqueOrThrow({ where: { id: account.id } }),
+      await db.user.findUniqueOrThrow({
+        where: { id: account.id },
+        omit: { passwordHash: false },
+      }),
     ).toMatchObject({
       id: account.id,
       role: kind,
@@ -1763,7 +1828,10 @@ it.each(["suspended", "departure", "crewInactive"] as const)(
       ).completedAt,
     ).toBeNull();
     expect(
-      await db.user.findUniqueOrThrow({ where: { id: account.id } }),
+      await db.user.findUniqueOrThrow({
+        where: { id: account.id },
+        omit: { passwordHash: false },
+      }),
     ).toEqual(account);
   },
 );
@@ -1818,9 +1886,9 @@ it.each(["cancel", "resend"] as const)(
       expect((await setEmailVerification(current, email)).ok).toBe(true);
     }
     await expect(inspectAccountInvitation(db, invite)).rejects.toBeTruthy();
-    await expect(
-      consumeInvitationLogin(invite.invitationId, invite.proof),
-    ).rejects.toBeTruthy();
+    expect(
+      await consumeInvitationLogin(invite.invitationId, invite.proof),
+    ).toBeNull();
     await expect(
       redeemAccountInvitation(db, { ...profile, ...invite }, account.id),
     ).rejects.toBeTruthy();
@@ -1845,15 +1913,22 @@ it("concurrent redemption and lost-response retry create one identity and never 
     redeemAccountInvitation(db, { ...profile, ...invite }),
   ]);
   expect(results.every((result) => result.ok)).toBe(true);
-  const account = await db.user.findUniqueOrThrow({ where: { email } });
+  const account = await db.user.findUniqueOrThrow({
+    where: { email },
+    omit: { passwordHash: false },
+  });
   await redeemAccountInvitation(db, {
     ...profile,
     ...invite,
     password: "DifferentPassword123!",
   });
   expect(
-    (await db.user.findUniqueOrThrow({ where: { id: account.id } }))
-      .passwordHash,
+    (
+      await db.user.findUniqueOrThrow({
+        where: { id: account.id },
+        omit: { passwordHash: false },
+      })
+    ).passwordHash,
   ).toBe(account.passwordHash);
   expect(
     await db.auditLog.count({
@@ -1872,9 +1947,9 @@ it("revokes preview and login after alias transfer or credential generation chan
   await expect(inspectAccountInvitation(db, invite)).rejects.toMatchObject({
     code: "CONFLICT",
   });
-  await expect(
-    consumeInvitationLogin(invite.invitationId, invite.proof),
-  ).rejects.toMatchObject({ code: "CONFLICT" });
+  expect(
+    await consumeInvitationLogin(invite.invitationId, invite.proof),
+  ).toBeNull();
   const alias = "secondary@example.test";
   await db.accountEmail.create({
     data: { email: alias, userId: account.id, verifiedAt: new Date() },
@@ -1898,8 +1973,12 @@ it("revokes preview and login after alias transfer or credential generation chan
 });
 
 it("rechecks credentials after waiting on the account lock", async () => {
-  const account = await owner();
   const invite = await staff();
+  await redeemAccountInvitation(db, { ...profile, ...invite });
+  const account = await db.user.findUniqueOrThrow({
+    where: { email },
+    omit: { passwordHash: false },
+  });
   let release!: () => void;
   let locked!: () => void;
   const signal = new Promise<void>((resolve) => {
@@ -1936,7 +2015,7 @@ it("rechecks credentials after waiting on the account lock", async () => {
     await attempted;
     release();
     await rotation;
-    await expect(signing).rejects.toMatchObject({ code: "CONFLICT" });
+    await expect(signing).resolves.toBeNull();
     expect(
       (
         await db.accountInvitation.findUniqueOrThrow({
@@ -1946,6 +2025,7 @@ it("rechecks credentials after waiting on the account lock", async () => {
     ).toBeNull();
     const rotated = await db.user.findUniqueOrThrow({
       where: { id: account.id },
+      omit: { passwordHash: false },
     });
     expect(rotated.passwordHash).not.toBe(account.passwordHash);
     expect(rotated.sessionVersion).toBeGreaterThan(account.sessionVersion);
@@ -2077,7 +2157,10 @@ it("history-only credentials preserve the archived record until a separate expli
     code: code(),
   });
   await redeemAccountInvitation(db, { ...profile, ...invite, ...proof });
-  const account = await db.user.findUniqueOrThrow({ where: { email } });
+  const account = await db.user.findUniqueOrThrow({
+    where: { email },
+    omit: { passwordHash: false },
+  });
   expect(account).toMatchObject({
     tuteeMember: false,
     studentId: null,
@@ -2292,7 +2375,10 @@ it("a first valid verified-alias survey preserves canonical credentials and subm
   const invite = await surveyInvitation(alias, token);
   await redeemAccountInvitation(db, { ...profile, ...invite }, account.id);
   expect(
-    await db.user.findUniqueOrThrow({ where: { id: account.id } }),
+    await db.user.findUniqueOrThrow({
+      where: { id: account.id },
+      omit: { passwordHash: false },
+    }),
   ).toMatchObject({
     email,
     emailVerifiedAt: null,

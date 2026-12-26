@@ -13,6 +13,20 @@ export type LogMeta = Record<string, LogMetaValue>;
 
 const RESERVED_KEYS = new Set(["ts", "level", "component", "event"]);
 const MAX_STRING_META_LENGTH = 512;
+const SENSITIVE_META_KEY_RE =
+  /secret|token|password|passwd|cookie|authorization|credential|apikey|key/i;
+const POSTGRES_CREDENTIAL_RE = /postgres(?:ql)?:\/\/[^@\s]+@/gi;
+const BEARER_TOKEN_RE = /Bearer\s+\S+/gi;
+const REDACTED_VALUE = "[REDACTED]";
+
+function scrubLogString(value: string): string {
+  const scrubbed = value
+    .replace(POSTGRES_CREDENTIAL_RE, "postgresql://[REDACTED]@")
+    .replace(BEARER_TOKEN_RE, "Bearer [REDACTED]");
+  return scrubbed.length > MAX_STRING_META_LENGTH
+    ? scrubbed.slice(0, MAX_STRING_META_LENGTH)
+    : scrubbed;
+}
 
 /**
  * Extract safe, non-PII diagnostic metadata from an unknown error.
@@ -64,11 +78,12 @@ export function formatStructuredLog(
   if (meta) {
     for (const [key, value] of Object.entries(meta)) {
       if (value === undefined || RESERVED_KEYS.has(key)) continue;
+      if (SENSITIVE_META_KEY_RE.test(key)) {
+        entry[key] = REDACTED_VALUE;
+        continue;
+      }
       if (typeof value === "string") {
-        entry[key] =
-          value.length > MAX_STRING_META_LENGTH
-            ? value.slice(0, MAX_STRING_META_LENGTH)
-            : value;
+        entry[key] = scrubLogString(value);
       } else if (typeof value === "number") {
         if (Number.isFinite(value)) entry[key] = value;
       } else if (typeof value === "boolean" || value === null) {

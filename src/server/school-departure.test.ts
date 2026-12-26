@@ -101,11 +101,11 @@ it("rejects roster activation of retained-only corrected Tutor and Tutee sources
 
 it("records a retired source's factual return without restoring credentials, profiles or observation", async () => {
   const reader = await retiredDepartedSource();
-  const before = await db.user.findUniqueOrThrow({ where: { id: person } });
+  const before = await db.user.findUniqueOrThrow({ where: { id: person }, omit: { passwordHash: false } });
   await expect(requireParticipantSourceParticipation(db, "TUTOR", tutorId)).rejects.toMatchObject({ code: "FORBIDDEN" });
   expect((await caller(head).departure.state({ userId: person })).retired).toBe(true);
   await caller(head).departure.setState(change("RETURN", 2));
-  const original = await db.user.findUniqueOrThrow({ where: { id: person }, include: { schoolDeparture: true } });
+  const original = await db.user.findUniqueOrThrow({ where: { id: person }, include: { schoolDeparture: true }, omit: { passwordHash: false } });
   expect(original).toMatchObject({ mergedIntoId: viewer, tutorId: null, studentId: null,
     passwordHash: before.passwordHash, sessionVersion: before.sessionVersion,
     schoolDeparture: { reason: null, observerRevoked: true, revision: 3 } });

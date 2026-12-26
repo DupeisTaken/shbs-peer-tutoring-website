@@ -190,23 +190,34 @@ export const i18nRouter = createTRPCRouter({
             });
           }
           await lockEntity(tx, "i18n:languages");
-          const existing = await tx.language.findUnique({
-            where: { code: input.code },
+          const storedRows = await tx.language.findMany({
+            orderBy: [{ sortOrder: "asc" }, { code: "asc" }],
           });
-          if (existing) {
+          if (storedRows.some((row) => row.code === input.code)) {
             throw new TRPCError({
               code: "BAD_REQUEST",
               message: "That language already exists.",
             });
           }
-          const max = await tx.language.aggregate({
-            _max: { sortOrder: true },
-          });
+          const mergedCount = mergeLanguages(storedRows, {
+            includeDisabled: true,
+          }).length;
+          if (mergedCount >= 50) {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message: "Maximum of 50 languages reached.",
+            });
+          }
+          const maxSortOrder = storedRows.reduce<number | null>(
+            (acc, row) =>
+              acc === null || row.sortOrder > acc ? row.sortOrder : acc,
+            null,
+          );
           await tx.language.create({
             data: {
               code: input.code,
               label: input.label,
-              sortOrder: (max._max.sortOrder ?? 100) + 1,
+              sortOrder: (maxSortOrder ?? 100) + 1,
               builtIn: false,
               enabled: false,
             },

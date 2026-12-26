@@ -81,7 +81,7 @@ describe("security-headers", () => {
       `script-src 'self' 'nonce-${nonce}' 'strict-dynamic' https://o.alicdn.com`,
     );
     expect(directives).toContain("object-src 'none'");
-    expect(directives).toContain("base-uri 'self'");
+    expect(directives).toContain("base-uri 'none'");
     expect(directives).toContain("form-action 'self'");
     expect(directives).toContain("frame-ancestors 'none'");
     expect(directives).toContain("upgrade-insecure-requests");

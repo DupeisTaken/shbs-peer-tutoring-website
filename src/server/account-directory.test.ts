@@ -719,7 +719,10 @@ it("keeps combined historical ownership under the surviving directory account", 
   expect(retained.historyIdentityRevision).toBeGreaterThan(original.historyIdentityRevision);
   expect({ ...retained, personId: original.personId, historyIdentityRevision: original.historyIdentityRevision }).toEqual(original);
   expect(
-    await db.user.findUnique({ where: { id: pair.duplicateId } }),
+    await db.user.findUnique({
+      where: { id: pair.duplicateId },
+      omit: { passwordHash: false },
+    }),
   ).toMatchObject({ mergedIntoId: "person", passwordHash: null });
 });
 

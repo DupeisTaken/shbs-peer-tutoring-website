@@ -1,9 +1,8 @@
 import Link from "next/link";
 import { getTranslations } from "next-intl/server";
 
-import { auth } from "~/server/auth";
+import { checkRequestActorEligibility } from "~/server/auth/page-guards";
 import { db } from "~/server/db";
-import { accountPortalAccess } from "~/server/portal-access";
 import {
   getDashboardTriage,
   type DashboardTriageSummary,
@@ -92,20 +91,14 @@ export function DashboardNeedsAttentionSection({
  * and keep the hours/KPI hero first.
  */
 export async function renderDashboardNeedsAttention() {
-  const session = await auth();
-  if (!session?.user) return null;
-
-  const access = await accountPortalAccess(session.user.id);
-  if (!access.canReadManagement || access.managementReadOnly) return null;
-
-  const actor = await db.user.findUnique({
-    where: { id: session.user.id },
-    select: { role: true },
+  const eligibility = await checkRequestActorEligibility({
+    requireManagementWrite: true,
+    requireOnboardingComplete: true,
   });
-  if (!actor) return null;
+  if (!eligibility.ok) return null;
 
   const [summary, t] = await Promise.all([
-    getDashboardTriage(db, actor.role),
+    getDashboardTriage(db, eligibility.actor.role),
     getTranslations(),
   ]);
 

@@ -5,6 +5,46 @@ import {
   type SignedInLinkMap,
 } from "~/lib/signed-in-landing-links";
 
+const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
+const ALLOWED_HREF_PROTOCOLS = new Set(["https:", "http:", "mailto:"]);
+
+function isSafeRootRelativePath(value: string): boolean {
+  return (
+    value.startsWith("/") &&
+    !value.startsWith("//") &&
+    !value.includes("\\")
+  );
+}
+
+/**
+ * Strict URL allowlist shared by `<Markdown>` and `<ServerMarkdown>`:
+ * - For `img src` (`key === "src"`): allows only safe root-relative paths
+ *   (e.g. `/api/images/...`), blocking external hosts, protocol-relative URLs,
+ *   and non-path schemes.
+ * - For `a href` (`key === "href"` / other): allows `#...` fragments, safe
+ *   root-relative `/...` paths, and `https:`, `http:`, `mailto:` URLs, blocking
+ *   `//evil`, `javascript:`, `data:`, `irc:`, `xmpp:`, and control characters.
+ */
+export function markdownUrlTransform(url: string, key = "href"): string {
+  const trimmed = url.trim();
+  if (!trimmed || CONTROL_CHAR_RE.test(trimmed)) return "";
+  if (key === "src") {
+    return isSafeRootRelativePath(trimmed) ? trimmed : "";
+  }
+  if (trimmed.startsWith("#")) return trimmed;
+  if (isSafeRootRelativePath(trimmed)) return trimmed;
+  if (trimmed.startsWith("//") || trimmed.startsWith("\\")) return "";
+  try {
+    const parsed = new URL(trimmed);
+    if (ALLOWED_HREF_PROTOCOLS.has(parsed.protocol)) {
+      return trimmed;
+    }
+  } catch {
+    // Reject unrecognized or malformed URLs/schemes.
+  }
+  return "";
+}
+
 // Hoisting static element renderers avoids re-checking 14 inline JSX callbacks
 // against react-markdown's `Components` union on every render/typecheck pass.
 const STATIC_MARKDOWN_COMPONENTS: Components = {
@@ -39,15 +79,19 @@ const STATIC_MARKDOWN_COMPONENTS: Components = {
     />
   ),
   hr: () => <hr className="my-4 border-slate-200" />,
-  img: ({ node: _n, alt, ...p }) => (
-    // eslint-disable-next-line @next/next/no-img-element
-    <img
-      className="my-3 h-auto max-w-full rounded-lg border border-slate-200"
-      alt={alt ?? ""}
-      loading="lazy"
-      {...p}
-    />
-  ),
+  img: ({ node: _n, alt, src, ...p }) => {
+    if (!src) return null;
+    return (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        className="my-3 h-auto max-w-full rounded-lg border border-slate-200"
+        alt={alt ?? ""}
+        loading="lazy"
+        src={src}
+        {...p}
+      />
+    );
+  },
   blockquote: ({ node: _n, ...p }) => (
     <blockquote
       className="my-2 border-l-2 border-slate-200 pl-3 text-slate-600"
@@ -74,7 +118,10 @@ export function ServerMarkdown({
     children: linkChildren,
     ...p
   }) => {
-    const replacement = href ? resolveSignedInLink(href, signedInLinks) : null;
+    if (!href) {
+      return <span>{linkChildren}</span>;
+    }
+    const replacement = resolveSignedInLink(href, signedInLinks);
     if (replacement) {
       return (
         <a className="link" {...p} href={replacement.href}>
@@ -88,7 +135,7 @@ export function ServerMarkdown({
         target="_blank"
         rel="noopener noreferrer"
         {...p}
-        href={href ? shortSignupHref(href) : href}
+        href={shortSignupHref(href)}
       >
         {linkChildren}
       </a>
@@ -97,6 +144,7 @@ export function ServerMarkdown({
 
   return (
     <ReactMarkdown
+      urlTransform={markdownUrlTransform}
       components={{
         ...STATIC_MARKDOWN_COMPONENTS,
         a: linkRenderer,

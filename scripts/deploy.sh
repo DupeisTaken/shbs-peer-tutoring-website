@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Zero-downtime blue/green deployment helper for single-VPS Docker Compose.
 # Usage:
-#   bash scripts/deploy.sh <image-ref> [--allow-mutable] [--allow-schema-ahead] [--skip-backup] [--skip-storage-check] [--skip-memory-check] [--storage-peak-gib <N>]
+#   bash scripts/deploy.sh <image-ref> [--allow-mutable] [--allow-schema-ahead] [--skip-backup] [--skip-storage-check] [--skip-memory-check] [--skip-attestation-verify] [--storage-peak-gib <N>]
 #   bash scripts/deploy.sh --rollback [--force-across-migrations] [--skip-memory-check]
 set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$PROJECT_DIR"
+umask 077
 
 usage() {
   cat >&2 <<'EOF'
@@ -22,62 +23,79 @@ Options:
   --skip-backup               Skip the pre-deploy backup when pending Prisma migrations are detected
   --skip-storage-check        Skip scripts/check-storage-capacity.sh preflight
   --skip-memory-check         Skip host physical MemAvailable headroom preflight
+  --skip-attestation-verify   Skip gh attestation verify even when DEPLOY_VERIFY_ATTESTATION=1
   --storage-peak-gib <N>      Peak GiB headroom budget passed to check-storage-capacity.sh (default: 4)
 EOF
 }
 
-HAS_OPS_METRICS_TOKEN=0
-OPS_METRICS_TOKEN_ERROR_REASON=""
-
-# Safely load selected non-secret keys from .env without executing shell code.
+# Safely load selected deployment and DB role keys from .env without executing shell code.
 # Records only whether .env defines a non-empty literal OPS_METRICS_TOKEN (matching
 # what Docker Compose env_file: [.env] injects into containers); never exports its value.
-parse_env_file() {
-  local file="$1" line key raw value trimmed_raw quote_style dd='$$' unescaped_check loaded_keys=" "
+HAS_OPS_METRICS_TOKEN=0
+OPS_METRICS_TOKEN_ERROR_REASON=""
+PARSED_ENV_VALUE=""
+PARSED_ENV_QUOTE_STYLE=""
+
+parse_env_value() {
+  local raw="$1" value="" trimmed_raw=""
   local sq="'"
   local re_ansi_quoted='^[[:space:]]*\$'"${sq}"'(([^'"${sq}"'\]|\\.)*)'"${sq}"'[[:space:]]*(#.*)?$'
   local re_single_quoted='^[[:space:]]*'"${sq}"'([^'"${sq}"']*)'"${sq}"'[[:space:]]*(#.*)?$'
   local re_double_quoted='^[[:space:]]*"(([^"\]|\\.)*)"[[:space:]]*(#.*)?$'
   local re_inline_comment='^(.*)[[:space:]]+#.*$'
+
+  PARSED_ENV_VALUE=""
+  PARSED_ENV_QUOTE_STYLE="unquoted"
+
+  if [[ "$raw" =~ $re_ansi_quoted ]]; then
+    PARSED_ENV_QUOTE_STYLE="ansi"
+    value="${BASH_REMATCH[1]}"
+    value="${value//\\n/$'\n'}"
+    value="${value//\\r/$'\r'}"
+    value="${value//\\\'/\'}"
+    value="${value//\\\\/\\}"
+  elif [[ "$raw" =~ $re_single_quoted ]]; then
+    PARSED_ENV_QUOTE_STYLE="single"
+    value="${BASH_REMATCH[1]}"
+  elif [[ "$raw" =~ $re_double_quoted ]]; then
+    PARSED_ENV_QUOTE_STYLE="double"
+    value="${BASH_REMATCH[1]}"
+  else
+    trimmed_raw="${raw#"${raw%%[![:space:]]*}"}"
+    if [[ "$trimmed_raw" == \"* || "$trimmed_raw" == \'* || "$trimmed_raw" == \$\'* ]]; then
+      PARSED_ENV_QUOTE_STYLE="invalid"
+      return 1
+    fi
+    if [[ "$trimmed_raw" == \#* ]]; then
+      value=""
+    else
+      value="$trimmed_raw"
+      while [[ "$value" =~ $re_inline_comment ]]; do
+        value="${BASH_REMATCH[1]}"
+      done
+      value="${value%"${value##*[![:space:]]}"}"
+    fi
+  fi
+  PARSED_ENV_VALUE="$value"
+  return 0
+}
+
+parse_env_file() {
+  local file="$1" line key raw value dd='$$' unescaped_check loaded_keys=" "
   while IFS= read -r line || [[ -n "$line" ]]; do
     line="${line%$'\r'}"
     [[ "$line" =~ ^[[:space:]]*($|#) ]] && continue
-    if [[ "$line" =~ ^[[:space:]]*(export[[:space:]]+)?(OPS_METRICS_TOKEN|BACKUP_DIR|DOMAIN|POSTGRES_DB|DEPLOY_[A-Z0-9_]+)=(.*)$ ]]; then
+    if [[ "$line" =~ ^[[:space:]]*(export[[:space:]]+)?(OPS_METRICS_TOKEN|BACKUP_DIR|DOMAIN|POSTGRES_DB|POSTGRES_USER|POSTGRES_PASSWORD|POSTGRES_APP_USER|POSTGRES_APP_PASSWORD|DEPLOY_[A-Z0-9_]+)[[:space:]]*=[[:space:]]*(.*)$ ]]; then
       key="${BASH_REMATCH[2]}"
       raw="${BASH_REMATCH[3]}"
-      quote_style="unquoted"
-      if [[ "$raw" =~ $re_ansi_quoted ]]; then
-        quote_style="ansi"
-        value="${BASH_REMATCH[1]}"
-        value="${value//\\n/$'\n'}"
-        value="${value//\\r/$'\r'}"
-        value="${value//\\\'/\'}"
-        value="${value//\\\\/\\}"
-      elif [[ "$raw" =~ $re_single_quoted ]]; then
-        quote_style="single"
-        value="${BASH_REMATCH[1]}"
-      elif [[ "$raw" =~ $re_double_quoted ]]; then
-        quote_style="double"
-        value="${BASH_REMATCH[1]}"
-      else
-        trimmed_raw="${raw#"${raw%%[![:space:]]*}"}"
-        if [[ "$trimmed_raw" == \"* || "$trimmed_raw" == \'* || "$trimmed_raw" == \$\'* ]]; then
-          if [[ "$key" == "OPS_METRICS_TOKEN" ]]; then
-            HAS_OPS_METRICS_TOKEN=0
-            OPS_METRICS_TOKEN_ERROR_REASON=""
-          fi
-          continue
-        fi
-        value="$raw"
-        while [[ "$value" =~ $re_inline_comment ]]; do
-          value="${BASH_REMATCH[1]}"
-        done
-        value="${value#"${value%%[![:space:]]*}"}"
-        value="${value%"${value##*[![:space:]]}"}"
-      fi
       if [[ "$key" == "OPS_METRICS_TOKEN" ]]; then
         OPS_METRICS_TOKEN_ERROR_REASON=""
-        if [[ "$quote_style" != "single" ]]; then
+        if ! parse_env_value "$raw"; then
+          HAS_OPS_METRICS_TOKEN=0
+          continue
+        fi
+        value="$PARSED_ENV_VALUE"
+        if [[ "$PARSED_ENV_QUOTE_STYLE" != "single" ]]; then
           # Docker Compose interpolates $VAR / ${...} in unquoted and double-quoted
           # .env values (only $$ is an escaped literal $). Reject unescaped $ so
           # unset/empty interpolations cannot bypass preflight and fail readiness
@@ -96,6 +114,10 @@ parse_env_file() {
         fi
         continue
       fi
+      if ! parse_env_value "$raw"; then
+        continue
+      fi
+      value="$PARSED_ENV_VALUE"
       # Preserve explicit environment overrides passed by the caller while
       # retaining last-line-wins within .env.
       if [[ -z "${!key+x}" || "$loaded_keys" == *" ${key} "* ]]; then
@@ -110,7 +132,27 @@ parse_env_file() {
 }
 
 if [[ -f .env ]]; then
+  if command -v stat >/dev/null 2>&1; then
+    env_mode="$(stat -c '%a' .env 2>/dev/null || stat -f '%Lp' .env 2>/dev/null || true)"
+    if [[ "$env_mode" =~ ^[0-7]{3,4}$ ]] && (( (8#${env_mode} & 8#077) != 0 )); then
+      echo "[deploy] Warning: .env permissions are ${env_mode}; tighten with 'chmod 600 .env'." >&2
+    fi
+  fi
   parse_env_file .env
+fi
+
+if [[ "${POSTGRES_PASSWORD:-}" == "password" ]]; then
+  echo "[deploy] Refusing default POSTGRES_PASSWORD=password in production." >&2
+  exit 1
+fi
+
+if [[ -n "${POSTGRES_APP_USER:-}" && -z "${POSTGRES_APP_PASSWORD:-}" ]]; then
+  echo "[deploy] Incomplete least-privilege DB role config: POSTGRES_APP_USER is set without POSTGRES_APP_PASSWORD." >&2
+  exit 1
+fi
+if [[ -z "${POSTGRES_APP_USER:-}" && -n "${POSTGRES_APP_PASSWORD:-}" ]]; then
+  echo "[deploy] Incomplete least-privilege DB role config: POSTGRES_APP_PASSWORD is set without POSTGRES_APP_USER." >&2
+  exit 1
 fi
 
 IMAGE_REF=""
@@ -121,7 +163,9 @@ FORCE_ACROSS_MIGRATIONS=0
 SKIP_BACKUP=0
 SKIP_STORAGE_CHECK=0
 SKIP_MEMORY_CHECK=0
+SKIP_ATTESTATION_VERIFY=0
 STORAGE_PEAK_GIB="${DEPLOY_STORAGE_PEAK_GIB:-4}"
+DEPLOY_VERIFY_ATTESTATION="${DEPLOY_VERIFY_ATTESTATION:-0}"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -151,6 +195,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --skip-memory-check)
       SKIP_MEMORY_CHECK=1
+      shift
+      ;;
+    --skip-attestation-verify)
+      SKIP_ATTESTATION_VERIFY=1
       shift
       ;;
     --storage-peak-gib)
@@ -385,6 +433,10 @@ elif [[ -n "${DOMAIN:-}" ]]; then
 else
   VERIFY_URL="http://127.0.0.1/api/trpc/health"
 fi
+if [[ ! "$VERIFY_URL" =~ ^https?://[^[:space:][:cntrl:]]+$ ]]; then
+  echo "[deploy] VERIFY_URL must start with http:// or https:// and contain no whitespace or control characters." >&2
+  exit 1
+fi
 
 # 2. Acquire atomic fail-closed deploy mutex across slot selection, DDL migration, and cutover.
 if ! (umask 077 && mkdir -m 700 -- "$DEPLOY_LOCK_DIR") 2>/dev/null; then
@@ -469,13 +521,15 @@ resolve_existing_path() {
 print_bluegreen_transition_instructions() {
   printf '%s\n' >&2 \
     "[deploy] One-time transition from single-slot Compose to blue/green:" \
-    "[deploy]   1. Confirm legacy 'app' is serving traffic (docker compose ps), then seed .caddy-state/upstream.caddy:" \
+    "[deploy]   1. Confirm legacy 'app' is serving traffic (docker compose ps) and reconcile segmented networks ('edge'/'backend'):" \
+    "[deploy]        docker compose up -d db app" \
+    "[deploy]   2. Seed .caddy-state/upstream.caddy:" \
     "[deploy]        mkdir -p -m 755 .caddy-state" \
     "[deploy]        printf 'reverse_proxy app:3000 {\n\timport proxy_common\n}\n' > .caddy-state/upstream.caddy" \
     "[deploy]        chmod 644 .caddy-state/upstream.caddy" \
-    "[deploy]   2. Recreate Caddy with docker-compose.bluegreen.yml (brief one-time proxy restart):" \
+    "[deploy]   3. Recreate Caddy with docker-compose.bluegreen.yml (brief one-time proxy restart):" \
     "[deploy]        docker compose -f docker-compose.yml -f docker-compose.bluegreen.yml up -d --no-deps --force-recreate caddy" \
-    "[deploy]   3. Re-run:" \
+    "[deploy]   4. Re-run:" \
     "[deploy]        bash scripts/deploy.sh ${IMAGE_REF:-<image-ref>}"
 }
 
@@ -711,6 +765,112 @@ if ! verify_caddy_live_alignment; then
   exit 1
 fi
 
+extract_image_repo() {
+  local ref="$1"
+  ref="${ref%%@*}"
+  local last_segment="${ref##*/}"
+  if [[ "$last_segment" == *:* ]]; then
+    ref="${ref%:*}"
+  fi
+  printf '%s' "$ref"
+}
+
+normalize_image_repo() {
+  local repo="$1"
+  local registry="" rest=""
+  if [[ "$repo" == */* ]]; then
+    local first="${repo%%/*}"
+    if [[ "$first" == *.* || "$first" == *:* || "$first" == "localhost" ]]; then
+      registry="$first"
+      rest="${repo#*/}"
+    else
+      registry="docker.io"
+      rest="$repo"
+    fi
+  else
+    registry="docker.io"
+    rest="library/${repo}"
+  fi
+  if [[ "$registry" == "index.docker.io" || "$registry" == "registry-1.docker.io" ]]; then
+    registry="docker.io"
+  fi
+  if [[ "$registry" == "docker.io" && "$rest" != */* ]]; then
+    rest="library/${rest}"
+  fi
+  printf '%s/%s' "$registry" "$rest"
+}
+
+extract_pull_digest() {
+  local pull_out="$1"
+  local line found=""
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line%$'\r'}"
+    if [[ "$line" =~ ^[[:space:]]*Digest:[[:space:]]*(sha256:[0-9a-fA-F]{64})[[:space:]]*$ ]]; then
+      found="${BASH_REMATCH[1]}"
+    fi
+  done <<< "$pull_out"
+  printf '%s' "$found"
+}
+
+resolve_pulled_digest() {
+  local ref="$1"
+  local pull_out="${2:-}"
+  if [[ "$ref" =~ ^[^[:space:]]+@sha256:[0-9a-fA-F]{64}$ ]]; then
+    printf '%s' "$ref"
+    return 0
+  fi
+
+  local repo_part pull_digest
+  repo_part="$(extract_image_repo "$ref")"
+  pull_digest="$(extract_pull_digest "$pull_out")"
+  if [[ -n "$pull_digest" ]]; then
+    printf '%s@%s' "$repo_part" "$pull_digest"
+    return 0
+  fi
+
+  local requested_repo
+  requested_repo="$(normalize_image_repo "$repo_part")"
+
+  local digests=""
+  if ! digests="$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' -- "$ref" 2>/dev/null)"; then
+    return 1
+  fi
+
+  local entry entry_repo entry_digest entry_digest_lc
+  local matched_entry="" matched_digest="" ambiguous=0
+  while IFS= read -r entry || [[ -n "$entry" ]]; do
+    entry="${entry%$'\r'}"
+    [[ "$entry" =~ ^([^[:space:]]+)@(sha256:[0-9a-fA-F]{64})$ ]] || continue
+    entry_repo="$(normalize_image_repo "${BASH_REMATCH[1]}")"
+    entry_digest="${BASH_REMATCH[2]}"
+    if (( BASH_VERSINFO[0] >= 4 )); then
+      entry_digest_lc="${entry_digest,,}"
+    else
+      entry_digest_lc="$entry_digest"
+    fi
+    if [[ "$entry_repo" == "$requested_repo" ]]; then
+      if [[ -z "$matched_digest" ]]; then
+        matched_entry="$entry"
+        matched_digest="$entry_digest_lc"
+      elif [[ "$entry_digest_lc" != "$matched_digest" ]]; then
+        ambiguous=1
+      fi
+    fi
+  done <<< "$digests"
+
+  if (( ambiguous == 1 )); then
+    echo "[deploy] Ambiguous RepoDigests for '${ref}': multiple distinct @sha256: digests match '${requested_repo}'. Pass an explicit '@sha256:<64-hex>' image reference." >&2
+    return 2
+  fi
+
+  if [[ -n "$matched_entry" ]]; then
+    printf '%s' "$matched_entry"
+    return 0
+  fi
+
+  return 1
+}
+
 detect_active_slot() {
   if [[ -n "$CADDY_LIVE_SLOT" ]]; then
     printf '%s' "$CADDY_LIVE_SLOT"
@@ -924,6 +1084,7 @@ if (( ROLLBACK_MODE == 1 )); then
     exit 1
   fi
   IMAGE_REF="${LEDGER_PREVIOUS_IMAGE:-$LEDGER_PREVIOUS_IMAGE_ID}"
+  RESOLVED_IMAGE_REF="$IMAGE_REF"
   TARGET_IMAGE_PIN="$LEDGER_PREVIOUS_IMAGE_ID"
   TARGET_SLOT="$LEDGER_PREVIOUS_SLOT"
   PREVIOUS_SLOT="$ACTIVE_SLOT"
@@ -937,11 +1098,50 @@ else
     bash "$PROJECT_DIR/scripts/check-storage-capacity.sh" "$DEPLOY_STORAGE_CHECK_DIR" "$STORAGE_PEAK_GIB"
   fi
 
-  # 4. Pull target image and resolve its local immutable image ID.
+  # 4. Pull target image, resolve exact immutable @sha256: RepoDigest, optionally verify SLSA attestation, and pin local immutable image ID.
   write_deploy_lock_owner "pull"
   echo "[deploy] Pulling image ${IMAGE_REF}..."
-  docker pull -- "$IMAGE_REF"
-  TARGET_IMAGE_PIN="$(inspect_local_image_id "$IMAGE_REF")"
+  PULL_OUT=""
+  PULL_RC=0
+  PULL_OUT="$(docker pull -- "$IMAGE_REF" 2>&1)" || PULL_RC=$?
+  if [[ -n "$PULL_OUT" ]]; then
+    printf '%s\n' "$PULL_OUT"
+  fi
+  if (( PULL_RC != 0 )); then
+    exit "$PULL_RC"
+  fi
+
+  RESOLVED_IMAGE_REF=""
+  RESOLVE_RC=0
+  RESOLVED_IMAGE_REF="$(resolve_pulled_digest "$IMAGE_REF" "$PULL_OUT")" || RESOLVE_RC=$?
+  if (( RESOLVE_RC != 0 )); then
+    if (( RESOLVE_RC != 2 )); then
+      echo "[deploy] Failed to resolve immutable @sha256: RepoDigest for pulled image '${IMAGE_REF}'." >&2
+    fi
+    exit 1
+  fi
+  echo "[deploy] Resolved pulled image digest: ${RESOLVED_IMAGE_REF}"
+
+  if [[ "$DEPLOY_VERIFY_ATTESTATION" == "1" ]] && (( SKIP_ATTESTATION_VERIFY == 0 )); then
+    if ! command -v gh >/dev/null 2>&1; then
+      echo "[deploy] DEPLOY_VERIFY_ATTESTATION=1 requires gh CLI on PATH (or pass --skip-attestation-verify)." >&2
+      exit 1
+    fi
+    ATTEST_REPO="${DEPLOY_GITHUB_REPO:-}"
+    if [[ -z "$ATTEST_REPO" && "$RESOLVED_IMAGE_REF" =~ ^ghcr\.io/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)@sha256:[0-9a-fA-F]{64}$ ]]; then
+      ATTEST_REPO="${BASH_REMATCH[1]}"
+    fi
+    if [[ ! "$ATTEST_REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+      echo "[deploy] DEPLOY_VERIFY_ATTESTATION=1 requires DEPLOY_GITHUB_REPO (owner/repo)." >&2
+      exit 1
+    fi
+    echo "[deploy] Verifying SLSA build provenance attestation for ${RESOLVED_IMAGE_REF}..."
+    gh attestation verify "oci://${RESOLVED_IMAGE_REF}" \
+      --repo "$ATTEST_REPO" \
+      --signer-workflow "${ATTEST_REPO}/.github/workflows/docker-build.yml"
+  fi
+
+  TARGET_IMAGE_PIN="$(inspect_local_image_id "$RESOLVED_IMAGE_REF")"
   if [[ -z "$TARGET_IMAGE_PIN" ]]; then
     echo "[deploy] Failed to resolve local immutable image ID for '${IMAGE_REF}' after pull; aborting fail-closed." >&2
     exit 1
@@ -1399,6 +1599,8 @@ MIGRATION_STATE_STATUS=""
 MIGRATION_STATE_HASH=""
 MIGRATION_STATE_JSON=""
 
+MIGRATE_DB_ENV_ARGS=()
+
 run_migration_state_check() {
   local checker_file="$PROJECT_DIR/scripts/check-migration-state.mjs"
   local service_for_check="$TARGET_SLOT"
@@ -1419,6 +1621,7 @@ run_migration_state_check() {
   out="$(
     docker compose "${check_compose[@]}" run --rm -T --pull never --no-deps --entrypoint node \
       -e SKIP_MIGRATIONS=1 \
+      "${MIGRATE_DB_ENV_ARGS[@]+"${MIGRATE_DB_ENV_ARGS[@]}"}" \
       "$service_for_check" --input-type=module - < "$checker_file"
   )" || rc=$?
 
@@ -1500,13 +1703,200 @@ collect_sanitized_ddl_diagnostics() {
 APPLIED_MIGRATIONS_THIS_DEPLOY=0
 DEPLOY_BACKUP_HOLD_PATH=""
 
+# 5a. Ensure existing running `db` and `caddy` containers are attached to Compose's
+# segmented `backend` and `edge` networks before running `--no-deps` migrations or
+# starting the new slot (preserves legacy `default` attachment for zero-downtime upgrade).
+LEGACY_NETWORK_BRIDGED=0
+
+validate_compose_network() {
+  local expected_net="$1"
+  local project="$2"
+  local net_key="$3"
+  local is_internal="$4"
+
+  local net_meta=""
+  if ! net_meta="$(docker network inspect --format '{{.Internal}}|{{index .Labels "com.docker.compose.project"}}|{{index .Labels "com.docker.compose.network"}}' "$expected_net" 2>/dev/null)"; then
+    return 1
+  fi
+  net_meta="${net_meta%$'\r'}"
+
+  local actual_internal="${net_meta%%|*}"
+  local rest="${net_meta#*|}"
+  local actual_project="${rest%%|*}"
+  local actual_net_key="${rest#*|}"
+  if [[ "$actual_project" == "<no value>" ]]; then actual_project=""; fi
+  if [[ "$actual_net_key" == "<no value>" ]]; then actual_net_key=""; fi
+
+  if [[ "$is_internal" == "1" && "$actual_internal" != "true" ]]; then
+    echo "[deploy] Compose network '${expected_net}' is not marked internal (Internal=${actual_internal:-<empty>}); refusing to use it for '${net_key}'." >&2
+    return 2
+  fi
+  if [[ -n "$project" && "$actual_project" != "$project" ]]; then
+    echo "[deploy] Compose network '${expected_net}' label com.docker.compose.project='${actual_project:-<missing>}' does not match expected project '${project}'." >&2
+    return 2
+  fi
+  if [[ -n "$project" && "$actual_net_key" != "$net_key" ]]; then
+    echo "[deploy] Compose network '${expected_net}' label com.docker.compose.network='${actual_net_key:-<missing>}' does not match expected network '${net_key}'." >&2
+    return 2
+  fi
+  return 0
+}
+
+ensure_service_on_compose_network() {
+  local service="$1"
+  local net_key="$2"
+  local is_internal="$3"
+
+  local cid_raw="" cid=""
+  cid_raw="$(docker compose "${COMPOSE_ARGS[@]}" ps --status running -q "$service" 2>/dev/null || true)"
+  IFS= read -r cid <<< "$cid_raw" || true
+  cid="${cid%$'\r'}"
+  if [[ -z "$cid" ]]; then
+    echo "[deploy] Running '${service}' container not found; ensure the stack is up (e.g. 'docker compose up -d ${service}') before deploying." >&2
+    return 1
+  fi
+
+  local net_info=""
+  if ! net_info="$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}}|{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' "$cid" 2>/dev/null)"; then
+    echo "[deploy] Failed to inspect networks on running '${service}' container (${cid})." >&2
+    return 1
+  fi
+  net_info="${net_info%$'\r'}"
+
+  local project="${net_info%%|*}"
+  if [[ "$project" == "<no value>" ]]; then
+    project=""
+  fi
+  if [[ -z "$project" ]]; then
+    echo "[deploy] Running '${service}' container (${cid}) is missing label com.docker.compose.project; refusing to reconcile ambiguous bare '${net_key}' network." >&2
+    return 1
+  fi
+  local attached=" ${net_info#*|} "
+  local expected_net="${project}_${net_key}"
+
+  local validate_rc=0
+  validate_compose_network "$expected_net" "$project" "$net_key" "$is_internal" || validate_rc=$?
+  if (( validate_rc == 2 )); then
+    return 1
+  fi
+
+  if [[ "$attached" == *" ${expected_net} "* ]]; then
+    if (( validate_rc != 0 )); then
+      echo "[deploy] Failed to inspect existing Compose network '${expected_net}' for '${service}' (${cid})." >&2
+      return 1
+    fi
+    return 0
+  fi
+
+  echo "[deploy] Bridging legacy container networking: attaching '${service}' (${cid}) to Compose network '${expected_net}'..."
+  if (( validate_rc != 0 )); then
+    local -a create_args=(network create)
+    if [[ "$is_internal" == "1" ]]; then
+      create_args+=(--internal)
+    fi
+    create_args+=(--label "com.docker.compose.project=${project}" --label "com.docker.compose.network=${net_key}")
+    create_args+=("$expected_net")
+    if ! docker "${create_args[@]}" >/dev/null; then
+      echo "[deploy] Failed to create Compose network '${expected_net}'. Reconcile stack networks with 'docker compose up -d db' before deploying." >&2
+      return 1
+    fi
+  fi
+
+  if ! docker network connect --alias "$service" "$expected_net" "$cid"; then
+    echo "[deploy] Failed to attach '${service}' (${cid}) to '${expected_net}'. Reconcile stack networks with 'docker compose up -d db' before deploying." >&2
+    return 1
+  fi
+  LEGACY_NETWORK_BRIDGED=1
+  return 0
+}
+
+reconcile_compose_networks() {
+  ensure_service_on_compose_network db backend 1 || return 1
+  ensure_service_on_compose_network caddy edge 0 || return 1
+}
+
+reconcile_compose_networks
+
+# 5b. Reconcile opt-in least-privilege non-superuser PostgreSQL runtime role (POSTGRES_APP_USER).
+# Migrations continue using POSTGRES_USER while the app container connects as POSTGRES_APP_USER.
+reconcile_app_role() {
+  if [[ -n "${POSTGRES_APP_USER:-}" && -z "${POSTGRES_APP_PASSWORD:-}" ]]; then
+    echo "[deploy] Incomplete least-privilege DB role config: POSTGRES_APP_USER is set without POSTGRES_APP_PASSWORD." >&2
+    return 1
+  fi
+  if [[ -z "${POSTGRES_APP_USER:-}" && -n "${POSTGRES_APP_PASSWORD:-}" ]]; then
+    echo "[deploy] Incomplete least-privilege DB role config: POSTGRES_APP_PASSWORD is set without POSTGRES_APP_USER." >&2
+    return 1
+  fi
+  if [[ -z "${POSTGRES_APP_USER:-}" || "${POSTGRES_APP_USER}" == "${POSTGRES_USER:-}" ]]; then
+    return 0
+  fi
+  if [[ -z "${POSTGRES_USER:-}" || -z "${POSTGRES_DB:-}" ]]; then
+    echo "[deploy] POSTGRES_APP_USER requires POSTGRES_USER and POSTGRES_DB in .env." >&2
+    return 1
+  fi
+  if [[ ! "$POSTGRES_APP_USER" =~ ^[a-z_][a-z0-9_]{0,62}$ ]]; then
+    echo "[deploy] POSTGRES_APP_USER must be a valid lowercase PostgreSQL identifier." >&2
+    return 1
+  fi
+  if [[ "$POSTGRES_DB" == *\"* || "$POSTGRES_DB" =~ [[:cntrl:]] ]]; then
+    echo "[deploy] POSTGRES_DB contains invalid identifier characters." >&2
+    return 1
+  fi
+  if [[ "$POSTGRES_APP_PASSWORD" =~ [[:cntrl:]] || "$POSTGRES_APP_PASSWORD" == *'$role_reconcile$'* ]]; then
+    echo "[deploy] POSTGRES_APP_PASSWORD contains disallowed characters." >&2
+    return 1
+  fi
+  local escaped_pw="${POSTGRES_APP_PASSWORD//\'/\'\'}"
+  echo "[deploy] Reconciling least-privilege PostgreSQL runtime role '${POSTGRES_APP_USER}'..."
+  # Pipe SQL over stdin so POSTGRES_APP_PASSWORD never appears on host docker/psql argv.
+  docker compose "${COMPOSE_ARGS[@]}" exec -T db \
+    psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" >/dev/null <<EOF
+DO \$role_reconcile\$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${POSTGRES_APP_USER}') THEN
+    EXECUTE format('CREATE ROLE %I LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT PASSWORD %L', '${POSTGRES_APP_USER}', '${escaped_pw}');
+  ELSE
+    EXECUTE format('ALTER ROLE %I WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT PASSWORD %L', '${POSTGRES_APP_USER}', '${escaped_pw}');
+  END IF;
+END
+\$role_reconcile\$;
+GRANT CONNECT ON DATABASE "${POSTGRES_DB}" TO "${POSTGRES_APP_USER}";
+GRANT USAGE ON SCHEMA public TO "${POSTGRES_APP_USER}";
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO "${POSTGRES_APP_USER}";
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO "${POSTGRES_APP_USER}";
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO "${POSTGRES_APP_USER}";
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO "${POSTGRES_APP_USER}";
+DO \$audit_grants\$
+BEGIN
+  IF to_regclass('public."AuditLog"') IS NOT NULL THEN
+    REVOKE UPDATE, DELETE, TRUNCATE ON TABLE public."AuditLog" FROM "${POSTGRES_APP_USER}";
+    GRANT SELECT, INSERT ON TABLE public."AuditLog" TO "${POSTGRES_APP_USER}";
+    GRANT UPDATE (undone, "undoneAt") ON TABLE public."AuditLog" TO "${POSTGRES_APP_USER}";
+  END IF;
+  IF to_regprocedure('public.lock_audit_log_for_account_deletion()') IS NOT NULL THEN
+    GRANT EXECUTE ON FUNCTION public.lock_audit_log_for_account_deletion() TO "${POSTGRES_APP_USER}";
+  END IF;
+END
+\$audit_grants\$;
+EOF
+}
+
+reconcile_app_role
+
+MIGRATE_DB_ENV_ARGS=()
+if [[ -n "${POSTGRES_APP_USER:-}" && "${POSTGRES_APP_USER}" != "${POSTGRES_USER:-}" && -n "${POSTGRES_USER:-}" && -n "${POSTGRES_PASSWORD:-}" && -n "${POSTGRES_DB:-}" ]]; then
+  export DATABASE_URL="postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}"
+  MIGRATE_DB_ENV_ARGS=(-e DATABASE_URL)
+fi
+
 # 6. Pre-cutover migration check, pre-deploy backup + .hold, and bounded-lock migrate deploy.
 write_deploy_lock_owner "migration-check"
 if ! check_host_memory_headroom "migration check"; then
   exit 1
 fi
 
-echo "[deploy] Checking database migration state against ${IMAGE_REF}..."
+echo "[deploy] Checking database migration state against ${RESOLVED_IMAGE_REF}..."
 if ! run_migration_state_check; then
   exit 1
 fi
@@ -1517,9 +1907,9 @@ case "$MIGRATION_STATE_STATUS" in
     ;;
   SCHEMA_AHEAD)
     if (( ROLLBACK_MODE == 1 && FORCE_ACROSS_MIGRATIONS == 1 )) || (( ROLLBACK_MODE == 0 && ALLOW_SCHEMA_AHEAD == 1 )); then
-      echo "[deploy] Database schema is ahead of ${IMAGE_REF}; continuing per explicit override (skipping DDL)."
+      echo "[deploy] Database schema is ahead of ${RESOLVED_IMAGE_REF}; continuing per explicit override (skipping DDL)."
     else
-      echo "[deploy] Database schema is ahead of ${IMAGE_REF} (SCHEMA_AHEAD); refusing deploy without --allow-schema-ahead (or --force-across-migrations for --rollback)." >&2
+      echo "[deploy] Database schema is ahead of ${RESOLVED_IMAGE_REF} (SCHEMA_AHEAD); refusing deploy without --allow-schema-ahead (or --force-across-migrations for --rollback)." >&2
       printf '%s\n' "$MIGRATION_STATE_JSON" >&2
       exit 1
     fi
@@ -1561,7 +1951,7 @@ case "$MIGRATION_STATE_STATUS" in
 
       # Fail closed: require exact published archive path and 64-hex SHA-256 digest.
       if [[ -n "$PUBLISHED_ARCHIVE" && -n "$PUBLISHED_SHA256" && -f "$PUBLISHED_ARCHIVE" && ! -L "$PUBLISHED_ARCHIVE" ]]; then
-        if ! printf 'Pre-deploy migration hold for %s\n' "$IMAGE_REF" > "${PUBLISHED_ARCHIVE}.hold"; then
+        if ! printf 'Pre-deploy migration hold for %s\n' "$RESOLVED_IMAGE_REF" > "${PUBLISHED_ARCHIVE}.hold"; then
           echo "[deploy] Failed to write recovery hold marker ${PUBLISHED_ARCHIVE}.hold; aborting before DDL." >&2
           exit 1
         fi
@@ -1586,7 +1976,7 @@ case "$MIGRATION_STATE_STATUS" in
       exit 1
     fi
     BACKUP_LOCK_HELD=1
-    printf 'owner=deploy pid=%s boot_id=%s started_epoch=%s image=%s\n' "$$" "$BOOT_ID" "$START_EPOCH" "$IMAGE_REF" > "$LOCK_DIR/owner"
+    printf 'owner=deploy pid=%s boot_id=%s started_epoch=%s image=%s\n' "$$" "$BOOT_ID" "$START_EPOCH" "$RESOLVED_IMAGE_REF" > "$LOCK_DIR/owner"
 
     # Re-verify published backup archive, hold marker, and SHA-256 digest under .backup.lock before DDL.
     if (( SKIP_BACKUP == 0 )); then
@@ -1630,6 +2020,7 @@ case "$MIGRATION_STATE_STATUS" in
       MIGRATE_OUT="$(
         docker compose "${COMPOSE_ARGS[@]}" run --rm --pull never --no-deps --entrypoint "" \
           -e SKIP_MIGRATIONS=1 \
+          "${MIGRATE_DB_ENV_ARGS[@]+"${MIGRATE_DB_ENV_ARGS[@]}"}" \
           -e "PRISMA_MIGRATE_PGOPTIONS=${MIGRATE_PGOPTIONS}" \
           -e "PRISMA_MIGRATE_APPLICATION_NAME=shbs-deploy-migrate" \
           "$TARGET_SLOT" node node_modules/prisma/build/index.js migrate deploy 2>&1
@@ -1679,6 +2070,7 @@ case "$MIGRATION_STATE_STATUS" in
       echo "[deploy] Post-DDL migration verification did not confirm UP_TO_DATE (got ${MIGRATION_STATE_STATUS:-<empty>}); aborting before cutover." >&2
       exit 1
     fi
+    reconcile_app_role
     APPLIED_MIGRATIONS_THIS_DEPLOY=1
     release_backup_lock
     ;;
@@ -1700,6 +2092,9 @@ if ! check_host_memory_headroom "starting ${TARGET_SLOT}"; then
 fi
 
 write_deploy_lock_owner "start-slot"
+if (( HAS_OPS_METRICS_TOKEN == 0 )); then
+  echo "[deploy] Warning: OPS_METRICS_TOKEN is unset in .env; Next.js 16 production populates x-forwarded-for on loopback requests and fails closed (404) on unauthenticated /api/internal/status probes. Configure a 32+ char OPS_METRICS_TOKEN in .env." >&2
+fi
 echo "[deploy] Starting target slot ${TARGET_SLOT} (SKIP_MIGRATIONS=1)..."
 if [[ "$TARGET_SLOT" == "app" ]]; then
   SKIP_MIGRATIONS=1 docker compose -f "$PROJECT_DIR/docker-compose.yml" up -d --pull never --no-deps --no-build --force-recreate app
@@ -1811,7 +2206,8 @@ write_upstream_caddy() {
   if ! validate_state_file_path "$UPSTREAM_CADDY"; then
     return 1
   fi
-  mkdir -p -m 755 -- "$CADDY_STATE_DIR" || return 1
+  (umask 022 && mkdir -p -m 755 -- "$CADDY_STATE_DIR") || return 1
+  chmod 755 -- "$CADDY_STATE_DIR" 2>/dev/null || true
   local tmp="${UPSTREAM_CADDY}.tmp.$$"
   if ! printf 'reverse_proxy %s:3000 {\n\timport proxy_common\n}\n' "$slot" > "$tmp"; then
     rm -f -- "$tmp" 2>/dev/null || true
@@ -1978,7 +2374,7 @@ fi
 # Persist release ledger for future --rollback before stopping previous slot.
 if ! write_release_ledger \
   "$TARGET_SLOT" \
-  "$IMAGE_REF" \
+  "$RESOLVED_IMAGE_REF" \
   "$TARGET_IMAGE_PIN" \
   "$PREVIOUS_SLOT" \
   "$PREVIOUS_IMAGE_REF" \
@@ -1992,7 +2388,7 @@ then
     "[deploy] Reconciliation steps:" \
     "[deploy]   1. Check filesystem health and free space for ${CADDY_STATE_DIR}." \
     "[deploy]   2. Confirm Caddy is serving ${TARGET_SLOT}:3000 (cat \"${UPSTREAM_CADDY}\")." \
-    "[deploy]   3. Re-create ${RELEASE_STATE_FILE} with CURRENT_SLOT=${TARGET_SLOT}, CURRENT_IMAGE=${IMAGE_REF}, CURRENT_IMAGE_ID=${TARGET_IMAGE_PIN}, PREVIOUS_SLOT=${PREVIOUS_SLOT}, PREVIOUS_IMAGE=${PREVIOUS_IMAGE_REF}, PREVIOUS_IMAGE_ID=${PREVIOUS_IMAGE_ID}." \
+    "[deploy]   3. Re-create ${RELEASE_STATE_FILE} with CURRENT_SLOT=${TARGET_SLOT}, CURRENT_IMAGE=${RESOLVED_IMAGE_REF}, CURRENT_IMAGE_ID=${TARGET_IMAGE_PIN}, PREVIOUS_SLOT=${PREVIOUS_SLOT}, PREVIOUS_IMAGE=${PREVIOUS_IMAGE_REF}, PREVIOUS_IMAGE_ID=${PREVIOUS_IMAGE_ID}." \
     "[deploy]   4. After reconciling the ledger, stop ${PREVIOUS_SLOT:-none} manually or run a subsequent deploy."
   exit 1
 fi
@@ -2006,17 +2402,7 @@ fi
 
 # 10. Safe post-cutover old image cleanup (repo-scoped, under deploy mutex).
 # Only runs after confirmed live cutover and never fails the deploy on cleanup errors.
-extract_image_repo() {
-  local ref="$1"
-  local no_digest="${ref%%@*}"
-  local last_segment="${no_digest##*/}"
-  if [[ "$last_segment" == *:* ]]; then
-    printf '%s' "${no_digest%:*}"
-  else
-    printf '%s' "$no_digest"
-  fi
-}
-
+# Reuses extract_image_repo() defined in the digest-resolution helper above.
 normalize_utc_rfc3339() {
   local raw="$1"
   raw="${raw%$'\r'}"
@@ -2053,12 +2439,12 @@ prune_old_repo_images() {
   fi
 
   if ! current_id="$(docker image inspect --format '{{.Id}}' -- "$TARGET_IMAGE_PIN" 2>/dev/null)"; then
-    echo "[deploy] Warning: unable to inspect deployed image ID for '${IMAGE_REF}'; skipping old image cleanup." >&2
+    echo "[deploy] Warning: unable to inspect deployed image ID for '${RESOLVED_IMAGE_REF}'; skipping old image cleanup." >&2
     return 0
   fi
   current_id="${current_id%$'\r'}"
   if [[ ! "$current_id" =~ ^sha256:[0-9a-fA-F]{64}$ ]]; then
-    echo "[deploy] Warning: unexpected image ID format for '${IMAGE_REF}'; skipping old image cleanup." >&2
+    echo "[deploy] Warning: unexpected image ID format for '${RESOLVED_IMAGE_REF}'; skipping old image cleanup." >&2
     return 0
   fi
 
@@ -2157,4 +2543,7 @@ prune_old_repo_images() {
 
 prune_old_repo_images
 
-echo "[deploy] Cutover complete: ${TARGET_SLOT} is now serving ${IMAGE_REF}."
+echo "[deploy] Cutover complete: ${TARGET_SLOT} is now serving ${RESOLVED_IMAGE_REF}."
+if (( LEGACY_NETWORK_BRIDGED == 1 )); then
+  echo "[deploy] Note: legacy db/caddy network bridging ran for this deploy. After your rollback window passes, clean up obsolete legacy 'default' network attachments by reconciling db/caddy (e.g., 'docker compose -f docker-compose.yml -f docker-compose.bluegreen.yml up -d db caddy' or 'docker network disconnect') and verify connectivity."
+fi

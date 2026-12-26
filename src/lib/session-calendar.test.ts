@@ -49,6 +49,18 @@ it("escapes injection and folds multilingual values at 75 UTF-8 octets", () => {
   expect(calendar).toContain("CLASS:PRIVATE");
 });
 
+it("strips RFC 5545 disallowed control characters while preserving tabs and line breaks", () => {
+  const calendar = renderSessionCalendar([
+    event({
+      uid: "id\u0000\u0007\u0008\u000B\u000C\u001F\u007F@shbs-session",
+      location: "Room\u0000\u0001\u001B 101\tWing\r\nFloor 2\u007F",
+    }),
+  ]);
+  expect(calendar).toContain("UID:id@shbs-session\r\n");
+  expect(calendar).toContain("LOCATION:Room 101\tWing\\nFloor 2\r\n");
+  expect(calendar).not.toMatch(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/);
+});
+
 it("rejects duplicate identities, invalid dates and backwards intervals", () => {
   expect(() => renderSessionCalendar([event(), event()])).toThrow();
   expect(() => renderSessionCalendar([event({ updatedAt: new Date("invalid") })])).toThrow();

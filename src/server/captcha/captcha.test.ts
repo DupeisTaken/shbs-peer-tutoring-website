@@ -44,8 +44,9 @@ vi.mock("~/server/email/sender", () => ({
 import { db } from "../db";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
 import { createCaller } from "../api/root";
-import { aliyunProvider } from "./aliyun";
+import { aliyunProvider, resetAliyunClientCacheForTest } from "./aliyun";
 import { withProtectedSignup } from "./index";
+import { resetRateLimitsForTest } from "../rate-limit";
 import { emailSender } from "../email/sender";
 import { APPROVAL_OPERATIONS } from "~/lib/approval-policy";
 import { resetTestDatabase } from "~/test/db-reset";
@@ -87,6 +88,8 @@ async function enable() {
 }
 beforeEach(async () => {
   assertIsolatedTestDatabase(process.env.DATABASE_URL);
+  resetRateLimitsForTest("registration");
+  resetAliyunClientCacheForTest();
   await resetTestDatabase(db);
   for (const role of [
     "HEAD",
@@ -112,7 +115,11 @@ beforeEach(async () => {
   sdk.configs.mockClear();
   vi.mocked(emailSender.send).mockClear();
 });
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => {
+  resetRateLimitsForTest("registration");
+  resetAliyunClientCacheForTest();
+  vi.unstubAllEnvs();
+});
 afterAll(() => db.$disconnect());
 it("defaults off, returns no widget config and never calls the provider while limits still apply", async () => {
   expect(await caller().program.captchaPublic()).toMatchObject({

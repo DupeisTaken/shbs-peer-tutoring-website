@@ -42,6 +42,7 @@ import {
   batchStudentScheduleRequestSources,
 } from "~/server/student-workflow";
 import { resendSurveyResult, surveyLimit } from "~/server/student-survey";
+import { withSignupAdmission } from "~/server/signup-admission";
 import { inTransaction, lockEntity } from "~/server/transactions";
 import { lockUsernameNamespace } from "~/server/auth/username-namespace";
 import { expireStudentRequests } from "~/server/student-request-state";
@@ -135,10 +136,18 @@ export const studentWorkflowRouter = createTRPCRouter({
     ),
   inspectSignupAppeal: publicProcedure
     .input(signupAppealTokenInput)
-    .mutation(({ ctx, input }) => inspectSignupAppeal(ctx.db, input.token)),
+    .mutation(({ ctx, input }) =>
+      withSignupAdmission(ctx.db, ctx.headers, "complete", input.token, () =>
+        inspectSignupAppeal(ctx.db, input.token),
+      ),
+    ),
   appealSignup: publicProcedure
     .input(signupAppealInput)
-    .mutation(({ ctx, input }) => appealStudentSignup(ctx.db, input)),
+    .mutation(({ ctx, input }) =>
+      withSignupAdmission(ctx.db, ctx.headers, "complete", input.token, () =>
+        appealStudentSignup(ctx.db, input),
+      ),
+    ),
   appealOwnedSignup: protectedProcedure
     .input(ownedSignupAppealInput)
     .mutation(({ ctx, input }) =>

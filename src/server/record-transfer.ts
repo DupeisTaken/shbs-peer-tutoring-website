@@ -1987,16 +1987,25 @@ async function validateHistoricalTargets(
   }
 }
 
+function previewTicketSecret(): string {
+  const raw = process.env.AUTH_SECRET ?? env.AUTH_SECRET;
+  const secret = raw?.trim();
+  if (secret) return secret;
+  if (process.env.NODE_ENV === "production") {
+    throw new Error(
+      "AUTH_SECRET must be set in production (it signs record-transfer preview tickets).",
+    );
+  }
+  return "local-development-record-transfer";
+}
+
 /** Preview tickets bind exact bytes, actor and expiry; preview cannot authorize edited files. */
 export function previewTicket(
   files: TransferFile[],
   actorId: string,
   expires = Date.now() + 15 * 60_000,
 ) {
-  const hash = createHmac(
-    "sha256",
-    env.AUTH_SECRET ?? "local-development-record-transfer",
-  )
+  const hash = createHmac("sha256", previewTicketSecret())
     .update(JSON.stringify([actorId, expires, files]))
     .digest("hex");
   return `${expires}.${hash}`;

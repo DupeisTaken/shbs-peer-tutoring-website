@@ -2,7 +2,8 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
-import type { PrismaClient, StudentSurvey } from "../generated/prisma";
+import type { StudentSurvey } from "../generated/prisma";
+import type { AppPrismaClient } from "../src/server/db";
 import { policyActionTarget } from "../src/lib/policy-evidence";
 import { createCaller } from "../src/server/api/root";
 import { databaseScope, resolveTransactionClientIdentity, scopedDatabase } from "../src/server/db-scope";
@@ -18,7 +19,7 @@ const assignments = DEMO_LESSONS.flatMap((lesson) => lesson.tuteeIds.map((tuteeI
   lesson, tuteeId, id: demoAssignmentId(lesson.id, tuteeId),
 })));
 
-async function actor(db: PrismaClient, userId: string) {
+async function actor(db: AppPrismaClient, userId: string) {
   const scoped = scopedDatabase(db);
   const user = await scoped.user.findUniqueOrThrow({ where: { id: userId } });
   return createCaller({
@@ -75,7 +76,7 @@ async function fixtureState(client: DomainDb) {
   ]);
 }
 
-async function rolledBack(db: PrismaClient, label: string, probe: (tx: TransactionDb) => Promise<void>) {
+async function rolledBack(db: AppPrismaClient, label: string, probe: (tx: TransactionDb) => Promise<void>) {
   const before = await fixtureState(db);
   const rollback = new Error(`Successful rollback: ${label}`);
   try {
@@ -93,7 +94,7 @@ async function rolledBack(db: PrismaClient, label: string, probe: (tx: Transacti
 
 /** The harness owns the guarded database and its lifecycle. Real server callers
  * retain authorization, input validation and audit middleware inside each probe. */
-export async function verifyDemoPairingWorkflows(db: PrismaClient) {
+export async function verifyDemoPairingWorkflows(db: AppPrismaClient) {
   const connectionString = process.env.DATABASE_URL ?? "";
   assertDemoDatabase(connectionString);
   assert.ok(new URL(connectionString).pathname.endsWith("_test"),

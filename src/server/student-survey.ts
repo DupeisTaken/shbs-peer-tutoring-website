@@ -65,7 +65,7 @@ import { retainStudentOwnership, ownedStudentIds } from "./student-ownership";
 import { recruitmentStatus, recruitmentWindow } from "~/lib/recruitment";
 import { emailSender, isEmailDeliveryAvailable } from "~/server/email/sender";
 import { normalizeEmailCode } from "~/lib/registration-code";
-import { hashPasswordAsync } from "~/server/auth/password";
+import { hashPasswordAsync, newPasswordPolicyError } from "~/server/auth/password";
 import { registrationCompletionProof } from "~/server/auth/registration";
 import { expireStudentRequests } from "./student-request-state";
 import { rateLimit } from "~/server/rate-limit";
@@ -76,8 +76,13 @@ import { afterCommitDatabase, deferUntilCommit } from "~/server/db-scope";
 const digest = (token: string) =>
   createHash("sha256").update(token).digest("hex");
 
+export const CURRENT_SURVEY_EMAIL_CODE_VERSION = 2;
+
 /** The mailbox challenge rotates with the secret link, preserving intake priority. */
-export function surveyEmailCode(tokenHash: string, version = 1) {
+export function surveyEmailCode(
+  tokenHash: string,
+  version = CURRENT_SURVEY_EMAIL_CODE_VERSION,
+) {
   const proof = registrationCompletionProof(
     "invitation",
     "survey-email",
@@ -86,7 +91,9 @@ export function surveyEmailCode(tokenHash: string, version = 1) {
   );
   // Persist the format with the rotating secret: old delivered challenges remain exact.
   if (version === 0) return proof.slice(0, 6).toUpperCase();
-  return (BigInt(`0x${proof}`) % 10000n).toString().padStart(4, "0");
+  if (version === 1)
+    return (BigInt(`0x${proof}`) % 10000n).toString().padStart(4, "0");
+  return (BigInt(`0x${proof}`) % 1_000_000n).toString().padStart(6, "0");
 }
 
 /** Rotate both the secret link and its short derived OTP. A new random token alone
@@ -449,7 +456,7 @@ export async function submitSurvey(
         policyRevision: policy.revision,
         policySnapshot: policy.documents,
         tokenHash: digest(token),
-        emailCodeVersion: 1,
+        emailCodeVersion: CURRENT_SURVEY_EMAIL_CODE_VERSION,
         expiresAt: new Date(Date.now() + 24 * 3600000),
       },
     });
@@ -621,7 +628,7 @@ async function sendSurveyReplacement(
           data: {
             lastLinkSentAt: publishNow,
             tokenHash: digest(token),
-            emailCodeVersion: 1,
+            emailCodeVersion: CURRENT_SURVEY_EMAIL_CODE_VERSION,
             verificationAttempts: 0,
             expiresAt,
           },
@@ -686,6 +693,7 @@ export async function inspectSurvey(db: DomainDb, token: string) {
         { emails: { some: { email: row.email, verifiedAt: { not: null } } } },
       ],
     },
+    omit: { passwordHash: false },
   });
   if (user?.mergedIntoId || user?.recoveryVoidedAt)
     throw new TRPCError({
@@ -805,10 +813,14 @@ export async function confirmSurvey(
           },
         ],
       },
+      omit: { passwordHash: false },
     });
     if (user) {
       await lockAccountProfile(tx, user.id);
-      user = await tx.user.findUnique({ where: { id: user.id } });
+      user = await tx.user.findUnique({
+        where: { id: user.id },
+        omit: { passwordHash: false },
+      });
     }
     await lockCatalogue(tx);
     await lockEntity(tx, `student-survey:${lookupEmail}`);
@@ -877,6 +889,11 @@ export async function confirmSurvey(
           code: "BAD_REQUEST",
           message: "Choose a password to create your account.",
         });
+      const policyError = newPasswordPolicyError(password, {
+        email: row.email,
+      });
+      if (policyError)
+        throw new TRPCError({ code: "BAD_REQUEST", message: policyError });
       user = await tx.user.create({
         data: {
           email: row.email,
@@ -890,6 +907,7 @@ export async function confirmSurvey(
           ...(proofEmail === row.email ? { emailVerifiedAt: new Date() } : {}),
           role: "STUDENT",
         },
+        omit: { passwordHash: false },
       });
     } else if (!user.passwordHash) {
       // Invited/pre-created accounts still need a password; preserve their existing role.
@@ -898,6 +916,12 @@ export async function confirmSurvey(
           code: "BAD_REQUEST",
           message: "Choose a password to finish setting up your account.",
         });
+      const policyError = newPasswordPolicyError(password, {
+        email: user.email,
+        username: user.username,
+      });
+      if (policyError)
+        throw new TRPCError({ code: "BAD_REQUEST", message: policyError });
       user = await tx.user.update({
         where: { id: user.id },
         data: {
@@ -905,6 +929,7 @@ export async function confirmSurvey(
           ...(proofEmail === user.email ? { emailVerifiedAt: new Date() } : {}),
           mustChangePassword: false,
         },
+        omit: { passwordHash: false },
       });
     }
     const student = await materializeStudent(tx, row);

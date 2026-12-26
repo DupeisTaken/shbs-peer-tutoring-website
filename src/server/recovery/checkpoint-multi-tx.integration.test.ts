@@ -127,9 +127,13 @@ it("counts capture plus same-transaction domain writes as zero dependent events 
   expect(plan.dependentEventCount).toBe(0);
   expect(plan.websiteEligible).toBe(true);
   expect(plan.chronology).toHaveLength(1);
-  expect(plan.chronology[0]!.transactionId).toBe(
-    checkpoint.captureTransactionId,
-  );
+  expect(plan.chronology[0]).toEqual({
+    id: events[0]!.id,
+    kind: events[0]!.kind,
+    createdAt: events[0]!.createdAt,
+  });
+  expect(plan.chronology[0]).not.toHaveProperty("transactionId");
+  expect(events[0]!.transactionId).toBe(checkpoint.captureTransactionId);
 
   const restoreIntent = intent(checkpoint.id, plan.fingerprint);
   const receipt = await applyRecoveryCheckpoint(db, restoreIntent, actor);
@@ -213,7 +217,15 @@ it("groups multiple writes in one real later committed transaction into one depe
   expect(plan.dependentEventCount).toBe(1);
   expect(plan.websiteEligible).toBe(true);
   expect(plan.fingerprint).not.toBe(before.fingerprint);
-  expect(plan.chronology.map((event) => event.transactionId)).toEqual([
+  expect(plan.chronology).toHaveLength(2);
+  expect(plan.chronology.every((event) => !("transactionId" in event))).toBe(
+    true,
+  );
+  const storedEvents = await db.recoveryEvent.findMany({
+    where: { actionId: checkpoint.actionId },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+  });
+  expect(storedEvents.map((event) => event.transactionId)).toEqual([
     checkpoint.captureTransactionId,
     laterTxId,
   ]);
@@ -318,7 +330,15 @@ it("blocks website apply and allows operator apply after two real later committe
   expect(afterSecond.blockers).toEqual([]);
   expect(afterSecond.dependentEventCount).toBe(2);
   expect(afterSecond.websiteEligible).toBe(false);
-  expect(afterSecond.chronology.map((event) => event.transactionId)).toEqual([
+  expect(afterSecond.chronology).toHaveLength(3);
+  expect(
+    afterSecond.chronology.every((event) => !("transactionId" in event)),
+  ).toBe(true);
+  const allEvents = await db.recoveryEvent.findMany({
+    where: { actionId: checkpoint.actionId },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+  });
+  expect(allEvents.map((event) => event.transactionId)).toEqual([
     checkpoint.captureTransactionId,
     firstLaterTxId,
     secondLaterTxId,

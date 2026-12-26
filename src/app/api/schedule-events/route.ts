@@ -5,7 +5,7 @@ import {
   readRequestSessionToken,
 } from "~/server/auth/request-token";
 import {
-  checkScheduleEventsSession,
+  resolveScheduleEventsSession,
   type ScheduleEventsAccessStatus,
 } from "~/server/auth/session-version";
 import { db } from "~/server/db";
@@ -33,11 +33,63 @@ const SSE_CONNECT_MAX_PER_IP = 600;
 const SSE_CONNECT_MAX_GLOBAL = 1_200;
 const SSE_CONNECT_MAX_PER_USER = 30;
 
+const SSE_VARY = "Cookie, Sec-Fetch-Site";
+const CHANGE_EVENT_PREFIX = "event: change\ndata: ";
+const CHANGE_EVENT_PREFIX_BYTES = new TextEncoder().encode(CHANGE_EVENT_PREFIX);
+const STAFF_ONLY_MODELS = new Set([
+  "approvalRequest",
+  "tutorApplication",
+  "schoolDeparture",
+]);
+const frameDecoder = new TextDecoder();
+const frameEncoder = new TextEncoder();
+
+function isDisallowedFetchSite(request: Request): boolean {
+  const site = request.headers.get("sec-fetch-site")?.trim().toLowerCase();
+  return site === "cross-site" || site === "same-site";
+}
+
+function startsWithBytes(buf: Uint8Array, prefix: Uint8Array): boolean {
+  if (buf.byteLength < prefix.byteLength) return false;
+  for (let i = 0; i < prefix.byteLength; i++) {
+    if (buf[i] !== prefix[i]) return false;
+  }
+  return true;
+}
+
+/**
+ * Filter staff-only model names (`approvalRequest`, `tutorApplication`, `schoolDeparture`)
+ * out of coalesced `event: change` frames for non-staff streams. Returns `null` when every
+ * model in the frame is staff-only so the stream emits nothing.
+ */
+function filterFrameForStream(
+  frame: Uint8Array,
+  isStaff: boolean,
+): Uint8Array | null {
+  if (isStaff || !startsWithBytes(frame, CHANGE_EVENT_PREFIX_BYTES)) {
+    return frame;
+  }
+  const text = frameDecoder.decode(frame);
+  if (!text.startsWith(CHANGE_EVENT_PREFIX) || !text.endsWith("\n\n")) {
+    return frame;
+  }
+  const rawModels = text
+    .slice(CHANGE_EVENT_PREFIX.length, -2)
+    .split(",")
+    .map((m) => m.trim())
+    .filter(Boolean);
+  const allowed = rawModels.filter((m) => !STAFF_ONLY_MODELS.has(m));
+  if (allowed.length === 0) return null;
+  if (allowed.length === rawModels.length) return frame;
+  return frameEncoder.encode(`${CHANGE_EVENT_PREFIX}${allowed.join(",")}\n\n`);
+}
+
 function rateLimitedSseResponse(retryAfterMs: number): Response {
   return new Response(null, {
     status: 429,
     headers: {
       "Cache-Control": "private, no-store",
+      Vary: SSE_VARY,
       "X-Content-Type-Options": "nosniff",
       "Retry-After": String(Math.max(1, Math.ceil(retryAfterMs / 1000))),
     },
@@ -55,11 +107,23 @@ function rateLimitedSseResponse(retryAfterMs: number): Response {
  *   or over per-user/global stream caps so clients seamlessly fall back to 304 polling.
  */
 export async function GET(request: Request) {
+  if (isDisallowedFetchSite(request)) {
+    return new Response(null, {
+      status: 403,
+      headers: {
+        "Cache-Control": "private, no-store",
+        Vary: SSE_VARY,
+        "X-Content-Type-Options": "nosniff",
+      },
+    });
+  }
+
   if (isShuttingDown() || !isPgListenerConnected()) {
     return new Response(null, {
       status: 503,
       headers: {
         "Cache-Control": "private, no-store",
+        Vary: SSE_VARY,
         "Retry-After": "30",
       },
     });
@@ -78,6 +142,7 @@ export async function GET(request: Request) {
     | {
         status: "ok";
         userId: string;
+        isStaff: boolean;
         sessionVersion: number | undefined;
         historyAccessRevision: number | undefined;
         requireSessionVersion: boolean;
@@ -92,13 +157,14 @@ export async function GET(request: Request) {
       if (!token?.sub || !Number.isSafeInteger(token.sessionVersion)) {
         return { status: "unauthorized" as const };
       }
-      const status = await checkScheduleEventsSession(db, token, {
+      const { status, isStaff } = await resolveScheduleEventsSession(db, token, {
         requireSessionVersion: true,
       });
       if (status !== "ok") return { status };
       return {
         status: "ok" as const,
         userId: token.sub,
+        isStaff,
         sessionVersion: Number(token.sessionVersion),
         historyAccessRevision:
           typeof token.historyAccessRevision === "number"
@@ -112,7 +178,7 @@ export async function GET(request: Request) {
       return { status: "unauthorized" as const };
     }
     const requireSessionVersion = session.sessionVersion !== undefined;
-    const status = await checkScheduleEventsSession(
+    const { status, isStaff } = await resolveScheduleEventsSession(
       db,
       {
         sub: session.user.id,
@@ -125,6 +191,7 @@ export async function GET(request: Request) {
     return {
       status: "ok" as const,
       userId: session.user.id,
+      isStaff,
       sessionVersion: session.sessionVersion,
       historyAccessRevision: session.historyAccessRevision,
       requireSessionVersion,
@@ -145,7 +212,11 @@ export async function GET(request: Request) {
   if (authResult.status !== "ok") {
     return new Response(null, {
       status: authResult.status === "forbidden" ? 403 : 401,
-      headers: { "Cache-Control": "private, no-store" },
+      headers: {
+        "Cache-Control": "private, no-store",
+        Vary: SSE_VARY,
+        "X-Content-Type-Options": "nosniff",
+      },
     });
   }
   const {
@@ -154,6 +225,7 @@ export async function GET(request: Request) {
     historyAccessRevision,
     requireSessionVersion,
   } = authResult;
+  let streamIsStaff = authResult.isStaff;
 
   // Prevent rapid connect/disconnect churn by an authenticated client, then enforce
   // the shared global authenticated SSE connect budget.
@@ -194,6 +266,8 @@ export async function GET(request: Request) {
 
   const sendFrame = (frame: Uint8Array) => {
     if (closed || !streamController) return;
+    const outgoing = filterFrameForStream(frame, streamIsStaff);
+    if (!outgoing) return;
     // Eject stalled clients whose downstream consumer is not draining frames so
     // backlogged ReadableStream buffers cannot grow unboundedly in Node RAM.
     if (
@@ -204,7 +278,7 @@ export async function GET(request: Request) {
       return;
     }
     try {
-      streamController.enqueue(frame);
+      streamController.enqueue(outgoing);
     } catch {
       closeStream();
     }
@@ -221,8 +295,8 @@ export async function GET(request: Request) {
     send: sendFrame,
     close: closeStream,
     recheckKey: `${uid}:${ver ?? ""}:${histRev ?? ""}:${requireVer ? 1 : 0}`,
-    recheckAuth: async () =>
-      (await checkScheduleEventsSession(
+    recheckAuth: async () => {
+      const checked = await resolveScheduleEventsSession(
         db,
         {
           sub: uid,
@@ -230,13 +304,20 @@ export async function GET(request: Request) {
           historyAccessRevision: histRev,
         },
         { requireSessionVersion: requireVer },
-      )) === "ok",
+      );
+      if (checked.status !== "ok") return { ok: false };
+      return { ok: true, isStaff: checked.isStaff };
+    },
+    onEntitlementChange: (isStaff) => {
+      streamIsStaff = isStaff;
+    },
   });
   if (!cleanup) {
     return new Response(null, {
       status: 503,
       headers: {
         "Cache-Control": "private, no-store",
+        Vary: SSE_VARY,
         "Retry-After": "30",
       },
     });
@@ -271,7 +352,8 @@ export async function GET(request: Request) {
     status: 200,
     headers: {
       "Content-Type": "text/event-stream; charset=utf-8",
-      "Cache-Control": "private, no-cache, no-transform",
+      "Cache-Control": "private, no-cache, no-store, no-transform",
+      Vary: SSE_VARY,
       "X-Content-Type-Options": "nosniff",
       Connection: "keep-alive",
       "X-Accel-Buffering": "no",

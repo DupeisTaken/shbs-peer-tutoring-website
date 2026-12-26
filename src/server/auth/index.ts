@@ -11,9 +11,10 @@ import { env } from "~/env";
 import { PASSWORD_MAX_LENGTH } from "~/lib/password-contract";
 import { lockEntity } from "~/server/transactions";
 import { db } from "~/server/db";
+import { logWarn } from "~/server/observability/logger";
 import { getFeatures } from "~/server/program/features";
 import { peekRateLimit, rateLimit } from "~/server/rate-limit";
-import { authConfig } from "./config";
+import { authConfig, isSessionAbsoluteExpired } from "./config";
 import {
   SIGNIN_IDENTIFIER_MAX_LENGTH,
   SIGNIN_MAX_PER_IP,
@@ -92,7 +93,10 @@ const {
         if (raw.intent === "account_invitation") {
           const invitation = z
             .object({
-              invitationId: z.string().min(1).max(128),
+              invitationId: z
+                .string()
+                .regex(/^[a-z0-9]+$/i)
+                .max(128),
               proof: z.string().regex(/^[a-f0-9]{64}$/),
             })
             .safeParse(raw);
@@ -114,6 +118,8 @@ const {
               }).ok
             : false;
           if (!globalOk) throw new RateLimitedSignin();
+          // consumeInvitationLogin enforces createdCredentialsAt !== null so established
+          // password-bearing accounts must authenticate via /signin (+ 2FA).
           const { consumeInvitationLogin } = await import(
             "./account-invitations"
           );
@@ -229,11 +235,10 @@ const {
         if (!Number.isSafeInteger(user.sessionVersion)) return null;
         const userId = user.id;
 
-        // Bootstrap roles. The FIRST email in AUTH_BOOTSTRAP_ADMIN_EMAILS is the designated HEAD
-        // (singleton leader); the rest are ADMIN. Grants only ever ELEVATE — never demote — so a
-        // head whose leadership was transferred away (and is now ADMIN) isn't knocked back up, and
-        // a transferred head isn't reset to ADMIN. The designated head reclaims HEAD only when no
-        // HEAD exists at all (initial setup, or recovery if the head account was deleted).
+        // Bootstrap role: ONLY the first address in AUTH_BOOTSTRAP_ADMIN_EMAILS may
+        // automatically elevate to HEAD, and strictly when zero live HEAD accounts exist.
+        // Secondary addresses are never auto-elevated; once a live HEAD exists, operators
+        // should clear AUTH_BOOTSTRAP_ADMIN_EMAILS and manage roles in the app.
         const emails = bootstrapAdminEmails();
 
         // Fast path: verify credential generation under a per-user row lock (FOR SHARE) with
@@ -274,13 +279,22 @@ const {
         const initialEmail =
           (initial.email ?? user.email ?? token.email ?? null)?.toLowerCase() ??
           null;
-        const initialIsBootstrapAdmin = initialEmail
-          ? emails.includes(initialEmail)
-          : false;
         const initialIsDesignatedHead = initialEmail
           ? emails[0] === initialEmail
           : false;
+        const initialIsSecondaryBootstrap = initialEmail
+          ? emails.slice(1).includes(initialEmail)
+          : false;
         const isSuspended = Boolean(initial.suspendedAt);
+        if (!isSuspended && initialIsSecondaryBootstrap) {
+          logWarn("auth", "bootstrap_secondary_email_ignored", {
+            configuredCount: emails.length,
+          });
+        } else if (!isSuspended && emails.length > 0 && initial.role === "HEAD") {
+          logWarn("auth", "bootstrap_configured_with_live_head", {
+            configuredCount: emails.length,
+          });
+        }
 
         const needsTutorLinkCheck =
           !isSuspended &&
@@ -291,10 +305,9 @@ const {
           Boolean(initial.emailVerifiedAt);
         const needsBootstrapCheck =
           !isSuspended &&
-          initialIsBootstrapAdmin &&
+          initialIsDesignatedHead &&
           Boolean(initial.emailVerifiedAt) &&
-          initial.role !== "HEAD" &&
-          (initialIsDesignatedHead || initial.role !== "ADMIN");
+          initial.role !== "HEAD";
         const usernameManagedAtSignIn =
           !isSuspended &&
           (Boolean(initial.tutor) ||
@@ -359,9 +372,6 @@ const {
               return { user: credentialState, mutated: false };
             }
             const lockedEmail = credentialState.email?.toLowerCase() ?? null;
-            const isBootstrapAdmin = lockedEmail
-              ? emails.includes(lockedEmail)
-              : false;
             const isDesignatedHead = lockedEmail
               ? emails[0] === lockedEmail
               : false;
@@ -377,33 +387,32 @@ const {
             const hasNewTutorLink = Boolean(
               tutorId && tutorId !== credentialState.tutorId,
             );
-            let roleBump: "HEAD" | "ADMIN" | undefined;
+            let roleBump: "HEAD" | undefined;
             if (
               needsBootstrapCheck &&
-              isBootstrapAdmin &&
-              credentialState.emailVerifiedAt
+              isDesignatedHead &&
+              credentialState.emailVerifiedAt &&
+              credentialState.role !== "HEAD"
             ) {
-              const headCount =
-                isDesignatedHead && credentialState.role !== "HEAD"
-                  ? await tx.user.count({
-                      where: {
-                        role: "HEAD",
-                        mergedIntoId: null,
-                        recoveryVoidedAt: null,
-                      },
-                    })
-                  : 1;
-              if (
-                isDesignatedHead &&
-                credentialState.role !== "HEAD" &&
-                headCount === 0
-              ) {
+              const liveHeadCount = await tx.user.count({
+                where: {
+                  role: "HEAD",
+                  mergedIntoId: null,
+                  recoveryVoidedAt: null,
+                },
+              });
+              if (liveHeadCount === 0) {
                 roleBump = "HEAD";
-              } else if (
-                credentialState.role !== "HEAD" &&
-                credentialState.role !== "ADMIN"
-              ) {
-                roleBump = "ADMIN";
+                if (emails.length > 1) {
+                  logWarn("auth", "bootstrap_secondary_emails_ignored", {
+                    configuredCount: emails.length,
+                  });
+                }
+              } else {
+                logWarn("auth", "bootstrap_skipped_live_head_exists", {
+                  liveHeadCount,
+                  configuredCount: emails.length,
+                });
               }
             }
 
@@ -435,6 +444,20 @@ const {
             });
             if (hasNewTutorLink) await updateAccountProfile(tx, userId);
             if (roleBump) {
+              await tx.auditLog.create({
+                data: {
+                  userId: updated.id,
+                  userName: updated.name ?? null,
+                  operation: "auth.bootstrapHead",
+                  action: "Elevated designated bootstrap account to HEAD",
+                  entity: "User",
+                  entityId: updated.id,
+                  details: {
+                    previousRole: credentialState.role,
+                    nextRole: roleBump,
+                  },
+                },
+              });
               const { reconcileManagementReviewNotifications } = await import(
                 "~/server/notifications/create"
               );
@@ -454,6 +477,7 @@ const {
         }
 
         token.sub = dbUser.id;
+        token.authTime = Date.now();
         token.sessionVersion = user.sessionVersion;
         token.historyAccessRevision = dbUser.historyAccessRevision;
         token.role = dbUser.role;
@@ -479,12 +503,21 @@ const {
           dbUser.sessionVersion !== token.sessionVersion
         )
           return null;
+        const expectedHistoryRevision = token.historyAccessRevision ?? 0;
+        const dbHistoryRevision = dbUser.historyAccessRevision ?? 0;
+        if (
+          !Number.isSafeInteger(expectedHistoryRevision) ||
+          expectedHistoryRevision < 0 ||
+          dbHistoryRevision !== expectedHistoryRevision
+        )
+          return null;
+        if (isSessionAbsoluteExpired(token.authTime, dbUser.role)) return null;
         token.tutorId =
           dbUser.role === "VIEWER" || dbUser.tutorAccessRevoked
             ? null
             : dbUser.tutorId;
         token.role = dbUser.role;
-        token.historyAccessRevision = dbUser.historyAccessRevision;
+        token.historyAccessRevision = dbHistoryRevision;
         token.name = dbUser.name;
         if (dbUser.email !== undefined) token.email = dbUser.email;
       }

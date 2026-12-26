@@ -109,7 +109,10 @@ const accountInclude = {
   schoolDeparture: true,
   tutor: { select: { status: true } },
 } satisfies Prisma.UserInclude;
-type Account = Prisma.UserGetPayload<{ include: typeof accountInclude }>;
+type Account = Omit<
+  Prisma.UserGetPayload<{ include: typeof accountInclude }>,
+  "passwordHash"
+>;
 function accountWhere(locks?: unknown): Prisma.UserWhereInput { return {
   AND: notificationLockFor(locks, "reminders").emailLocked ? [] : [
     {

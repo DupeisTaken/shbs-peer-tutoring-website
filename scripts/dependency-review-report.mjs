@@ -204,13 +204,19 @@ export function extractDockerfileBaseImages(dockerfileText) {
     const alias = match[2];
     if (alias) stageAliases.add(alias.toLowerCase());
 
-    if (stageAliases.has(imageRef.toLowerCase()) && !imageRef.includes(":") && !imageRef.includes("/")) {
+    if (stageAliases.has(imageRef.toLowerCase()) && !imageRef.includes(":") && !imageRef.includes("/") && !imageRef.includes("@")) {
       continue;
     }
 
-    const colonIndex = imageRef.lastIndexOf(":");
-    const repository = colonIndex > 0 ? imageRef.slice(0, colonIndex) : imageRef;
-    const tag = colonIndex > 0 ? imageRef.slice(colonIndex + 1) : "latest";
+    // Strip any immutable @sha256:... digest before splitting repository:tag so
+    // digest colons and registry host ports never corrupt repository/tag parsing.
+    const atIndex = imageRef.indexOf("@");
+    const refWithoutDigest = atIndex > 0 ? imageRef.slice(0, atIndex) : imageRef;
+    const lastSlash = refWithoutDigest.lastIndexOf("/");
+    const colonIndex = refWithoutDigest.lastIndexOf(":");
+    const hasTag = colonIndex > lastSlash;
+    const repository = hasTag ? refWithoutDigest.slice(0, colonIndex) : refWithoutDigest;
+    const tag = hasTag ? refWithoutDigest.slice(colonIndex + 1) : "latest";
     const key = `${repository}:${tag}`;
     if (!seenImages.has(key)) {
       seenImages.set(key, { imageRef: key, repository, tag });

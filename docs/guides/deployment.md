@@ -214,19 +214,19 @@ Keep production secrets strictly in VPS `.env` (never Git, build args, or
 | --- | --- | --- |
 | App source, `src/app/icon.png`, bundled translations, defaults in `src/lib/branding-config.ts` | Git | Commit → `main` → CI → GHCR → pull `app` |
 | `APP_TITLE`, `TEAM_TITLE`, `ORG_NAME`, `SUPPORT_EMAIL`, `PROGRAM_TERM_LABEL` | VPS `.env` (public runtime branding; blank uses defaults; legacy `NEXT_PUBLIC_*` names are ignored) | Recreate `app` (no rebuild) |
-| `MESSAGES_OVERRIDE`, `AUTH_BOOTSTRAP_ADMIN_EMAILS` | VPS `.env` (empty default; `MESSAGES_OVERRIDE` is JSON read outside `src/env.js`) | Recreate `app` |
-| `AUTH_SECRET`, `SMTP_PASSWORD`, `SMTP_SECURITY_PASSWORD`, `SMTP_PROGRAM_PASSWORD` | VPS `.env` (32+ char `AUTH_SECRET`, keep stable across instances/restarts) | Recreate `app` |
+| `MESSAGES_OVERRIDE`, `AUTH_BOOTSTRAP_ADMIN_EMAILS` | VPS `.env` (empty default; `MESSAGES_OVERRIDE` is JSON read outside `src/env.js`; `AUTH_BOOTSTRAP_ADMIN_EMAILS` is empty-Head bootstrap only) | Recreate `app` |
+| `AUTH_SECRET`, `EMAIL_CAPABILITY_PREVIOUS_SECRET`, `EMAIL_CAPABILITY_PREVIOUS_SECRET_EXPIRES_AT`, `SMTP_PASSWORD`, `SMTP_SECURITY_PASSWORD`, `SMTP_PROGRAM_PASSWORD` | VPS `.env` (32+ char `AUTH_SECRET` with no leading/trailing spaces or placeholders; optional previous capability secret + ISO expiry for zero-downtime rotation) | Recreate `app` |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `EMAIL_FROM`, `EMAIL_FROM_NAME`, `EMAIL_SECURITY_FROM`, `SMTP_SECURITY_USER`, `EMAIL_PROGRAM_FROM`, `SMTP_PROGRAM_USER` | VPS `.env` (`smtpdm.aliyun.com`, port `465`, login defaults to sender) | Recreate `app` |
 | `ALIYUN_DM_ACCESS_KEY_ID`, `ALIYUN_DM_ACCESS_KEY_SECRET`, `ALIYUN_DM_QUOTA_RESET_TIME_UTC` | VPS `.env` (read directly from `process.env` outside `src/env.js`; optional dashboard quota card) | Recreate `app` |
 | `SIGNUP_MAIL_*`, `SIGNUP_COMPLETE_*`, `SIGNUP_READ_*`, `SIGNUP_RESEND_SECONDS` | VPS `.env` (optional tuning; see [signup protection](../reference/signup-protection.md#defaults-and-tuning)) | Recreate `app` |
 | `CAPTCHA_PROVIDER`, `ALIYUN_CAPTCHA_*`, `CAPTCHA_BUDGET_*`, `CAPTCHA_CONCURRENCY` | VPS `.env` (optional; see [CAPTCHA reference](../reference/captcha.md)) | Recreate `app` |
-| `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | VPS `.env`, chosen once at empty-volume init | Keep fixed for existing `db-data` volume |
+| `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `POSTGRES_APP_USER`, `POSTGRES_APP_PASSWORD` | VPS `.env` (`POSTGRES_*` required by Compose; optional non-superuser `POSTGRES_APP_USER` runtime role applies strictly to the blue/green `scripts/deploy.sh` lifecycle via `docker-compose.bluegreen.yml`, while single-slot `docker-compose.yml` keeps `POSTGRES_USER` so automatic `entrypoint.sh` migrations succeed) | Keep `POSTGRES_*` fixed for existing `db-data` volume |
 | `DATABASE_URL`, `AUTH_URL`, `AUTH_TRUST_HOST`, `SIGNUP_TRUST_PROXY`, `NODE_ENV`, `NEXT_MANUAL_SIG_HANDLE` | Derived by `docker-compose.yml` (`https://${DOMAIN}`, `true`, `true`, `production`, `"1"`) | Do not override in `.env` (non-Compose defaults `SIGNUP_TRUST_PROXY=false`; unsetting `NEXT_MANUAL_SIG_HANDLE` restores Next.js default signal handling) |
 | `DOMAIN` | VPS `.env` (real DNS hostname) | Update DNS; recreate `app` **and** `caddy` |
 | `APP_IMAGE` | VPS `.env` (`ghcr.io/<owner>/shbs-peer-tutoring-website:latest`) | Pull and recreate `app` |
-| `OPS_METRICS_TOKEN` | VPS `.env` (read directly from `process.env` outside `src/env.js`; required in production for `/api/internal/metrics` and `/api/internal/status`) | Recreate `app` (also read by `ops-watchdog.sh` and `deploy.sh`) |
+| `OPS_METRICS_TOKEN` | VPS `.env` (validated in `src/env.js` — 32+ chars in production; **required** in production for `/api/internal/metrics`, `/api/internal/status`, `scripts/deploy.sh`, and `scripts/ops-watchdog.sh` because Next.js 16 populates `x-forwarded-for` from the socket even on loopback requests) | Recreate `app` (also read by `ops-watchdog.sh` and `deploy.sh`) |
 | `OPS_ALERT_WEBHOOK_URL` | Host `.env` (optional webhook for `scripts/ops-watchdog.sh` sanitized JSON alerts; optional `OPS_BACKUP_MAX_AGE_SECONDS` defaults to `93600` s and `OPS_ALERT_COOLDOWN_SECONDS` to `1800` s) | Next `ops-watchdog.sh` run |
-| `BACKUP_DIR`, `BACKUP_DUMP_TIMEOUT`, `BACKUP_UPLOAD_TIMEOUT`, `BACKUP_UPLOAD_RETRIES`, `BACKUP_LOCK_WAIT_TIMEOUT`, `BACKUP_GZIP_LEVEL`, `BACKUP_MIN_FREE_MIB`, `BACKUP_RETENTION_DAYS`, `BACKUP_MAX_LOCAL_MIB`, `BACKUP_RCLONE_REMOTE`, `BACKUP_S3_URI`, `BACKUP_SCP_DEST`, `BACKUP_HEARTBEAT_URL` | Host `.env` (`BACKUP_DIR` defaults to `backups/`; `3600` s dump / `1800` s upload / `3` upload retries / `60000` ms lock wait; gzip `6` configurable `1..9`; `512` MiB minimum free headroom scaled dynamically against the newest owned archive; `14`-day age rotation; optional local MiB cap and dead-man's-switch URL) | Next `backup.sh` run |
+| `BACKUP_DIR`, `BACKUP_AGE_RECIPIENT`, `BACKUP_DUMP_TIMEOUT`, `BACKUP_UPLOAD_TIMEOUT`, `BACKUP_UPLOAD_RETRIES`, `BACKUP_LOCK_WAIT_TIMEOUT`, `BACKUP_GZIP_LEVEL`, `BACKUP_MIN_FREE_MIB`, `BACKUP_RETENTION_DAYS`, `BACKUP_MAX_LOCAL_MIB`, `BACKUP_RCLONE_REMOTE`, `BACKUP_S3_URI`, `BACKUP_SCP_DEST`, `BACKUP_HEARTBEAT_URL` | Host `.env` (`BACKUP_DIR` defaults to `backups/`; `BACKUP_AGE_RECIPIENT` required for off-host uploads unless temporary `BACKUP_ALLOW_UNENCRYPTED_REMOTE=1`; `3600` s dump / `1800` s upload / `3` upload retries / `60000` ms lock wait; gzip `6` configurable `1..9`; `512` MiB minimum free headroom scaled dynamically against the newest owned archive; `14`-day age rotation; optional local MiB cap and dead-man's-switch URL) | Next `backup.sh` run |
 
 - Leave `SKIP_ENV_VALIDATION` unset in production (any non-empty string disables validation).
 - Leave `SKIP_MIGRATIONS` unset (default `0`) for standard single-slot `docker-compose.yml` stacks so `entrypoint.sh` runs `prisma migrate deploy` on boot. `docker-compose.bluegreen.yml` sets `SKIP_MIGRATIONS=1` on `app-blue`/`app-green` because `scripts/deploy.sh` applies pending migrations in a pre-cutover one-shot container.
@@ -380,10 +380,14 @@ cd /opt/shbs
 # Only if Compose/Caddy/scripts changed: git pull --ff-only
 docker compose pull app
 docker compose up -d app
+# If docker-compose.yml changed networks or db/caddy config (e.g., upgrading to segmented edge/backend networks), reconcile the full stack:
+# docker compose up -d
 ```
 
-`app` applies pending Prisma migrations automatically while preserving `db-data`,
-`.env`, published policies/landing content and translations.
+`app` applies pending Prisma migrations automatically as `POSTGRES_USER` while preserving `db-data`,
+`.env`, published policies/landing content and translations. (Opt-in least-privilege `POSTGRES_APP_USER`
+applies to the blue/green `scripts/deploy.sh` lifecycle below, where migrations run in a dedicated
+`POSTGRES_USER` container before `app-blue`/`app-green` start.)
 
 ### Zero-downtime blue/green updates
 
@@ -392,9 +396,12 @@ For zero-downtime single-VPS cutovers, combine `docker-compose.yml` with
 [`scripts/deploy.sh`](../../scripts/deploy.sh).
 
 **One-time transition from a standard single-slot stack:** `docker-compose.yml`
-mounts `./Caddyfile` (pointing to `app:3000`) without `./.caddy-state`. Confirm
-legacy `app` is currently serving traffic (`docker compose ps`), then seed
-`.caddy-state/upstream.caddy` to keep routing to `app` and recreate `caddy` once
+mounts `./Caddyfile` (pointing to `app:3000`) without `./.caddy-state` and places
+`caddy` on `edge`, `app` on `edge` + `backend`, and `db` on internal `backend`.
+Confirm legacy `app` is serving traffic (`docker compose ps`), reconcile `db` and
+`app` onto the segmented networks first (so recreating `caddy` onto `edge` never
+disconnects it from an older `app` on Compose's legacy `default` network), seed
+`.caddy-state/upstream.caddy` to keep routing to `app`, and recreate `caddy` once
 with the blue/green overlay (a brief one-time proxy restart; `deploy.sh` fails
 closed before migrations if Caddy still has single-slot mounts or if Caddy's
 live config disagrees with `.caddy-state/upstream.caddy`):
@@ -402,11 +409,35 @@ live config disagrees with `.caddy-state/upstream.caddy`):
 ```bash
 cd /opt/shbs
 docker compose ps
+docker compose up -d db app
 mkdir -p -m 755 .caddy-state
 printf 'reverse_proxy app:3000 {\n\timport proxy_common\n}\n' > .caddy-state/upstream.caddy
 chmod 644 .caddy-state/upstream.caddy
 docker compose -f docker-compose.yml -f docker-compose.bluegreen.yml up -d --no-deps --force-recreate caddy
 ```
+
+If upgrading an existing blue/green stack from pre-segmentation networking,
+`scripts/deploy.sh` also runs a preflight network check before migrations that
+bridges running `db` and `caddy` containers onto the project's `backend`
+(internal) and `edge` networks without interrupting the live slot. After the
+cutover succeeds and your rollback window has passed, complete the one-time
+post-cutover maintenance step to remove obsolete legacy `default` network
+attachments and verify connectivity:
+
+```bash
+cd /opt/shbs
+docker compose -f docker-compose.yml -f docker-compose.bluegreen.yml up -d db caddy
+# Or disconnect obsolete legacy default attachments without recreating containers:
+# docker network disconnect <project>_default <db-container>
+# docker network disconnect <project>_default <caddy-container>
+docker compose -f docker-compose.yml -f docker-compose.bluegreen.yml ps
+# Replace <your-domain> with the DOMAIN configured in .env:
+curl -fsS "https://<your-domain>/api/trpc/health"
+```
+
+Ensure a 32+ character `OPS_METRICS_TOKEN` is set in `.env` so `deploy.sh`'s
+`/api/internal/status` readiness probe authenticates against Next.js 16
+production.
 
 Then run `scripts/deploy.sh` (the first cutover transitions `app` → `app-blue`
 and gracefully stops legacy `app`; subsequent deploys alternate `app-blue` ↔
@@ -539,9 +570,9 @@ boundary headers (including on redirects and upstream errors), while
 | HTTPS/HSTS | Auto HTTPS; `max-age=31536000` on exact host (no `includeSubDomains`/`preload`) |
 | Framing & isolation | `X-Frame-Options: DENY`, `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Resource-Policy: same-origin`, `Origin-Agent-Cluster: ?1`, `X-Permitted-Cross-Domain-Policies: none` |
 | MIME, referrer & capabilities | `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin` (stricter `no-referrer` / `same-origin` retained on capability routes), `Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=(), browsing-topics=()` |
-| Content Security Policy | **Enforced** per-request 128-bit nonce CSP (`script-src 'self' 'nonce-<random>' 'strict-dynamic' https://o.alicdn.com`, zero `'unsafe-inline'`/`'unsafe-eval'` in production, explicit Aliyun CAPTCHA resource origins `https://*.alicdn.com` / `https://*.aliyuncs.com` on `style-src`/`img-src`/`font-src`/`connect-src`/`frame-src`, `object-src 'none'`, `base-uri 'self'`, `form-action 'self'`, `frame-ancestors 'none'`, `upgrade-insecure-requests` on HTTPS) from Next.js proxy; Caddy enforces the matching static fallback CSP on static assets, 308 redirects, 404s, and upstream errors |
-| Proxy IP headers | Overwrites `X-Signup-Client-IP`, `X-Real-IP`, and `X-Forwarded-For` with `{remote_host}` (never appends) |
-| Request body cap | Enforces `request_body { max_size 10MB }` at the reverse proxy boundary (Node tRPC ingress also maintains separate 32-slot public and 32-slot authenticated concurrency pools, with `/api/trpc/health` exempt) |
+| Content Security Policy | **Enforced** per-request 128-bit nonce CSP (`script-src 'self' 'nonce-<random>' 'strict-dynamic' https://o.alicdn.com`, zero `'unsafe-inline'`/`'unsafe-eval'` in production, explicit Aliyun CAPTCHA resource origins `https://*.alicdn.com` / `https://*.aliyuncs.com` on `style-src`/`img-src`/`font-src`/`connect-src`/`frame-src`, `object-src 'none'`, `base-uri 'none'`, `form-action 'self'`, `frame-ancestors 'none'`, `upgrade-insecure-requests` on HTTPS) from Next.js proxy; Caddy enforces the matching static fallback CSP on static assets, 308 redirects, 404s, and upstream errors |
+| Proxy IP headers | Overwrites `X-Signup-Client-IP`, `X-Real-IP`, `X-Forwarded-For`, `X-Forwarded-Proto`, and `X-Forwarded-Host` at the edge and strips `Forwarded`, `X-Nonce`, `x-middleware-subrequest`, and `x-middleware-override-headers` |
+| Request body cap | Enforces scoped `request_body` limits at the reverse proxy boundary (256 KiB default, 2 MiB for allowlisted CMS/import/policy mutations, 2 MiB + 64 KiB for `POST /api/admin/home-images`, 32 MiB strictly for `recordTransfer.{preview,import}`) plus bounded HTTP timeouts (`read_header 10s`, `read_body 15s`, `idle 2m`), while Node tRPC ingress maintains separate 32-slot public and 32-slot authenticated concurrency pools (`/api/trpc/health` exempt) |
 
 Validate and reload after editing `Caddyfile` (keep prior copy for rollback;
 recreate only `caddy` if a replaced bind-mount inode is stale):
@@ -574,12 +605,18 @@ bash scripts/backup.sh         # validated private daily dump + configured offlo
   SHA-256 digest, `fsync`s staged files and `$BACKUP_DIR`, and atomically
   hard-links both `<db>-daily-YYYYMMDD-HHMMSS-<10chars>.sql.gz` and its
   `.sha256` sidecar.
-- **Off-host copy:** Optional `BACKUP_RCLONE_REMOTE`, `BACKUP_S3_URI`, or
-  `BACKUP_SCP_DEST` in `.env` (host CLI required; bounded transient retries via
-  `BACKUP_UPLOAD_RETRIES`, default `3`, within shared `BACKUP_UPLOAD_TIMEOUT`,
-  default `1800` s; `scp` sets `ServerAliveInterval=30`/`ServerAliveCountMax=3`).
-  Both the `.sql.gz` archive (first) and its `.sha256` sidecar (second) are
-  uploaded; all configured transfers must succeed before local rotation runs.
+- **Off-host copy (client-side `age` encryption):** Optional
+  `BACKUP_RCLONE_REMOTE`, `BACKUP_S3_URI`, or `BACKUP_SCP_DEST` in `.env` (host
+  CLI required; bounded transient retries via `BACKUP_UPLOAD_RETRIES`, default
+  `3`, within shared `BACKUP_UPLOAD_TIMEOUT`, default `1800` s; `scp` sets
+  `ServerAliveInterval=30`/`ServerAliveCountMax=3`). Off-host uploads require
+  `BACKUP_AGE_RECIPIENT` (failing closed before remote transfer while preserving
+  the local `.sql.gz` archive unless temporary `BACKUP_ALLOW_UNENCRYPTED_REMOTE=1`
+  is set); `backup.sh` encrypts a private staging copy to `*.sql.gz.age` +
+  `*.sql.gz.age.sha256` and uploads only the encrypted pair (archive first,
+  sidecar second), keeping the local `.sql.gz` intact for `scripts/deploy.sh`
+  and local recovery. All configured transfers must succeed before local
+  rotation runs.
 - **Retention, byte budget & `.hold` markers:** Rotates only top-level daily
   files (and paired `.sha256` sidecars) for the current DB older than
   `find -mtime +$BACKUP_RETENTION_DAYS` (default `14`, i.e. 15 completed 24-hour
@@ -626,6 +663,8 @@ Prometheus telemetry in `.restore-rehearsal-status.prom`):
 bash scripts/restore-rehearsal.sh backups/<file>.sql.gz
 # Or weekly cron rehearsal of the latest verified daily archive:
 # bash scripts/restore-rehearsal.sh --latest
+# Or rehearse an age-encrypted off-host archive:
+# bash scripts/restore-rehearsal.sh --identity /path/to/age-key.txt backups/<file>.sql.gz.age
 ```
 
 ## Observability & watchdog alerting
@@ -647,11 +686,15 @@ bash scripts/restore-rehearsal.sh backups/<file>.sql.gz
     retryable failures), while older terminal rows remain visible under
     `queues.historical` without permanently degrading status or blocking
     blue/green deploys (`ready: true`).
-  - Both return `Cache-Control: private, no-store`. Set `OPS_METRICS_TOKEN` in
-    `.env` (required in production because Next.js standalone sets
-    `x-forwarded-for` on loopback sockets; constant-time SHA-256 check for
-    `Authorization: Bearer <token>`, `401` on mismatch). During graceful
-    shutdown, both endpoints bypass fresh DB queries so teardown finishes cleanly.
+  - Both return `Cache-Control: private, no-store`. Configure a 32+ character
+    `OPS_METRICS_TOKEN` in `.env` to authenticate `Authorization: Bearer <token>`
+    (constant-time SHA-256 check; `401` on mismatch). Because Next.js 16's
+    production server populates `x-forwarded-for` from the socket even on direct
+    loopback requests and `/api/internal/*` fails closed (`404`) when forwarding
+    headers are present without a configured token, `OPS_METRICS_TOKEN` is
+    **required** in production for `scripts/deploy.sh` and `scripts/ops-watchdog.sh`.
+    During graceful shutdown, both endpoints bypass fresh DB queries so teardown
+    finishes cleanly.
 - **PostgreSQL diagnostics & 2 GiB RAM budget:** `docker-compose.yml` budgets
   explicit container and runtime memory ceilings (`app: 1024m` with
   `NODE_OPTIONS=--max-old-space-size=640`, `DATABASE_POOL_MAX=15`, Next.js

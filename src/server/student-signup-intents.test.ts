@@ -29,6 +29,7 @@ import { createCaller } from "./api/root";
 import { currentPolicy, requirePolicy } from "./policy-acceptance";
 import { accountAcademics, confirmCurrentAccountAcademics } from "./academics";
 import {
+  CURRENT_SURVEY_EMAIL_CODE_VERSION,
   surveyInput,
   surveyEmailCode,
   verifySurveyEmail,
@@ -151,13 +152,16 @@ async function owner(options: { unfinished?: boolean; mfa?: boolean } = {}) {
   const tutor = await db.tutor.create({ data: {
     id: "existing-tutor", englishName: "Canonical Owner", username: "canonicalowner", status: "ACTIVE",
   } });
-  const user = await db.user.create({ data: {
-    id: "owner", email, name: "Canonical Owner", username: "canonicalowner",
-    role: "TUTOR", tutorId: tutor.id, twoFactorEnabled: options.mfa ?? false,
-    emailVerifiedAt: options.unfinished ? null : new Date(),
-    passwordHash: options.unfinished ? null : credential,
-    mustChangePassword: true,
-  } });
+  const user = await db.user.create({
+    data: {
+      id: "owner", email, name: "Canonical Owner", username: "canonicalowner",
+      role: "TUTOR", tutorId: tutor.id, twoFactorEnabled: options.mfa ?? false,
+      emailVerifiedAt: options.unfinished ? null : new Date(),
+      passwordHash: options.unfinished ? null : credential,
+      mustChangePassword: true,
+    },
+    omit: { passwordHash: false },
+  });
   return { user, tutor };
 }
 
@@ -170,9 +174,13 @@ async function existing(options: { confirmed?: boolean; mfa?: boolean } = {}) {
     intakeTermId: termId, signupSource: "SELF_SERVICE",
     availabilities: { create: [{ slotId: "monday" }, { slotId: "tuesday" }] },
   } });
-  const user = await db.user.update({ where: { id: initial.id }, data: {
-    studentId: tutee.id, tuteeMember: true,
-  } });
+  const user = await db.user.update({
+    where: { id: initial.id },
+    data: {
+      studentId: tutee.id, tuteeMember: true,
+    },
+    omit: { passwordHash: false },
+  });
   await db.studentProfileOwnership.create({ data: { tuteeId: tutee.id, userId: user.id } });
   const policy = await currentPolicy(db, "tutee-policy");
   const acceptance = await db.policyAcceptance.create({ data: {
@@ -430,8 +438,21 @@ it.each(["en", "zh"] as const)("emails both remaining signup steps in %s with a 
 
 it("preserves legacy intent codes and their remaining attempt until a delivered resend upgrades them", async () => {
   const accepted = await staged(await answers());
-  expect(accepted.intent.emailCodeVersion).toBe(1);
-  expect(surveyEmailCode(accepted.intent.tokenHash, 1)).toMatch(/^[0-9]{4}$/);
+  expect(accepted.intent.emailCodeVersion).toBe(CURRENT_SURVEY_EMAIL_CODE_VERSION);
+  expect(
+    surveyEmailCode(accepted.intent.tokenHash, CURRENT_SURVEY_EMAIL_CODE_VERSION),
+  ).toMatch(/^[0-9]{6}$/);
+  // Outstanding v1 (4-digit) and v0 (legacy) codes remain accepted until upgraded by resend.
+  await db.studentSignupIntent.update({
+    where: { id: accepted.intent.id },
+    data: { emailCodeVersion: 1, attempts: 4 },
+  });
+  const legacyV1 = surveyEmailCode(accepted.intent.tokenHash, 1);
+  expect(legacyV1).toMatch(/^[0-9]{4}$/);
+  expect(
+    (await verifyStudentSignupIntent(db, accepted.intent.id, email, legacyV1))
+      .intent.id,
+  ).toBe(accepted.intent.id);
   await db.studentSignupIntent.update({
     where: { id: accepted.intent.id },
     data: { emailCodeVersion: 0, attempts: 5 },
@@ -455,7 +476,7 @@ it("preserves legacy intent codes and their remaining attempt until a delivered 
   const updated = await db.studentSignupIntent.findUniqueOrThrow({
     where: { id: accepted.intent.id },
   });
-  expect(updated.emailCodeVersion).toBe(1);
+  expect(updated.emailCodeVersion).toBe(CURRENT_SURVEY_EMAIL_CODE_VERSION);
   await expect(
     verifyStudentSignupIntent(db, updated.id, email, legacy),
   ).rejects.toThrow();
@@ -465,7 +486,7 @@ it("preserves legacy intent codes and their remaining attempt until a delivered 
         db,
         updated.id,
         email,
-        surveyEmailCode(updated.tokenHash, 1),
+        surveyEmailCode(updated.tokenHash, CURRENT_SURVEY_EMAIL_CODE_VERSION),
       )
     ).intent.id,
   ).toBe(updated.id);
@@ -545,7 +566,7 @@ it("reuses a normalized existing tutor mailbox only after existing sign-in/MFA a
   expect(await db.tutee.count()).toBe(0);
   await redeemAccountInvitation(db, { ...profile, ...invite, password: "Posted-password-999!" }, user.id);
   expect(await db.user.count()).toBe(1);
-  const confirmedUser = await db.user.findUniqueOrThrow({ where: { id: user.id } });
+  const confirmedUser = await db.user.findUniqueOrThrow({ where: { id: user.id }, omit: { passwordHash: false } });
   expect(confirmedUser).toMatchObject({
     email, name: user.name, username: user.username, passwordHash: user.passwordHash,
     mustChangePassword: true, twoFactorEnabled: true, role: user.role,
@@ -682,7 +703,7 @@ it("archives each changed answer snapshot exactly and retains assignment and ses
   expect(revisions.map((revision) => revision.answers)).toEqual([
     studentSignupLocalAnswers(first.input), studentSignupLocalAnswers(second.input),
   ]);
-  expect(await db.user.findUniqueOrThrow({ where: { id: user.id } })).toEqual(user);
+  expect(await db.user.findUniqueOrThrow({ where: { id: user.id }, omit: { passwordHash: false } })).toEqual(user);
   expect(await db.pairing.findUniqueOrThrow({ where: { id: pairing.id } })).toEqual(pairing);
   expect(await db.session.findUniqueOrThrow({ where: { id: session.id } })).toEqual(session);
   expect(await db.pairingTutee.findMany()).toEqual(join);
@@ -815,7 +836,7 @@ it("uses a verified alias to replace its owner's current request without proving
   expect(accepted.intent.surveyId).toBe(row.id);
   await complete(accepted.intent.id, user.id);
   expect(await db.user.count()).toBe(1);
-  expect(await db.user.findUniqueOrThrow({ where: { id: user.id } })).toMatchObject({
+  expect(await db.user.findUniqueOrThrow({ where: { id: user.id }, omit: { passwordHash: false } })).toMatchObject({
     email, emailVerifiedAt: null, passwordHash: user.passwordHash,
   });
   expect(await db.studentSurvey.findUniqueOrThrow({ where: { id: row.id } })).toMatchObject({
@@ -857,7 +878,7 @@ it.each([false, true])("safely completes %s unfinished-account setup without an 
     code: "BAD_REQUEST", message: "INVITATION_PASSWORD_REQUIRED",
   });
   await redeemAccountInvitation(db, { ...profile, ...invite, password: "New-password-268!" });
-  const user = await db.user.findFirstOrThrow({ where: { email } });
+  const user = await db.user.findFirstOrThrow({ where: { email }, omit: { passwordHash: false } });
   expect(await db.user.count()).toBe(1);
   expect(user.tuteeMember).toBe(true);
   expect(verifyPassword("New-password-268!", user.passwordHash!)).toBe(true);
@@ -873,7 +894,7 @@ it("refuses an established account that appears after invitation issuance instea
   const invite = await invitation(accepted.intent.id);
   const { user } = await owner();
   await expect(redeemAccountInvitation(db, { ...profile, ...invite, password: "Posted-password-999!" }, user.id)).rejects.toBeDefined();
-  expect(await db.user.findUniqueOrThrow({ where: { id: user.id } })).toEqual(user);
+  expect(await db.user.findUniqueOrThrow({ where: { id: user.id }, omit: { passwordHash: false } })).toEqual(user);
   expect(await db.studentSignupRevision.count()).toBe(0);
   expect(await db.tutee.count()).toBe(0);
 });

@@ -22,13 +22,22 @@ const FP_WINDOW_MS = 60_000;
 const FP_MAX_PER_IP = 600;
 const FP_MAX_GLOBAL = 2_400;
 const FP_MAX_PER_USER = 60;
+const FP_BASE_HEADERS = {
+  "Cache-Control": "private, no-store",
+  Vary: "Cookie, Sec-Fetch-Site",
+  "X-Content-Type-Options": "nosniff",
+} as const;
+
+function isDisallowedFetchSite(request: Request): boolean {
+  const site = request.headers.get("sec-fetch-site")?.trim().toLowerCase();
+  return site === "cross-site" || site === "same-site";
+}
 
 function throttledFingerprintResponse(retryAfterMs: number): Response {
   return new Response(null, {
     status: 429,
     headers: {
-      "Cache-Control": "private, no-store",
-      "X-Content-Type-Options": "nosniff",
+      ...FP_BASE_HEADERS,
       "Retry-After": String(Math.max(1, Math.ceil(retryAfterMs / 1000))),
     },
   });
@@ -54,6 +63,10 @@ function etagMatches(ifNoneMatch: string | null, etag: string): boolean {
  */
 export async function GET(request: Request) {
   return withInFlightRequest(async () => {
+    if (isDisallowedFetchSite(request)) {
+      return new Response(null, { status: 403, headers: FP_BASE_HEADERS });
+    }
+
     const ip = trustedClientIp(request.headers);
     const ipLimit = rateLimit(`live-poll:fp:ip:${ip}`, {
       max: FP_MAX_PER_IP,
@@ -72,10 +85,7 @@ export async function GET(request: Request) {
     if (hasSessionCookie(request)) {
       const token = await readRequestSessionToken(request);
       if (!token?.sub || !Number.isSafeInteger(token.sessionVersion)) {
-        return new Response(null, {
-          status: 401,
-          headers: { "Cache-Control": "private, no-store" },
-        });
+        return new Response(null, { status: 401, headers: FP_BASE_HEADERS });
       }
       actor = {
         id: token.sub,
@@ -86,10 +96,7 @@ export async function GET(request: Request) {
     } else {
       const session = await auth();
       if (!session?.user) {
-        return new Response(null, {
-          status: 401,
-          headers: { "Cache-Control": "private, no-store" },
-        });
+        return new Response(null, { status: 401, headers: FP_BASE_HEADERS });
       }
       actor = {
         id: session.user.id,
@@ -119,7 +126,7 @@ export async function GET(request: Request) {
     if (roleParam !== "tutor" && roleParam !== "tutee") {
       return Response.json(
         { error: "Invalid role." },
-        { status: 400, headers: { "Cache-Control": "private, no-store" } },
+        { status: 400, headers: FP_BASE_HEADERS },
       );
     }
     try {
@@ -131,7 +138,7 @@ export async function GET(request: Request) {
       });
       const etag = fingerprintEtag(fp);
       const headers = {
-        "Cache-Control": "private, no-store",
+        ...FP_BASE_HEADERS,
         ETag: etag,
       };
       if (etagMatches(request.headers.get("if-none-match"), etag)) {
@@ -154,10 +161,7 @@ export async function GET(request: Request) {
             : error.code === "FORBIDDEN"
               ? 403
               : 400;
-        return new Response(null, {
-          status,
-          headers: { "Cache-Control": "private, no-store" },
-        });
+        return new Response(null, { status, headers: FP_BASE_HEADERS });
       }
       throw error;
     }

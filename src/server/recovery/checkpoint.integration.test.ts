@@ -131,7 +131,7 @@ async function signup(tx: TransactionDb, data: Awaited<ReturnType<typeof setup>>
   const subject = await tx.subject.create({ data: { id: `${prefix}-subject`, name: `${prefix} subject` } });
   const slot = await tx.timeSlot.create({ data: { id: `${prefix}-slot`, label: "Synthetic Monday availability", dayOfWeek: 1, startMin: 960, endMin: 1020 } });
   const tutee = await tx.tutee.create({ data: { id: `${prefix}-tutee`, englishName: "Canonical synthetic owner", intakeTermId: term.id, firstChoiceId: subject.id, status: "ACTIVE", availabilities: { create: { slotId: slot.id } } } });
-  const owner = await tx.user.create({ data: { id: `${prefix}-owner`, role: "STUDENT", email: `${prefix}-owner@example.test`, emailVerifiedAt: new Date(), studentId: tutee.id, tuteeMember: true, passwordHash: "synthetic-unchanged-credential" } });
+  const owner = await tx.user.create({ data: { id: `${prefix}-owner`, role: "STUDENT", email: `${prefix}-owner@example.test`, emailVerifiedAt: new Date(), studentId: tutee.id, tuteeMember: true, passwordHash: "synthetic-unchanged-credential" }, omit: { passwordHash: false } });
   await tx.studentProfileOwnership.create({ data: { userId: owner.id, tuteeId: tutee.id } });
   await tx.policyAcceptance.create({ data: { userId: owner.id, slug: "tutee-policy", revision: policy.revision, snapshot: policy.documents, signature: "private-original-signature" } });
   const answers = { firstName: "Synthetic", lastName: "Owner", englishName: "Synthetic Owner", preferredContact: "Original local contact", firstChoiceId: subject.id, slotIds: [slot.id] };
@@ -161,7 +161,7 @@ it("captures an ordinary signup edit and appends compensation without replacing 
       tokenHash: source.survey.tokenHash, submittedAt: source.survey.submittedAt, confirmedAt: source.survey.confirmedAt });
     expect(restored.currentPayload).toHaveProperty("preferredContact", "Original local contact");
     expect(await tx.studentSignupRevision.count({ where: { surveyId: source.survey.id } })).toBe(2);
-    expect(await tx.user.findUniqueOrThrow({ where: { id: source.owner.id } })).toMatchObject({ passwordHash: source.owner.passwordHash, sessionVersion: source.owner.sessionVersion });
+    expect(await tx.user.findUniqueOrThrow({ where: { id: source.owner.id }, omit: { passwordHash: false } })).toMatchObject({ passwordHash: source.owner.passwordHash, sessionVersion: source.owner.sessionVersion });
   });
 });
 

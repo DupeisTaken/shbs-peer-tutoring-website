@@ -30,7 +30,13 @@ export const recoveryRouter = createTRPCRouter({
   checkpoints: adminProcedure
     .input(z.object({ cursor: actionId.optional() }).strict())
     .query(async ({ ctx, input }) => {
+      const canReadProgramRefresh = ["ADMIN", "HEAD"].includes(
+        ctx.session.role,
+      );
       const rows = await ctx.db.recoveryCheckpoint.findMany({
+        ...(canReadProgramRefresh
+          ? {}
+          : { where: { adapter: { not: "PROGRAM_REFRESH" } } }),
         select: {
           id: true,
           actionId: true,
@@ -52,7 +58,11 @@ export const recoveryRouter = createTRPCRouter({
     }),
   inspectCheckpoint: adminProcedure
     .input(z.object({ checkpointId: actionId }).strict())
-    .query(({ ctx, input }) => inspectRecoveryCheckpoint(ctx.db, input)),
+    .query(({ ctx, input }) =>
+      inspectRecoveryCheckpoint(ctx.db, input, {
+        actorRole: ctx.session.role,
+      }),
+    ),
   restoreCheckpoint: adminProcedure
     .input(restoreCheckpointInput)
     .mutation(({ ctx, input }) =>
@@ -110,6 +120,15 @@ export const recoveryRouter = createTRPCRouter({
         throw new TRPCError({
           code: "NOT_FOUND",
           message: "Recovery receipt not found.",
+        });
+      }
+      if (
+        receipt.checkpoint?.adapter === "PROGRAM_REFRESH" &&
+        !["ADMIN", "HEAD"].includes(ctx.session.role)
+      ) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Administrator access required for program refresh recovery.",
         });
       }
       return receipt;

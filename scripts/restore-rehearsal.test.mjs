@@ -95,6 +95,21 @@ exit 0
 printf '%s\\n' "$1" >> gzip-calls.log
 exec /usr/bin/gzip "$@"
 `;
+  stubs.age = `#!/bin/bash
+set -e
+[[ $# = 7 && "$1" = -d && "$2" = -i && "$4" = -o && "$6" = -- ]] || exit 92
+identity="$3"
+out="$5"
+src="$7"
+[[ -f "$identity" && -f "$src" ]] || exit 92
+printf 'age-decrypt %s %s\\n' "$identity" "$out" >> age.log
+if [[ "$SCENARIO" = age-fail ]]; then
+  echo "age: no identity matched" >&2
+  exit 1
+fi
+# Strip the 1-line synthetic 'age-encrypted:' header written by test fixture.
+/usr/bin/tail -n +2 "$src" > "$out"
+`;
   stubs.df = `#!/bin/bash
 # Host df must NOT be used for PostgreSQL restore-volume headroom checks.
 printf 'host-df %s\\n' "$*" >> host-df.log
@@ -283,6 +298,10 @@ esac
     const logFile = path.join(directory, "timeouts.log");
     return existsSync(logFile) ? readFileSync(logFile, "utf8").trim().split(/\r?\n/) : [];
   }
+  function ageCalls() {
+    const logFile = path.join(directory, "age.log");
+    return existsSync(logFile) ? readFileSync(logFile, "utf8").trim().split(/\r?\n/) : [];
+  }
   function statusProm() {
     const statusPath = path.join(directory, "backups", ".restore-rehearsal-status.prom");
     assert.ok(existsSync(statusPath), "Expected .restore-rehearsal-status.prom to exist");
@@ -295,7 +314,7 @@ esac
     }
     return { raw, metrics, path: statusPath };
   }
-  return { directory, fixtureTmp, makeArchive, run, dockerCalls, hostDfCalls, gzipCalls, timeoutCalls, statusProm };
+  return { directory, fixtureTmp, makeArchive, run, dockerCalls, hostDfCalls, gzipCalls, timeoutCalls, ageCalls, statusProm };
 }
 
 test("restore-rehearsal.sh keeps LF endings", () => {
@@ -683,4 +702,52 @@ test("status publication syncs temp file, renames atomically, then syncs parent 
   assert.equal(warned.status, 0, warned.stderr);
   assert.match(warned.stderr, /Warning: failed to sync status path\(s\):/);
   assert.equal(f.statusProm().metrics.shbs_restore_rehearsal_last_exit_code, 0);
+});
+
+test("supports decrypting .sql.gz.age archives via --identity or RESTORE_AGE_IDENTITY_FILE and cleans up temporary plaintext", (t) => {
+  const f = fixture(t);
+  const identityFile = path.join(f.directory, "age-identity.txt");
+  writeFileSync(identityFile, "AGE-SECRET-KEY-1SYNTHETIC\n");
+  const encryptedBytes = Buffer.concat([
+    Buffer.from("age-encrypted:age1test\n"),
+    gzipSync(validSql),
+  ]);
+  const encArchive = f.makeArchive(
+    "prod_db-daily-20261211-030000-ENCRYPTED1.sql.gz.age",
+    encryptedBytes,
+  );
+
+  // Missing identity fails closed before Docker.
+  const noId = f.run([encArchive, "shbs_restore_test_enc_0"]);
+  assert.equal(noId.status, 64);
+  assert.match(noId.stderr, /requires --identity KEY_FILE or RESTORE_AGE_IDENTITY_FILE/);
+  assert.deepEqual(f.dockerCalls(), []);
+
+  // Works with --identity CLI option and deletes temporary decrypted file on exit.
+  const viaCli = f.run(["--identity", identityFile, encArchive, "shbs_restore_test_enc_1"]);
+  assert.equal(viaCli.status, 0, viaCli.stderr);
+  assert.match(viaCli.stdout, /status=RESTORE_OK/);
+  const ageCalls = f.ageCalls();
+  assert.equal(ageCalls.length, 1);
+  const tempDecryptedPath = ageCalls[0].split(" ").at(-1);
+  assert.ok(tempDecryptedPath);
+  assert.equal(existsSync(tempDecryptedPath), false, "temporary decrypted file must be deleted on exit");
+
+  // Works with RESTORE_AGE_IDENTITY_FILE env var.
+  const viaEnv = f.run([encArchive, "shbs_restore_test_enc_2"], "normal", {
+    RESTORE_AGE_IDENTITY_FILE: identityFile,
+  });
+  assert.equal(viaEnv.status, 0, viaEnv.stderr);
+  assert.match(viaEnv.stdout, /status=RESTORE_OK/);
+
+  // Tampered .sql.gz.age fails SHA-256 verification before invoking age -d.
+  const tamperedEnc = f.makeArchive(
+    "prod_db-daily-20261211-030000-TAMPERED01.sql.gz.age",
+    encryptedBytes,
+    "0".repeat(64),
+  );
+  const badSha = f.run(["--identity", identityFile, tamperedEnc, "shbs_restore_test_enc_3"]);
+  assert.notEqual(badSha.status, 0);
+  assert.match(badSha.stderr, /SHA-256 mismatch/);
+  assert.equal(f.ageCalls().length, 2, "age -d must not run after SHA-256 failure");
 });

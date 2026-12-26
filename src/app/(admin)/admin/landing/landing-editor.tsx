@@ -2022,13 +2022,17 @@ function ImageLibrary({
         body: form,
       });
       if (!res.ok) {
-        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        const data = (await res.json().catch(() => ({}))) as {
+          error?: string;
+          code?: string;
+        };
         setError(
           formatHomeImageUploadError(
             res.status,
             data.error,
             locale,
             t("admin.landing.images.uploadFailed"),
+            data.code,
           ),
         );
         return;
@@ -2071,7 +2075,7 @@ function ImageLibrary({
               id={fileId}
               ref={fileRef}
               type="file"
-              accept="image/png,image/jpeg,image/webp,image/gif"
+              accept="image/png,image/apng,image/jpeg,image/webp,image/gif"
               aria-describedby={hintId}
               className="block text-sm"
             />

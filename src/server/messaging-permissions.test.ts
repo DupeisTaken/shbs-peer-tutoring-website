@@ -685,6 +685,24 @@ describe("eligibleMessageRecipients", () => {
       }),
     ).toBe(false);
     expect(
+      canUseActiveTuteeMessaging({
+        role: "STUDENT",
+        departed: false,
+        hasTutorLink: false,
+        tuteeMember: false,
+        hasCurrentTuteePolicy: true,
+      }),
+    ).toBe(false);
+    expect(
+      canUseActiveTuteeMessaging({
+        role: "STUDENT",
+        departed: false,
+        hasTutorLink: false,
+        tuteeMember: true,
+        hasCurrentTuteePolicy: false,
+      }),
+    ).toBe(true);
+    expect(
       canSendDirectMessage({
         restricted: false,
         suspendedAt: null,

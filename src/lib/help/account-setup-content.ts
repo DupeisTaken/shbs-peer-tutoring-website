@@ -232,8 +232,8 @@ export const accountSetupGuideContent: AccountSetupGuideContent = {
       number: "01",
       title: t("Universal Setup Essentials & Two Code Types", "通用账号设置要点与两类验证码"),
       subtitle: t(
-        "Green 5-character invitation codes vs. Blue 4-digit email verification codes, first-login profile completion, passwords, 2FA, and emails.",
-        "绿色 5 位邀请码与蓝色 4 位邮箱验证码对比、首次登录补全必填信息、密码、双重验证与关联邮箱。",
+        "Green 5-character invitation codes vs. Blue 6-digit email verification codes, first-login profile completion, passwords, 2FA, and emails.",
+        "绿色 5 位邀请码与蓝色 6 位邮箱验证码对比、首次登录补全必填信息、密码、双重验证与关联邮箱。",
       ),
     },
     {
@@ -287,8 +287,8 @@ export const accountSetupGuideContent: AccountSetupGuideContent = {
           "/tutee-signup\n（旧路径 /signup）",
         ),
         grantMethod: t(
-          "Signed-out visitors: public recruitment form + 4-digit blue email code (or invitation code if issued). Verified signed-in accounts: submit and confirm directly with no email code.",
-          "未登录访客：公开招募表单 + 蓝色 4 位邮箱验证码（或工作人员签发的邀请码）。已完成验证的已登录账号：直接提交并确认，无需邮箱验证码。",
+          "Signed-out visitors: public recruitment form + 6-digit blue email code (or invitation code if issued). Verified signed-in accounts: submit and confirm directly with no email code.",
+          "未登录访客：公开招募表单 + 蓝色 6 位邮箱验证码（或工作人员签发的邀请码）。已完成验证的已登录账号：直接提交并确认，无需邮箱验证码。",
         ),
         workspace: t("/student", "/student 学习伙伴页"),
         keyRule: t(
@@ -332,8 +332,8 @@ export const accountSetupGuideContent: AccountSetupGuideContent = {
         role: t("4. Viewer", "4. 观察员"),
         entryRoute: t("/viewer-signup", "/viewer-signup"),
         grantMethod: t(
-          "Self-registration when enabled + 4-digit blue email verification (for new read-only accounts; already-signed-in users see a workspace/sign-out notice).",
-          "开放期间自主注册并通过蓝色 4 位邮箱验证（仅用于创建新的只读账号；已登录用户会看到返回工作区或退出登录的提示）。",
+          "Self-registration when enabled + 6-digit blue email verification (for new read-only accounts; already-signed-in users see a workspace/sign-out notice).",
+          "开放期间自主注册并通过蓝色 6 位邮箱验证（仅用于创建新的只读账号；已登录用户会看到返回工作区或退出登录的提示）。",
         ),
         workspace: t("/admin (read-only)", "/admin 项目概览（只读）"),
         keyRule: t(
@@ -418,8 +418,8 @@ export const accountSetupGuideContent: AccountSetupGuideContent = {
       "两类代码对比：绿色邀请码 vs. 蓝色邮箱验证码",
     ),
     codeComparisonIntro: t(
-      "Both site inputs and email cards are color-coded by purpose. Never paste a blue 4-digit email verification code into a green 5-character invitation field (or vice versa).",
-      "网站输入框与邮件卡片均按用途分色显示。切勿将蓝色 4 位邮箱验证码填入绿色 5 位邀请码栏，反之相同。",
+      "Both site inputs and email cards are color-coded by purpose. Never paste a blue 6-digit email verification code into a green 5-character invitation field (or vice versa).",
+      "网站输入框与邮件卡片均按用途分色显示。切勿将蓝色 6 位邮箱验证码填入绿色 5 位邀请码栏，反之相同。",
     ),
     codeLabels: {
       format: t("Format", "格式规则"),
@@ -446,18 +446,18 @@ export const accountSetupGuideContent: AccountSetupGuideContent = {
           "用于授予角色或完成账号设置：录取及工作人员签发的代码（辅导伙伴录取、巡查成员录取、协调员/管理员邀请或工作人员签发设置），以及学习伙伴、观察员、校友或巡查设置中邮箱验证后显示的屏幕备用邀请码。",
         ),
         browserNote: t(
-          "For onscreen receipt codes, continuing in the same browser skips re-verifying your email; moving the code to a different browser requires fresh mailbox verification. For admission or staff-issued codes, new users verify their email at /register-account with a blue 4-digit code.",
-          "使用屏幕备用邀请码时，在同一浏览器继续可跳过重复邮箱核验；若复制到其他浏览器使用，则需重新完成邮箱验证。使用录取或工作人员签发的邀请码时，新用户在 /register-account 通过蓝色 4 位验证码完成邮箱核验。",
+          "For onscreen receipt codes, continuing in the same browser skips re-verifying your email; moving the code to a different browser requires fresh mailbox verification. For admission or staff-issued codes, new users verify their email at /register-account with a blue 6-digit code.",
+          "使用屏幕备用邀请码时，在同一浏览器继续可跳过重复邮箱核验；若复制到其他浏览器使用，则需重新完成邮箱验证。使用录取或工作人员签发的邀请码时，新用户在 /register-account 通过蓝色 6 位验证码完成邮箱核验。",
         ),
       },
       {
         id: "blue",
         badge: t("BLUE · EMAIL VERIFICATION CODE", "蓝色 · 邮箱验证码"),
-        title: t("4-Digit Email Verification Code", "4 位数字邮箱验证码"),
-        placeholder: "XXXX",
+        title: t("6-Digit Email Verification Code", "6 位数字邮箱验证码"),
+        placeholder: "XXXXXX",
         format: t(
-          "4 numeric digits only (0000-9999). Leading zeros matter — always enter all 4 digits exactly as shown.",
-          "纯 4 位数字（0000-9999）。开头的 0 不可省略 — 请完整输入邮件显示的全部 4 位数字。",
+          "6 numeric digits only (000000-999999). Leading zeros matter — always enter all 6 digits exactly as shown.",
+          "纯 6 位数字（000000-999999）。开头的 0 不可省略 — 请完整输入邮件显示的全部 6 位数字。",
         ),
         ttlAndLimits: t(
           "Short-lived single-use mailbox proof. Request a new code if expired; older codes stop working once replaced.",
@@ -517,8 +517,8 @@ export const accountSetupGuideContent: AccountSetupGuideContent = {
             "密码长度与全端下线：初次设置密码为 8-200 位字符；修改或重置密码支持 8-1,024 位字符。修改或重置密码会立即登出你在所有设备上的全部活跃会话。",
           ),
           t(
-            "Email 2FA (Blue 4-Digit Code): Opt-in for everyday sign-in protection, and always required as a step-up check when changing your password.",
-            "邮箱双重验证（蓝色 4 位数字码）：日常登录可自主开启；修改密码时始终强制要求邮箱二次核验。",
+            "Email 2FA (Blue 6-Digit Code): Opt-in for everyday sign-in protection, and always required as a step-up check when changing your password.",
+            "邮箱双重验证（蓝色 6 位数字码）：日常登录可自主开启；修改密码时始终强制要求邮箱二次核验。",
           ),
           t(
             "Associated Emails (1 Primary + Up to 5 Secondary): Attach school and personal mailboxes so applications and invitations match one account. Username recovery, sign-in 2FA, and password step-up codes ALWAYS go to your Primary Email only.",
@@ -586,8 +586,8 @@ export const accountSetupGuideContent: AccountSetupGuideContent = {
         step: "04",
         title: t("Register at /register-account (or Add Access)", "在 /register-account 完成注册（或使用邀请码添加权限）"),
         detail: t(
-          "New users open /register-account and enter the green 5-character code within 7 days (max 10 attempts), then verify their email with a blue 4-digit code and set a password. Existing account holders sign in and enter the code under Account Settings → Add Access with an Invitation (/my-account#account-access).",
-          "新用户请在 7 天内打开 /register-account 输入绿色 5 位邀请码（最多尝试 10 次），随后通过蓝色 4 位邮箱验证码完成核验并设置密码。已有账号者请先登录，并在「账号设置 → 使用邀请码添加权限」（/my-account#account-access）中兑换。",
+          "New users open /register-account and enter the green 5-character code within 7 days (max 10 attempts), then verify their email with a blue 6-digit code and set a password. Existing account holders sign in and enter the code under Account Settings → Add Access with an Invitation (/my-account#account-access).",
+          "新用户请在 7 天内打开 /register-account 输入绿色 5 位邀请码（最多尝试 10 次），随后通过蓝色 6 位邮箱验证码完成核验并设置密码。已有账号者请先登录，并在「账号设置 → 使用邀请码添加权限」（/my-account#account-access）中兑换。",
         ),
         figureId: "accept-invitation-step-1",
       },
@@ -926,8 +926,8 @@ export const accountSetupGuideContent: AccountSetupGuideContent = {
             "在 /tutee-signup 查看招募开放窗口预览。申请两门及以上科目时，请至少选择与科目数量相同的可用时间段。你的排队优先级在首次保存提交时即被记录。",
           ),
           t(
-            "Signed-out visitors verify their email with the blue 4-digit code and complete registration. Verified signed-in accounts see their name and email prefilled read only, can reuse saved account availability or choose different times, and confirm immediately via Submit tutoring request with no email code or /register-account step (signed-in Viewers are notified that submitting switches them to tutee participation). Once your first tutor assignment is created, the verification deadline (default 7 days, configurable in Program Settings) begins — once started, resends or replacement codes NEVER extend that deadline.",
-            "未登录访客使用蓝色 4 位邮箱验证码完成验证并注册。已完成验证的已登录账号会以只读方式预填姓名与邮箱，可直接使用账号已保存的可用时间或重新选择时间，点击「提交辅导申请」即可立即确认，无需邮箱验证码或 /register-account 确认步骤（已登录观察员会看到提示，说明提交后将切换为学习伙伴参与权限）。首次分配辅导伙伴后即开启核验期限（默认 7 天，可在项目设置中配置）— 开始计时后，重发或补发验证码均不会延长该期限。",
+            "Signed-out visitors verify their email with the blue 6-digit code and complete registration. Verified signed-in accounts see their name and email prefilled read only, can reuse saved account availability or choose different times, and confirm immediately via Submit tutoring request with no email code or /register-account step (signed-in Viewers are notified that submitting switches them to tutee participation). Once your first tutor assignment is created, the verification deadline (default 7 days, configurable in Program Settings) begins — once started, resends or replacement codes NEVER extend that deadline.",
+            "未登录访客使用蓝色 6 位邮箱验证码完成验证并注册。已完成验证的已登录账号会以只读方式预填姓名与邮箱，可直接使用账号已保存的可用时间或重新选择时间，点击「提交辅导申请」即可立即确认，无需邮箱验证码或 /register-account 确认步骤（已登录观察员会看到提示，说明提交后将切换为学习伙伴参与权限）。首次分配辅导伙伴后即开启核验期限（默认 7 天，可在项目设置中配置）— 开始计时后，重发或补发验证码均不会延长该期限。",
           ),
           t(
             "At quarter boundaries, watch for the 1-hour quarter continuation window to confirm continuing pairings.",
@@ -959,8 +959,8 @@ export const accountSetupGuideContent: AccountSetupGuideContent = {
         ),
         steps: [
           t(
-            "Submit the Crew application at /crew-signup while Crew recruitment is open. Guests verify a blue 4-digit email code; verified signed-in accounts submit directly with prefilled read-only identity (and see a role-switch notice if currently a Viewer).",
-            "在巡查队招募开放期间，通过 /crew-signup 提交申请。访客需通过蓝色 4 位邮箱验证码核验；已完成验证的已登录账号会以只读方式预填身份信息并直接提交（当前为观察员时会显示身份切换提示）。",
+            "Submit the Crew application at /crew-signup while Crew recruitment is open. Guests verify a blue 6-digit email code; verified signed-in accounts submit directly with prefilled read-only identity (and see a role-switch notice if currently a Viewer).",
+            "在巡查队招募开放期间，通过 /crew-signup 提交申请。访客需通过蓝色 6 位邮箱验证码核验；已完成验证的已登录账号会以只读方式预填身份信息并直接提交（当前为观察员时会显示身份切换提示）。",
           ),
           t(
             "After staff review, signed-out applicants use the status check tab with a fresh email code to claim their 5-character green invitation code. Verified signed-in accounts see live status directly on /crew-signup and click Activate Crew access once approved to open the pre-verified receipt (opted-out Crew members request reentry from /patrol instead of reapplying).",
@@ -988,8 +988,8 @@ export const accountSetupGuideContent: AccountSetupGuideContent = {
         ),
         steps: [
           t(
-            "While signed out, open /viewer-signup when enabled by administration and verify your mailbox with a blue 4-digit code. Already-signed-in users see an existing-account notice with Return to workspace and Sign out to register a Viewer account.",
-            "未登录时，在管理团队开放注册期间打开 /viewer-signup，并使用蓝色 4 位邮箱验证码完成核验。已登录用户会看到已有账号提示，提供「返回工作区」和「退出以注册观察员账号」。",
+            "While signed out, open /viewer-signup when enabled by administration and verify your mailbox with a blue 6-digit code. Already-signed-in users see an existing-account notice with Return to workspace and Sign out to register a Viewer account.",
+            "未登录时，在管理团队开放注册期间打开 /viewer-signup，并使用蓝色 6 位邮箱验证码完成核验。已登录用户会看到已有账号提示，提供「返回工作区」和「退出以注册观察员账号」。",
           ),
           t(
             "Sign in with your email address and password (Viewers do not create a username).",

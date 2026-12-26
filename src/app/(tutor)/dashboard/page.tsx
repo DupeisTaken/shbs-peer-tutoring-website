@@ -1,9 +1,8 @@
 import { DepartureBanner } from "~/app/_components/school-departure";
 import { PolicyConsent } from "~/app/_components/policy-consent";
 import Link from "next/link";
-import { redirect } from "next/navigation";
 
-import { auth } from "~/server/auth";
+import { requireTutorPageActor } from "~/server/auth/page-guards";
 import { db } from "~/server/db";
 import { getFeatures } from "~/server/program/features";
 import { api } from "~/trpc/server";
@@ -36,15 +35,10 @@ export async function generateMetadata() {
 }
 
 export default async function TutorDashboard() {
-  const session = await auth();
-  // Guard before fetching tutor data: a signed-in non-tutor (e.g. an admin without a tutor link)
-  // is sent to their area instead of throwing the tutorProcedure "requires a tutor account" error
-  // while the layout redirect resolves.
-  if (!session?.user) redirect("/signin");
-  if (!session.tutorId) redirect("/admin");
+  const { session, actor, liveTutorId } = await requireTutorPageActor();
 
   // Run all independent dashboard SSR reads in a single parallel wave instead of 4 sequential waits.
-  const isChairByRole = isInterviewChairRole(session.role);
+  const isChairByRole = isInterviewChairRole(actor.role);
   const [me, t, total, features, interviewAssignmentCount] = await Promise.all([
     api.tutor.me(),
     getTranslations(),
@@ -53,7 +47,7 @@ export default async function TutorDashboard() {
     isChairByRole
       ? Promise.resolve(0)
       : db.interviewAssignment.count({
-          where: { tutorId: session.tutorId },
+          where: { tutorId: liveTutorId },
         }),
   ]);
 

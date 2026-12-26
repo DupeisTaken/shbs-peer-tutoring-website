@@ -45,6 +45,13 @@ function fixture(t, options = {}) {
   mkdirSync(path.join(directory, "bin"));
   if (options.createBackup !== false) mkdirSync(backup);
   copyFileSync(path.join(root, "scripts/backup.sh"), path.join(directory, "scripts/backup.sh"));
+  const hasUploads = Boolean(options.uploads && options.uploads.length > 0);
+  const ageRecipient =
+    options.ageRecipient !== undefined
+      ? options.ageRecipient
+      : hasUploads
+        ? "age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p"
+        : "";
   writeFileSync(path.join(directory, ".env"), [
     "POSTGRES_DB='fixture'",
     "POSTGRES_USER='fixture_user'",
@@ -52,6 +59,8 @@ function fixture(t, options = {}) {
     `BACKUP_RCLONE_REMOTE='${options.uploads?.includes("rclone") ? "fixture:daily" : ""}'`,
     `BACKUP_S3_URI='${options.uploads?.includes("aws") ? "s3://fixture/daily/" : ""}'`,
     `BACKUP_SCP_DEST='${options.uploads?.includes("scp") ? "fixture@invalid.example:/daily/" : ""}'`,
+    ...(ageRecipient ? [`BACKUP_AGE_RECIPIENT='${ageRecipient}'`] : []),
+    ...(options.allowUnencryptedRemote ? ["BACKUP_ALLOW_UNENCRYPTED_REMOTE='1'"] : []),
     ...(options.heartbeatUrl !== undefined ? [`BACKUP_HEARTBEAT_URL='${options.heartbeatUrl}'`] : []),
     "",
   ].join("\n"));
@@ -132,11 +141,38 @@ fi
 `;
   if (options.missingTool !== "curl") {
     stubs.curl = `#!/bin/bash
-[[ $# = 5 && "$1" = -fsS && "$2" = --max-time && "$3" = 10 && "$4" = -- ]] || exit 93
-printf '%s\\n' "$5" >> heartbeat.log
+# Heartbeat URL must arrive via -K - stdin and never appear on curl CLI argv.
+for arg in "$@"; do
+  if [[ "$arg" == *"hc-ping.invalid"* ]]; then
+    echo "Heartbeat URL leaked on curl CLI argv!" >&2
+    exit 93
+  fi
+done
+[[ $# = 5 && "$1" = -fsS && "$2" = --max-time && "$3" = 10 && "$4" = -K && "$5" = - ]] || exit 93
+cfg="$(/usr/bin/cat)"
+url_re='url[[:space:]]*=[[:space:]]*"([^"]+)"'
+if [[ "$cfg" =~ $url_re ]]; then
+  printf '%s\\n' "\${BASH_REMATCH[1]}" >> heartbeat.log
+else
+  exit 93
+fi
 if [[ "$SCENARIO" = heartbeat-fail ]]; then
   exit 28
 fi
+`;
+  }
+  if (options.missingTool !== "age") {
+    stubs.age = `#!/bin/bash
+set -e
+[[ $# = 6 && "$1" = -r && "$3" = -o && "$5" = -- ]] || exit 93
+recipient="$2"
+out="$4"
+src="$6"
+[[ -f "$src" ]] || exit 93
+/usr/bin/gzip -t -- "$src"
+printf 'age-encrypted:%s\\n' "$recipient" > "$out"
+/usr/bin/cat "$src" >> "$out"
+printf 'age\\n' >> calls.log
 `;
   }
   stubs.mktemp = `#!/bin/bash
@@ -217,20 +253,31 @@ if [[ "$SCENARIO" = current-old ]]; then /usr/bin/touch -t 200001010000 "$4"; fi
   for (const tool of ["rclone", "aws", "scp"]) {
     if (options.missingTool === tool) continue;
     const contract = tool === "rclone"
-      ? '[[ $# = 3 && "$1" = copy && "$3" = fixture:daily ]]; file="$2"'
+      ? '[[ $# = 4 && "$1" = copy && "$2" = -- && "$4" = fixture:daily ]]; file="$3"'
       : tool === "aws"
         ? '[[ $# = 4 && "$1" = s3 && "$2" = cp && "$4" = "s3://fixture/daily/${3##*/}" ]]; file="$3"'
         : '[[ $# = 11 && "$1" = -o && "$2" = BatchMode=yes && "$3" = -o && "$4" = ConnectTimeout=30 && "$5" = -o && "$6" = ServerAliveInterval=30 && "$7" = -o && "$8" = ServerAliveCountMax=3 && "$9" = -- && "${11}" = fixture@invalid.example:/daily/ ]]; file="${10}"';
     stubs[tool] = `#!/bin/bash
 set -e
 ${contract}
-if [[ "$file" = */fixture-daily-${timestamp}-*.sql.gz ]]; then
+if [[ "$file" = */fixture-daily-${timestamp}-*.sql.gz.age ]]; then
+  [[ -f "$file" ]]
+  /usr/bin/head -n 1 "$file" | /usr/bin/grep -q '^age-encrypted:'
+  printf '${tool}\\n' >> calls.log
+  printf '%s\\n' "\${file##*/}" >> uploaded_files.log
+elif [[ "$file" = */fixture-daily-${timestamp}-*.sql.gz.age.sha256 ]]; then
+  [[ -f "$file" ]]
+  printf '${tool}-sha\\n' >> calls.log
+  printf '%s\\n' "\${file##*/}" >> uploaded_files.log
+elif [[ "$file" = */fixture-daily-${timestamp}-*.sql.gz ]]; then
   [[ -f "$file" ]]
   /usr/bin/gzip -t -- "$file"
   printf '${tool}\\n' >> calls.log
+  printf '%s\\n' "\${file##*/}" >> uploaded_files.log
 elif [[ "$file" = */fixture-daily-${timestamp}-*.sql.gz.sha256 ]]; then
   [[ -f "$file" ]]
   printf '${tool}-sha\\n' >> calls.log
+  printf '%s\\n' "\${file##*/}" >> uploaded_files.log
 else
   exit 93
 fi
@@ -307,6 +354,9 @@ fi
   return {
     directory, backup, run, start, seed,
     files: () => readdirSync(backup).filter((name) => name.endsWith(".sql.gz")),
+    uploadedFiles: () => existsSync(path.join(directory, "uploaded_files.log"))
+      ? readFileSync(path.join(directory, "uploaded_files.log"), "utf8").trim().split(/\r?\n/).filter(Boolean)
+      : [],
     calls: () => existsSync(path.join(directory, "calls.log"))
       ? readFileSync(path.join(directory, "calls.log"), "utf8").trim().split(/\r?\n/)
       : [],
@@ -974,4 +1024,62 @@ test("serializes status file updates with flock and skips writing on lock conten
   assert.match(contended.stderr, /Warning: could not acquire status lock; skipping status file update to avoid race/);
   assert.equal(f.statusProm().raw, firstRaw, "Contended lock must leave existing .backup-status.prom untouched");
   assertClean(f);
+});
+
+test("fails closed before off-host upload when BACKUP_AGE_RECIPIENT is unset, preserves local backup, and skips retention", (t) => {
+  const f = fixture(t, { uploads: ["aws"], ageRecipient: "" });
+  const expired = f.seed();
+  const result = f.run();
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Refusing unencrypted off-host upload: set BACKUP_AGE_RECIPIENT/);
+  // Local backup is preserved AND expired archive is NOT rotated after failed remote upload.
+  assert.equal(f.files().length, 2);
+  assert.ok(existsSync(expired));
+  assert.deepEqual(f.uploadedFiles(), []);
+  assertClean(f);
+});
+
+test("encrypts off-host staging copy with age, uploads *.sql.gz.age + .sha256, and keeps local *.sql.gz intact", (t) => {
+  const f = fixture(t, { uploads: ["rclone", "aws", "scp"] });
+  const result = f.run();
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(f.files().length, 1);
+  assert.ok(f.calls().includes("age"));
+  const uploaded = f.uploadedFiles();
+  assert.equal(uploaded.length, 6);
+  for (const name of uploaded) {
+    assert.match(name, /\.sql\.gz\.age(?:\.sha256)?$/);
+  }
+  // No .age file should be left behind in local backups dir.
+  assert.equal(
+    readdirSync(f.backup).some((name) => name.endsWith(".age") || name.endsWith(".age.sha256")),
+    false,
+  );
+  assertClean(f);
+});
+
+test("allows explicit temporary BACKUP_ALLOW_UNENCRYPTED_REMOTE=1 with warning and rejects option-injecting remote targets", (t) => {
+  const fUnenc = fixture(t, {
+    uploads: ["aws"],
+    ageRecipient: "",
+    allowUnencryptedRemote: true,
+  });
+  const ok = fUnenc.run();
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.match(ok.stderr, /BACKUP_ALLOW_UNENCRYPTED_REMOTE=1 is set; uploading unencrypted backup/);
+  assert.equal(fUnenc.uploadedFiles().every((name) => !name.includes(".age")), true);
+  assertClean(fUnenc);
+
+  for (const [key, badVal] of [
+    ["BACKUP_RCLONE_REMOTE", "--config=/tmp/evil"],
+    ["BACKUP_S3_URI", "https://not-s3.example/bucket"],
+    ["BACKUP_SCP_DEST", "-oProxyCommand=evil"],
+    ["BACKUP_AGE_RECIPIENT", "-i"],
+  ]) {
+    const fBad = fixture(t);
+    const res = fBad.run("normal", { [key]: badVal });
+    assert.notEqual(res.status, 0, `Expected rejection for ${key}=${badVal}`);
+    assert.deepEqual(fBad.calls(), []);
+    assertClean(fBad);
+  }
 });

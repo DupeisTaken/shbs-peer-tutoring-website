@@ -318,8 +318,11 @@ it.each([
     expect(mail.send).toHaveBeenLastCalledWith(
       expect.objectContaining({ category: "SECURITY" }),
     );
-    const sent = mail.send.mock.lastCall?.[0] as { text: string };
-    const otp = / is ([0-9]{4})/.exec(sent.text)?.[1];
+    const sent = mail.send.mock.lastCall?.[0] as
+      | { text: string; presentation?: { code?: string } }
+      | undefined;
+    const otp =
+      sent?.presentation?.code ?? / is ([0-9]{6})/.exec(sent?.text ?? "")?.[1];
     if (!otp) throw Error("No email OTP captured");
     await expect(
       client.registration.verifyEmail({

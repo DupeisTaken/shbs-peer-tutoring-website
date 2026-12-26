@@ -619,7 +619,10 @@ it.each(["departure", "suspension"])(
         },
       });
     }
-    const account = await db.user.findUniqueOrThrow({ where: { id: "other" } });
+    const account = await db.user.findUniqueOrThrow({
+      where: { id: "other" },
+      omit: { passwordHash: false },
+    });
     const departure = await db.schoolDeparture.findUnique({
       where: { userId: "other" },
     });
@@ -632,7 +635,12 @@ it.each(["departure", "suspension"])(
       outcome: "REVIEW_REQUIRED",
       retiredUserIds: [],
     });
-    expect(await db.user.findUnique({ where: { id: "other" } })).toMatchObject({
+    expect(
+      await db.user.findUnique({
+        where: { id: "other" },
+        omit: { passwordHash: false },
+      }),
+    ).toMatchObject({
       suspendedAt: account.suspendedAt,
       suspendedReason: account.suspendedReason,
       passwordHash: account.passwordHash,

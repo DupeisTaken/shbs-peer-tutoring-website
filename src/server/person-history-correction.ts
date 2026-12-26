@@ -62,7 +62,10 @@ export function collectRetiredOwnershipChangedReaders(
 }
 
 async function reviewer(db: DomainDb, actorId: string) {
-  const actor = await db.user.findUnique({ where: { id: actorId } });
+  const actor = await db.user.findUnique({
+    where: { id: actorId },
+    omit: { passwordHash: false },
+  });
   if (!actor || actor.mergedIntoId || actor.recoveryVoidedAt || actor.suspendedAt || !["ADMIN", "HEAD"].includes(actor.role))
     throw new TRPCError({ code: "FORBIDDEN" });
   return actor;
@@ -75,7 +78,7 @@ async function plan(db: DomainDb, raw: Selection) {
   const [person, users, recipient, mappings] = await Promise.all([
     db.person.findUnique({ where: { id: input.personId } }),
     db.user.findMany({ where: { id: { in: input.sourceUserIds } }, orderBy: { id: "asc" } }),
-    input.recipientUserId ? db.user.findUnique({ where: { id: input.recipientUserId }, include: { schoolDeparture: true } }) : null,
+    input.recipientUserId ? db.user.findUnique({ where: { id: input.recipientUserId }, include: { schoolDeparture: true }, omit: { passwordHash: false } }) : null,
     db.retiredHistoryOwnership.findMany({ where: { sourceUserId: { in: input.sourceUserIds } }, orderBy: { sourceUserId: "asc" } }),
   ]);
   if (!person || person.mergedIntoId || users.length !== input.sourceUserIds.length || users.some((user) => !user.mergedIntoId || user.personId !== person.id))

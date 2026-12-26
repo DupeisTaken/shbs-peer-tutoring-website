@@ -81,7 +81,9 @@ function RequestCard({
     resetValidation: resetReviewValidation,
   } = useFormValidation<HTMLDivElement>();
   const [attemptedAction, setAttemptedAction] = useState<"approve" | "reject" | null>(null);
-  const needsPassword = request.operation === "admin.setUserRole";
+  const needsPassword =
+    request.operation === "admin.setUserRole" ||
+    request.operation === "admin.setMemberships";
   const headOnly =
     request.reviewerRoles?.every((role) => role === "HEAD") ??
     HEAD_APPROVAL_OPERATIONS.has(request.operation);

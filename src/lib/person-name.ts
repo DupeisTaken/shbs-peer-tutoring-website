@@ -1,10 +1,13 @@
 import { z } from "zod";
 import { isLatinPrimaryName } from "./profile-policy";
 
+const noNullByte = (value: string) => !value.includes("\u0000");
+
 export const latinName = z
   .string()
   .trim()
   .max(100)
+  .refine(noNullByte, "Name cannot contain NUL characters.")
   .refine(
     (value) => !value || isLatinPrimaryName(value),
     "PROFILE_LATIN_NAME_REQUIRED",
@@ -18,7 +21,13 @@ export const personNameFields = {
     .nullable()
     .optional()
     .transform((value) => (value === "" ? null : value)),
-  alternativeNames: z.string().trim().max(200).nullable().optional(),
+  alternativeNames: z
+    .string()
+    .trim()
+    .max(200)
+    .refine(noNullByte, "Name cannot contain NUL characters.")
+    .nullable()
+    .optional(),
 };
 export const personNameSchema = z.object(personNameFields);
 // Older clients and historical intake payloads carry only a full name. Preserve that
@@ -26,9 +35,25 @@ export const personNameSchema = z.object(personNameFields);
 export const optionalPersonNameFields = {
   // Transport validates shape only: the locked domain policy decides visibility,
   // requiredness and which intentional replacements need script validation.
-  firstName: z.string().trim().max(100).optional(),
-  lastName: z.string().trim().max(100).optional(),
-  preferredName: z.string().trim().max(100).nullable().optional(),
+  firstName: z
+    .string()
+    .trim()
+    .max(100)
+    .refine(noNullByte, "Name cannot contain NUL characters.")
+    .optional(),
+  lastName: z
+    .string()
+    .trim()
+    .max(100)
+    .refine(noNullByte, "Name cannot contain NUL characters.")
+    .optional(),
+  preferredName: z
+    .string()
+    .trim()
+    .max(100)
+    .refine(noNullByte, "Name cannot contain NUL characters.")
+    .nullable()
+    .optional(),
   alternativeNames: personNameFields.alternativeNames,
 };
 export type PersonNameInput = z.infer<typeof personNameSchema>;

@@ -161,7 +161,7 @@ jobs:
           node-version: 22
           cache: npm
       - name: Install locked dependencies
-        run: npm ci
+        run: node scripts/install-deps.mjs
       - name: Apply migrations and seed synthetic demo database
         env:
           SHBS_DEMO_SEED: "1"
@@ -291,6 +291,8 @@ jobs:
     permissions:
       contents: write
       actions: write
+      attestations: write
+      id-token: write
     steps:
       - name: Checkout source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -336,6 +338,10 @@ jobs:
           INPUT_MAX_IMAGE_KB: ${{ inputs.max_image_kb || '110' }}
           INPUT_QUALITY: ${{ inputs.quality || '85' }}
         run: node scripts/ci-publish-help-assets.mjs release
+      - name: Attest build provenance for baked help archive
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: .validation/help-assets-bundle/help-assets-baked.tar.gz
       - name: Trigger image build with updated help assets
         if: ${{ github.event_name == 'push' || inputs.rebuild_image }}
         env:

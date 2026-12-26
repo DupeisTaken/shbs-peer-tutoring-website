@@ -46,7 +46,11 @@ function subscribeToThemeChange(onStoreChange: () => void) {
 /** Applies an explicit user choice and persists it for the next server render. */
 function persistTheme(next: Theme) {
   document.documentElement.dataset.theme = next;
-  document.cookie = `${THEME_COOKIE}=${next}; path=/; max-age=31536000; samesite=lax`;
+  const secureFlag =
+    typeof window !== "undefined" && window.location.protocol === "https:"
+      ? "; secure"
+      : "";
+  document.cookie = `${THEME_COOKIE}=${next}; path=/; max-age=31536000; samesite=lax${secureFlag}`;
 }
 
 /**

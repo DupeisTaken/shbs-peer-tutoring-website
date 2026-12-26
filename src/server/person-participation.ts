@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import type { Prisma } from "../../generated/prisma";
+import { assertCanMutateTargetUsers } from "./target-protection";
 import { inTransaction, lockEntity, type DomainDb, type TransactionDb } from "./transactions";
 import { lockUsernameNamespace } from "./auth/username";
 import { verifyPasswordConfirmationAsync } from "./auth/password-confirmation";
@@ -50,7 +51,10 @@ function conflict(message: string): never { throw new TRPCError({ code: "CONFLIC
 const resultSchema = z.object({ ok: z.literal(true), receiptId: id, personId: id, retainedUserId: id, tutorId: id.nullable(), tuteeId: id.nullable(), successorPairingIds: z.array(id) });
 
 async function reviewer(db: DomainDb, actorId: string) {
-  const actor = await db.user.findUnique({ where: { id: actorId } });
+  const actor = await db.user.findUnique({
+    where: { id: actorId },
+    omit: { passwordHash: false },
+  });
   if (!actor || !["ADMIN", "HEAD"].includes(actor.role) || actor.suspendedAt || actor.mergedIntoId || actor.recoveryVoidedAt)
     throw new TRPCError({ code: "FORBIDDEN" });
   return actor;
@@ -65,7 +69,7 @@ async function plan(db: DomainDb, raw: Selection) {
   if (input.tuteeIds.length && (!input.activeTuteeId || !input.tuteeIds.includes(input.activeTuteeId))) conflict("Choose the active tutee from the selected sources.");
   const [person, users, tutors, tutees, retiredPairings] = await Promise.all([
     db.person.findUnique({ where: { id: input.personId } }),
-    db.user.findMany({ where: { personId: input.personId }, include: { schoolDeparture: true, emails: true }, orderBy: { id: "asc" } }),
+    db.user.findMany({ where: { personId: input.personId }, include: { schoolDeparture: true, emails: true }, omit: { passwordHash: false }, orderBy: { id: "asc" } }),
     db.tutor.findMany({ where: { id: { in: input.tutorIds } }, include: { user: true, retainedOwner: true, availabilities: { include: { slot: true } }, subjectWillingness: true }, orderBy: { id: "asc" } }),
     db.tutee.findMany({ where: { id: { in: input.tuteeIds } }, include: { user: true }, orderBy: { id: "asc" } }),
     supersededPairingIds(db),
@@ -290,6 +294,30 @@ export async function transferPersonParticipation(db: DomainDb, actorId: string,
     // A failed confirmation rejects this input; it does not revoke reviewer access.
     if (!(await verifyPasswordConfirmationAsync(actorId, confirmPassword, actor.passwordHash))) throw new TRPCError({ code: "BAD_REQUEST", message: "Password is incorrect." });
     const current = await plan(tx, input);
+    const affectedOwnerIds = [
+      ...new Set([
+        ...current.users.map((row) => row.id),
+        ...current.previousReaders.map((row) => row.id),
+        ...current.sourceRestrictions.flatMap((row) => row.sourceUserIds),
+        ...current.tutors.flatMap((row) => [
+          ...(row.user ? [row.user.id] : []),
+          ...(row.retainedOwner ? [row.retainedOwner.userId] : []),
+        ]),
+        ...current.tutees.flatMap((row) => (row.user ? [row.user.id] : [])),
+        ...current.ownerships.map((row) => row.userId),
+      ]),
+    ];
+    const affectedOwners = affectedOwnerIds.length
+      ? await tx.user.findMany({
+          where: { id: { in: affectedOwnerIds } },
+          select: { id: true, role: true },
+        })
+      : [];
+    assertCanMutateTargetUsers(
+      actor.role,
+      affectedOwners,
+      "transfer participation involving",
+    );
     if (current.preview.fingerprint !== input.fingerprint) conflict("Participation changed. Reload and review the exact transfer again.");
     if (!current.preview.canTransfer) conflict("Resolve the displayed participation decisions before transferring work.");
     const currentProfileLockIds = await collectTransferProfileLockIds(tx, actorId, current);

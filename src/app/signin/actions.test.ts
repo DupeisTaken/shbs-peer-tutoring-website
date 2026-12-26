@@ -305,3 +305,48 @@ it("rejects oversized identifiers immediately before rate-limiting or querying A
   expect(mocks.signIn).not.toHaveBeenCalled();
   expect(rateLimitEntryCountForTest("signin")).toBe(0);
 });
+
+it("P1-3 shares 2FA send cooldown across step='password' and step='resend' and preserves failed-delivery recovery", async () => {
+  mocks.candidate.mockResolvedValue({ twoFactorEnabled: true });
+  mocks.verify.mockResolvedValue({
+    ok: true,
+    user: { id: "shared-user", sessionVersion: 1 },
+  });
+
+  // Failed delivery on step="password" must NOT burn user cooldown so user can retry immediately.
+  mocks.issue.mockRejectedValueOnce(new Error("SMTP timeout"));
+  const pwForm = new FormData();
+  pwForm.set("step", "password");
+  pwForm.set("identifier", "shared@example.test");
+  pwForm.set("password", "ValidPass123!");
+  await expect(signInAction({ step: "password" }, pwForm)).resolves.toEqual({
+    step: "password",
+    error: "twoFactor.unavailable",
+  });
+
+  // Immediate retry succeeds once SMTP recovers.
+  mocks.issue.mockResolvedValueOnce({
+    email: "shared@example.test",
+    codeRowId: "row-shared-1",
+    expiresAt: new Date(Date.now() + 10 * 60_000),
+  });
+  const codeState = await signInAction({ step: "password" }, pwForm);
+  expect(codeState).toMatchObject({ step: "code" });
+
+  // Immediate step="resend" is blocked by the shared cooldown from step="password".
+  const resendForm = new FormData();
+  resendForm.set("step", "resend");
+  const blockedResend = await signInAction(codeState, resendForm);
+  expect(blockedResend).toMatchObject({
+    step: "code",
+    error: "twoFactor.resendCooldownError",
+  });
+
+  // Immediate repeat step="password" is ALSO blocked by the shared cooldown.
+  const blockedPassword = await signInAction({ step: "password" }, pwForm);
+  expect(blockedPassword).toEqual({
+    step: "password",
+    error: "twoFactor.resendCooldownError",
+  });
+  expect(mocks.issue).toHaveBeenCalledTimes(2);
+});

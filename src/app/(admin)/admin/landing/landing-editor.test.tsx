@@ -1505,3 +1505,62 @@ it("locks stateless action controls on CONFLICT across background refetches unti
     }).disabled,
   ).toBe(true);
 });
+
+it("forwards structured upload error codes (DIMENSIONS_EXCEEDED / FRAMES_EXCEEDED) into localized guidance and accepts image/apng", async () => {
+  const fetchSpy = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({ code: "DIMENSIONS_EXCEEDED", error: "bad" }),
+        { status: 400, headers: { "Content-Type": "application/json" } },
+      ),
+    )
+    .mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({ code: "FRAMES_EXCEEDED", error: "bad" }),
+        { status: 400, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+
+  try {
+    render(
+      <QueryClientProvider client={queryClient}>
+        <NextIntlClientProvider locale="en" timeZone="Asia/Shanghai" messages={en}>
+          <LandingAdminPage />
+        </NextIntlClientProvider>
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(
+      screen.getByRole("tab", { name: en.admin.landing.tabs.images }),
+    );
+    const fileInput = screen.getByLabelText<HTMLInputElement>(
+      en.admin.landing.images.upload.fileLabel,
+    );
+    expect(fileInput.accept).toContain("image/apng");
+
+    const uploadBtn = screen.getByRole("button", {
+      name: en.admin.landing.images.upload.button,
+    });
+    const fakeFile = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "photo.png", {
+      type: "image/png",
+    });
+    Object.defineProperty(fileInput, "files", {
+      configurable: true,
+      value: [fakeFile],
+    });
+
+    fireEvent.click(uploadBtn);
+    await waitFor(() => {
+      expect(screen.getByRole("alert").textContent).toMatch(/4096×4096.*resize/i);
+    });
+
+    fireEvent.click(uploadBtn);
+    await waitFor(() => {
+      expect(screen.getByRole("alert").textContent).toMatch(/120.*frames/i);
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+  } finally {
+    fetchSpy.mockRestore();
+  }
+});

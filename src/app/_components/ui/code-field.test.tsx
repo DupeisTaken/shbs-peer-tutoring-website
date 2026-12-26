@@ -29,7 +29,7 @@ function mount(
 describe("purpose-specific code entry", () => {
   it.each([
     ["invitation", 5],
-    ["email", 4],
+    ["email", 6],
   ] as const)(
     "keeps one legacy %s box with its placeholder count and preserves zeros",
     (purpose, count) => {
@@ -81,7 +81,7 @@ describe("purpose-specific code entry", () => {
     },
   );
 
-  it.each(["0123", "AB123", "A1B2C3", "A1B2C3D4E5F6"])(
+  it.each(["0123", "012345", "AB123", "A1B2C3", "A1B2C3D4E5F6"])(
     "accepts newly issued and outstanding emailed code %s",
     (code) => {
       mount("email");

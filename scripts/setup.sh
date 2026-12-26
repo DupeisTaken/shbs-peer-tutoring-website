@@ -17,6 +17,13 @@ if ! command -v docker >/dev/null 2>&1; then
   install -m 0755 -d /etc/apt/keyrings
   curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
   chmod a+r /etc/apt/keyrings/docker.asc
+  EXPECTED_DOCKER_GPG_FPR="9DC858229FC7DD38854AE2D88D81803C0EBFCD88"
+  ACTUAL_DOCKER_GPG_FPR="$(gpg --show-keys --with-colons /etc/apt/keyrings/docker.asc | awk -F: '$1 == "fpr" { print $10; exit }')"
+  if [ "$ACTUAL_DOCKER_GPG_FPR" != "$EXPECTED_DOCKER_GPG_FPR" ]; then
+    rm -f /etc/apt/keyrings/docker.asc
+    echo "[setup] Refusing Docker APT key with unexpected fingerprint: ${ACTUAL_DOCKER_GPG_FPR:-<empty>} (expected ${EXPECTED_DOCKER_GPG_FPR})." >&2
+    exit 1
+  fi
   # shellcheck source=/dev/null
   UBUNTU_CODENAME="$(. /etc/os-release && printf '%s' "${UBUNTU_CODENAME:-${VERSION_CODENAME:-}}")"
   if [ -z "$UBUNTU_CODENAME" ]; then
@@ -40,6 +47,7 @@ docker compose version
 
 # Optional: let a non-root deploy user run docker without sudo.
 if [ -n "${DEPLOY_USER:-}" ]; then
+  echo "[setup] Warning: membership in the 'docker' group grants root-equivalent host privileges. Restrict SSH access and sudo policy for $DEPLOY_USER accordingly." >&2
   usermod -aG docker "$DEPLOY_USER"
   echo "[setup] Added $DEPLOY_USER to the docker group (re-login required)."
 fi

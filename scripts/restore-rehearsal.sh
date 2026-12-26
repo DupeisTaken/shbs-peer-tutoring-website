@@ -2,14 +2,17 @@
 # Safe disposable PostgreSQL backup restore rehearsal and integrity verifier.
 # Always restores into an isolated `shbs_restore_test_*` database, verifies
 # SHA-256/gzip/framing/migrations/core tables, and drops the disposable DB on exit.
-# Usage: bash scripts/restore-rehearsal.sh [--write-status] (--latest | BACKUP_FILE) [DISPOSABLE_DB_NAME]
+# Usage: bash scripts/restore-rehearsal.sh [--write-status] [--identity KEY_FILE] (--latest | BACKUP_FILE) [DISPOSABLE_DB_NAME]
 set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-USAGE='Usage: bash scripts/restore-rehearsal.sh [--write-status] (--latest | BACKUP_FILE) [shbs_restore_test_<suffix>]'
+usage() {
+  echo 'Usage: bash scripts/restore-rehearsal.sh [--write-status] [--identity KEY_FILE] (--latest | BACKUP_FILE) [shbs_restore_test_<suffix>]' >&2
+}
 
 USE_LATEST=0
 WRITE_STATUS_FLAG=0
+IDENTITY_FILE_CLI=""
 POSITIONAL=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -22,6 +25,26 @@ while [[ $# -gt 0 ]]; do
       WRITE_STATUS_FLAG=1
       shift
       ;;
+    --identity)
+      if [[ $# -lt 2 || -z "$2" ]]; then
+        usage
+        exit 64
+      fi
+      IDENTITY_FILE_CLI="$2"
+      shift 2
+      ;;
+    --identity=*)
+      IDENTITY_FILE_CLI="${1#--identity=}"
+      if [[ -z "$IDENTITY_FILE_CLI" ]]; then
+        usage
+        exit 64
+      fi
+      shift
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
     --)
       shift
       while [[ $# -gt 0 ]]; do
@@ -31,7 +54,7 @@ while [[ $# -gt 0 ]]; do
       ;;
     -*)
       echo "[restore-rehearsal] Unknown option: $1" >&2
-      echo "$USAGE" >&2
+      usage
       exit 64
       ;;
     *)
@@ -41,17 +64,41 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+# Resolve caller-supplied relative paths before switching to PROJECT_DIR.
+# Preserve the final path component without dereferencing it so symlinked
+# files are still rejected by the -L guard below.
+resolve_caller_path() {
+  local raw_path="$1"
+  if [[ "$raw_path" != /* && ! "$raw_path" =~ ^[A-Za-z]:[/\\] ]]; then
+    local dir_part base_part resolved_dir
+    if [[ "$raw_path" == */* ]]; then
+      dir_part="${raw_path%/*}"
+      base_part="${raw_path##*/}"
+    else
+      dir_part="."
+      base_part="$raw_path"
+    fi
+    if [[ ! -d "$dir_part" ]]; then
+      return 1
+    fi
+    resolved_dir="$(cd -- "$dir_part" && pwd)"
+    printf '%s/%s' "${resolved_dir%/}" "$base_part"
+  else
+    printf '%s' "$raw_path"
+  fi
+}
+
 BACKUP_FILE=""
 TARGET_DB_ARG=""
 if (( USE_LATEST == 1 )); then
   if [[ ${#POSITIONAL[@]} -gt 1 ]]; then
-    echo "$USAGE" >&2
+    usage
     exit 64
   fi
   TARGET_DB_ARG="${POSITIONAL[0]:-}"
 else
   if [[ ${#POSITIONAL[@]} -lt 1 || ${#POSITIONAL[@]} -gt 2 ]]; then
-    echo "$USAGE" >&2
+    usage
     exit 64
   fi
   BACKUP_FILE="${POSITIONAL[0]}"
@@ -60,23 +107,20 @@ else
     echo "[restore-rehearsal] Backup file must be a readable regular file: $BACKUP_FILE" >&2
     exit 64
   fi
-  # Resolve caller-supplied relative backup paths before switching to PROJECT_DIR.
-  # Preserve the final path component without dereferencing it so symlinked backup
-  # files are still rejected by the -L guard below.
-  if [[ "$BACKUP_FILE" != /* && ! "$BACKUP_FILE" =~ ^[A-Za-z]:[/\\] ]]; then
-    if [[ "$BACKUP_FILE" == */* ]]; then
-      backup_dir="${BACKUP_FILE%/*}"
-      backup_base="${BACKUP_FILE##*/}"
-    else
-      backup_dir="."
-      backup_base="$BACKUP_FILE"
-    fi
-    if [[ ! -d "$backup_dir" ]]; then
-      echo "[restore-rehearsal] Backup file must be a readable regular file: $BACKUP_FILE" >&2
-      exit 64
-    fi
-    resolved_dir="$(cd -- "$backup_dir" && pwd)"
-    BACKUP_FILE="${resolved_dir%/}/${backup_base}"
+  if ! BACKUP_FILE="$(resolve_caller_path "$BACKUP_FILE")"; then
+    echo "[restore-rehearsal] Backup file must be a readable regular file: ${POSITIONAL[0]}" >&2
+    exit 64
+  fi
+fi
+
+if [[ -n "$IDENTITY_FILE_CLI" ]]; then
+  if ! IDENTITY_FILE_CLI="$(resolve_caller_path "$IDENTITY_FILE_CLI")"; then
+    echo "[restore-rehearsal] Age identity file must be a readable regular file: $IDENTITY_FILE_CLI" >&2
+    exit 64
+  fi
+elif [[ -n "${RESTORE_AGE_IDENTITY_FILE:-}" ]]; then
+  if resolved_env_identity="$(resolve_caller_path "$RESTORE_AGE_IDENTITY_FILE")"; then
+    RESTORE_AGE_IDENTITY_FILE="$resolved_env_identity"
   fi
 fi
 
@@ -320,6 +364,7 @@ acquire_target_db_lock() {
   return 0
 }
 
+DECRYPTED_FILE=""
 DB_CREATED=0
 DB_OID=""
 APPLIED_MIGRATIONS=0
@@ -330,6 +375,9 @@ TARGET_LOCK_FD_OPEN=0
 cleanup() {
   local status=$?
   trap - EXIT
+  if [[ -n "$DECRYPTED_FILE" ]]; then
+    rm -f -- "$DECRYPTED_FILE" || status=1
+  fi
   if [[ -n "$LATEST_LIST" ]]; then
     rm -f -- "$LATEST_LIST" || true
   fi
@@ -476,12 +524,33 @@ if [[ -e "$SHA_FILE" || -L "$SHA_FILE" ]]; then
   echo "[restore-rehearsal] Verified SHA-256 sidecar (${actual_sha})."
 fi
 
+ARCHIVE_TO_RESTORE="$BACKUP_FILE"
+if [[ "$BACKUP_FILE" == *.sql.gz.age ]]; then
+  IDENTITY_FILE="${IDENTITY_FILE_CLI:-${RESTORE_AGE_IDENTITY_FILE:-}}"
+  if [[ -z "$IDENTITY_FILE" ]]; then
+    echo "[restore-rehearsal] Encrypted .sql.gz.age archive requires --identity KEY_FILE or RESTORE_AGE_IDENTITY_FILE." >&2
+    exit 64
+  fi
+  if [[ ! -f "$IDENTITY_FILE" || -L "$IDENTITY_FILE" || ! -r "$IDENTITY_FILE" ]]; then
+    echo "[restore-rehearsal] Age identity file must be a readable regular file: $IDENTITY_FILE" >&2
+    exit 64
+  fi
+  if ! command -v age >/dev/null 2>&1; then
+    echo "[restore-rehearsal] age is required to decrypt .sql.gz.age backups." >&2
+    exit 1
+  fi
+  DECRYPTED_FILE="$(umask 077 && mktemp)"
+  echo "[restore-rehearsal] Decrypting ${BACKUP_FILE} with age identity."
+  age -d -i "$IDENTITY_FILE" -o "$DECRYPTED_FILE" -- "$BACKUP_FILE"
+  ARCHIVE_TO_RESTORE="$DECRYPTED_FILE"
+fi
+
 # 2. Single-pass gzip decompression, plain PostgreSQL dump framing check, and
 # conservative decompressed SQL byte estimation before touching DB.
 # Note: length($0) + 1 assumes each line is newline-terminated, overstating
 # an unterminated final line by at most 1 byte (immaterial for pg_dump output).
 if ! sql_bytes="$(
-  gzip -cd -- "$BACKUP_FILE" | LC_ALL=C awk '
+  gzip -cd -- "$ARCHIVE_TO_RESTORE" | LC_ALL=C awk '
     { bytes += length($0) + 1 }
     !/^-- / { next }
     /^-- PostgreSQL database dump$/ { header = 1 }
@@ -538,7 +607,7 @@ fi
 DB_CREATED=1
 
 echo "[restore-rehearsal] Restoring ${BACKUP_FILE} into ${TARGET_DB}."
-gzip -cd -- "$BACKUP_FILE" | timeout -k 10 -- "$RESTORE_TIMEOUT" docker compose exec -T -e PGOPTIONS="-c synchronous_commit=off -c timezone=UTC" db psql --no-psqlrc -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$TARGET_DB" >/dev/null
+gzip -cd -- "$ARCHIVE_TO_RESTORE" | timeout -k 10 -- "$RESTORE_TIMEOUT" docker compose exec -T -e PGOPTIONS="-c synchronous_commit=off -c timezone=UTC" db psql --no-psqlrc -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$TARGET_DB" >/dev/null
 
 # 4. Verify restored schema integrity: applied Prisma migrations, zero failed
 # migrations, and core tables present.

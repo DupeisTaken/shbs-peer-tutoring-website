@@ -34,7 +34,9 @@ interface Entry {
 
 export type RateLimitNamespace =
   | "authenticated"
-  | "signin"
+  | "signin-account"
+  | "signin-identifier"
+  | "signin-network"
   | "auth-boundary"
   | "invitation-auth"
   | "recovery"
@@ -44,6 +46,14 @@ export type RateLimitNamespace =
   | "live-poll"
   | "i18n"
   | "default";
+
+export type RateLimitTestSelector = RateLimitNamespace | "signin";
+
+const SIGNIN_NAMESPACES: readonly RateLimitNamespace[] = [
+  "signin-account",
+  "signin-identifier",
+  "signin-network",
+];
 
 interface NamespaceBucket {
   entries: Map<string, Entry>;
@@ -114,6 +124,13 @@ globalForRateLimit.rateLimitStore ??= {
 
 const SWEEP_INTERVAL_MS = 60_000;
 const MAX_ENTRIES_PER_NAMESPACE = 10_000;
+/**
+ * Bounded LRU cap for `signin-identifier` (`signin:id:*`). Each normalized key is
+ * <= 96 chars (~200 bytes including Map/Entry overhead), capping the namespace under
+ * an explicit ~2 MiB aggregate memory budget while evicting least-recently-used entries
+ * so random-identifier floods cannot deny sign-in to real accounts.
+ */
+export const SIGNIN_IDENTIFIER_MAX_ENTRIES = 10_000;
 const EAGER_SWEEP_THRESHOLD = 8_000;
 
 const AUTHENTICATED_PREFIXES = [
@@ -127,14 +144,31 @@ const AUTHENTICATED_PREFIXES = [
   "tutor-history-link:",
   "home-images:user:",
   "departure:",
+  "survey:actions:",
+  "session-notice-retry:",
+  "trpc-auth:",
 ];
-const SIGNIN_PREFIXES = ["signin:", "signin-2fa:", "signin-2fa-resend:"];
+const SIGNIN_ACCOUNT_PREFIXES = [
+  "signin:user:",
+  "signin-2fa:user:",
+  "signin-2fa-resend:user:",
+];
+const SIGNIN_IDENTIFIER_PREFIXES = ["signin:id:"];
+const SIGNIN_NETWORK_PREFIXES = [
+  "signin:ip:",
+  "signin:lookup:",
+  "signin-2fa:ip:",
+  "signin-2fa-resend:ip:",
+  "signin:",
+  "signin-2fa:",
+  "signin-2fa-resend:",
+];
 // Isolate `/api/auth/[...nextauth]` HTTP boundary buckets from invitation actions so
 // unauthenticated invitation traffic can never exhaust `/api/auth/*` slots.
 const AUTH_BOUNDARY_PREFIXES = ["auth-route:"];
 const INVITATION_AUTH_PREFIXES = ["signin-invitation:", "register-action:"];
 const RECOVERY_PREFIXES = ["pwreset:"];
-const REGISTRATION_PREFIXES = ["reg:", "survey:"];
+const REGISTRATION_PREFIXES = ["reg:", "survey:", "captcha-reject:"];
 const PUBLIC_ENDPOINT_PREFIXES = [
   "public-qr:",
   "signin-qr:",
@@ -146,6 +180,7 @@ const PUBLIC_ENDPOINT_PREFIXES = [
   "request-appeal:",
   "school-hours-recipient:",
   "trpc-unauth:",
+  "internal-ops:",
 ];
 const SESSION_CALENDAR_PREFIXES = ["session-calendar:"];
 const LIVE_POLL_PREFIXES = ["live-poll:"];
@@ -155,7 +190,15 @@ export function resolveRateLimitNamespace(key: string): RateLimitNamespace {
   if (AUTHENTICATED_PREFIXES.some((p) => key.startsWith(p))) {
     return "authenticated";
   }
-  if (SIGNIN_PREFIXES.some((p) => key.startsWith(p))) return "signin";
+  if (SIGNIN_ACCOUNT_PREFIXES.some((p) => key.startsWith(p))) {
+    return "signin-account";
+  }
+  if (SIGNIN_IDENTIFIER_PREFIXES.some((p) => key.startsWith(p))) {
+    return "signin-identifier";
+  }
+  if (SIGNIN_NETWORK_PREFIXES.some((p) => key.startsWith(p))) {
+    return "signin-network";
+  }
   if (AUTH_BOUNDARY_PREFIXES.some((p) => key.startsWith(p))) {
     return "auth-boundary";
   }
@@ -288,30 +331,44 @@ export function rateLimit(key: string, opts: RateLimitOptions): RateLimitResult 
   const existing = bucket.entries.get(storeKey);
   const isNewKey = existing === undefined;
 
+  const maxEntries =
+    namespace === "signin-identifier"
+      ? SIGNIN_IDENTIFIER_MAX_ENTRIES
+      : MAX_ENTRIES_PER_NAMESPACE;
+
   // Sweep periodically, and sweep eagerly when approaching or at capacity so expired
   // entries never lock out new identities.
   maybeSweep(
     bucket,
     now,
-    isNewKey && bucket.entries.size >= EAGER_SWEEP_THRESHOLD,
+    isNewKey && bucket.entries.size >= Math.min(EAGER_SWEEP_THRESHOLD, maxEntries),
   );
 
-  // Never evict a live bucket to admit a rotating identity.
-  if (isNewKey && bucket.entries.size >= MAX_ENTRIES_PER_NAMESPACE) {
+  // `signin-identifier` uses bounded LRU/oldest-entry eviction so attacker-controlled
+  // random identifier floods cannot lock out legitimate accounts; all other namespaces
+  // (including fail-closed `signin-account` for real DB user IDs) never evict live entries.
+  if (isNewKey && bucket.entries.size >= maxEntries) {
     let soonest = bucket.soonestExpiresAt;
     if (soonest <= now) {
       sweepExpired(bucket, now);
       soonest = bucket.soonestExpiresAt;
     }
-    if (bucket.entries.size >= MAX_ENTRIES_PER_NAMESPACE) {
-      const target = Number.isFinite(soonest)
-        ? soonest
-        : now + SWEEP_INTERVAL_MS;
-      const retryAfterMs = Math.max(
-        1_000,
-        Math.min(target - now, SWEEP_INTERVAL_MS),
-      );
-      return { ok: false, remaining: 0, retryAfterMs };
+    if (bucket.entries.size >= maxEntries) {
+      if (namespace === "signin-identifier") {
+        const oldestKey = bucket.entries.keys().next().value;
+        if (oldestKey !== undefined) {
+          bucket.entries.delete(oldestKey);
+        }
+      } else {
+        const target = Number.isFinite(soonest)
+          ? soonest
+          : now + SWEEP_INTERVAL_MS;
+        const retryAfterMs = Math.max(
+          1_000,
+          Math.min(target - now, SWEEP_INTERVAL_MS),
+        );
+        return { ok: false, remaining: 0, retryAfterMs };
+      }
     }
   }
 
@@ -333,6 +390,13 @@ export function rateLimit(key: string, opts: RateLimitOptions): RateLimitResult 
       bucket.soonestExpiresAt = expiresAt;
     }
     return { ok: true, remaining: opts.max - 1, retryAfterMs: 0 };
+  }
+
+  // Refresh LRU recency on active `signin-identifier` keys so hot accounts are retained
+  // ahead of one-shot rotating probe identifiers.
+  if (namespace === "signin-identifier") {
+    bucket.entries.delete(storeKey);
+    bucket.entries.set(storeKey, entry);
   }
 
   const activeCount = advanceEntryHead(entry, windowStart);
@@ -404,7 +468,11 @@ export function clearRateLimitKey(
 }
 
 /** Clear all rate-limit buckets (for isolated unit tests). */
-export function resetRateLimitsForTest(namespace?: RateLimitNamespace): void {
+export function resetRateLimitsForTest(namespace?: RateLimitTestSelector): void {
+  if (namespace === "signin") {
+    for (const ns of SIGNIN_NAMESPACES) namespaces.delete(ns);
+    return;
+  }
   if (namespace) {
     namespaces.delete(namespace);
     return;
@@ -414,7 +482,13 @@ export function resetRateLimitsForTest(namespace?: RateLimitNamespace): void {
 
 /** Return the active entry count in a rate-limit namespace (for isolated unit tests). */
 export function rateLimitEntryCountForTest(
-  namespace: RateLimitNamespace,
+  namespace: RateLimitTestSelector,
 ): number {
+  if (namespace === "signin") {
+    return SIGNIN_NAMESPACES.reduce(
+      (sum, ns) => sum + (namespaces.get(ns)?.entries.size ?? 0),
+      0,
+    );
+  }
   return namespaces.get(namespace)?.entries.size ?? 0;
 }

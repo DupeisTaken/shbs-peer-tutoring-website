@@ -560,7 +560,11 @@ it("suppresses on legacy mailbox proof before account review, preserves that eve
     { code: "BAD_REQUEST" },
   );
   expect((await continuationStatus(db, "owner")).hasFreshRequest).toBe(false);
-  await verifySurveyEmail(db, row.email, surveyEmailCode(row.tokenHash));
+  await verifySurveyEmail(
+    db,
+    row.email,
+    surveyEmailCode(row.tokenHash, row.emailCodeVersion),
+  );
   const verified = await db.studentSurvey.findUniqueOrThrow({
     where: { id: row.id },
   });
@@ -604,7 +608,7 @@ it("suppresses a verified public replacement of a continuation request while ret
     db,
     intent.id,
     intent.email,
-    surveyEmailCode(intent.tokenHash),
+    surveyEmailCode(intent.tokenHash, intent.emailCodeVersion),
   );
   const status = await continuationStatus(db, "owner");
   expect(status).toMatchObject({
@@ -654,7 +658,11 @@ it("serializes a fresh join behind an in-flight public mailbox confirmation", as
     commit = resolve;
   });
   const confirmation = db.$transaction(async (tx) => {
-    await verifySurveyEmail(tx, row.email, surveyEmailCode(row.tokenHash));
+    await verifySurveyEmail(
+      tx,
+      row.email,
+      surveyEmailCode(row.tokenHash, row.emailCodeVersion),
+    );
     verified();
     await allowCommit;
   });

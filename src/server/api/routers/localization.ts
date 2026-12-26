@@ -4,7 +4,10 @@ import {
   interfaceMessageBases,
   validateInterfaceMessage,
 } from "~/server/i18n/interface-message-validation";
-import { translationSetterInputs } from "~/lib/translation-intent";
+import {
+  MAX_TRANSLATION_LOCALE_LENGTH,
+  translationSetterInputs,
+} from "~/lib/translation-intent";
 import { dispatchTranslationWrite } from "~/server/translation-intents";
 import { z } from "zod";
 
@@ -72,8 +75,11 @@ export const localizationRouter = createTRPCRouter({
   strings: translatorProcedure
     .input(
       z.object({
-        locale: z.string(),
-        refLocales: z.array(z.string()).max(20).optional(),
+        locale: z.string().max(MAX_TRANSLATION_LOCALE_LENGTH),
+        refLocales: z
+          .array(z.string().max(MAX_TRANSLATION_LOCALE_LENGTH))
+          .max(20)
+          .optional(),
       }),
     )
     .query(async ({ ctx, input }) => {

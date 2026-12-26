@@ -639,7 +639,7 @@
       "title": "Code de vérification",
       "sent": "Nous avons envoyé un code de connexion à {email}.",
       "code": "Code de vérification par e-mail",
-      "help": "Saisissez les 4 chiffres reçus par e-mail. Les codes déjà émis restent acceptés.",
+      "help": "Saisissez les 6 chiffres reçus par e-mail. Les codes déjà émis restent acceptés.",
       "verify": "Vérifier et se connecter",
       "verifying": "Vérification…",
       "invalid": "Ce code est incorrect ou expiré. Demandez un nouveau code de connexion.",
@@ -662,7 +662,13 @@
         "refreshFailed": "Impossible d’actualiser les paramètres à deux facteurs. Votre mot de passe saisi est conservé ; réessayez avant d’enregistrer.",
         "refreshing": "Actualisation des paramètres à deux facteurs…",
         "accessDenied": "Les paramètres à deux facteurs ne sont pas disponibles.",
-        "savedRefreshFailed": "Enregistré, mais impossible d’actualiser les paramètres à deux facteurs. Essayez d’actualiser."
+        "savedRefreshFailed": "Enregistré, mais impossible d’actualiser les paramètres à deux facteurs. Essayez d’actualiser.",
+        "stepUpSent": "Nous avons envoyé un code de vérification à {email}. Saisissez-le ci-dessous pour désactiver la double authentification.",
+        "confirmDisable": "Vérifier et désactiver la 2FA",
+        "resendCode": "Renvoyer le code",
+        "sendingCode": "Envoi du code…",
+        "savedReauth": "Paramètres de double authentification mis à jour. Par sécurité, toutes vos sessions actives ont été déconnectées. Reconnectez-vous pour continuer.",
+        "signInAgain": "Se reconnecter"
       },
       "resend": "Renvoyer le code",
       "resendCooldown": "Renvoyer le code ({seconds} s)",
@@ -706,7 +712,10 @@
       "errors": {
         "invalidLink": "Ce lien de réinitialisation est invalide ou a expiré.",
         "mismatch": "Les mots de passe ne correspondent pas.",
-        "rateLimited": "Trop de tentatives. Veuillez patienter quelques minutes avant de réessayer."
+        "rateLimited": "Trop de tentatives. Veuillez patienter quelques minutes avant de réessayer.",
+        "passwordTooCommon": "Choisissez un mot de passe moins courant.",
+        "passwordMatchesIdentity": "Le mot de passe ne peut pas correspondre à votre adresse e-mail ou à votre nom d’utilisateur.",
+        "passwordPolicy": "Choisissez un mot de passe plus robuste."
       }
     },
     "onboarding": {
@@ -3202,7 +3211,7 @@
       "lookupHint": "Utilisez l’adresse e-mail de votre candidature initiale. Nous la vérifierons avant d’afficher le statut de votre candidature.",
       "sendCode": "Envoyer le code de vérification",
       "sent": "Nous avons envoyé un code de vérification par e-mail à {email}.",
-      "verifyHint": "Saisissez le code à quatre chiffres. La vérification de l’e-mail soumet une nouvelle candidature à l’examen ; elle ne donne pas accès à la ronde.",
+      "verifyHint": "Saisissez le code à 6 chiffres. La vérification de l’e-mail soumet une nouvelle candidature à l’examen ; elle ne donne pas accès à la ronde.",
       "emailCode": "Code de vérification par e-mail",
       "verify": "Vérifier l’e-mail",
       "resend": "Renvoyer le code",
@@ -3542,7 +3551,11 @@
     "success": "Votre adresse e-mail a été modifiée.",
     "sentTo": "Saisissez le code de vérification envoyé à {email}.",
     "changeAddress": "Utiliser une autre adresse e-mail",
-    "savedRefreshFailed": "L’adresse e-mail a été modifiée, mais les détails du compte n’ont pas pu être actualisés. Essayez d’actualiser."
+    "savedRefreshFailed": "L’adresse e-mail a été modifiée, mais les détails du compte n’ont pas pu être actualisés. Essayez d’actualiser.",
+    "stepUpSent": "Nous avons envoyé un code de vérification de sécurité à {email}. Saisissez-le ci-dessous pour poursuivre le changement d’e-mail.",
+    "stepUpConfirm": "Vérifier et envoyer le code par e-mail",
+    "resendStepUp": "Renvoyer le code",
+    "sendingCode": "Envoi du code…"
   },
   "profileCorrection": {
     "edit": "Modifier les détails",
@@ -3769,7 +3782,7 @@
     "emailLabel": "E-mail de connexion",
     "emailHelp": "Utilisez une adresse e-mail que vous pouvez consulter. Nous y enverrons votre lien de configuration et vous l’utiliserez pour vous connecter.",
     "savedTitle": "Demande enregistrée — vérifiez votre e-mail pour continuer",
-    "savedBody": "Saisissez le code de vérification à quatre chiffres pour {email}.",
+    "savedBody": "Saisissez le code de vérification à 6 chiffres pour {email}.",
     "mailFailed": "Votre demande est enregistrée, mais l’e-mail de vérification n’a pas pu être envoyé. Réessayez ci-dessous ; l’heure de soumission initiale est conservée.",
     "resend": "Renvoyer l’e-mail de vérification",
     "resent": "Si une demande ouverte existe, un nouvel e-mail de vérification a été envoyé. Votre heure de soumission initiale reste inchangée.",
@@ -5713,7 +5726,9 @@
     "verifiedNotice": "Adresse vérifiée. Vous pouvez l’utiliser pour vous connecter, récupérer ce compte ou la définir comme principale.",
     "saved": "Adresses enregistrées.",
     "optional": "Les adresses secondaires sont facultatives. Votre adresse principale suffit pour configurer et utiliser votre compte.",
-    "bindingDisabled": "La gestion du programme a désactivé l’ajout d’adresses secondaires. Les adresses existantes restent utilisables pour se connecter, récupérer le compte, devenir principales ou être supprimées ; aucune nouvelle adresse ne peut être ajoutée ou vérifiée ici."
+    "bindingDisabled": "La gestion du programme a désactivé l’ajout d’adresses secondaires. Les adresses existantes restent utilisables pour se connecter, récupérer le compte, devenir principales ou être supprimées ; aucune nouvelle adresse ne peut être ajoutée ou vérifiée ici.",
+    "stepUpSent": "Nous avons envoyé un code de vérification de sécurité à {email}. Saisissez-le ci-dessous pour confirmer cette modification d’e-mail.",
+    "stepUpConfirm": "Vérifier et continuer"
   },
   "emailPreferences": {
     "language": "Langue des e-mails",
@@ -6389,7 +6404,7 @@
     "recordId": "ID du dossier : {id}",
     "scrollHint": "Faites défiler le tableau horizontalement pour voir toutes les colonnes.",
     "createAccount": "Créer un compte d'historique uniquement",
-    "accountSetupHelp": "Saisissez votre e-mail invité pour recevoir un code de vérification à 4 chiffres, puis choisissez un mot de passe à l'étape suivante. Votre nom provient du dossier historique.",
+    "accountSetupHelp": "Saisissez votre e-mail invité pour recevoir un code de vérification à 6 chiffres, puis choisissez un mot de passe à l’étape suivante. Votre nom provient du dossier historique.",
     "accountConfirm": "Je suis le destinataire prévu. Je comprends que cela crée un compte pour consulter mes anciens dossiers et ne m'inscrit pas au tutorat actuel.",
     "accountReady": "Votre accès est prêt",
     "accountReadyHelp": "Connectez-vous avec votre e-mail vérifié et votre mot de passe, puis vérifiez et récupérez le dossier invité. Si cette page a été fermée après la configuration, connectez-vous avec le même compte ; ne créez pas d'autre accès.",
@@ -8131,7 +8146,7 @@
     "invitationLabel": "Code d’invitation",
     "emailLabel": "Code de vérification par e-mail",
     "invitationHelp": "Saisissez 5 caractères mêlant lettres et chiffres. Les codes déjà émis restent acceptés.",
-    "emailHelp": "Saisissez les 4 chiffres reçus par e-mail. Les codes déjà émis restent acceptés.",
+    "emailHelp": "Saisissez les 6 chiffres reçus par e-mail. Les codes déjà émis restent acceptés.",
     "lettersKeyboard": "Saisir un code avec des lettres",
     "numericKeyboard": "Utiliser le clavier numérique"
   },
@@ -9539,7 +9554,7 @@
     "selectAtLeastOneSlot": "Sélectionnez au moins un créneau horaire.",
     "agreePolicy": "Lisez et acceptez la politique avant d’envoyer.",
     "enterSignature": "Saisissez votre nom pour signer.",
-    "enterCode": "Saisissez le code de vérification à 4 caractères.",
+    "enterCode": "Saisissez le code de vérification à 6 chiffres.",
     "enterInvitationCode": "Saisissez votre code d’invitation.",
     "enterPassword": "Saisissez votre mot de passe.",
     "passwordMinLength": "Utilisez au moins {min} caractères.",

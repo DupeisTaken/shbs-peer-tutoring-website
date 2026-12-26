@@ -4,7 +4,7 @@ import type { Session } from "next-auth";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
 
 vi.mock("~/server/auth", () => ({ auth: async () => null }));
-type Mail = { text: string };
+type Mail = { text: string; presentation?: { code?: string } };
 const mail = vi.hoisted(() => ({ send: vi.fn<(message: Mail) => Promise<void>>(), available: vi.fn(() => true) }));
 vi.mock("~/server/email/sender", () => ({ emailSender: { send: mail.send }, isEmailDeliveryAvailable: mail.available }));
 
@@ -80,7 +80,7 @@ afterEach(() => vi.unstubAllEnvs());
 afterAll(async () => db.$disconnect());
 
 it("claims only the frozen Tutor/Tutee sources and recovers a consumed claim by read without adding participation or consent", async () => {
-  const beforeUser = await db.user.findUniqueOrThrow({ where: { id: "recipient" } });
+  const beforeUser = await db.user.findUniqueOrThrow({ where: { id: "recipient" }, omit: { passwordHash: false } });
   const originalTutor = await db.tutor.findUniqueOrThrow({ where: { id: "tutor" } });
   const originalTutee = await db.tutee.findUniqueOrThrow({ where: { id: "tutee" } });
   expect(await preview()).toMatchObject({ canInvite: true, blocked: [] });
@@ -101,7 +101,7 @@ it("claims only the frozen Tutor/Tutee sources and recovers a consumed claim by 
   await caller("recipient", "STUDENT").tuteeHistory.claim({ token: claimToken });
   expect(await db.auditLog.count({ where: { operation: "tuteeHistory.claimExact" } })).toBe(auditCount);
   expect(await db.policyAcceptance.count()).toBe(0);
-  expect(await db.user.findUnique({ where: { id: "recipient" } })).toMatchObject({ role: beforeUser.role, studentId: null, tutorId: null, tuteeMember: false, tutorAccessRevoked: true, passwordHash: beforeUser.passwordHash, emailVerifiedAt: beforeUser.emailVerifiedAt });
+  expect(await db.user.findUnique({ where: { id: "recipient" }, omit: { passwordHash: false } })).toMatchObject({ role: beforeUser.role, studentId: null, tutorId: null, tuteeMember: false, tutorAccessRevoked: true, passwordHash: beforeUser.passwordHash, emailVerifiedAt: beforeUser.emailVerifiedAt });
   expect(await db.tutor.findUnique({ where: { id: "tutor" } })).toMatchObject({ updatedAt: originalTutor.updatedAt, englishName: originalTutor.englishName, status: originalTutor.status });
   expect(await db.tutee.findUnique({ where: { id: "tutee" } })).toMatchObject({ updatedAt: originalTutee.updatedAt, englishName: originalTutee.englishName, status: originalTutee.status, signedRulebook: false, signupSubmittedAt: originalTutee.signupSubmittedAt });
   expect(mail.send).toHaveBeenCalledTimes(1);
@@ -112,14 +112,16 @@ it("creates missing history-only credentials through the existing separate email
   await invite([{ kind: "TUTOR", id: "tutor" }], recipient);
   const claimToken = token();
   await startHistoryAccount(db, { token: claimToken, email: recipient });
-  const code = / is ([0-9]{4})/.exec(mail.send.mock.calls.at(-1)![0].text)![1]!;
+  const lastMail = mail.send.mock.calls.at(-1)![0];
+  const code =
+    lastMail.presentation?.code ?? /\b([0-9]{6})\b/.exec(lastMail.text)![1]!;
   await expect(verifyHistoryAccount(db, { token: claimToken, email: recipient, code: "wrong" })).rejects.toThrow("HISTORY_CODE_MISMATCH");
   const verified = await verifyHistoryAccount(db, { token: claimToken, email: recipient, code });
   const envelope = await issueHistoryAccountInvitation(db, { token: claimToken, email: recipient, ...verified }, true);
   await redeemAccountInvitation(db, { invitationId: envelope.invitationId, proof: envelope.proof!, firstName: "", lastName: "", password, reviewed: true });
-  const created = await db.user.findUniqueOrThrow({ where: { email: recipient } });
+  const created = await db.user.findUniqueOrThrow({ where: { email: recipient }, omit: { passwordHash: false } });
   await completeHistoryAccount(db, { token: claimToken, email: recipient, ...verified, password: "Retry-must-not-replace-password-460!" });
-  expect((await db.user.findUniqueOrThrow({ where: { id: created.id } })).passwordHash).toBe(created.passwordHash);
+  expect((await db.user.findUniqueOrThrow({ where: { id: created.id }, omit: { passwordHash: false } })).passwordHash).toBe(created.passwordHash);
   expect(created).toMatchObject({ role: "STUDENT", studentId: null, tutorId: null, tuteeMember: false, tutorAccessRevoked: true });
   expect(typeof created.personId).toBe("string");
   expect(created.personId).not.toBe("");
@@ -210,7 +212,7 @@ it.each(["member-add", "member-remove", "member-add-remove", "owner-roundtrip", 
   }
   if (change === "recipient-password" || change === "issuer-password") {
     const accountId = change === "recipient-password" ? "recipient" : actorId;
-    const account = await db.user.findUniqueOrThrow({ where: { id: accountId } });
+    const account = await db.user.findUniqueOrThrow({ where: { id: accountId }, omit: { passwordHash: false } });
     await db.user.update({ where: { id: accountId }, data: { passwordHash: hashPasswordForTest("Changed-password-460!") } });
     await db.user.update({ where: { id: accountId }, data: { passwordHash: account.passwordHash } });
   }

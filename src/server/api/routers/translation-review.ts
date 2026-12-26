@@ -113,6 +113,13 @@ export const translationReviewRouter = createTRPCRouter({
             input,
           );
           const draft = await lockTranslationReviewDecision(tx, input);
+          if (input.approve && draft.authorId === reviewer.id) {
+            throw new TRPCError({
+              code: "FORBIDDEN",
+              message:
+                "You cannot approve your own translation draft. Another reviewer must approve it.",
+            });
+          }
           let published: {
             messageLocale: string | null;
             homeInvalidated: boolean;

@@ -5,8 +5,73 @@ import { SESSION_RECOVERY_COOKIE } from "~/lib/session-recovery";
 import { returnDestination } from "~/lib/return-destination";
 import { isHttpsRequest } from "~/server/security-headers";
 import { authConfig } from "./config";
+import {
+  SESSION_COOKIE_CLEANUP_RE,
+  extractSessionCookieCandidates,
+  isSecureSessionCookieName,
+} from "./session-cookies";
+import type { SessionCurrentCheckResult } from "./session-version";
 
-const sessionCookie = /^(?:__Secure-)?authjs\.session-token(?:\.\d+)?$/;
+export const MAX_RECOVERY_IN_FLIGHT = 32;
+export const STALE_VERSION_CACHE_MAX = 2_048;
+export const STALE_VERSION_CACHE_TTL_MS = 60_000;
+
+type SessionRecoveryState = typeof globalThis & {
+  shbsSessionRecoveryInFlight?: number;
+  shbsStaleSessionVersionCache?: Map<string, number>;
+};
+
+function getRecoveryState(): SessionRecoveryState {
+  return globalThis;
+}
+
+function getStaleVersionCache(): Map<string, number> {
+  const s = getRecoveryState();
+  s.shbsStaleSessionVersionCache ??= new Map();
+  return s.shbsStaleSessionVersionCache;
+}
+
+function staleVersionKey(token: JWT): string | null {
+  if (
+    typeof token.sub !== "string" ||
+    token.sub.length === 0 ||
+    !Number.isSafeInteger(token.sessionVersion)
+  ) {
+    return null;
+  }
+  return `${token.sub}:${token.sessionVersion!}`;
+}
+
+function isCachedStaleVersion(key: string, now = Date.now()): boolean {
+  const cache = getStaleVersionCache();
+  const expiresAt = cache.get(key);
+  if (expiresAt === undefined) return false;
+  if (expiresAt <= now) {
+    cache.delete(key);
+    return false;
+  }
+  // Refresh LRU recency.
+  cache.delete(key);
+  cache.set(key, expiresAt);
+  return true;
+}
+
+function recordStaleVersion(key: string, now = Date.now()): void {
+  const cache = getStaleVersionCache();
+  cache.delete(key);
+  cache.set(key, now + STALE_VERSION_CACHE_TTL_MS);
+  if (cache.size > STALE_VERSION_CACHE_MAX) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+}
+
+/** Reset recovery concurrency and negative stale-version cache (for isolated unit tests). */
+export function resetSessionRecoveryForTest(): void {
+  const s = getRecoveryState();
+  s.shbsSessionRecoveryInFlight = 0;
+  s.shbsStaleSessionVersionCache?.clear();
+}
 
 /** Reuse the single public-route allowlist from `authConfig.callbacks.authorized`. */
 export function isPublicAuthRoute(request: NextRequest): boolean {
@@ -47,24 +112,48 @@ export function withoutSessionRefreshCookies(
     const clears =
       /(?:^|;)\s*max-age=0(?:;|$)/i.test(cookie) ||
       (expires !== undefined && Date.parse(expires) <= Date.now());
-    if (!sessionCookie.test(name) || clears)
+    if (!SESSION_COOKIE_CLEANUP_RE.test(name) || clears)
       response.headers.append("set-cookie", cookie);
   }
   return response;
 }
 
+function buildSaturationResponse(isApiRoute: boolean): NextResponse {
+  const headers = {
+    "Retry-After": "5",
+    "Cache-Control": "private, no-store",
+    Vary: "Cookie",
+    "X-Content-Type-Options": "nosniff",
+  };
+  if (isApiRoute) {
+    return NextResponse.json(
+      { error: "Service temporarily busy. Please try again." },
+      { status: 503, headers },
+    );
+  }
+  return new NextResponse("Service temporarily busy. Please try again.", {
+    status: 503,
+    headers: {
+      ...headers,
+      "Content-Type": "text/plain; charset=utf-8",
+    },
+  });
+}
+
 /** Auth.js can expire a rejected JWT in an HTTP response, but auth() in a Server
  * Component cannot write those cookies. Recover at the HTTP boundary, before the
  * same rejected cookie reaches every layout, page and API context. Verification
- * uses Auth.js itself, including its chunk handling, salt and expiry checks. */
+ * uses Auth.js itself, including its chunk handling, salt and expiry checks, fronted
+ * by the shared compact-JWE fast-path, a bounded concurrency ceiling, and a
+ * deterministic negative cache strictly for confirmed older `sessionVersion` values. */
 export async function recoverInvalidSession(
   request: NextRequest,
   secret: NextAuthConfig["secret"],
-  isCurrent?: (token: JWT) => Promise<boolean>,
+  isCurrent?: (token: JWT) => Promise<boolean | SessionCurrentCheckResult>,
 ): Promise<NextResponse | null> {
   const cookies = request.cookies
     .getAll()
-    .filter(({ name }) => sessionCookie.test(name));
+    .filter(({ name }) => SESSION_COOKIE_CLEANUP_RE.test(name));
   if (!cookies.length) return null;
   // A missing deployment secret is a configuration failure, never an expired login.
   if (!secret?.length)
@@ -72,27 +161,98 @@ export async function recoverInvalidSession(
       "Configure a stable AUTH_SECRET before accepting sessions.",
     );
 
+  const isApiRoute = request.nextUrl.pathname.startsWith("/api/");
+  const cookieHeader = request.headers.get("cookie") ?? "";
+  const validCandidates = extractSessionCookieCandidates(cookieHeader) ?? [];
+  const candidateByBase = new Map(
+    validCandidates.map((candidate) => [candidate.cookieName, candidate]),
+  );
+
+  const baseNames = [
+    ...new Set(cookies.map(({ name }) => name.replace(/\.\d+$/, ""))),
+  ];
   const invalidNames: string[] = [];
-  for (const cookieName of new Set(
-    cookies.map(({ name }) => name.replace(/\.\d+$/, "")),
-  )) {
-    const token = await getToken({
-      req: {
-        headers: new Headers({ cookie: request.headers.get("cookie") ?? "" }),
-      },
-      cookieName,
-      secret,
-    });
-    if (!token || (isCurrent && !(await isCurrent(token))))
-      invalidNames.push(
-        ...cookies
-          .filter(
-            ({ name }) =>
-              name === cookieName || name.startsWith(`${cookieName}.`),
-          )
-          .map(({ name }) => name),
-      );
+  const namesForBase = (baseName: string) =>
+    cookies
+      .filter(
+        ({ name }) => name === baseName || name.startsWith(`${baseName}.`),
+      )
+      .map(({ name }) => name);
+
+  // Synchronously reject syntactically invalid / oversized / non-contiguous session
+  // cookies without consuming async crypto or DB recovery slots.
+  const toVerify: Array<{
+    baseName: string;
+    candidate: NonNullable<ReturnType<typeof candidateByBase.get>>;
+  }> = [];
+  for (const baseName of baseNames) {
+    const candidate = candidateByBase.get(baseName);
+    if (!candidate) {
+      invalidNames.push(...namesForBase(baseName));
+    } else {
+      toVerify.push({ baseName, candidate });
+    }
   }
+
+  if (toVerify.length > 0) {
+    const state = getRecoveryState();
+    const inFlight = state.shbsSessionRecoveryInFlight ?? 0;
+    if (inFlight >= MAX_RECOVERY_IN_FLIGHT) {
+      return buildSaturationResponse(isApiRoute);
+    }
+    state.shbsSessionRecoveryInFlight = inFlight + 1;
+    try {
+      for (const { baseName, candidate } of toVerify) {
+        let token: JWT | null = null;
+        try {
+          token = await getToken({
+            req: {
+              headers: new Headers({ cookie: candidate.cookieHeader }),
+            },
+            cookieName: candidate.cookieName,
+            secret,
+          });
+        } catch {
+          token = null;
+        }
+        if (!token) {
+          invalidNames.push(...namesForBase(baseName));
+          continue;
+        }
+        if (isCurrent) {
+          const cacheKey = staleVersionKey(token);
+          if (cacheKey && isCachedStaleVersion(cacheKey)) {
+            invalidNames.push(...namesForBase(baseName));
+            continue;
+          }
+          const checkResult = await isCurrent(token);
+          const current =
+            typeof checkResult === "boolean"
+              ? checkResult
+              : checkResult.current;
+          if (!current) {
+            // Only cache deterministically older sessionVersion generations (never DB
+            // errors, exceptions, or generic boolean `false`).
+            if (
+              typeof checkResult !== "boolean" &&
+              !checkResult.current &&
+              checkResult.reason === "stale_version" &&
+              cacheKey
+            ) {
+              recordStaleVersion(cacheKey);
+            }
+            invalidNames.push(...namesForBase(baseName));
+          }
+        }
+      }
+    } finally {
+      state.shbsSessionRecoveryInFlight = Math.max(
+        0,
+        (state.shbsSessionRecoveryInFlight ?? 1) - 1,
+      );
+    }
+  }
+
   if (!invalidNames.length) return null;
 
   // Preserve unrelated preferences/CSRF cookies and valid sessions of the other
@@ -108,7 +268,6 @@ export async function recoverInvalidSession(
     kept.map(({ name, value }) => `${name}=${value}`).join("; "),
   );
 
-  const isApiRoute = request.nextUrl.pathname.startsWith("/api/");
   const isPublic = !isApiRoute && isPublicAuthRoute(request);
 
   let response: NextResponse;
@@ -134,10 +293,11 @@ export async function recoverInvalidSession(
       path: "/",
       httpOnly: true,
       sameSite: "lax",
-      secure: name.startsWith("__Secure-"),
+      secure: isSecureSessionCookieName(name),
       maxAge: 0,
     });
   response.headers.set("Cache-Control", "private, no-store");
+  response.headers.set("Vary", "Cookie");
 
   const isHttps = isHttpsRequest(request);
   // Carry the session-expired explanation across API/protected recoveries. On public

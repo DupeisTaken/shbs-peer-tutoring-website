@@ -46,7 +46,10 @@ beforeEach(() => {
     role: "ADMIN",
   });
   mocks.account.mockResolvedValue({
+    id: "synthetic-admin",
     role: "ADMIN",
+    emailVerifiedAt: new Date("2026-01-01T00:00:00Z"),
+    mustChangePassword: false,
     suspendedAt: null,
     mergedIntoId: null,
     recoveryVoidedAt: null,
@@ -78,7 +81,15 @@ it("shows localized daily availability, structured free balance and the confirme
 });
 
 it("hides the free-quota panel and shows neutral resource-pack billing when free balance is exhausted (EN and ZH)", async () => {
-  mocks.account.mockResolvedValue({ role: "HEAD" });
+  mocks.account.mockResolvedValue({
+    id: "synthetic-head",
+    role: "HEAD",
+    emailVerifiedAt: new Date("2026-01-01T00:00:00Z"),
+    mustChangePassword: false,
+    suspendedAt: null,
+    mergedIntoId: null,
+    recoveryVoidedAt: null,
+  });
   mocks.quota.mockResolvedValue({ dailyRemaining: 0, balanceRemaining: 0 });
   mocks.resetTime.mockReturnValue(null);
   const { container } = render(await EmailQuotaCard());
@@ -194,11 +205,13 @@ it("uses a nested heading when rendered within delivery settings", async () => {
 });
 
 it.each([
-  { role: "VIEWER" },
-  { role: "COORDINATOR" },
-  { role: "ADMIN", suspendedAt: new Date() },
-  { role: "ADMIN", mergedIntoId: "other-account" },
-  { role: "ADMIN", recoveryVoidedAt: new Date() },
+  { id: "u1", role: "VIEWER", emailVerifiedAt: new Date(), mustChangePassword: false },
+  { id: "u1", role: "COORDINATOR", emailVerifiedAt: new Date(), mustChangePassword: false },
+  { id: "u1", role: "ADMIN", emailVerifiedAt: new Date(), mustChangePassword: false, suspendedAt: new Date() },
+  { id: "u1", role: "ADMIN", emailVerifiedAt: new Date(), mustChangePassword: false, mergedIntoId: "other-account" },
+  { id: "u1", role: "ADMIN", emailVerifiedAt: new Date(), mustChangePassword: false, recoveryVoidedAt: new Date() },
+  { id: "u1", role: "ADMIN", emailVerifiedAt: null, mustChangePassword: false },
+  { id: "u1", role: "ADMIN", emailVerifiedAt: new Date(), mustChangePassword: true },
   null,
 ])(
   "hides data and skips the provider for an ineligible current account %#",

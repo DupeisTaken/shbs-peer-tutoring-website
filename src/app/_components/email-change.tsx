@@ -8,6 +8,7 @@ import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { PASSWORD_MAX_LENGTH } from "~/lib/password-contract";
 import { settleRefreshes } from "~/lib/settle-refreshes";
 import { trpcQueryKey } from "~/lib/trpc-query-key";
+import { localizeAccountError } from "~/lib/account-error-message";
 import { CodeInput } from "./ui/code-field";
 import { Button } from "./ui/button";
 import {
@@ -19,10 +20,12 @@ import { FormActions, InlineNotice, StatePanel } from "./ui/patterns";
 import { StatusToast } from "./ui/top-toast";
 import { QueryFeedback } from "./ui/query-feedback";
 import { useSessionAccessDenied } from "./session-view-state";
+import { useSafeLocale } from "./use-safe-locale";
 
 /** Primary replacement stays independent of optional alias binding. The server
  * owns password checks, destination ownership, mailbox proof and identity sync. */
 export function EmailChange({ embedded = false }: { embedded?: boolean }) {
+  const locale = useSafeLocale();
   const t = useTranslations("emailChange");
   const recovery = useTranslations("participantRecovery");
   const ui = useTranslations("uiPatterns");
@@ -34,6 +37,12 @@ export function EmailChange({ embedded = false }: { embedded?: boolean }) {
     resetValidation: resetRequestValidation,
   } = useFormValidation<HTMLFormElement>();
   const {
+    containerRef: stepUpFormRef,
+    attempted: stepUpAttempted,
+    markAttempted: markStepUpAttempted,
+    resetValidation: resetStepUpValidation,
+  } = useFormValidation<HTMLFormElement>();
+  const {
     containerRef: confirmFormRef,
     attempted: confirmAttempted,
     markAttempted: markConfirmAttempted,
@@ -42,8 +51,12 @@ export function EmailChange({ embedded = false }: { embedded?: boolean }) {
   const router = useRouter();
   const utils = api.useUtils();
   const settings = api.account.emailSettings.useQuery();
+  const me = api.account.me.useQuery();
+  const features = api.program.features.useQuery();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [stepUpSentTo, setStepUpSentTo] = useState<string | null>(null);
+  const [stepUpCode, setStepUpCode] = useState("");
   const [code, setCode] = useState("");
   const [destination, setDestination] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -73,7 +86,10 @@ export function EmailChange({ embedded = false }: { embedded?: boolean }) {
       ]);
       setEmail("");
       setCode("");
+      setStepUpSentTo(null);
+      setStepUpCode("");
       setDestination(null);
+      requestStepUp.reset?.();
       request.reset();
       confirm.reset();
       setCommitted(false);
@@ -89,9 +105,23 @@ export function EmailChange({ embedded = false }: { embedded?: boolean }) {
     }
   };
 
+  const requestStepUp = api.account.requestSecurityStepUpCode.useMutation({
+    onSuccess: (data) => {
+      setStepUpSentTo(data.email);
+      setStepUpCode("");
+      request.reset?.();
+      resetStepUpValidation();
+    },
+    onSettled: () => {
+      admitted.current = false;
+    },
+  });
+
   const request = api.account.requestEmailChange.useMutation({
     onSuccess: (_, input) => {
       setDestination(input.email.trim().toLowerCase());
+      setStepUpSentTo(null);
+      setStepUpCode("");
       setPassword("");
       setCode("");
     },
@@ -113,6 +143,15 @@ export function EmailChange({ embedded = false }: { embedded?: boolean }) {
     },
   });
 
+  const hasAllData = Boolean(settings.data && me.data && features.data);
+  const hasReadError = Boolean(settings.error ?? me.error ?? features.error);
+  const anyFetching =
+    settings.isFetching || me.isFetching || features.isFetching;
+  const requiresStepUp = Boolean(
+    me.data?.twoFactorEnabled && features.data?.EMAIL_2FA,
+  );
+  const activeError = requestStepUp.error ?? request.error ?? confirm.error;
+
   const denied = useSessionAccessDenied(
     {
       ...settings,
@@ -123,16 +162,27 @@ export function EmailChange({ embedded = false }: { embedded?: boolean }) {
       ]),
     },
     {
-      error: request.error ?? confirm.error,
-      isSuccess: !request.error && !confirm.error,
+      ...me,
+      denialKey: "primary-email-account",
+      queryKey: trpcQueryKey(api.account.me, ["account", "me"]),
+    },
+    {
+      ...features,
+      denialKey: "primary-email-features",
+      queryKey: trpcQueryKey(api.program.features, ["program", "features"]),
+    },
+    {
+      error: activeError,
+      isSuccess: !activeError,
       isFetching: refreshing,
     },
   );
-  const busy = request.isPending || confirm.isPending;
+  const busy =
+    requestStepUp.isPending || request.isPending || confirm.isPending;
   const blocked =
     denied ||
-    !settings.data ||
-    !!settings.error ||
+    !hasAllData ||
+    hasReadError ||
     busy ||
     committed ||
     refreshing;
@@ -142,12 +192,26 @@ export function EmailChange({ embedded = false }: { embedded?: boolean }) {
     else if (!refreshPending.current) {
       refreshPending.current = true;
       setRefreshing(true);
-      void settings
-        .refetch({ throwOnError: true, cancelRefetch: true })
-        .then((result) => {
-          if (!result.isSuccess || !result.data) return;
-          // Mutation access failures remain concealed until a fresh settings read
-          // authorizes this account again; a transport failure cannot release them.
+      void Promise.allSettled([
+        settings.refetch({ throwOnError: true, cancelRefetch: true }),
+        me.refetch({ throwOnError: true, cancelRefetch: true }),
+        features.refetch({ throwOnError: true, cancelRefetch: true }),
+      ])
+        .then((results) => {
+          if (
+            results.some(
+              (result) =>
+                result.status === "rejected" ||
+                !result.value ||
+                result.value.isSuccess === false ||
+                !result.value.data ||
+                Boolean(result.value.error),
+            )
+          )
+            return;
+          // Mutation access failures remain concealed until fresh settings and
+          // security reads authorize this account again; transport failures cannot release them.
+          requestStepUp.reset?.();
           request.reset();
           confirm.reset();
         })
@@ -166,7 +230,7 @@ export function EmailChange({ embedded = false }: { embedded?: boolean }) {
         title={recovery("accessDenied")}
         action={
           <Button
-            disabled={settings.isFetching || refreshing || busy}
+            disabled={anyFetching || refreshing || busy}
             onClick={retry}
           >
             {ui("retry")}
@@ -183,12 +247,12 @@ export function EmailChange({ embedded = false }: { embedded?: boolean }) {
       {!embedded && <h2 className="section-title">{t("title")}</h2>}
       <p className="muted text-sm">{t("help")}</p>
       <QueryFeedback
-        hasData={!!settings.data}
-        loading={!settings.data && !settings.error}
-        error={!!settings.error && !committed}
-        retrying={settings.isFetching || refreshing || busy}
+        hasData={hasAllData}
+        loading={!hasAllData && !hasReadError}
+        error={hasReadError && !committed}
+        retrying={anyFetching || refreshing || busy}
         loadingTitle={recovery("loading")}
-        errorTitle={recovery(settings.data ? "refreshFailed" : "loadFailed")}
+        errorTitle={recovery(hasAllData ? "refreshFailed" : "loadFailed")}
         retryLabel={ui("retry")}
         onRetry={retry}
       />
@@ -199,7 +263,7 @@ export function EmailChange({ embedded = false }: { embedded?: boolean }) {
               {t("unavailable")}
             </p>
           )}
-          {!destination ? (
+          {!destination && !stepUpSentTo ? (
             <form
               ref={requestFormRef}
               noValidate
@@ -222,12 +286,20 @@ export function EmailChange({ embedded = false }: { embedded?: boolean }) {
                 admitted.current = true;
                 setSaved(false);
                 resetRequestValidation();
+                resetStepUpValidation();
                 resetConfirmValidation();
                 confirm.reset();
-                request.mutate({
-                  email: email.trim(),
-                  currentPassword: password,
-                });
+                if (requiresStepUp) {
+                  requestStepUp.mutate({
+                    operation: "request_email_change",
+                    currentPassword: password,
+                  });
+                } else {
+                  request.mutate({
+                    email: email.trim(),
+                    currentPassword: password,
+                  });
+                }
               }}
             >
               <fieldset
@@ -293,10 +365,119 @@ export function EmailChange({ embedded = false }: { embedded?: boolean }) {
                 <FormActions>
                   <button
                     className="btn-primary min-h-11 lg:min-h-10"
-                    disabled={!settings.data.deliveryAvailable}
+                    disabled={blocked || !settings.data.deliveryAvailable}
                   >
-                    {t("send")}
+                    {requestStepUp.isPending ? t("sendingCode") : t("send")}
                   </button>
+                </FormActions>
+              </fieldset>
+            </form>
+          ) : !destination && stepUpSentTo ? (
+            <form
+              ref={stepUpFormRef}
+              noValidate
+              className="border-accent-200 bg-accent-50/50 space-y-3 rounded-lg border p-4"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (
+                  blocked ||
+                  admitted.current ||
+                  refreshPending.current ||
+                  accepted.current
+                )
+                  return;
+                if (!stepUpCode.trim()) {
+                  markStepUpAttempted();
+                  return;
+                }
+                admitted.current = true;
+                resetStepUpValidation();
+                request.mutate({
+                  email: email.trim(),
+                  currentPassword: password,
+                  stepUpCode: stepUpCode.trim(),
+                });
+              }}
+            >
+              <p className="text-sm font-medium break-all">
+                {t("stepUpSent", { email: stepUpSentTo })}
+              </p>
+              <fieldset
+                disabled={blocked}
+                className="space-y-3 disabled:opacity-60"
+              >
+                <div>
+                  <CodeInput
+                    purpose="email"
+                    value={stepUpCode}
+                    onValueChange={(next) => {
+                      setStepUpCode(next);
+                      if (requestStepUp.error) requestStepUp.reset?.();
+                      if (request.error) request.reset?.();
+                    }}
+                    aria-invalid={
+                      Boolean(requestStepUp.error ?? request.error) ||
+                      (stepUpAttempted && !stepUpCode.trim())
+                    }
+                    aria-describedby={
+                      [
+                        requestStepUp.error ?? request.error
+                          ? "email-change-error"
+                          : null,
+                        stepUpAttempted && !stepUpCode.trim()
+                          ? "email-change-stepup-code-error"
+                          : null,
+                      ]
+                        .filter(Boolean)
+                        .join(" ") || undefined
+                    }
+                  />
+                  <FieldError id="email-change-stepup-code-error">
+                    {stepUpAttempted && !stepUpCode.trim()
+                      ? validationText("enterCode")
+                      : null}
+                  </FieldError>
+                </div>
+                <FormActions>
+                  <button className="btn-primary min-h-11 lg:min-h-10">
+                    {t("stepUpConfirm")}
+                  </button>
+                  <Button
+                    disabled={blocked || !password}
+                    onClick={() => {
+                      if (
+                        blocked ||
+                        !password ||
+                        admitted.current ||
+                        accepted.current
+                      )
+                        return;
+                      admitted.current = true;
+                      requestStepUp.reset?.();
+                      request.reset?.();
+                      requestStepUp.mutate({
+                        operation: "request_email_change",
+                        currentPassword: password,
+                      });
+                    }}
+                  >
+                    {requestStepUp.isPending
+                      ? t("sendingCode")
+                      : t("resendStepUp")}
+                  </Button>
+                  <Button
+                    onClick={() => {
+                      if (blocked || admitted.current || accepted.current)
+                        return;
+                      setStepUpSentTo(null);
+                      setStepUpCode("");
+                      resetStepUpValidation();
+                      requestStepUp.reset?.();
+                      request.reset();
+                    }}
+                  >
+                    {ui("cancel")}
+                  </Button>
                 </FormActions>
               </fieldset>
             </form>
@@ -325,7 +506,7 @@ export function EmailChange({ embedded = false }: { embedded?: boolean }) {
               {/* Confirmation consumes the server's latest challenge, so its
                * displayed destination cannot follow an editable email draft. */}
               <p className="text-sm break-all">
-                {t("sentTo", { email: destination })}
+                {t("sentTo", { email: destination! })}
               </p>
               <fieldset
                 disabled={blocked}
@@ -368,6 +549,7 @@ export function EmailChange({ embedded = false }: { embedded?: boolean }) {
                       setDestination(null);
                       setCode("");
                       resetConfirmValidation();
+                      requestStepUp.reset?.();
                       request.reset();
                       confirm.reset();
                     }}
@@ -380,17 +562,18 @@ export function EmailChange({ embedded = false }: { embedded?: boolean }) {
           )}
         </>
       )}
-      {(request.error ?? confirm.error) && !committed && (
+      {activeError && !committed && (
         <StatusToast
           id="email-change-error"
           tone="error"
           announcement="alert"
           onDismiss={() => {
+            requestStepUp.reset?.();
             request.reset?.();
             confirm.reset?.();
           }}
         >
-          {request.error?.message ?? confirm.error?.message}
+          {localizeAccountError(activeError.message, locale)}
         </StatusToast>
       )}
       {saved && (

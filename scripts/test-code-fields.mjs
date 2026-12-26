@@ -29,7 +29,7 @@ const errors = [];
 page.on("pageerror", (error) => errors.push(error.message));
 
 async function inspect(input, purpose, scenario = {}) {
-  const positions = purpose === "invitation" ? 5 : 4;
+  const positions = purpose === "invitation" ? 5 : 6;
   const field = input.locator("..");
   const value = await input.inputValue();
   assert.equal(await field.getAttribute("data-code-purpose"), purpose);
@@ -209,7 +209,7 @@ try {
       await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
       for (const [purpose, query, code] of [
         ["invitation", "", "A2B3C"],
-        ["email", "?invitation=synthetic-visual-fixture", "0123"],
+        ["email", "?invitation=synthetic-visual-fixture", "012345"],
       ]) {
         await page.goto(new URL(`/register-account${query}`, base).href);
         const input = page.locator(`[data-code-purpose="${purpose}"] input`);
@@ -398,7 +398,7 @@ try {
         const recipe = page.locator("#code-purpose");
         for (const [purpose, code] of [
           ["invitation", "A2B3C"],
-          ["email", "0123"],
+          ["email", "012345"],
         ]) {
           const input = recipe.locator(
             `[data-code-purpose="${purpose}"] input`,
@@ -447,7 +447,7 @@ try {
         assert.equal(
           await code.textContent(),
           sample === "code"
-            ? "0012"
+            ? "001234"
             : sample === "invitation"
               ? "A2B3C"
               : "012345ABCDEF",

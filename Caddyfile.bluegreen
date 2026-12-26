@@ -10,6 +10,7 @@
 	servers {
 		timeouts {
 			read_header 10s
+			read_body 15s
 			idle 2m
 		}
 	}
@@ -31,7 +32,7 @@
 		?Origin-Agent-Cluster "?1"
 		# Dynamic HTML responses carry per-request nonce CSP from Next.js proxy;
 		# this fallback strictly enforces CSP on static assets, 308 redirects, 404s, and upstream errors.
-		?Content-Security-Policy "default-src 'self'; script-src 'self' https://o.alicdn.com; style-src 'self' 'unsafe-inline' https://*.alicdn.com; img-src 'self' data: blob: https://*.alicdn.com https://*.aliyuncs.com; font-src 'self' data: https://*.alicdn.com; connect-src 'self' https://*.aliyuncs.com https://*.alicdn.com; frame-src 'self' https://*.aliyuncs.com https://*.alicdn.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
+		?Content-Security-Policy "default-src 'self'; script-src 'self' https://o.alicdn.com; style-src 'self' 'unsafe-inline' https://*.alicdn.com; img-src 'self' data: blob: https://*.alicdn.com https://*.aliyuncs.com; font-src 'self' data: https://*.alicdn.com; connect-src 'self' https://*.aliyuncs.com https://*.alicdn.com; frame-src 'self' https://*.aliyuncs.com https://*.alicdn.com; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
 		-X-Powered-By
 		-Server
 	}
@@ -52,10 +53,17 @@
 		keepalive_idle_conns 64
 		keepalive_idle_conns_per_host 64
 	}
-	# Single public proxy: overwrite, never append a client-supplied identity.
+	# Single public proxy: overwrite client identity/forwarding headers and strip
+	# internal Next.js proxy/nonce headers at the public edge.
 	header_up X-Signup-Client-IP {remote_host}
 	header_up X-Real-IP {remote_host}
 	header_up X-Forwarded-For {remote_host}
+	header_up X-Forwarded-Proto {scheme}
+	header_up X-Forwarded-Host {host}
+	header_up -Forwarded
+	header_up -X-Nonce
+	header_up -x-middleware-subrequest
+	header_up -x-middleware-override-headers
 }
 
 {$DOMAIN} {
@@ -68,8 +76,17 @@
 		defer
 		?Cache-Control "public, max-age=31536000, immutable"
 	}
-	request_body {
-		max_size 10MB
+	@record_transfer {
+		method POST
+		path /api/trpc/recordTransfer.preview /api/trpc/recordTransfer.import
+	}
+	@home_image_upload {
+		method POST
+		path /api/admin/home-images
+	}
+	@extended_cms_trpc {
+		method POST
+		path /api/trpc/admin.importCourseGroups /api/trpc/admin.importSubjects /api/trpc/admin.upsertPolicy /api/trpc/historicalAcademics.preview /api/trpc/historicalAcademics.correctBatch /api/trpc/home.setLayout /api/trpc/home.createNews /api/trpc/home.setNewsTranslation /api/trpc/home.createSection /api/trpc/home.setSectionTranslation /api/trpc/home.setContent /api/trpc/localization.setString
 	}
 	handle /api/internal {
 		respond 404
@@ -77,7 +94,33 @@
 	handle /api/internal/* {
 		respond 404
 	}
+	# Mutually exclusive scoped request_body ceilings (replacing the prior flat 10MB cap):
+	# - 32 MiB (33554432) strictly for exact POST recordTransfer.{preview,import}
+	# - 2 MiB + 64 KiB (2162688) for POST /api/admin/home-images multipart uploads
+	# - 2 MiB (2097152) for allowlisted CMS/import/policy tRPC mutations
+	# - 256 KiB (262144) default for all other routes
+	handle @record_transfer {
+		request_body {
+			max_size 33554432
+		}
+		import /etc/caddy/state/upstream.caddy
+	}
+	handle @home_image_upload {
+		request_body {
+			max_size 2162688
+		}
+		import /etc/caddy/state/upstream.caddy
+	}
+	handle @extended_cms_trpc {
+		request_body {
+			max_size 2097152
+		}
+		import /etc/caddy/state/upstream.caddy
+	}
 	handle {
+		request_body {
+			max_size 262144
+		}
 		import /etc/caddy/state/upstream.caddy
 	}
 	# Optional redacted access log template: if enabling HTTP access logs, always strip
@@ -102,6 +145,7 @@
 	# 			}
 	# 			request>headers>Cookie delete
 	# 			request>headers>Authorization delete
+	# 			request>headers>Referer delete
 	# 		}
 	# 	}
 	# }

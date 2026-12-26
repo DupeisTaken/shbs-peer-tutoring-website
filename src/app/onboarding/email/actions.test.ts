@@ -82,7 +82,10 @@ function emailedToken() {
 
 it("cannot change or verify arbitrary credentials through a forged onboarding POST", async () => {
   expect(await completeOnboardingAction(undefined, forgedFields())).toEqual({ sent: true });
-  const user = await db.user.findUniqueOrThrow({ where: { id } });
+  const user = await db.user.findUniqueOrThrow({
+    where: { id },
+    omit: { passwordHash: false },
+  });
   expect(user).toMatchObject({ email: `${id}@example.test`, emailVerifiedAt: null,
     mustChangePassword: true, twoFactorEnabled: true, role: "VIEWER", sessionVersion: 0 });
   expect(verifyPassword(password, user.passwordHash!)).toBe(true);
@@ -103,7 +106,10 @@ it("rejects already-onboarded callers even when they invoke the action directly"
   await db.user.update({ where: { id }, data: { emailVerifiedAt: new Date(), mustChangePassword: false } });
   expect(await completeOnboardingAction(undefined, forgedFields())).toEqual({ sent: false });
   expect(mocks.send).not.toHaveBeenCalled();
-  const user = await db.user.findUniqueOrThrow({ where: { id } });
+  const user = await db.user.findUniqueOrThrow({
+    where: { id },
+    omit: { passwordHash: false },
+  });
   expect(user.twoFactorEnabled).toBe(true);
   expect(verifyPassword(password, user.passwordHash!)).toBe(true);
 });
@@ -122,7 +128,10 @@ it("cannot use a paused onboarding form to overwrite a recovered password or reu
   await resetPassword(token, "RecoveredPassword456!");
   expect(await completeOnboardingAction(undefined, forgedFields())).toEqual({ sent: false });
   expect(await resetPassword(token, "AttackerPassword123!")).toBeNull();
-  const user = await db.user.findUniqueOrThrow({ where: { id } });
+  const user = await db.user.findUniqueOrThrow({
+    where: { id },
+    omit: { passwordHash: false },
+  });
   expect(verifyPassword("RecoveredPassword456!", user.passwordHash!)).toBe(true);
 });
 

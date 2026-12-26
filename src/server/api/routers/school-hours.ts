@@ -64,7 +64,11 @@ export const schoolHoursRouter = createTRPCRouter({
     ),
   report: adminProcedure
     .input(reportId)
-    .query(({ ctx, input }) => getSchoolHoursReport(ctx.db, input.id)),
+    .query(({ ctx, input }) =>
+      getSchoolHoursReport(ctx.db, input.id, {
+        includeLinkUrl: ["ADMIN", "HEAD"].includes(ctx.session.role),
+      }),
+    ),
   csv: adminProcedure
     .input(reportId)
     .query(({ ctx, input }) => schoolHoursCsv(ctx.db, input.id)),

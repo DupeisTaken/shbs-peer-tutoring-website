@@ -1,3 +1,4 @@
+import { encode } from "next-auth/jwt";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import type * as HomeImagesModule from "~/server/home/images";
@@ -45,9 +46,13 @@ vi.mock("~/server/db", () => ({
 import { POST } from "./route";
 
 const origin = "https://school.example.edu";
-const PNG_BYTES = Uint8Array.from([
-  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
-]);
+// Minimal structurally valid 1x1 transparent PNG (passes magic-byte + IHDR/IDAT/IEND + CRC checks).
+const PNG_BYTES = Uint8Array.from(
+  Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+    "base64",
+  ),
+);
 
 function makeRequest(
   file: File | null,
@@ -65,6 +70,7 @@ function makeRequest(
 function expectNoStoreHeaders(res: Response) {
   expect(res.headers.get("Cache-Control")).toBe("no-store");
   expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
+  expect(res.headers.get("Vary")).toBe("Cookie");
 }
 
 function liveActor(overrides: Record<string, unknown> = {}) {
@@ -79,6 +85,8 @@ function liveActor(overrides: Record<string, unknown> = {}) {
     recoveryVoidedAt: null,
     emailVerifiedAt: new Date("2026-01-01T00:00:00Z"),
     mustChangePassword: false,
+    sessionVersion: 2,
+    historyAccessRevision: 1,
     ...overrides,
   };
 }
@@ -120,7 +128,7 @@ it("returns 503 with no-store and nosniff when AUTH_URL origin configuration is 
   const res = await POST(makeRequest(file));
   expect(res.status).toBe(503);
   expectNoStoreHeaders(res);
-  expect(await res.json()).toEqual({ error: "unavailable" });
+  expect(await res.json()).toEqual({ code: "UNAVAILABLE", error: "unavailable" });
   expect(mocks.createImage).not.toHaveBeenCalled();
 });
 
@@ -129,6 +137,7 @@ it("rejects requests with missing or mismatched Origin header", async () => {
   const res = await POST(makeRequest(file, { Origin: "https://evil.example" }));
   expect(res.status).toBe(403);
   expectNoStoreHeaders(res);
+  expect(await res.json()).toEqual({ code: "FORBIDDEN", error: "forbidden" });
   expect(mocks.createImage).not.toHaveBeenCalled();
 });
 
@@ -169,6 +178,7 @@ it("rejects oversized Content-Length before parsing formData", async () => {
   const res = await POST(req);
   expect(res.status).toBe(413);
   expectNoStoreHeaders(res);
+  expect(await res.json()).toMatchObject({ code: "TOO_LARGE" });
   expect(mocks.createImage).not.toHaveBeenCalled();
 });
 
@@ -180,6 +190,10 @@ it("attaches no-store and nosniff on validation error responses (400, 413, 415)"
   const invalidLengthRes = await POST(invalidLengthReq);
   expect(invalidLengthRes.status).toBe(400);
   expectNoStoreHeaders(invalidLengthRes);
+  expect(await invalidLengthRes.json()).toEqual({
+    code: "BAD_REQUEST",
+    error: "invalid content-length",
+  });
 
   const missingTypeReq = new NextRequest(`${origin}/api/admin/home-images`, {
     method: "POST",
@@ -188,6 +202,10 @@ it("attaches no-store and nosniff on validation error responses (400, 413, 415)"
   const missingTypeRes = await POST(missingTypeReq);
   expect(missingTypeRes.status).toBe(400);
   expectNoStoreHeaders(missingTypeRes);
+  expect(await missingTypeRes.json()).toEqual({
+    code: "BAD_REQUEST",
+    error: "expected multipart form data",
+  });
 
   const malformedMultipartReq = new NextRequest(
     `${origin}/api/admin/home-images`,
@@ -203,15 +221,27 @@ it("attaches no-store and nosniff on validation error responses (400, 413, 415)"
   const malformedMultipartRes = await POST(malformedMultipartReq);
   expect(malformedMultipartRes.status).toBe(400);
   expectNoStoreHeaders(malformedMultipartRes);
+  expect(await malformedMultipartRes.json()).toEqual({
+    code: "BAD_REQUEST",
+    error: "expected multipart form data",
+  });
 
   const missingFileRes = await POST(makeRequest(null));
   expect(missingFileRes.status).toBe(400);
   expectNoStoreHeaders(missingFileRes);
+  expect(await missingFileRes.json()).toEqual({
+    code: "MISSING_FILE",
+    error: "missing file",
+  });
 
   const emptyFile = new File([], "empty.png", { type: "image/png" });
   const emptyFileRes = await POST(makeRequest(emptyFile));
   expect(emptyFileRes.status).toBe(400);
   expectNoStoreHeaders(emptyFileRes);
+  expect(await emptyFileRes.json()).toEqual({
+    code: "EMPTY_FILE",
+    error: "empty file",
+  });
 
   const svgFile = new File(
     [new TextEncoder().encode("<svg></svg>")],
@@ -221,6 +251,7 @@ it("attaches no-store and nosniff on validation error responses (400, 413, 415)"
   const svgRes = await POST(makeRequest(svgFile));
   expect(svgRes.status).toBe(415);
   expectNoStoreHeaders(svgRes);
+  expect(await svgRes.json()).toMatchObject({ code: "UNSUPPORTED_TYPE" });
 
   // Larger than MAX_IMAGE_BYTES (2 MB) while still below MAX_MULTIPART_BYTES (2 MB + 64 KB).
   const oversizedFileBytes = new Uint8Array(2 * 1024 * 1024 + 1);
@@ -231,6 +262,7 @@ it("attaches no-store and nosniff on validation error responses (400, 413, 415)"
   const oversizedFileRes = await POST(makeRequest(oversizedFile));
   expect(oversizedFileRes.status).toBe(413);
   expectNoStoreHeaders(oversizedFileRes);
+  expect(await oversizedFileRes.json()).toMatchObject({ code: "TOO_LARGE" });
 
   expect(mocks.createImage).not.toHaveBeenCalled();
 });
@@ -260,6 +292,7 @@ it("rejects oversized chunked multipart bodies without Content-Length before for
   const res = await POST(req);
   expect(res.status).toBe(413);
   expectNoStoreHeaders(res);
+  expect(await res.json()).toMatchObject({ code: "TOO_LARGE" });
   // Aborted as soon as MAX_MULTIPART_BYTES (2MB + 64KB) was exceeded, not after reading all 20 chunks.
   expect(chunksSent).toBeLessThan(12);
   expect(mocks.createImage).not.toHaveBeenCalled();
@@ -274,6 +307,65 @@ it("rejects spoofed MIME types whose magic bytes do not match an allowed raster 
   const res = await POST(makeRequest(fakePng));
   expect(res.status).toBe(415);
   expectNoStoreHeaders(res);
+  const body = (await res.json()) as { code?: string; error?: string };
+  expect(body.code).toBe("UNSUPPORTED_TYPE");
+  expect(body.error).toMatch(/^unsupported type/i);
+  expect(mocks.createImage).not.toHaveBeenCalled();
+});
+
+it("includes structured error codes alongside error messages for malformed, oversized-dimension, and excessive-frame images", async () => {
+  // Truncated/malformed PNG -> 400 with code: "MALFORMED"
+  const malformedPng = new File(
+    [Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])],
+    "broken.png",
+    { type: "image/png" },
+  );
+  const malformedRes = await POST(makeRequest(malformedPng));
+  expect(malformedRes.status).toBe(400);
+  expectNoStoreHeaders(malformedRes);
+  const malformedBody = (await malformedRes.json()) as { code?: string; error?: string };
+  expect(malformedBody.code).toBe("MALFORMED");
+  expect(typeof malformedBody.error).toBe("string");
+
+  // Oversized dimension GIF (5000x100) -> 400 with code: "DIMENSIONS_EXCEEDED"
+  const hugeGif = new Uint8Array(14);
+  hugeGif.set(Buffer.from("GIF89a", "ascii"), 0);
+  new DataView(hugeGif.buffer).setUint16(6, 5000, true);
+  new DataView(hugeGif.buffer).setUint16(8, 100, true);
+  hugeGif[13] = 0x3b;
+  const dimRes = await POST(
+    makeRequest(new File([hugeGif], "huge.gif", { type: "image/gif" })),
+  );
+  expect(dimRes.status).toBe(400);
+  expectNoStoreHeaders(dimRes);
+  const dimBody = (await dimRes.json()) as { code?: string; error?: string };
+  expect(dimBody.code).toBe("DIMENSIONS_EXCEEDED");
+  expect(dimBody.error).toMatch(/dimensions exceed/i);
+
+  // Excessively animated GIF (121 frames) -> 400 with code: "FRAMES_EXCEEDED"
+  const gifParts: Uint8Array[] = [
+    Uint8Array.from([
+      0x47, 0x49, 0x46, 0x38, 0x39, 0x61, // GIF89a
+      0x02, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00,
+    ]),
+  ];
+  for (let i = 0; i < 121; i += 1) {
+    gifParts.push(
+      Uint8Array.from([
+        0x2c, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00,
+        0x02, 0x01, 0x44, 0x00,
+      ]),
+    );
+  }
+  gifParts.push(Uint8Array.from([0x3b]));
+  const framesRes = await POST(
+    makeRequest(new File([Buffer.concat(gifParts)], "long.gif", { type: "image/gif" })),
+  );
+  expect(framesRes.status).toBe(400);
+  expectNoStoreHeaders(framesRes);
+  const framesBody = (await framesRes.json()) as { code?: string; error?: string };
+  expect(framesBody.code).toBe("FRAMES_EXCEEDED");
+  expect(framesBody.error).toMatch(/maximum allowed frames/i);
   expect(mocks.createImage).not.toHaveBeenCalled();
 });
 
@@ -295,6 +387,27 @@ it("accepts a valid PNG upload and records an AuditLog entry", async () => {
       operation: "home.uploadImage",
     },
   });
+});
+
+it("accepts an image/apng declared upload and stores canonical image/png mimeType", async () => {
+  const apngFile = new File([PNG_BYTES], "anim.apng", { type: "image/apng" });
+  const okRes = await POST(makeRequest(apngFile));
+  expect(okRes.status).toBe(200);
+  expectNoStoreHeaders(okRes);
+  expect(mocks.createImage.mock.calls[0]?.[0]).toMatchObject({
+    data: { mimeType: "image/png" },
+  });
+
+  // Spoofed SVG declared as image/apng is rejected with 415 UNSUPPORTED_TYPE.
+  const spoofed = new File(
+    [new TextEncoder().encode("<svg></svg>")],
+    "evil.apng",
+    { type: "image/apng" },
+  );
+  const badRes = await POST(makeRequest(spoofed));
+  expect(badRes.status).toBe(415);
+  expectNoStoreHeaders(badRes);
+  expect(await badRes.json()).toMatchObject({ code: "UNSUPPORTED_TYPE" });
 });
 
 it("returns 408 when a stalled upload stream exceeds the bounded read timeout", async () => {
@@ -321,6 +434,10 @@ it("returns 408 when a stalled upload stream exceeds the bounded read timeout", 
     const res = await pending;
     expect(res.status).toBe(408);
     expectNoStoreHeaders(res);
+    expect(await res.json()).toEqual({
+      code: "TIMEOUT",
+      error: "request body read timed out",
+    });
     expect(cancel).toHaveBeenCalledTimes(1);
     expect(mocks.createImage).not.toHaveBeenCalled();
   } finally {
@@ -471,7 +588,7 @@ it("returns sanitized JSON 503 with no-store, nosniff, and redacted safeErrorMet
 
   expect(authRes.status).toBe(503);
   expectNoStoreHeaders(authRes);
-  expect(await authRes.json()).toEqual({ error: "unavailable" });
+  expect(await authRes.json()).toEqual({ code: "UNAVAILABLE", error: "unavailable" });
   expect(errorSpy).toHaveBeenCalledWith(
     "[home-images] Upload failed unexpectedly",
     { name: "Error", code: "P1001" },
@@ -487,7 +604,7 @@ it("returns sanitized JSON 503 with no-store, nosniff, and redacted safeErrorMet
 
   expect(txRes.status).toBe(503);
   expectNoStoreHeaders(txRes);
-  expect(await txRes.json()).toEqual({ error: "unavailable" });
+  expect(await txRes.json()).toEqual({ code: "UNAVAILABLE", error: "unavailable" });
   expect(errorSpy).toHaveBeenCalledWith(
     "[home-images] Upload failed unexpectedly",
     { name: "Error", code: "P2024" },
@@ -528,6 +645,10 @@ it("rate-limits excessive upload attempts per IP and sets no-store and nosniff",
   expect(throttled.status).toBe(429);
   expect(throttled.headers.get("retry-after")).toBeTruthy();
   expectNoStoreHeaders(throttled);
+  expect(await throttled.json()).toEqual({
+    code: "RATE_LIMITED",
+    error: "too many requests",
+  });
   expect(mocks.authorize).not.toHaveBeenCalled();
 });
 
@@ -544,4 +665,90 @@ it("rate-limits excessive upload attempts per user and sets no-store and nosniff
   expect(throttled.headers.get("retry-after")).toBeTruthy();
   expectNoStoreHeaders(throttled);
   expect(mocks.createImage).not.toHaveBeenCalled();
+});
+
+it("bypasses unauthenticated IP throttling for verified session cookies and enforces sessionVersion + historyAccessRevision in FOR SHARE", async () => {
+  vi.stubEnv("SIGNUP_TRUST_PROXY", "true");
+  const secret = process.env.AUTH_SECRET!;
+  const jwt = await encode({
+    secret,
+    salt: "authjs.session-token",
+    token: {
+      sub: "admin-1",
+      role: "ADMIN",
+      tutorId: null,
+      sessionVersion: 2,
+      historyAccessRevision: 1,
+    },
+  });
+  const sharedIpHeaders = { "x-signup-client-ip": "192.0.2.150" };
+
+  // Exhaust unauthenticated IP bucket from the shared campus NAT.
+  mocks.authorize.mockResolvedValue({
+    ok: false,
+    userId: null,
+    name: null,
+    role: null,
+    canDirectUpload: false,
+  });
+  for (let i = 0; i < 60; i++) {
+    const res = await POST(
+      new NextRequest(`${origin}/api/admin/home-images`, {
+        method: "POST",
+        headers: { Origin: origin, ...sharedIpHeaders },
+      }),
+    );
+    expect(res.status).toBe(403);
+  }
+  const unauthBlocked = await POST(
+    new NextRequest(`${origin}/api/admin/home-images`, {
+      method: "POST",
+      headers: { Origin: origin, ...sharedIpHeaders },
+    }),
+  );
+  expect(unauthBlocked.status).toBe(429);
+
+  // Verified signed-in admin on the same shared IP still uploads cleanly.
+  mocks.authorize.mockResolvedValue({
+    ok: true,
+    userId: "admin-1",
+    name: "Admin User",
+    role: "ADMIN",
+    canDirectUpload: true,
+  });
+  const file = new File([PNG_BYTES], "hero.png", { type: "image/png" });
+  const okRes = await POST(
+    makeRequest(file, {
+      ...sharedIpHeaders,
+      Cookie: `authjs.session-token=${jwt}`,
+    }),
+  );
+  expect(okRes.status).toBe(200);
+  expectNoStoreHeaders(okRes);
+
+  // Mid-upload sessionVersion bump fails closed with 403 and zero writes.
+  mocks.createImage.mockClear();
+  mocks.createAudit.mockClear();
+  mocks.findUser.mockResolvedValueOnce(liveActor({ sessionVersion: 3 }));
+  const staleVer = await POST(
+    makeRequest(file, {
+      ...sharedIpHeaders,
+      Cookie: `authjs.session-token=${jwt}`,
+    }),
+  );
+  expect(staleVer.status).toBe(403);
+  expect(mocks.createImage).not.toHaveBeenCalled();
+  expect(mocks.createAudit).not.toHaveBeenCalled();
+
+  // Mid-upload historyAccessRevision bump fails closed with 403 and zero writes.
+  mocks.findUser.mockResolvedValueOnce(liveActor({ historyAccessRevision: 2 }));
+  const staleHist = await POST(
+    makeRequest(file, {
+      ...sharedIpHeaders,
+      Cookie: `authjs.session-token=${jwt}`,
+    }),
+  );
+  expect(staleHist.status).toBe(403);
+  expect(mocks.createImage).not.toHaveBeenCalled();
+  expect(mocks.createAudit).not.toHaveBeenCalled();
 });

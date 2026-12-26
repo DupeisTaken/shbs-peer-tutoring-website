@@ -351,6 +351,9 @@ function runDatabase(t, options = {}) {
   const engine = `#!/usr/bin/env bash
 printf '%s\\t' "$@" >> calls.log
 printf '\\n' >> calls.log
+if [ "$1" = run ]; then
+  printf 'POSTGRES_USER=%s\\nPOSTGRES_PASSWORD=%s\\nPOSTGRES_DB=%s\\n' "\${POSTGRES_USER:-}" "\${POSTGRES_PASSWORD:-}" "\${POSTGRES_DB:-}" > run-env.log
+fi
 case "$1" in
   info) exit "$STUB_INFO_EXIT" ;;
   ps) printf '%s' "$STUB_EXISTS" ;;
@@ -414,19 +417,36 @@ source ./start-database.sh
   } catch (error) {
     if (error.code !== "ENOENT") throw error;
   }
-  return { ...result, calls };
+  let runEnv = {};
+  try {
+    for (const line of readFileSync(path.join(dir, "run-env.log"), "utf8").split(/\r?\n/)) {
+      const idx = line.indexOf("=");
+      if (idx > 0) runEnv[line.slice(0, idx)] = line.slice(idx + 1);
+    }
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+  return { ...result, calls, runEnv };
 }
 
 for (const engine of ["docker", "podman"]) {
-  test(`${engine}: default creation binds loopback and retains password authentication`, (t) => {
+  test(`${engine}: default creation binds loopback and passes credentials via env instead of CLI argv`, (t) => {
     const result = runDatabase(t, { engine });
     assert.equal(result.status, 0, result.stderr);
     const run = result.calls.find((call) => call[0] === "run");
     assert.ok(run);
     assert.equal(run[run.indexOf("-p") + 1], "127.0.0.1:55432:5432");
-    assert.ok(run.includes("POSTGRES_PASSWORD=synthetic-test-secret"));
-    assert.ok(run.includes("POSTGRES_USER=postgres"));
-    assert.ok(run.includes("POSTGRES_DB=shbs_binding_test"));
+    assert.ok(run.includes("POSTGRES_PASSWORD"));
+    assert.ok(run.includes("POSTGRES_USER"));
+    assert.ok(run.includes("POSTGRES_DB"));
+    assert.equal(
+      run.some((arg) => arg.includes("synthetic-test-secret")),
+      false,
+      "POSTGRES_PASSWORD value must never appear on container CLI argv",
+    );
+    assert.equal(result.runEnv.POSTGRES_PASSWORD, "synthetic-test-secret");
+    assert.equal(result.runEnv.POSTGRES_USER, "postgres");
+    assert.equal(result.runEnv.POSTGRES_DB, "shbs_binding_test");
     assert.equal(run[run.length - 1], "docker.io/postgres:16-alpine");
     assert.ok(!run.some((arg) => /trust|host-network|publish-all/.test(arg)));
   });
@@ -447,9 +467,14 @@ test("start-database.sh parses .env safely without shell execution and handles q
   assert.throws(() => readFileSync(sentinel));
   const run = result.calls.find((call) => call[0] === "run");
   assert.ok(run);
-  assert.ok(run.includes("POSTGRES_USER=shbs_user"));
-  assert.ok(run.includes("POSTGRES_PASSWORD=p:a@ss#1"));
-  assert.ok(run.includes("POSTGRES_DB=shbs_query_db"));
+  assert.equal(
+    run.some((arg) => arg.includes("p:a@ss#1")),
+    false,
+    "POSTGRES_PASSWORD value must not appear on CLI argv",
+  );
+  assert.equal(result.runEnv.POSTGRES_USER, "shbs_user");
+  assert.equal(result.runEnv.POSTGRES_PASSWORD, "p:a@ss#1");
+  assert.equal(result.runEnv.POSTGRES_DB, "shbs_query_db");
   assert.equal(run[run.indexOf("--name") + 1], "shbs_query_db-postgres");
   assert.equal(run[run.indexOf("-p") + 1], "127.0.0.1:55432:5432");
   assert.equal(run[run.length - 1], "docker.io/postgres:16-alpine");
@@ -652,6 +677,62 @@ test("production Compose enforces bounded log rotation and least-privilege servi
     ["NET_BIND_SERVICE"],
     "caddy service must retain only NET_BIND_SERVICE to bind ports 80/443",
   );
+  assert.deepEqual(
+    services.db.cap_drop,
+    ["ALL"],
+    "db service must drop all Linux capabilities before adding minimal Postgres caps",
+  );
+  assert.deepEqual(
+    services.db.cap_add,
+    ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"],
+  );
+  assert.equal(services.caddy.image, "caddy:2.11.9-alpine");
+  for (const name of ["app", "db", "caddy"]) {
+    assert.equal(services[name].read_only, true, `${name} must use read_only root filesystem`);
+    assert.ok(Array.isArray(services[name].tmpfs) && services[name].tmpfs.length > 0, `${name} must configure bounded tmpfs`);
+  }
+  assert.equal(services.app.pids_limit, 128);
+  assert.equal(services.db.pids_limit, 128);
+  assert.equal(services.caddy.pids_limit, 64);
+  const composeDoc = yaml.load(
+    readFileSync(path.join(root, "docker-compose.yml"), "utf8"),
+  );
+  assert.equal(composeDoc.networks?.backend?.internal, true);
+  assert.deepEqual(services.app.networks, ["edge", "backend"]);
+  assert.deepEqual(services.db.networks, ["backend"]);
+  assert.deepEqual(services.caddy.networks, ["edge"]);
+  assert.equal(
+    services.app.environment.DATABASE_URL,
+    "postgresql://${POSTGRES_USER:?set POSTGRES_USER}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:?set POSTGRES_DB}",
+    "single-slot docker-compose.yml must keep POSTGRES_USER so automatic entrypoint.sh migrations retain schema ownership",
+  );
+  assert.doesNotMatch(
+    services.app.environment.DATABASE_URL,
+    /POSTGRES_APP_USER/,
+    "POSTGRES_APP_USER must apply only to docker-compose.bluegreen.yml (managed by scripts/deploy.sh)",
+  );
+  assert.match(services.app.environment.AUTH_URL, /\$\{DOMAIN:\?set DOMAIN\}/);
+  assert.equal(services.db.environment.POSTGRES_USER, "${POSTGRES_USER:?set POSTGRES_USER}");
+  assert.equal(services.db.environment.POSTGRES_PASSWORD, "${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}");
+  assert.equal(services.db.environment.POSTGRES_DB, "${POSTGRES_DB:?set POSTGRES_DB}");
+  assert.equal(services.caddy.environment.DOMAIN, "${DOMAIN:?set DOMAIN}");
+
+  const smokeScript = readFileSync(path.join(root, "scripts/smoke-image.sh"), "utf8");
+  assert.match(smokeScript, /--read-only\s+--tmpfs\s+\/tmp:rw,noexec,nosuid,size=64m/);
+  assert.match(smokeScript, /export OPS_METRICS_TOKEN=/, "smoke-image.sh must provision OPS_METRICS_TOKEN for live Next.js /api/internal/status checks");
+  assert.match(smokeScript, /-e OPS_METRICS_TOKEN\b/, "smoke-image.sh must pass OPS_METRICS_TOKEN to the container");
+  assert.match(smokeScript, /\/api\/internal\/status/, "smoke-image.sh must run a live /api/internal/status readiness smoke check");
+  const statusCurlMatches = smokeScript.match(/curl[^\n]*--max-time 10[^\n]*\/api\/internal\/status/g) ?? [];
+  assert.equal(
+    statusCurlMatches.length,
+    2,
+    "smoke-image.sh must bound both /api/internal/status curl probes with --max-time 10",
+  );
+  assert.match(
+    smokeScript,
+    /if\s+\[\s+"\$auth_code"\s*=\s*"200"\s*\]/,
+    "smoke-image.sh must explicitly assert HTTP 200 on the authenticated /api/internal/status probe",
+  );
   const dbCmd = Array.isArray(services.db?.command) ? services.db.command.join(" ") : "";
   assert.match(dbCmd, /max_wal_size=256MB/, "db must bound WAL growth for 40 GiB hosts");
   assert.match(dbCmd, /wal_compression=pglz/, "db must enable WAL compression");
@@ -678,6 +759,8 @@ test("production Compose enforces bounded log rotation and least-privilege servi
 
   const bluegreen = readFileSync(path.join(root, "docker-compose.bluegreen.yml"), "utf8");
   assert.match(bluegreen, /mem_limit:\s*\$\{APP_MEM_LIMIT:-1024m\}/);
+  assert.match(bluegreen, /pids_limit:\s*128/);
+  assert.match(bluegreen, /read_only:\s*true/);
   assert.match(bluegreen, /NODE_OPTIONS:\s*\$\{APP_NODE_OPTIONS:---max-old-space-size=640\}/);
   assert.doesNotMatch(bluegreen, /MALLOC_ARENA_MAX/, "bluegreen overlay must not set dead glibc MALLOC_ARENA_MAX");
   assert.match(bluegreen, /DATABASE_POOL_MAX:\s*\$\{DATABASE_POOL_MAX:-15\}/);
@@ -690,6 +773,7 @@ test("production Compose enforces bounded log rotation and least-privilege servi
     "bluegreen slot healthcheck must use proxy-safe lightweight BusyBox wget against /api/trpc/health",
   );
   assert.doesNotMatch(bluegreen, /"node",\s*"-e"/);
+  assert.match(bluegreen, /POSTGRES_APP_USER:-\$\{POSTGRES_USER:\?set POSTGRES_USER\}/);
 
   const entrypoint = readFileSync(path.join(root, "entrypoint.sh"), "utf8");
   assert.match(entrypoint, /^export NODE_OPTIONS="\$\{NODE_OPTIONS---max-old-space-size=640\}"$/m);
@@ -712,7 +796,28 @@ test("entrypoint.sh keeps LF endings, strict shell mode, Prisma migration, and e
 test("proxy policy preserves the single client-IP overwrite and enforces strict CSP and boundary headers", () => {
   // These are config invariants, not a substitute for Caddy adaptation and live responses.
   const caddy = readFileSync(path.join(root, "Caddyfile"), "utf8");
-  assert.match(caddy, /request_body\s*\{\s*max_size\s+10MB\s*\}/);
+  const caddyBluegreen = readFileSync(
+    path.join(root, "Caddyfile.bluegreen"),
+    "utf8",
+  );
+  for (const [filename, source] of [
+    ["Caddyfile", caddy],
+    ["Caddyfile.bluegreen", caddyBluegreen],
+  ]) {
+    assert.match(source, /read_header\s+10s/, `${filename} must bound read_header timeout`);
+    assert.match(source, /read_body\s+15s/, `${filename} must bound read_body timeout`);
+    assert.match(source, /idle\s+2m/, `${filename} must bound idle timeout`);
+    assert.match(source, /handle\s+@record_transfer\s*\{[\s\S]*?max_size\s+33554432/, `${filename} must scope 32 MiB ceiling to recordTransfer`);
+    assert.match(source, /handle\s+@home_image_upload\s*\{[\s\S]*?max_size\s+2162688/, `${filename} must scope 2 MiB + 64 KiB ceiling to home-images`);
+    assert.match(source, /handle\s+@extended_cms_trpc\s*\{[\s\S]*?max_size\s+2097152/, `${filename} must scope 2 MiB ceiling to extended CMS tRPC`);
+    assert.match(source, /handle\s*\{\s*request_body\s*\{\s*max_size\s+262144\s*\}/, `${filename} must enforce 256 KiB default request_body cap`);
+    assert.match(source, /header_up\s+X-Forwarded-Proto\s+\{scheme\}/, `${filename} must overwrite X-Forwarded-Proto`);
+    assert.match(source, /header_up\s+X-Forwarded-Host\s+\{host\}/, `${filename} must overwrite X-Forwarded-Host`);
+    assert.match(source, /header_up\s+-Forwarded/, `${filename} must strip Forwarded`);
+    assert.match(source, /header_up\s+-X-Nonce/, `${filename} must strip X-Nonce`);
+    assert.match(source, /header_up\s+-x-middleware-subrequest/, `${filename} must strip x-middleware-subrequest`);
+    assert.match(source, /header_up\s+-x-middleware-override-headers/, `${filename} must strip x-middleware-override-headers`);
+  }
   assert.equal(
     caddy.match(/header_up X-Signup-Client-IP \{remote_host\}/g)?.length,
     1,
@@ -728,10 +833,6 @@ test("proxy policy preserves the single client-IP overwrite and enforces strict 
     1,
   );
   assert.doesNotMatch(caddy, /header_up [+-]X-Forwarded-For/);
-  const caddyBluegreen = readFileSync(
-    path.join(root, "Caddyfile.bluegreen"),
-    "utf8",
-  );
   const extractCommentedLogTemplate = (source, filename) => {
     const lines = source.split(/\r?\n/);
     const start = lines.findIndex((line) => /^\t#\s*log\s*\{/.test(line));
@@ -776,6 +877,7 @@ test("proxy policy preserves the single client-IP overwrite and enforces strict 
   }
   assert.match(primaryLogTemplate, /request>headers>Cookie delete/);
   assert.match(primaryLogTemplate, /request>headers>Authorization delete/);
+  assert.match(primaryLogTemplate, /request>headers>Referer delete/);
   // Verify no single `fields { ... }` block declares duplicate top-level field keys.
   const fieldsBlocks = [];
   const templateLines = primaryLogTemplate.split("\n");
@@ -809,6 +911,7 @@ test("proxy policy preserves the single client-IP overwrite and enforces strict 
     "request>uri",
     "request>headers>Cookie",
     "request>headers>Authorization",
+    "request>headers>Referer",
   ]);
   const regexpMatch = /request>uri\s+regexp\s+"([^"]+)"\s+"([^"]+)"/.exec(
     primaryLogTemplate,
@@ -968,7 +1071,7 @@ test("proxy policy preserves the single client-IP overwrite and enforces strict 
     "connect-src 'self' https://*.aliyuncs.com https://*.alicdn.com",
     "frame-src 'self' https://*.aliyuncs.com https://*.alicdn.com",
     "object-src 'none'",
-    "base-uri 'self'",
+    "base-uri 'none'",
     "form-action 'self'",
     "frame-ancestors 'none'",
     "upgrade-insecure-requests",

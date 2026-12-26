@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { TRPCError } from "@trpc/server";
 import { resetRateLimitsForTest } from "~/server/rate-limit";
 import {
   getInFlightRequestCount,
@@ -43,16 +44,39 @@ function makeForm(token = validHexToken()) {
   return form;
 }
 
-it("rate-limits resetPasswordAction per trusted IP and returns code rate-limited", async () => {
+it("rate-limits resetPasswordAction per trusted IP (60 / 15 min) and returns code rate-limited", async () => {
   const form = makeForm();
 
-  for (let i = 0; i < 20; i++) {
+  for (let i = 0; i < 60; i++) {
     const res = await resetPasswordAction(undefined, form);
     expect(res).toMatchObject({ code: "invalid-link" });
   }
   const blocked = await resetPasswordAction(undefined, form);
   expect(blocked).toMatchObject({ code: "rate-limited" });
-  expect(mocks.resetPassword).toHaveBeenCalledTimes(20);
+  expect(mocks.resetPassword).toHaveBeenCalledTimes(60);
+});
+
+it("rejects common weak passwords with code password-too-common before consuming global budget or calling resetPassword", async () => {
+  const form = new FormData();
+  form.set("token", validHexToken());
+  form.set("password", "password123");
+  form.set("confirm", "password123");
+  const res = await resetPasswordAction(undefined, form);
+  expect(res).toMatchObject({ code: "password-too-common" });
+  expect(mocks.resetPassword).not.toHaveBeenCalled();
+});
+
+it("maps identity-matching password errors from resetPassword to password-matches-identity", async () => {
+  for (const message of [
+    "Password cannot match your email address.",
+    "Password cannot match your username.",
+  ]) {
+    mocks.resetPassword.mockRejectedValueOnce(
+      new TRPCError({ code: "BAD_REQUEST", message }),
+    );
+    const res = await resetPasswordAction(undefined, makeForm());
+    expect(res).toMatchObject({ code: "password-matches-identity" });
+  }
 });
 
 it.each([

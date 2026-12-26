@@ -664,4 +664,82 @@ describe("static operator recovery schema review", () => {
       ).toThrow("UNREVIEWED_RECOVERY_ENUM_SCHEMA");
     }
   });
+  it("accepts historical schemas and the complete security-hardening auth bundle while rejecting incomplete, mistyped, or duplicated bundles", () => {
+    const metadata = reviewedRecoverySchemaMetadata;
+    const bundle = [
+      {
+        table_name: "AccountInvitation",
+        column_name: "createdCredentialsAt",
+        udt_name: "timestamp",
+      },
+      {
+        table_name: "PasswordResetToken",
+        column_name: "purpose",
+        udt_name: "text",
+      },
+      {
+        table_name: "User",
+        column_name: "sessionRevokedAt",
+        udt_name: "timestamp",
+      },
+    ];
+    for (const base of [
+      metadata.columns,
+      metadata.identityColumns,
+      metadata.legacyDeclineColumns,
+      metadata.identityLegacyDeclineColumns,
+    ]) {
+      // Historical schema (without the additive bundle) remains valid.
+      const expected = assertReviewedRecoverySchema(base, metadata.enums);
+      // Migrated schema (with the complete additive bundle) is accepted.
+      expect(
+        assertReviewedRecoverySchema([...base, ...bundle], metadata.enums),
+      ).toEqual(expected);
+
+      // Every incomplete subset (missing any 1 or 2 columns) is rejected.
+      for (const omittedIndex of [0, 1, 2]) {
+        expect(() =>
+          assertReviewedRecoverySchema(
+            [...base, ...bundle.filter((_, i) => i !== omittedIndex)],
+            metadata.enums,
+          ),
+        ).toThrow("UNREVIEWED_PUBLIC_RECOVERY_SCHEMA");
+        expect(() =>
+          assertReviewedRecoverySchema(
+            [...base, bundle[omittedIndex]!],
+            metadata.enums,
+          ),
+        ).toThrow("UNREVIEWED_PUBLIC_RECOVERY_SCHEMA");
+      }
+
+      // Mistyped columns are rejected.
+      for (const [index, wrongType] of [
+        [0, "text"],
+        [1, "varchar"],
+        [2, "timestamptz"],
+      ] as const) {
+        expect(() =>
+          assertReviewedRecoverySchema(
+            [
+              ...base,
+              ...bundle.map((col, i) =>
+                i === index ? { ...col, udt_name: wrongType } : col,
+              ),
+            ],
+            metadata.enums,
+          ),
+        ).toThrow("UNREVIEWED_PUBLIC_RECOVERY_SCHEMA");
+      }
+
+      // Duplicated columns are rejected.
+      for (const col of bundle) {
+        expect(() =>
+          assertReviewedRecoverySchema(
+            [...base, ...bundle, col],
+            metadata.enums,
+          ),
+        ).toThrow("UNREVIEWED_PUBLIC_RECOVERY_SCHEMA");
+      }
+    }
+  });
 });

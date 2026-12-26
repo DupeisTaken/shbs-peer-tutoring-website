@@ -141,14 +141,40 @@ describe("db PrismaClient singleton caching", () => {
         }
       },
     }));
+    const prismaOptions: unknown[] = [];
+    const errorListeners: Array<(event: unknown) => void> = [];
     vi.doMock("../../generated/prisma", () => ({
       PrismaClient: class MockPrismaClient {
+        constructor(options: unknown) {
+          prismaOptions.push(options);
+        }
+        $on = vi.fn((eventType: string, cb: (event: unknown) => void) => {
+          if (eventType === "error") errorListeners.push(cb);
+          return this;
+        });
         $disconnect = vi.fn(async () => undefined);
       },
     }));
 
     try {
       await import("./db");
+      expect(prismaOptions).toHaveLength(1);
+      expect(prismaOptions[0]).toMatchObject({
+        omit: { user: { passwordHash: true } },
+        log: [{ emit: "event", level: "error" }],
+      });
+      expect(errorListeners).toHaveLength(1);
+      errorListeners[0]?.({
+        timestamp: new Date(),
+        message:
+          "SELECT * FROM \"User\" WHERE passwordHash = 'secret-value' postgres://user:db-pass@db:5432/prod",
+        target: "quaint::connector::metrics",
+      });
+      expect(errorSpy).toHaveBeenCalledWith("[db] prisma error", {
+        name: "PrismaClientError",
+      });
+      expect(JSON.stringify(errorSpy.mock.calls)).not.toContain("secret-value");
+      expect(JSON.stringify(errorSpy.mock.calls)).not.toContain("db-pass");
       expect(adapterCalls).toHaveLength(1);
       const passed = adapterCalls[0]?.poolOrConfig;
       expect(passed).toBeInstanceOf(Pool);

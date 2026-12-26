@@ -361,3 +361,113 @@ test("validateRepositoryName and unpack entrypoints reject malformed or traversa
     assert.match(res.stderr, /Invalid GitHub repository identifier/);
   }
 });
+
+test("HELP_ASSETS_VERIFY_ATTESTATION distinguishes absent optional release from unverified existing artifact", async (t) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "shbs-unpack-attest-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  // 1) Absent optional release still returns missing-release even when attestation verification is enabled.
+  const absent = unpackHelpAssets({
+    env: {
+      GITHUB_REPOSITORY: "Example/School",
+      HELP_ASSETS_VERIFY_ATTESTATION: "1",
+    },
+    exec: () => {
+      const err = new Error("release not found");
+      err.stderr = "release not found";
+      throw err;
+    },
+  });
+  assert.deepEqual(absent, { status: "missing-release", count: 0 });
+
+  // Build a real valid archive for existing-release tests.
+  const jpgBytes = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+  const jpgSha = createHash("sha256").update(jpgBytes).digest("hex");
+  const capturesJson = JSON.stringify({
+    screenshots: [{ file: "sample-1.en.jpg", sha256: jpgSha }],
+  });
+  const srcDir = path.join(dir, "src");
+  mkdirSync(path.join(srcDir, "docs/guides/help/assets"), { recursive: true });
+  writeFileSync(path.join(srcDir, "docs/guides/help/captures.json"), capturesJson);
+  writeFileSync(path.join(srcDir, "docs/guides/help/assets/sample-1.en.jpg"), jpgBytes);
+  const archiveFile = path.join(dir, ARCHIVE_NAME);
+  execFileSync("tar", [
+    "-czf",
+    archiveFile,
+    "-C",
+    srcDir,
+    "docs/guides/help/captures.json",
+    "docs/guides/help/assets",
+  ]);
+  const archiveBytes = readFileSync(archiveFile);
+  const archiveSha = createHash("sha256").update(archiveBytes).digest("hex");
+
+  // 2) Existing release with failing attestation fails closed BEFORE extraction.
+  const blockedRoot = path.join(dir, "blocked");
+  mkdirSync(blockedRoot, { recursive: true });
+  assert.throws(
+    () =>
+      unpackHelpAssets({
+        env: {
+          GITHUB_REPOSITORY: "Example/School",
+          HELP_ASSETS_VERIFY_ATTESTATION: "1",
+        },
+        rootDir: blockedRoot,
+        exec: (cmd, args, opts) => {
+          if (cmd === "gh" && args[0] === "release" && args[1] === "view") return "{}";
+          if (cmd === "gh" && args[0] === "release" && args[1] === "download") {
+            const outDir = args[args.indexOf("--dir") + 1];
+            writeFileSync(path.join(outDir, ARCHIVE_NAME), archiveBytes);
+            writeFileSync(path.join(outDir, CHECKSUM_NAME), `${archiveSha}  ${ARCHIVE_NAME}\n`);
+            return "";
+          }
+          if (cmd === "gh" && args[0] === "attestation" && args[1] === "verify") {
+            const err = new Error("no attestations found");
+            err.stderr = "no attestations found";
+            throw err;
+          }
+          return execFileSync(cmd, args, { encoding: "utf8", ...opts });
+        },
+      }),
+    /attestation verification failed/,
+  );
+  assert.equal(existsSync(path.join(blockedRoot, "docs")), false);
+
+  // 3) Existing release with valid attestation succeeds and checks exact signer-workflow.
+  const okRoot = path.join(dir, "ok");
+  mkdirSync(okRoot, { recursive: true });
+  let attestArgs = null;
+  const ok = unpackHelpAssets({
+    env: {
+      GITHUB_REPOSITORY: "Example/School",
+      HELP_ASSETS_VERIFY_ATTESTATION: "1",
+    },
+    rootDir: okRoot,
+    exec: (cmd, args, opts) => {
+      if (cmd === "gh" && args[0] === "release" && args[1] === "view") return "{}";
+      if (cmd === "gh" && args[0] === "release" && args[1] === "download") {
+        const outDir = args[args.indexOf("--dir") + 1];
+        writeFileSync(path.join(outDir, ARCHIVE_NAME), archiveBytes);
+        writeFileSync(path.join(outDir, CHECKSUM_NAME), `${archiveSha}  ${ARCHIVE_NAME}\n`);
+        return "";
+      }
+      if (cmd === "gh" && args[0] === "attestation" && args[1] === "verify") {
+        attestArgs = args;
+        return "Verified";
+      }
+      return execFileSync(cmd, args, { encoding: "utf8", ...opts });
+    },
+  });
+  assert.deepEqual(ok, {
+    status: "unpacked",
+    count: 1,
+    sha: archiveSha,
+    attestationVerified: true,
+  });
+  assert.ok(attestArgs);
+  assert.equal(attestArgs[attestArgs.indexOf("--repo") + 1], "Example/School");
+  assert.equal(
+    attestArgs[attestArgs.indexOf("--signer-workflow") + 1],
+    "Example/School/.github/workflows/help-assets.yml",
+  );
+});

@@ -3,6 +3,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { createTranslator } from "next-intl";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { isSafeImageId } from "~/lib/page-blocks";
 import zh from "../../../messages/zh.json";
 
 const state: {
@@ -81,6 +82,7 @@ vi.mock("~/server/home/content", () => ({
   applyHomeVars: (value: string) => value,
 }));
 vi.mock("~/server/home/blocks", () => ({
+  isSafeImageId: (id: string) => isSafeImageId(id),
   getLandingLayout: async () => state.layout,
 }));
 vi.mock("~/server/home/pages", () => ({
@@ -275,6 +277,28 @@ describe("LandingView fallback lang attributes (#1060)", () => {
     } finally {
       state.sections = savedSections;
       state.news = savedNews;
+      state.layout = [
+        { id: "blk-sections", type: "SECTIONS" },
+        { id: "blk-news", type: "NEWS" },
+      ];
+    }
+  });
+
+  it("guards heroImageId with isSafeImageId and encodes safe IDs in the hero img src", async () => {
+    state.layout = [{ id: "blk-hero", type: "HERO" }];
+    try {
+      state.overrides = { heroImageId: "../evil/path?x=1" };
+      render(await LandingView({ preview: false }));
+      expect(document.querySelector("img")).toBeNull();
+      cleanup();
+
+      state.overrides = { heroImageId: "hero_img-42" };
+      render(await LandingView({ preview: false }));
+      const img = document.querySelector("img");
+      expect(img).not.toBeNull();
+      expect(img?.getAttribute("src")).toBe("/api/images/hero_img-42");
+    } finally {
+      state.overrides = {};
       state.layout = [
         { id: "blk-sections", type: "SECTIONS" },
         { id: "blk-news", type: "NEWS" },

@@ -72,7 +72,7 @@ See [approval-policy.ts](../../src/lib/approval-policy.ts).
 | Purpose | User entry | Management entry / outcome |
 | --- | --- | --- |
 | Help & guides | **Help Center** (`/help`) | Top-bar **Help Center** (`/help#handbooks`, or direct `/admin/help`) for bilingual Geist PDF role handbooks |
-| Request tutoring | `/tutee-signup` (`/tutee`, `/signup` redirect) → 4-digit mailbox code → receipt popup → `/register-account` | **Action Queue → Signup Requests** (`/admin/requests`): inspect **Details** (submission, contact, missing-phone warnings, availability grid) and **Actions** (**View account**, **Resend setup link**, **Edit signup answers**, **Flag invalid**), verify demand, match by original priority |
+| Request tutoring | `/tutee-signup` (`/tutee`, `/signup` redirect) → 6-digit mailbox code → receipt popup → `/register-account` | **Action Queue → Signup Requests** (`/admin/requests`): inspect **Details** (submission, contact, missing-phone warnings, availability grid) and **Actions** (**View account**, **Resend setup link**, **Edit signup answers**, **Flag invalid**), verify demand, match by original priority |
 | Become a tutor | `/tutor-signup` (`/tutor` redirects) | **Action Queue → Tutor Applications**: assign qualified panel/chair, interview, vote and record completion |
 | Accept an invitation | `/register-account` (`/register` redirects) or signed-in **Add access** | **Members → Registration Codes** and **Users & Roles**; codes alone never grant access without verification and review |
 | Participate as a tutee | `/student` (Dashboard, Schedule, Requests, Attendance, Support; Messages at `/messages` and Account Settings at `/my-account`) | **Members → Tutee Roster**, **Sessions → Pairings** / **Tutee Discipline**, **Action Queue → Tutee Withdrawals** |
@@ -97,8 +97,9 @@ See [approval-policy.ts](../../src/lib/approval-policy.ts).
   **Accepted application**, **Crew application**), **Issued By**, **View
   application**, and **Unavailable** reason annotations (too many failed
   attempts, source application flagged invalid or no longer accepted).
-- **Email verification codes:** 4 digits (leading zeros significant) in a blue
-  box (`XXXX` placeholder).
+- **Email verification codes:** 6 digits (leading zeros significant) in a blue
+  box (`XXXXXX` placeholder); outstanding legacy 4-digit and 5-character codes
+  remain accepted until expiry/use.
 - Verified public signups hand off to `/register-account` via a short-lived
   HttpOnly cookie (no proofs or passwords in URLs or JS storage). Matching emails
   never auto-merge accounts; authorized participation/management invitations

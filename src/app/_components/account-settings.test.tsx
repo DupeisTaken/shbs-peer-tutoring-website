@@ -88,6 +88,7 @@ vi.mock("~/trpc/react", () => ({
       changeUsername: { useMutation: () => ({ mutate: vi.fn(), isPending: false, reset: vi.fn() }) },
       requestPasswordChangeCode: { useMutation: () => ({ mutate: vi.fn(), isPending: false, reset: vi.fn() }) },
       changePassword: { useMutation: () => ({ mutate: vi.fn(), isPending: false, reset: vi.fn() }) },
+      requestSecurityStepUpCode: { useMutation: () => ({ mutate: vi.fn(), isPending: false, reset: vi.fn() }) },
       requestSecondaryEmail: { useMutation: () => ({ mutate: vi.fn(), isPending: false, reset: vi.fn() }) },
       confirmSecondaryEmail: { useMutation: () => ({ mutate: vi.fn(), isPending: false, reset: vi.fn() }) },
       manageSecondaryEmail: { useMutation: () => ({ mutate: vi.fn(), isPending: false, reset: vi.fn() }) },
@@ -100,7 +101,10 @@ vi.mock("~/trpc/react", () => ({
       features: {
         useQuery: () => ({
           data: { EMAIL_2FA: true },
+          error: null,
           isSuccess: true,
+          isFetching: false,
+          refetch: vi.fn(),
         }),
       },
     },

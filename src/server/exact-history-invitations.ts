@@ -82,7 +82,7 @@ async function sourceSnapshot(db: DomainDb, sources: ExactHistorySource[]) {
 }
 
 async function recipientSnapshot(db: DomainDb, email: string) {
-  const address = await db.accountEmail.findUnique({ where: { email }, include: { user: { include: { person: { include: { users: { where: { mergedIntoId: null, recoveryVoidedAt: null }, select: { id: true }, orderBy: { id: "asc" } } } } } } } });
+  const address = await db.accountEmail.findUnique({ where: { email }, include: { user: { omit: { passwordHash: false }, include: { person: { include: { users: { where: { mergedIntoId: null, recoveryVoidedAt: null }, select: { id: true }, orderBy: { id: "asc" } } } } } } } });
   const user = address?.user ?? null;
   const ready = !user || (!!address?.verifiedAt && !!user.emailVerifiedAt && !!user.passwordHash && !user.mustChangePassword && !user.suspendedAt && !user.mergedIntoId && !user.recoveryVoidedAt);
   const conflict = (user?.person?.users.length ?? 0) > 1;

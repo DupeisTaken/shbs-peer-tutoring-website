@@ -403,8 +403,8 @@ Use the shared purpose-specific code field/display for site entry and receipts;
 email callers declare `presentation.codePurpose` and provide matching single-language
 plaintext instructions. Select maintained English/Chinese copy before composition;
 never split assembled bilingual prose or remove characters heuristically. New invitations mix letters and numbers in five characters;
-emailed challenges contain four digits, preserving leading zeros. Keep the legacy
-single wide site input, sans-serif typography, and `XXXXX`/`XXXX` placeholders,
+emailed challenges contain six digits, preserving leading zeros. Keep the legacy
+single wide site input, sans-serif typography, and `XXXXX`/`XXXXXX` placeholders,
 pairing each purpose surface with hue-matched tokens (`--code-background`,
 `--code-border`, `--code-placeholder`, `--code-label`, `--code-ink`) — green for
 invitations and blue for verification — while preserving shared focus, invalid

@@ -207,8 +207,8 @@ export async function startHistoryAccount(
       ...codeEmailCopy({
         locale,
         preview: emailText(locale, {
-          en: `Enter this 4-digit code ${validity.within} to set up historical record access.`,
-          zh: `${validity.within}输入 4 位验证码以设置历史记录访问账号。`,
+          en: `Enter this 6-digit code ${validity.within} to set up historical record access.`,
+          zh: `${validity.within}输入 6 位验证码以设置历史记录访问账号。`,
         }),
         subject: emailText(locale, {
           en: "Verify Historical Access",
@@ -221,8 +221,8 @@ export async function startHistoryAccount(
         }),
         body: [
           emailText(locale, {
-            en: `Enter this 4-digit code to create a history-only account for viewing your past tutoring records. It does not enroll you in the current program, and ${validity.expiresIn}.`,
-            zh: `输入此 4 位验证码以创建仅查看历史辅导记录的账号，不会加入当前项目。验证码${validity.expiresIn.startsWith("有效期") ? "" : " "}${validity.expiresIn}。`,
+            en: `Enter this 6-digit code to create a history-only account for viewing your past tutoring records. It does not enroll you in the current program, and ${validity.expiresIn}.`,
+            zh: `输入此 6 位验证码以创建仅查看历史辅导记录的账号，不会加入当前项目。验证码${validity.expiresIn.startsWith("有效期") ? "" : " "}${validity.expiresIn}。`,
           }),
           deadline,
           emailText(locale, {

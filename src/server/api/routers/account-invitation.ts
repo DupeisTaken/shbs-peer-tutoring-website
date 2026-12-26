@@ -15,7 +15,10 @@ import { validSurvey, verifySurveyEmail } from "~/server/student-survey";
 import { verifyStudentSignupIntent } from "~/server/student-signup-intents";
 import { normalizeRegCode } from "~/server/auth/code";
 
-const id = z.string().min(1).max(128);
+const id = z
+  .string()
+  .regex(/^[a-z0-9]+$/i)
+  .max(128);
 const proof = z.string().regex(/^[a-f0-9]{64}$/);
 
 /** Source-specific entry points issue envelopes; the shared redemption API never accepts
@@ -29,12 +32,22 @@ export const accountInvitationRouter = createTRPCRouter({
       }),
     )
     .mutation(({ ctx, input }) =>
-      withSignupAdmission(ctx.db, ctx.headers, "complete", input.code, () =>
-        enterDisplayedInvitation(ctx.db, {
+      withSignupAdmission(ctx.db, ctx.headers, "complete", input.code, async () => {
+        const result = await enterDisplayedInvitation(ctx.db, {
           ...input,
           userId: ctx.session?.user.id,
-        }),
-      ),
+        });
+        if (result.kind === "staff") {
+          // Never expose a bound target email to an unproved anonymous caller.
+          return {
+            kind: "staff" as const,
+            invitationId: result.invitationId,
+            proof: undefined,
+            email: undefined,
+          };
+        }
+        return result;
+      }),
     ),
   email: publicProcedure
     .input(z.object({ invitationId: id, proof }))

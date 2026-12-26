@@ -1,6 +1,5 @@
 import { beforeEach, afterAll, expect, it, vi } from "vitest";
 import type { Session } from "next-auth";
-import type { PrismaClient } from "../../generated/prisma";
 vi.mock("~/server/auth", () => ({ auth: async () => null }));
 vi.mock("~/server/rate-limit", () => ({ rateLimit: () => ({ ok: true }) }));
 const mail = vi.hoisted(() => ({ send: vi.fn() }));
@@ -8,7 +7,7 @@ vi.mock("~/server/email/sender", () => ({
   emailSender: mail,
   isEmailDeliveryAvailable: () => true,
 }));
-import { db } from "./db";
+import { db, type AppPrismaClient } from "./db";
 import { databaseScope } from "./db-scope";
 import { createCaller } from "./api/root";
 import {
@@ -28,7 +27,7 @@ import {
 import { submitSurvey, confirmSurvey, surveyInput } from "./student-survey";
 import { assertIsolatedShippingTestDatabase } from "~/test/database-guard";
 import { resetTestDatabase } from "~/test/db-reset";
-const caller = (id: string, role: Session["role"] = "STUDENT", client: PrismaClient = db) =>
+const caller = (id: string, role: Session["role"] = "STUDENT", client: AppPrismaClient = db) =>
   createCaller({
     db: client,
     headers: new Headers(),
@@ -785,7 +784,7 @@ it("a roster edit started before academic confirmation cannot overwrite its mirr
     }
     return original;
   } } } });
-  await caller("academic-head", "HEAD", interleavedDb as unknown as PrismaClient).admin.updateTutor({
+  await caller("academic-head", "HEAD", interleavedDb as unknown as AppPrismaClient).admin.updateTutor({
       id: "academic-tutor",
       firstName: "Changed",
       lastName: "Person",

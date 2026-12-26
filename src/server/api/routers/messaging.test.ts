@@ -95,6 +95,7 @@ beforeEach(async () => {
         email: `${id}@example.test`,
         emailVerifiedAt: new Date(),
         role: "STUDENT" as const,
+        tuteeMember: true,
         studentId: `${id}-profile`,
       })),
     ],

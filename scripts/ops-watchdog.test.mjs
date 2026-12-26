@@ -110,11 +110,15 @@ printf '%s\\n' "\${STUB_NOW:-1793700000}"
 `;
 
   stubs.curl = `#!/bin/bash
-# Secret hygiene: bearer tokens must NEVER appear in curl CLI argv (must use -K - stdin).
+# Secret hygiene: bearer tokens and webhook URLs must NEVER appear in curl CLI argv (must use -K - stdin).
 for arg in "$@"; do
   if [[ "$arg" == *"Authorization:"* || "$arg" == *"super-secret-metrics-token"* || "$arg" == *"top-secret-bearer-token-123"* ]]; then
     echo "Bearer token leaked in curl CLI argv!" >&2
     exit 98
+  fi
+  if [[ "$arg" == *"alerts.invalid"* ]]; then
+    echo "Webhook URL leaked in curl CLI argv!" >&2
+    exit 97
   fi
 done
 
@@ -159,6 +163,10 @@ if (( read_config == 1 )); then
 fi
 
 if (( is_post == 1 )); then
+  url_re='url[[:space:]]*=[[:space:]]*"([^"]+)"'
+  if [[ -z "$url" && "$config_stdin" =~ $url_re ]]; then
+    url="\${BASH_REMATCH[1]}"
+  fi
   printf '%s\\n' "$payload" >> webhooks.log
   printf '%s\\n' "$url" >> webhook_urls.log
   if [[ "\${STUB_WEBHOOK_FAIL:-0}" = 1 ]]; then
@@ -1400,4 +1408,21 @@ test("honors custom DEPLOY_LOCK_DIR from .env and caller env for stale-lock aler
   });
   assert.notEqual(callerStaleRes.status, 0);
   assert.deepEqual(fDotEnv.webhooks().at(-1).alerts, ["deploy_lock_stale"]);
+});
+
+test("emits actionable OPS_METRICS_TOKEN hint when /api/internal/status returns 404 or 401 with token unset (C6)", (t) => {
+  for (const statusCode of ["404", "401"]) {
+    const f = fixture(t, {
+      statusUrl: "http://127.0.0.1:3000/api/internal/status",
+    });
+    f.writeBackupProm({ lastSuccess: 1793690000, exitCode: 0, lockBlocked: 0 });
+    const res = f.run({
+      OPS_METRICS_TOKEN: "",
+      STUB_STATUS_CODE: statusCode,
+      STUB_STATUS_BODY: '{"error":"Not Found"}',
+    });
+    assert.notEqual(res.status, 0);
+    assert.match(res.stderr, new RegExp(`app_http_${statusCode}`));
+    assert.match(res.stderr, /Configure a 32\+ char OPS_METRICS_TOKEN in \.env/);
+  }
 });

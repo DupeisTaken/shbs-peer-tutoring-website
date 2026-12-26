@@ -36,8 +36,19 @@ export function resolveDatabasePoolMax(raw?: string): number {
   return Math.min(MAX_DB_POOL_MAX, Math.max(MIN_DB_POOL_MAX, parsed));
 }
 
+export const PRISMA_GLOBAL_OMIT = {
+  user: {
+    passwordHash: true,
+  },
+} as const;
+
+export type AppPrismaClient = PrismaClient<
+  { omit: typeof PRISMA_GLOBAL_OMIT },
+  "error"
+>;
+
 const globalForPrisma = globalThis as unknown as {
-  prisma: PrismaClient | undefined;
+  prisma: AppPrismaClient | undefined;
   prismaSql: typeof generatedPrisma.Prisma.sql | undefined;
   prismaPool: Pool | undefined;
   prismaPoolMax: number | undefined;
@@ -148,13 +159,29 @@ const createPrismaClient = (connectionString: string | undefined) => {
     });
   }
 
-  // Explicit `: PrismaClient` prevents TS from structurally diffing the concrete
-  // `{ adapter, log }` generic instantiation against `PrismaClient` / `TransactionDb`.
-  const client: PrismaClient = new generatedPrisma.PrismaClient({
+  // Explicit `AppPrismaClient` prevents TS from structurally diffing the concrete
+  // `{ adapter, log }` generic instantiation against `AppPrismaClient` / `TransactionDb`
+  // while preserving `PRISMA_GLOBAL_OMIT` and `"error"` event typing.
+  const client: AppPrismaClient = new generatedPrisma.PrismaClient({
     adapter,
+    omit: PRISMA_GLOBAL_OMIT,
     log:
-      env.NODE_ENV === "development" ? ["query", "error", "warn"] : ["error"],
+      env.NODE_ENV === "development"
+        ? ["query", "warn", { emit: "event", level: "error" }]
+        : [{ emit: "event", level: "error" }],
   });
+  if (typeof client.$on === "function") {
+    client.$on("error", (event) => {
+      console.error(
+        "[db] prisma error",
+        safeErrorMeta(
+          event instanceof Error
+            ? event
+            : { name: "PrismaClientError", ...(event as object) },
+        ),
+      );
+    });
+  }
   return { client, pool, poolMax };
 };
 
@@ -162,7 +189,7 @@ const createPrismaClient = (connectionString: string | undefined) => {
  * reach PostgreSQL during setup, import-time queries or afterAll cleanup, while
  * allowing unit tests that import routes/modules without querying DB (or calling
  * $disconnect in teardown) to run without PostgreSQL. */
-function createRejectedTestDatabase(guardError: Error): PrismaClient {
+function createRejectedTestDatabase(guardError: Error): AppPrismaClient {
   const rejectOperation = () => Promise.reject(guardError);
   const delegateProxy = new Proxy(
     {},
@@ -180,7 +207,7 @@ function createRejectedTestDatabase(guardError: Error): PrismaClient {
       },
     },
   );
-  return new Proxy({} as PrismaClient, {
+  return new Proxy({} as AppPrismaClient, {
     has(_target, prop) {
       if (
         prop === "then" ||
@@ -234,7 +261,7 @@ if (isTestRuntime) {
   }
 }
 
-let resolvedDb: PrismaClient;
+let resolvedDb: AppPrismaClient;
 if (testDatabaseGuardError) {
   resolvedDb = createRejectedTestDatabase(testDatabaseGuardError);
 } else {
@@ -243,7 +270,7 @@ if (testDatabaseGuardError) {
     !isTestRuntime || globalForPrisma.prismaDatabaseUrl === env.DATABASE_URL
       ? globalForPrisma.prisma
       : undefined;
-  let baseDb: PrismaClient;
+  let baseDb: AppPrismaClient;
   if (cachedDb) {
     baseDb = cachedDb;
   } else {
@@ -293,4 +320,4 @@ registerDbPoolMetricsProvider(() => {
   };
 });
 
-export const db: PrismaClient = resolvedDb;
+export const db: AppPrismaClient = resolvedDb;

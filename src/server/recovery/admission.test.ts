@@ -269,6 +269,7 @@ async function register(applicationId: string) {
   expect(result.ok).toBe(true);
   return db.user.findUniqueOrThrow({
     where: { email: "candidate@example.test" },
+    omit: { passwordHash: false },
   });
 }
 
@@ -1291,7 +1292,10 @@ it("preserves a real later profile edit and its mirrors without keeping private 
   ).not.toContain("Corrected");
   await applyAdmissionRecovery(db, intent(plan), { id: "admin" });
   expect(
-    await db.user.findUniqueOrThrow({ where: { id: "prior-user" } }),
+    await db.user.findUniqueOrThrow({
+      where: { id: "prior-user" },
+      omit: { passwordHash: false },
+    }),
   ).toMatchObject({
     firstName: "Corrected",
     role: "STUDENT",
@@ -1340,7 +1344,10 @@ it("preserves independent staff access, security changes and suspension after re
   ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
   await applyAdmissionRecoveryFromOperator(db, intent(plan), { id: "admin" });
   expect(
-    await db.user.findUniqueOrThrow({ where: { id: user.id } }),
+    await db.user.findUniqueOrThrow({
+      where: { id: user.id },
+      omit: { passwordHash: false },
+    }),
   ).toMatchObject({
     role: "COORDINATOR",
     passwordHash: "new-independent-password",
@@ -1431,7 +1438,10 @@ it("voids admission-only credentials even after an independent password change",
   const plan = await inspectAdmissionRecovery(db, source);
   expect(plan.coverage).toBe("COMPLETE");
   await applyAdmissionRecoveryFromOperator(db, intent(plan), { id: "admin" });
-  const voided = await db.user.findUniqueOrThrow({ where: { id: user.id } });
+  const voided = await db.user.findUniqueOrThrow({
+    where: { id: user.id },
+    omit: { passwordHash: false },
+  });
   expect(voided.passwordHash).toBeNull();
   expect(voided.recoveryVoidedAt).not.toBeNull();
 });
@@ -1461,7 +1471,10 @@ it("preserves a later tutee account edit without treating that login as admissio
   expect(plan.effects.accountIds).not.toContain("learner-login");
   await applyAdmissionRecoveryFromOperator(db, intent(plan), { id: "admin" });
   expect(
-    await db.user.findUniqueOrThrow({ where: { id: "learner-login" } }),
+    await db.user.findUniqueOrThrow({
+      where: { id: "learner-login" },
+      omit: { passwordHash: false },
+    }),
   ).toMatchObject({
     name: "Corrected Learner",
     emailMessages: true,
@@ -1583,7 +1596,10 @@ it("voids one real registration event, permanently fences its new login and pres
   });
   expect(JSON.stringify(plan)).not.toContain(user.passwordHash);
   await applyAdmissionRecovery(db, intent(plan), { id: "admin" });
-  const voided = await db.user.findUniqueOrThrow({ where: { id: user.id } });
+  const voided = await db.user.findUniqueOrThrow({
+    where: { id: user.id },
+    omit: { passwordHash: false },
+  });
   expect(voided.passwordHash).toBeNull();
   expect(voided.recoveryVoidedAt).not.toBeNull();
   expect(voided.sessionVersion).toBeGreaterThan(user.sessionVersion);
@@ -1610,7 +1626,10 @@ it("restores existing student access while preserving its credentials, membershi
   const plan = await inspectAdmissionRecovery(db, source);
   await applyAdmissionRecovery(db, intent(plan), { id: "admin" });
   expect(
-    await db.user.findUniqueOrThrow({ where: { id: "prior-user" } }),
+    await db.user.findUniqueOrThrow({
+      where: { id: "prior-user" },
+      omit: { passwordHash: false },
+    }),
   ).toMatchObject({
     role: "STUDENT",
     studentId: "prior-student",
@@ -1665,7 +1684,10 @@ it("counts a multirow assignment as one event and preserves an independently ass
     await db.tutee.findUniqueOrThrow({ where: { id: other.tuteeId } }),
   ).toMatchObject({ status: "ACTIVE" });
   expect(
-    await db.user.findUniqueOrThrow({ where: { id: "student-account" } }),
+    await db.user.findUniqueOrThrow({
+      where: { id: "student-account" },
+      omit: { passwordHash: false },
+    }),
   ).toMatchObject({ passwordHash: "student-password", recoveryVoidedAt: null });
 });
 

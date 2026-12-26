@@ -28,15 +28,24 @@ services:
       SHUTDOWN_PRE_DRAIN_MS: ${SHUTDOWN_PRE_DRAIN_MS:-5000}
       # Default 0 runs migrations on boot; scripts/deploy.sh --rollback passes SKIP_MIGRATIONS=1 for legacy app slot.
       SKIP_MIGRATIONS: ${SKIP_MIGRATIONS:-0}
-      # App talks to the db service over the internal network.
-      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      # App talks to the db service over the internal backend network as the schema-owning
+      # role so automatic single-slot startup migrations (entrypoint.sh) always succeed.
+      # Opt-in least-privilege POSTGRES_APP_USER applies to the blue/green scripts/deploy.sh lifecycle.
+      DATABASE_URL: postgresql://${POSTGRES_USER:?set POSTGRES_USER}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:?set POSTGRES_DB}
       # Behind Caddy's TLS-terminating proxy.
       AUTH_TRUST_HOST: "true"
       SIGNUP_TRUST_PROXY: "true"
-      AUTH_URL: https://${DOMAIN}
+      AUTH_URL: https://${DOMAIN:?set DOMAIN}
     mem_limit: ${APP_MEM_LIMIT:-1024m}
+    pids_limit: 128
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
     expose:
       - "3000" # internal only — NOT published to the host
+    networks:
+      - edge
+      - backend
     healthcheck:
       test:
         [
@@ -81,6 +90,11 @@ services:
     image: postgres:16-alpine
     mem_limit: ${DB_MEM_LIMIT:-512m}
     mem_reservation: ${DB_MEM_RESERVATION:-256m}
+    pids_limit: 128
+    read_only: true
+    tmpfs:
+      - /run/postgresql:rw,noexec,nosuid,size=16m
+      - /tmp:rw,noexec,nosuid,size=64m
     shm_size: 128m
     # Bound RAM for a 2 GiB single-VPS host, bound WAL growth and reclaim dead
     # tuples promptly on a 40 GiB disk, and enable slow-query / lock-wait observability.
@@ -122,16 +136,26 @@ services:
       - deadlock_timeout=1s
     environment:
       # Initialization-only: preserve these values for an existing db-data volume.
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB}
     volumes:
       - db-data:/var/lib/postgresql/data
+    networks:
+      - backend
     healthcheck:
       test: ["CMD-SHELL", 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
       interval: 10s
       timeout: 5s
       retries: 5
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
     security_opt:
       - no-new-privileges:true
     logging:
@@ -144,20 +168,26 @@ services:
     restart: unless-stopped
 
   caddy:
-    image: caddy:2-alpine
+    image: caddy:2.11.9-alpine
     mem_limit: ${CADDY_MEM_LIMIT:-192m}
+    pids_limit: 64
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
     ports:
       - "80:80"
       - "443:443"
       - "443:443/udp"
     environment:
-      DOMAIN: ${DOMAIN}
+      DOMAIN: ${DOMAIN:?set DOMAIN}
       GOMEMLIMIT: ${CADDY_GOMEMLIMIT:-140MiB}
       GOGC: "50"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data # certificates / ACME state
       - caddy-config:/config
+    networks:
+      - edge
     depends_on:
       app:
         condition: service_healthy
@@ -198,6 +228,11 @@ services:
         max-file: "3"
     stop_grace_period: 20s
     restart: unless-stopped
+
+networks:
+  edge:
+  backend:
+    internal: true
 
 volumes:
   db-data:

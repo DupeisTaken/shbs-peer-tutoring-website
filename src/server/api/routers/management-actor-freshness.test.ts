@@ -28,10 +28,10 @@ afterAll(() => db.$disconnect());
 
 it.each([false, true])("lets Admin remove their own management and tutoring together, sole Viewer=%s", async (viewer) => {
   const tutor = await db.tutor.create({ data: { englishName: "Self-demoting Admin", status: "ACTIVE" } });
-  const before = await db.user.update({ where: { id: actorId }, data: { tutorId: tutor.id, tutorAccessRevoked: false } });
+  const before = await db.user.update({ where: { id: actorId }, data: { tutorId: tutor.id, tutorAccessRevoked: false }, omit: { passwordHash: false } });
   await caller().admin.setMemberships({ userId: actorId, confirmPassword: password,
     membership: { rank: "NONE", viewer, tutor: false, tutee: false, translator: false, crew: false } });
-  expect(await db.user.findUniqueOrThrow({ where: { id: actorId } })).toMatchObject({
+  expect(await db.user.findUniqueOrThrow({ where: { id: actorId }, omit: { passwordHash: false } })).toMatchObject({
     role: viewer ? "VIEWER" : "STUDENT", tutorId: tutor.id, tutorAccessRevoked: true,
     passwordHash: before.passwordHash, email: before.email, canTranslate: false, tuteeMember: false,
   });

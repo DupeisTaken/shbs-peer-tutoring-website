@@ -260,8 +260,8 @@ it("rejects a retired-family cut but permits moving its complete immutable compo
   expect([...family].sort()).toEqual(["owner-a", "retired-child", "retired-parent"].sort());
   const result = await partitionPersonRecords(db, "head", await reviewed([user("owner-a"), user("retired-parent"), user("retired-child"), tutor("tutor-a")]));
   expect(await accountHistoryIds(db, "owner-a")).toEqual(family);
-  expect(await db.user.findUniqueOrThrow({ where: { id: "retired-child" } })).toMatchObject({ personId: result.newPersonId, mergedIntoId: "retired-parent", passwordHash: null });
-  expect(await db.user.findUniqueOrThrow({ where: { id: "retired-parent" } })).toMatchObject({ personId: result.newPersonId, mergedIntoId: "owner-a", passwordHash: null });
+  expect(await db.user.findUniqueOrThrow({ where: { id: "retired-child" }, omit: { passwordHash: false } })).toMatchObject({ personId: result.newPersonId, mergedIntoId: "retired-parent", passwordHash: null });
+  expect(await db.user.findUniqueOrThrow({ where: { id: "retired-parent" }, omit: { passwordHash: false } })).toMatchObject({ personId: result.newPersonId, mergedIntoId: "owner-a", passwordHash: null });
   expect(await originalEvidence()).toEqual(before);
 });
 

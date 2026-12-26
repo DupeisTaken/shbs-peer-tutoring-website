@@ -8,7 +8,7 @@ import {
 
 import { authConfig } from "~/server/auth/config";
 import { db } from "~/server/db";
-import { isSessionCurrent } from "~/server/auth/session-version";
+import { checkSessionCurrent } from "~/server/auth/session-version";
 import { SESSION_RECOVERY_COOKIE } from "~/lib/session-recovery";
 import { PENDING_2FA_COOKIE } from "~/server/auth/pending-two-factor";
 import {
@@ -42,6 +42,28 @@ const { auth } = NextAuth(runtimeAuthConfig);
 // a callback wrapper would override Auth.js's default unauthenticated redirect.
 const authenticatePage = auth as unknown as NextMiddleware;
 
+const NO_REFERRER_CAPABILITY_ROUTES = new Set([
+  "/unsubscribe",
+  "/request-appeal",
+  "/register",
+  "/register-account",
+  "/tutee-signup/account",
+  "/tutee/account",
+  "/signup/account",
+  "/tutee-signup/appeal",
+]);
+
+const STRICT_ORIGIN_CAPABILITY_ROUTES = new Set([
+  "/reset-password",
+  "/history/claim",
+]);
+
+function capabilityRouteReferrerPolicy(pathname: string): string | null {
+  if (NO_REFERRER_CAPABILITY_ROUTES.has(pathname)) return "no-referrer";
+  if (STRICT_ORIGIN_CAPABILITY_ROUTES.has(pathname)) return "strict-origin";
+  return null;
+}
+
 function applyDocumentCspAndHeaders(
   response: Response,
   request: NextRequest,
@@ -56,6 +78,12 @@ function applyDocumentCspAndHeaders(
     [CSP_NONCE_HEADER]: nonce,
     "content-security-policy": csp,
   });
+  const capabilityReferrerPolicy = capabilityRouteReferrerPolicy(
+    request.nextUrl.pathname,
+  );
+  if (capabilityReferrerPolicy && !response.headers.has("Referrer-Policy")) {
+    response.headers.set("Referrer-Policy", capabilityReferrerPolicy);
+  }
   applyBoundarySecurityHeaders(response, { csp });
   return response;
 }
@@ -117,7 +145,7 @@ export default async function proxy(
     const recovery = await recoverInvalidSession(
       request,
       runtimeAuthConfig.secret,
-      (token) => isSessionCurrent(db, token),
+      (token) => checkSessionCurrent(db, token),
     );
     if (recovery) {
       if (isApi) {
@@ -131,6 +159,20 @@ export default async function proxy(
     }
     if (isApi) return apiPassThrough();
     const response = await authenticatePage(request, event);
+    if (response && response.status >= 300 && response.status < 400) {
+      response.headers.set("Cache-Control", "private, no-store");
+      const existingVary = response.headers.get("Vary");
+      if (!existingVary) {
+        response.headers.set("Vary", "Cookie");
+      } else if (
+        !existingVary
+          .split(",")
+          .map((token) => token.trim().toLowerCase())
+          .includes("cookie")
+      ) {
+        response.headers.set("Vary", `${existingVary}, Cookie`);
+      }
+    }
     if (
       response &&
       request.nextUrl.pathname === "/signin" &&

@@ -47,7 +47,10 @@ export async function personPartitionSources(db: DomainDb, personId: string) {
 }
 
 async function requireReviewer(db: DomainDb, actorId: string) {
-  const actor = await db.user.findUnique({ where: { id: actorId } });
+  const actor = await db.user.findUnique({
+    where: { id: actorId },
+    omit: { passwordHash: false },
+  });
   if (!actor || !["ADMIN", "HEAD"].includes(actor.role) || actor.mergedIntoId || actor.suspendedAt || actor.recoveryVoidedAt)
     throw new TRPCError({ code: "FORBIDDEN" });
   return actor;

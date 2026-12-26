@@ -30,33 +30,40 @@ export type TranslationIntentReference = z.output<
   typeof translationIntentReference
 >;
 
-/** The original setters' parse/trim/clear business contracts stay unchanged. */
+export const MAX_TRANSLATION_LOCALE_LENGTH = 32;
+export const MAX_TRANSLATION_KEY_LENGTH = 200;
+export const MAX_UI_STRING_VALUE_LENGTH = 4_000;
+export const MAX_HOME_LINE_VALUE_LENGTH = 1_000;
+export const MAX_HOME_MULTILINE_VALUE_LENGTH = 64_000;
+
+/** The original setters' parse/trim/clear business contracts stay unchanged,
+ * with explicit per-field byte/character budgets before ICU or DB work. */
 export const translationBusinessInputs = {
   "localization.setString": z.object({
-    locale: z.string(),
-    key: z.string().min(1),
-    value: z.string(),
+    locale: z.string().max(MAX_TRANSLATION_LOCALE_LENGTH),
+    key: z.string().min(1).max(MAX_TRANSLATION_KEY_LENGTH),
+    value: z.string().max(MAX_UI_STRING_VALUE_LENGTH),
   }),
   "home.setContent": z.object({
-    locale: z.string().min(1),
-    key: z.string().min(1),
-    value: z.string(),
+    locale: z.string().min(1).max(MAX_TRANSLATION_LOCALE_LENGTH),
+    key: z.string().min(1).max(MAX_TRANSLATION_KEY_LENGTH),
+    value: z.string().max(MAX_HOME_MULTILINE_VALUE_LENGTH),
   }),
   "home.setNewsTranslation": z.object({
-    postId: z.string(),
-    locale: z.string().trim().min(2),
+    postId: z.string().max(128),
+    locale: z.string().trim().min(2).max(MAX_TRANSLATION_LOCALE_LENGTH),
     title: z.string().trim().min(1).max(200),
     body: z.string().max(20_000),
   }),
   "home.setSectionTranslation": z.object({
-    sectionId: z.string(),
-    locale: z.string().trim().min(2),
+    sectionId: z.string().max(128),
+    locale: z.string().trim().min(2).max(MAX_TRANSLATION_LOCALE_LENGTH),
     title: z.string().trim().min(1).max(200),
     body: z.string().max(20_000),
   }),
   "home.setPageTitle": z.object({
-    id: z.string(),
-    locale: z.string().min(2),
+    id: z.string().max(128),
+    locale: z.string().min(2).max(MAX_TRANSLATION_LOCALE_LENGTH),
     value: z.string().max(200),
   }),
 };

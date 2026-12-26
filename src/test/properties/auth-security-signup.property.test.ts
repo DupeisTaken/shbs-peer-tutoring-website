@@ -796,7 +796,7 @@ describe("Cluster 2: Registration codes, email codes & signed capability tokens 
 
       const emailCode = generateEmailVerificationCode();
       expect(emailCode.length).toBe(EMAIL_CODE_LENGTH);
-      expect(/^[0-9]{4}$/.test(emailCode)).toBe(true);
+      expect(/^[0-9]{6}$/.test(emailCode)).toBe(true);
       expect(normalizeEmailCode(emailCode)).toBe(emailCode);
       expect(isEmailCodeFormat(emailCode)).toBe(true);
     }
@@ -3714,8 +3714,8 @@ describe("Cluster 7: Edge/proxy security boundaries (c385067c0, 6de9e2a9d, 7702b
           let now = 1_700_000_000_000;
           const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => now);
           try {
-            const key = `signin:${keySuffix}`;
-            expect(resolveRateLimitNamespace(key)).toBe("signin");
+            const key = `signin:ip:${keySuffix}`;
+            expect(resolveRateLimitNamespace(key)).toBe("signin-network");
 
             // Peek does not allocate or mutate
             expect(peekRateLimit(key, { max, windowMs })).toEqual({
@@ -3723,7 +3723,7 @@ describe("Cluster 7: Edge/proxy security boundaries (c385067c0, 6de9e2a9d, 7702b
               remaining: max,
               retryAfterMs: 0,
             });
-            expect(rateLimitEntryCountForTest("signin")).toBe(0);
+            expect(rateLimitEntryCountForTest("signin-network")).toBe(0);
 
             // Exactly max calls succeed
             for (let i = 1; i <= max; i++) {
@@ -3756,8 +3756,8 @@ describe("Cluster 7: Edge/proxy security boundaries (c385067c0, 6de9e2a9d, 7702b
             const authKey = `password-confirmation:${keySuffix}`;
             expect(resolveRateLimitNamespace(authKey)).toBe("authenticated");
             expect(peekRateLimit(authKey, { max: 1, windowMs }).ok).toBe(true);
-            resetRateLimitsForTest("signin");
-            expect(rateLimitEntryCountForTest("signin")).toBe(0);
+            resetRateLimitsForTest("signin-network");
+            expect(rateLimitEntryCountForTest("signin-network")).toBe(0);
           } finally {
             nowSpy.mockRestore();
           }
@@ -4411,7 +4411,7 @@ describe("Cluster 7: Edge/proxy security boundaries (c385067c0, 6de9e2a9d, 7702b
             expect(scriptSrc).toContain("'unsafe-eval'");
           }
           expect(directives).toContain("object-src 'none'");
-          expect(directives).toContain("base-uri 'self'");
+          expect(directives).toContain("base-uri 'none'");
           expect(directives).toContain("form-action 'self'");
           expect(directives).toContain("frame-ancestors 'none'");
           expect(directives.includes("upgrade-insecure-requests")).toBe(
@@ -4496,7 +4496,7 @@ describe("Cluster 7: Edge/proxy security boundaries (c385067c0, 6de9e2a9d, 7702b
     );
   });
 
-  it("canUseActiveTuteeMessaging never lets departed accounts or VIEWERs pass and requires tuteeMember + current tutee-policy for dual-role accounts", () => {
+  it("canUseActiveTuteeMessaging never lets departed accounts, VIEWERs, or non-tuteeMember accounts pass and requires current tutee-policy for dual-role accounts", () => {
     fc.assert(
       fc.property(
         fc.constantFrom(...MESSAGE_ROLES),
@@ -4512,10 +4512,10 @@ describe("Cluster 7: Edge/proxy security boundaries (c385067c0, 6de9e2a9d, 7702b
             tuteeMember,
             hasCurrentTuteePolicy,
           });
-          if (departed || role === "VIEWER") {
+          if (departed || role === "VIEWER" || !tuteeMember) {
             expect(allowed).toBe(false);
           } else if (hasTutorLink) {
-            expect(allowed).toBe(tuteeMember && hasCurrentTuteePolicy);
+            expect(allowed).toBe(hasCurrentTuteePolicy);
           } else {
             expect(allowed).toBe(true);
           }

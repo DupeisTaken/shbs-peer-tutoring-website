@@ -2204,7 +2204,11 @@ export async function getSchoolHoursSettings(db: DomainDb, role: string) {
     })),
   };
 }
-export async function getSchoolHoursReport(db: DomainDb, id: string) {
+export async function getSchoolHoursReport(
+  db: DomainDb,
+  id: string,
+  options?: { includeLinkUrl?: boolean },
+) {
   const report = await db.schoolHoursReport.findUnique({
     where: { id },
     select: {
@@ -2235,7 +2239,11 @@ export async function getSchoolHoursReport(db: DomainDb, id: string) {
   });
   if (!report) throw new TRPCError({ code: "NOT_FOUND" });
   let linkUrl: string | null = null;
-  if (!report.linkRevokedAt && !report.supersededById) {
+  if (
+    options?.includeLinkUrl !== false &&
+    !report.linkRevokedAt &&
+    !report.supersededById
+  ) {
     try {
       const token = issueSchoolHoursToken(id, report.linkVersion);
       if (schoolHoursTokenMatches(token, report.linkTokenHash))
@@ -2259,7 +2267,7 @@ export async function getSchoolHoursReport(db: DomainDb, id: string) {
   };
 }
 export async function schoolHoursCsv(db: DomainDb, id: string) {
-  const report = await getSchoolHoursReport(db, id);
+  const report = await getSchoolHoursReport(db, id, { includeLinkUrl: false });
   return publicSchoolHoursCsv(
     publicSchoolHoursReport({
       ...report,

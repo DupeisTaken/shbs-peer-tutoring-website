@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { TRPCError } from "@trpc/server";
-import type { Prisma, PrismaClient } from "../../generated/prisma";
+import type { Prisma } from "../../generated/prisma";
+import type { AppPrismaClient } from "./db";
 import {
   isSerializationFailure,
   UsernameSnapshotConflict,
@@ -20,8 +21,11 @@ import {
   withLockLedgerSavepoint,
   withTrackedAdvisoryLock,
 } from "./lock-dag";
-export type TransactionDb = Prisma.TransactionClient;
-export type DomainDb = PrismaClient | TransactionDb;
+export type TransactionDb = Omit<
+  AppPrismaClient,
+  "$connect" | "$disconnect" | "$on" | "$use" | "$extends"
+>;
+export type DomainDb = AppPrismaClient | TransactionDb;
 
 export const SERIALIZATION_CONFLICT_MESSAGE =
   "A concurrent change conflicted with this operation. Reload and try again.";
@@ -150,7 +154,7 @@ export async function inTransaction<T>(
 ): Promise<T> {
   assertCompatibleIsolation(options?.isolationLevel);
   const scoped = databaseScope.getStore();
-  if (scoped) return work(scopedDatabase(scoped as PrismaClient));
+  if (scoped) return work(scopedDatabase(scoped));
   if (!("$transaction" in client)) return work(client);
   const active = isolationScope.getStore();
   const rawClient = unwrapDatabaseClient(client);
@@ -192,7 +196,10 @@ export async function inTransaction<T>(
             token: nestedParentToken,
             clients: nextClients,
           },
-          () => withLockLedgerSavepoint(nestedParentToken, () => work(innerTx)),
+          () =>
+            withLockLedgerSavepoint(nestedParentToken, () =>
+              work(innerTx as unknown as TransactionDb),
+            ),
         );
       },
       txOptions,
@@ -217,7 +224,7 @@ export async function inTransaction<T>(
               token: {},
               clients: new Set(unwrappedTx ? [unwrappedTx] : []),
             },
-            () => work(tx),
+            () => work(tx as unknown as TransactionDb),
           );
         },
         txOptions,

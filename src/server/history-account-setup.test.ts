@@ -241,7 +241,10 @@ it("creates a verified neutral login then explicitly claims unchanged owned hist
     password,
     reviewed: true,
   });
-  const user = await db.user.findUniqueOrThrow({ where: { email } });
+  const user = await db.user.findUniqueOrThrow({
+    where: { email },
+    omit: { passwordHash: false },
+  });
   expect(user).toMatchObject({
     role: "STUDENT",
     tuteeMember: false,
@@ -367,7 +370,10 @@ it("serializes concurrent completions and retries without replacing the first pa
       where: { operation: "tuteeHistory.completeAccount" },
     }),
   ).toBe(1);
-  const user = await db.user.findUniqueOrThrow({ where: { email } });
+  const user = await db.user.findUniqueOrThrow({
+    where: { email },
+    omit: { passwordHash: false },
+  });
   expect(verifyPassword(password, user.passwordHash!)).toBe(true);
 });
 

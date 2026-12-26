@@ -248,6 +248,7 @@ const PROTECTED_ACCOUNT_SELECT = {
   recoveryVoidedAt: true,
   emailVerifiedAt: true,
   mustChangePassword: true,
+  sessionVersion: true,
   historyAccessRevision: true,
   tutorId: true,
   tutorAccessRevoked: true,
@@ -492,17 +493,74 @@ const timingMiddleware = t.middleware(async ({ next, path, type }) => {
  */
 export const publicProcedure = t.procedure.use(timingMiddleware);
 
+export type ProcedurePolicyTier =
+  | "public"
+  | "protected"
+  | "tutor"
+  | "activeTutor"
+  | "crew"
+  | "translator"
+  | "translationReviewer"
+  | "viewer"
+  | "admin"
+  | "adminOnly"
+  | "head";
+
+const PROCEDURE_POLICY_PRIORITY: Record<ProcedurePolicyTier, number> = {
+  public: 0,
+  protected: 1,
+  tutor: 2,
+  activeTutor: 3,
+  crew: 3,
+  translator: 3,
+  translationReviewer: 3,
+  viewer: 3,
+  admin: 4,
+  adminOnly: 5,
+  head: 6,
+};
+
+const middlewarePolicyTiers = new Map<unknown, ProcedurePolicyTier>();
+
+function tagPolicyMiddleware<T>(middleware: T, tier: ProcedurePolicyTier): T {
+  middlewarePolicyTiers.set(middleware, tier);
+  const inner = (middleware as { _middlewares?: readonly unknown[] } | null)
+    ?._middlewares;
+  if (Array.isArray(inner)) {
+    for (const fn of inner) {
+      middlewarePolicyTiers.set(fn, tier);
+    }
+  }
+  return middleware;
+}
+
 /**
- * Protected (authenticated) procedure
- *
- * If you want a query or mutation to ONLY be accessible to logged in users, use this. It verifies
- * the session is valid and guarantees `ctx.session.user` is not null.
- *
- * @see https://trpc.io/docs/procedures
+ * Inspect a compiled tRPC procedure's middleware stack and return the highest
+ * registered authentication/authorization policy tier enforced by `trpc.ts`.
+ * Used by the bidirectional tRPC policy registry meta-test to ensure no
+ * procedure is accidentally left on `publicProcedure` or downgraded.
  */
-export const protectedProcedure = t.procedure
-  .use(timingMiddleware)
-  .use(async ({ ctx, next, path, type }) => {
+export function getProcedurePolicyTier(procedure: unknown): ProcedurePolicyTier {
+  const def = (
+    procedure as { _def?: { middlewares?: readonly unknown[] } } | null
+  )?._def;
+  const middlewares = def?.middlewares;
+  if (!Array.isArray(middlewares)) return "public";
+  let highest: ProcedurePolicyTier = "public";
+  for (const mw of middlewares) {
+    const tier = middlewarePolicyTiers.get(mw);
+    if (
+      tier &&
+      PROCEDURE_POLICY_PRIORITY[tier] > PROCEDURE_POLICY_PRIORITY[highest]
+    ) {
+      highest = tier;
+    }
+  }
+  return highest;
+}
+
+const protectedAuditAttemptMiddleware = t.middleware(
+  async ({ ctx, next, path, type }) => {
     // Authorization failures happen before the application transaction. Attribute only
     // signed-in accounts that still exist, and never report a queued request as a failure.
     const capture = async (error: unknown) => {
@@ -528,8 +586,11 @@ export const protectedProcedure = t.procedure
       await capture(error);
       throw error;
     }
-  })
-  .use(async ({ ctx, next, path, type, getRawInput }) => {
+  },
+);
+
+const protectedAuthMiddleware = tagPolicyMiddleware(
+  t.middleware(async ({ ctx, next, path, type, getRawInput }) => {
     if (!ctx.session?.user) {
       throw new TRPCError({ code: "UNAUTHORIZED" });
     }
@@ -540,6 +601,15 @@ export const protectedProcedure = t.procedure
     // Within one batched HTTP query request, deduplicate the pre-read lookup across siblings.
     const account = await readProtectedAccount(ctx, type, ctx.session.user.id);
     if (!account || account.mergedIntoId || account.recoveryVoidedAt) throw new TRPCError({ code: "UNAUTHORIZED" });
+    if (
+      session.sessionVersion !== undefined &&
+      account.sessionVersion !== session.sessionVersion
+    ) {
+      throw new TRPCError({
+        code: "UNAUTHORIZED",
+        message: "Your session has expired. Sign in again before continuing.",
+      });
+    }
     if ((session.historyAccessRevision ?? 0) !== account.historyAccessRevision)
       throw new TRPCError({ code: "UNAUTHORIZED", message: "History access changed. Sign in again before continuing." });
     // Legacy undo payloads lack causal closure. Refuse before approval queuing,
@@ -1034,7 +1104,22 @@ export const protectedProcedure = t.procedure
     const result = await run(ctx.db);
     if (result.ok) await assertHistoryAccessGeneration(ctx.db, { userId: session.user.id, historyAccessRevision: account.historyAccessRevision });
     return result;
-  });
+  }),
+  "protected",
+);
+
+/**
+ * Protected (authenticated) procedure
+ *
+ * If you want a query or mutation to ONLY be accessible to logged in users, use this. It verifies
+ * the session is valid and guarantees `ctx.session.user` is not null.
+ *
+ * @see https://trpc.io/docs/procedures
+ */
+export const protectedProcedure = t.procedure
+  .use(timingMiddleware)
+  .use(protectedAuditAttemptMiddleware)
+  .use(protectedAuthMiddleware);
 
 /**
  * Role hierarchy: HEAD > ADMIN > COORDINATOR > TUTOR > VIEWER.
@@ -1059,24 +1144,26 @@ function isAdminTier(role: string): boolean {
  *
  * THE CRITICAL RULE: every tutor-facing query MUST filter by `ctx.session.tutorId`.
  */
-export const tutorProcedure = protectedProcedure.use(({ ctx, next }) => {
-  if (!ctx.session.tutorId) {
-    throw new TRPCError({
-      code: "FORBIDDEN",
-      message: "This action requires a tutor account.",
+export const tutorProcedure = protectedProcedure.use(
+  tagPolicyMiddleware(({ ctx, next }) => {
+    if (!ctx.session.tutorId) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: "This action requires a tutor account.",
+      });
+    }
+    return next({
+      ctx: {
+        session: { ...ctx.session, tutorId: ctx.session.tutorId },
+      },
     });
-  }
-  return next({
-    ctx: {
-      session: { ...ctx.session, tutorId: ctx.session.tutorId },
-    },
-  });
-});
+  }, "tutor"),
+);
 
 /** Coordinators can inspect management data and submit sensitive changes for review.
  * Requests stop before the resolver: no live mutation is presented as a successful save. */
 export const adminProcedure = protectedProcedure.use(
-  async ({ ctx, next, path, type, getRawInput }) => {
+  tagPolicyMiddleware(async ({ ctx, next, path, type, getRawInput }) => {
     if (!isElevated(ctx.session.role)) {
       throw new TRPCError({
         code: "FORBIDDEN",
@@ -1120,7 +1207,7 @@ export const adminProcedure = protectedProcedure.use(
       });
     }
     return next();
-  },
+  }, "admin"),
 );
 
 /**
@@ -1128,30 +1215,34 @@ export const adminProcedure = protectedProcedure.use(
  * managing non-Head roles, preparation/settings, hour adjustments, etc. Refresh activation
  * is separately classified as Head-only before a resolver can run.
  */
-export const adminOnlyProcedure = protectedProcedure.use(({ ctx, next }) => {
-  if (!isAdminTier(ctx.session.role)) {
-    throw new TRPCError({
-      code: "FORBIDDEN",
-      message: "Administrator access required.",
-    });
-  }
-  return next();
-});
+export const adminOnlyProcedure = protectedProcedure.use(
+  tagPolicyMiddleware(({ ctx, next }) => {
+    if (!isAdminTier(ctx.session.role)) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: "Administrator access required.",
+      });
+    }
+    return next();
+  }, "adminOnly"),
+);
 
 /**
  * Head procedure: strictly HEAD (the singleton admin leader). Gates the powers only the head
  * holds — transferring leadership. Refresh activation is centrally classified. See the head transfer in
  * the admin router; the head can never demote themselves except via that transfer.
  */
-export const headProcedure = protectedProcedure.use(({ ctx, next }) => {
-  if (ctx.session.role !== "HEAD") {
-    throw new TRPCError({
-      code: "FORBIDDEN",
-      message: "Head access required.",
-    });
-  }
-  return next();
-});
+export const headProcedure = protectedProcedure.use(
+  tagPolicyMiddleware(({ ctx, next }) => {
+    if (ctx.session.role !== "HEAD") {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: "Head access required.",
+      });
+    }
+    return next();
+  }, "head"),
+);
 
 /**
  * Active-tutor procedure: a tutor procedure that additionally requires the linked Tutor to be
@@ -1166,7 +1257,7 @@ export const headProcedure = protectedProcedure.use(({ ctx, next }) => {
  * mutations stay usable and middleware never acquires `policy:tutor-policy` ahead of account locks.
  */
 export const activeTutorProcedure = tutorProcedure.use(
-  async ({ ctx, next, type }) => {
+  tagPolicyMiddleware(async ({ ctx, next, type }) => {
     const tutor = await readActiveTutorStatus(ctx, type, ctx.session.tutorId);
     if (tutor?.status !== "ACTIVE" || !ctx.portalAccess.canParticipate) {
       throw new TRPCError({
@@ -1175,7 +1266,7 @@ export const activeTutorProcedure = tutorProcedure.use(
       });
     }
     return next();
-  },
+  }, "activeTutor"),
 );
 
 /**
@@ -1183,7 +1274,7 @@ export const activeTutorProcedure = tutorProcedure.use(
  * Gates the in-app localization editor (assigned tutors can help translate without admin rights).
  */
 export const translatorProcedure = protectedProcedure.use(
-  async ({ ctx, next, path }) => {
+  tagPolicyMiddleware(async ({ ctx, next, path }) => {
     if (translationPublicationScope.getStore()) {
       if (isTranslationPublication(ctx.session.user.id, ctx.session.role, path))
         return next();
@@ -1200,12 +1291,18 @@ export const translatorProcedure = protectedProcedure.use(
       });
     }
     return next();
-  },
+  }, "translator"),
 );
 
 /** Management may inspect/review submitted drafts without acquiring editing permission. */
 export const translationReviewerProcedure = protectedProcedure.use(
-  async ({ ctx, next }) => {
+  tagPolicyMiddleware(async ({ ctx, next }) => {
+    if (ctx.session.role === "VIEWER") {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: "Translation access required.",
+      });
+    }
     if (["HEAD", "ADMIN", "COORDINATOR"].includes(ctx.session.role))
       return next();
     if (!ctx.account.canTranslate)
@@ -1214,7 +1311,7 @@ export const translationReviewerProcedure = protectedProcedure.use(
         message: "Translation access required.",
       });
     return next();
-  },
+  }, "translationReviewer"),
 );
 
 /**
@@ -1222,30 +1319,32 @@ export const translationReviewerProcedure = protectedProcedure.use(
  * Gates patrol submission. Admins/coordinators are also allowed (they oversee the crew). Opted-out
  * or soft-removed crew are NOT active and cannot patrol (read-only portal only).
  */
-export const crewProcedure = protectedProcedure.use(async ({ ctx, next }) => {
-  const features = await getFeatures(ctx.db);
-  if (!features.CREW) {
-    throw new TRPCError({
-      code: "FORBIDDEN",
-      message: "The crew module is disabled.",
-    });
-  }
-  if (!ctx.portalAccess.canParticipate) {
-    throw new TRPCError({
-      code: "FORBIDDEN",
-      message:
-        "School departure is confirmed. Ask Admin or Head to review your return.",
-    });
-  }
-  if (isElevated(ctx.session.role)) return next();
-  if (ctx.account.crewStatus !== "ACTIVE") {
-    throw new TRPCError({
-      code: "FORBIDDEN",
-      message: "Active crew access required.",
-    });
-  }
-  return next();
-});
+export const crewProcedure = protectedProcedure.use(
+  tagPolicyMiddleware(async ({ ctx, next }) => {
+    const features = await getFeatures(ctx.db);
+    if (!features.CREW) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: "The crew module is disabled.",
+      });
+    }
+    if (!ctx.portalAccess.canParticipate) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message:
+          "School departure is confirmed. Ask Admin or Head to review your return.",
+      });
+    }
+    if (isElevated(ctx.session.role)) return next();
+    if (ctx.account.crewStatus !== "ACTIVE") {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: "Active crew access required.",
+      });
+    }
+    return next();
+  }, "crew"),
+);
 
 /**
  * Management queries share an explicit observer response boundary. Viewer and
@@ -1253,19 +1352,21 @@ export const crewProcedure = protectedProcedure.use(async ({ ctx, next }) => {
  * authorized staff keep their full responses. Own-account/participant reads use
  * their separate ownership guards and are deliberately outside this boundary.
  */
-export const viewerProcedure = protectedProcedure.use(async ({ ctx, next, path, type }) => {
-  if (!ctx.portalAccess.canReadManagement || type !== "query") {
-    throw new TRPCError({
-      code: "FORBIDDEN",
-      message: "Admin access required.",
-    });
-  }
-  const result = await next();
-  if (ctx.portalAccess.maskManagementData && result.ok) {
-    return { ...result, data: projectManagementRead(path, result.data) };
-  }
-  return result;
-});
+export const viewerProcedure = protectedProcedure.use(
+  tagPolicyMiddleware(async ({ ctx, next, path, type }) => {
+    if (!ctx.portalAccess.canReadManagement || type !== "query") {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: "Admin access required.",
+      });
+    }
+    const result = await next();
+    if (ctx.portalAccess.maskManagementData && result.ok) {
+      return { ...result, data: projectManagementRead(path, result.data) };
+    }
+    return result;
+  }, "viewer"),
+);
 
 /**
  * Guard for any procedure that accepts a `tutorId` argument: callers may only act on their

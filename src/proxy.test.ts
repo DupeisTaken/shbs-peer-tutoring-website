@@ -23,15 +23,20 @@ vi.mock("~/server/shutdown", async (importOriginal) => {
 });
 beforeEach(() => {
   resetShutdownStateForTest();
+  resetSessionRecoveryForTest();
   account.findUnique.mockReset().mockResolvedValue({ sessionVersion: 0 });
   shutdownSpy.withInFlightRequest.mockClear();
 });
 afterEach(() => {
   resetShutdownStateForTest();
+  resetSessionRecoveryForTest();
 });
 import proxy from "./proxy";
 import { authConfig } from "./server/auth/config";
-import { withoutSessionRefreshCookies } from "./server/auth/session-recovery";
+import {
+  resetSessionRecoveryForTest,
+  withoutSessionRefreshCookies,
+} from "./server/auth/session-recovery";
 
 // Model the forwarded HTTP origin that Next supplies in a live request. Auth.js
 // derives cookie security from these headers, not this test constructor's URL.
@@ -602,4 +607,30 @@ it("translates closed shutdown admission to 503 with boundary headers while keep
     expect(exemptRes?.status, exemptPath).not.toBe(503);
   }
   expect(getInFlightRequestCount()).toBe(0);
+});
+
+it("sets Cache-Control: private, no-store and Vary: Cookie on auth redirects and tightens Referrer-Policy on capability routes", async () => {
+  const redirect = await proxy(
+    pageRequest("https://school.example/messages"),
+    event,
+  );
+  expect(redirect?.status).toBe(307);
+  expect(redirect?.headers.get("cache-control")).toBe("private, no-store");
+  expect(redirect?.headers.get("vary")).toContain("Cookie");
+
+  for (const path of [
+    "/unsubscribe",
+    "/request-appeal",
+    "/register-account",
+    "/tutee-signup/account",
+    "/tutee-signup/appeal",
+  ]) {
+    const res = await proxy(pageRequest(`https://school.example${path}`), event);
+    expect(res?.headers.get("referrer-policy"), path).toBe("no-referrer");
+  }
+
+  for (const path of ["/reset-password", "/history/claim"]) {
+    const res = await proxy(pageRequest(`https://school.example${path}`), event);
+    expect(res?.headers.get("referrer-policy"), path).toBe("strict-origin");
+  }
 });

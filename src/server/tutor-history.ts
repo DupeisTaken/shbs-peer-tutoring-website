@@ -61,7 +61,10 @@ export async function previewTutorHistoryInTransaction(
         },
       },
     }),
-    tx.user.findUnique({ where: { id: input.userId } }),
+    tx.user.findUnique({
+      where: { id: input.userId },
+      omit: { passwordHash: false },
+    }),
   ]);
   if (!record || !user)
     throw new TRPCError({ code: "NOT_FOUND", message: "HISTORY_NOT_FOUND" });

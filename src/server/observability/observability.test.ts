@@ -146,6 +146,53 @@ describe("observability structured logger", () => {
       formatStructuredLog("info", "test", "evt", { omitted: undefined }),
     ).not.toContain("omitted");
   });
+
+  it("scrubs sensitive meta keys and connection-string / Bearer substrings before truncation", () => {
+    const padding = "x".repeat(500);
+    const line = formatStructuredLog("warn", "security", "check", {
+      secret: "top-secret-1",
+      authToken: "tok-secret-2",
+      password: "pw-secret-3",
+      userPasswd: "pw-secret-4",
+      cookieHeader: "authjs.session-token=secret-5",
+      authorization: "Bearer secret-6",
+      credentialId: "cred-secret-7",
+      apiKey: "apikey-secret-8",
+      privateKey: "key-secret-9",
+      noteUrl: `${padding} postgres://admin:db-pass-straddle@db.internal:5432/app`,
+      noteBearer: `${padding} Bearer header-token-straddle-xyz`,
+      safeField: "keep-me",
+    });
+
+    const parsed = JSON.parse(line) as Record<string, unknown>;
+    expect(parsed.safeField).toBe("keep-me");
+    for (const key of [
+      "secret",
+      "authToken",
+      "password",
+      "userPasswd",
+      "cookieHeader",
+      "authorization",
+      "credentialId",
+      "apiKey",
+      "privateKey",
+    ]) {
+      expect(parsed[key], key).toBe("[REDACTED]");
+    }
+    expect(line).not.toContain("top-secret-1");
+    expect(line).not.toContain("tok-secret-2");
+    expect(line).not.toContain("pw-secret-3");
+    expect(line).not.toContain("pw-secret-4");
+    expect(line).not.toContain("secret-5");
+    expect(line).not.toContain("secret-6");
+    expect(line).not.toContain("cred-secret-7");
+    expect(line).not.toContain("apikey-secret-8");
+    expect(line).not.toContain("key-secret-9");
+    expect(line).not.toContain("db-pass-straddle");
+    expect(line).not.toContain("header-token-straddle-xyz");
+    expect(String(parsed.noteUrl).length).toBeLessThanOrEqual(512);
+    expect(String(parsed.noteBearer).length).toBeLessThanOrEqual(512);
+  });
 });
 
 describe("observability Prometheus metrics registry", () => {

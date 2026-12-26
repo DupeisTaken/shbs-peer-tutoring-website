@@ -24,16 +24,23 @@ x-app-slot: &app-slot
     SHUTDOWN_PRE_DRAIN_MS: ${SHUTDOWN_PRE_DRAIN_MS:-5000}
     # Migrations are applied in a one-shot pre-cutover container by scripts/deploy.sh.
     SKIP_MIGRATIONS: "1"
-    # App talks to the db service over the internal network.
-    DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+    # App talks to the db service over the internal backend network (supports opt-in least-privilege runtime role).
+    DATABASE_URL: postgresql://${POSTGRES_APP_USER:-${POSTGRES_USER:?set POSTGRES_USER}}:${POSTGRES_APP_PASSWORD:-${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}}@db:5432/${POSTGRES_DB:?set POSTGRES_DB}
     # Behind Caddy's TLS-terminating proxy.
     AUTH_TRUST_HOST: "true"
     SIGNUP_TRUST_PROXY: "true"
-    AUTH_URL: https://${DOMAIN}
+    AUTH_URL: https://${DOMAIN:?set DOMAIN}
   mem_limit: ${APP_MEM_LIMIT:-1024m}
   oom_score_adj: 200
+  pids_limit: 128
+  read_only: true
+  tmpfs:
+    - /tmp:rw,noexec,nosuid,size=64m
   expose:
     - "3000" # internal only — NOT published to the host
+  networks:
+    - edge
+    - backend
   healthcheck:
     test:
       [
@@ -89,7 +96,7 @@ services:
 
   caddy:
     environment:
-      DOMAIN: ${DOMAIN}
+      DOMAIN: ${DOMAIN:?set DOMAIN}
     volumes:
       - ./Caddyfile.bluegreen:/etc/caddy/Caddyfile:ro
       - ./.caddy-state:/etc/caddy/state:ro

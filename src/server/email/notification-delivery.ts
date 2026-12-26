@@ -161,20 +161,28 @@ export function minEligibleSchoolCalendarDate(
   return wall >= `${today}T12:00` ? nextCalendarDate(today) : today;
 }
 
+const deliveryUserInclude = {
+  emails: true,
+  notificationPreferences: true,
+  schoolDeparture: { select: { reason: true } },
+  tutor: { select: { status: true } },
+} satisfies Prisma.UserInclude;
 const deliveryRowInclude = {
   user: {
-    include: {
-      emails: true,
-      notificationPreferences: true,
-      schoolDeparture: { select: { reason: true } },
-      tutor: { select: { status: true } },
-    },
+    include: deliveryUserInclude,
   },
 } satisfies Prisma.EmailDeliveryInclude;
 type ClaimedRow = { id: string; leaseUntil: Date; attemptId: string | null };
-type LoadedDeliveryRow = Prisma.EmailDeliveryGetPayload<{
-  include: typeof deliveryRowInclude;
-}>;
+type LoadedDeliveryUser = Omit<
+  Prisma.UserGetPayload<{ include: typeof deliveryUserInclude }>,
+  "passwordHash"
+>;
+type LoadedDeliveryRow = Omit<
+  Prisma.EmailDeliveryGetPayload<{ include: typeof deliveryRowInclude }>,
+  "user"
+> & {
+  user: LoadedDeliveryUser | null;
+};
 type ProgramSettingsSnapshot = Awaited<
   ReturnType<typeof db.programSettings.findUnique>
 >;

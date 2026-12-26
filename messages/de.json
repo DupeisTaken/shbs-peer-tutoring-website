@@ -639,7 +639,7 @@
       "title": "Bestätigungscode",
       "sent": "Wir haben einen Anmeldecode an {email} gesendet.",
       "code": "E-Mail-Bestätigungscode",
-      "help": "Geben Sie die 4 Ziffern aus Ihrer E-Mail ein. Bereits ausgestellte Codes bleiben gültig.",
+      "help": "Geben Sie die 6 Ziffern aus Ihrer E-Mail ein. Bereits ausgestellte Codes bleiben gültig.",
       "verify": "Bestätigen und anmelden",
       "verifying": "Wird überprüft…",
       "invalid": "Dieser Code ist ungültig oder abgelaufen. Fordern Sie einen neuen Anmeldecode an.",
@@ -662,7 +662,13 @@
         "refreshFailed": "Zwei-Faktor-Einstellungen konnten nicht aktualisiert werden. Ihr Passwortentwurf bleibt erhalten; versuchen Sie es vor dem Speichern erneut.",
         "refreshing": "Zwei-Faktor-Einstellungen werden aktualisiert…",
         "accessDenied": "Zwei-Faktor-Einstellungen sind nicht verfügbar.",
-        "savedRefreshFailed": "Gespeichert, aber die Zwei-Faktor-Einstellungen konnten nicht aktualisiert werden. Versuchen Sie erneut zu aktualisieren."
+        "savedRefreshFailed": "Gespeichert, aber die Zwei-Faktor-Einstellungen konnten nicht aktualisiert werden. Versuchen Sie erneut zu aktualisieren.",
+        "stepUpSent": "Wir haben einen Bestätigungscode an {email} gesendet. Geben Sie ihn unten ein, um die Zwei-Faktor-Authentifizierung zu deaktivieren.",
+        "confirmDisable": "Bestätigen und 2FA deaktivieren",
+        "resendCode": "Code erneut senden",
+        "sendingCode": "Code wird gesendet…",
+        "savedReauth": "Zwei-Faktor-Einstellungen aktualisiert. Aus Sicherheitsgründen wurden alle aktiven Sitzungen abgemeldet. Melden Sie sich erneut an, um fortzufahren.",
+        "signInAgain": "Erneut anmelden"
       },
       "resend": "Code erneut senden",
       "resendCooldown": "Code erneut senden ({seconds} s)",
@@ -706,7 +712,10 @@
       "errors": {
         "invalidLink": "Dieser Reset-Link ist ungültig oder abgelaufen.",
         "mismatch": "Die Passwörter stimmen nicht überein.",
-        "rateLimited": "Zu viele Versuche. Bitte warten Sie einige Minuten und versuchen Sie es erneut."
+        "rateLimited": "Zu viele Versuche. Bitte warten Sie einige Minuten und versuchen Sie es erneut.",
+        "passwordTooCommon": "Wählen Sie ein weniger gebräuchliches Passwort.",
+        "passwordMatchesIdentity": "Das Passwort darf nicht mit Ihrer E-Mail-Adresse oder Ihrem Benutzernamen übereinstimmen.",
+        "passwordPolicy": "Wählen Sie ein stärkeres Passwort."
       }
     },
     "onboarding": {
@@ -3202,7 +3211,7 @@
       "lookupHint": "Verwenden Sie die E-Mail-Adresse Ihrer ursprünglichen Bewerbung. Wir überprüfen sie, bevor wir den Bearbeitungsstatus anzeigen.",
       "sendCode": "Bestätigungscode senden",
       "sent": "Wir haben einen Bestätigungscode per E-Mail an {email} gesendet.",
-      "verifyHint": "Geben Sie den vierstelligen Zahlencode ein. Durch die Bestätigung Ihrer E-Mail-Adresse wird eine neue Bewerbung zur Prüfung eingereicht; sie gewährt noch keinen Rundgang-Zugang.",
+      "verifyHint": "Geben Sie den 6-stelligen Zahlencode ein. Durch die Bestätigung Ihrer E-Mail-Adresse wird eine neue Bewerbung zur Prüfung eingereicht; sie gewährt noch keinen Rundgang-Zugang.",
       "emailCode": "E-Mail-Bestätigungscode",
       "verify": "E-Mail bestätigen",
       "resend": "Code erneut senden",
@@ -3542,7 +3551,11 @@
     "success": "Ihre E-Mail wurde geändert.",
     "sentTo": "Geben Sie den Bestätigungscode ein, der an {email} gesendet wurde.",
     "changeAddress": "Andere E-Mail verwenden",
-    "savedRefreshFailed": "Die E-Mail wurde geändert, aber die Kontodaten konnten nicht aktualisiert werden. Versuchen Sie es erneut."
+    "savedRefreshFailed": "Die E-Mail wurde geändert, aber die Kontodaten konnten nicht aktualisiert werden. Versuchen Sie es erneut.",
+    "stepUpSent": "Wir haben einen Sicherheits-Bestätigungscode an {email} gesendet. Geben Sie ihn unten ein, um Ihre E-Mail-Adresse zu ändern.",
+    "stepUpConfirm": "Bestätigen und E-Mail-Code senden",
+    "resendStepUp": "Code erneut senden",
+    "sendingCode": "Code wird gesendet…"
   },
   "profileCorrection": {
     "edit": "Details bearbeiten",
@@ -3769,7 +3782,7 @@
     "emailLabel": "E-Mail für die Anmeldung",
     "emailHelp": "Verwenden Sie eine E-Mail-Adresse, die Sie abrufen können. Dorthin senden wir Ihren Einrichtungslink, und Sie nutzen sie zum Anmelden.",
     "savedTitle": "Anfrage gespeichert — bestätigen Sie Ihre E-Mail",
-    "savedBody": "Geben Sie den vierstelligen E-Mail-Bestätigungscode für {email} ein.",
+    "savedBody": "Geben Sie den 6-stelligen E-Mail-Bestätigungscode für {email} ein.",
     "mailFailed": "Ihre Anfrage ist gespeichert, aber die Bestätigungs-E-Mail konnte nicht gesendet werden. Senden Sie sie unten erneut; die ursprüngliche Einreichungszeit bleibt erhalten.",
     "resend": "Bestätigungs-E-Mail erneut senden",
     "resent": "Falls eine offene Anfrage besteht, wurde eine neue Bestätigungs-E-Mail gesendet. Ihr ursprünglicher Einreichungszeitpunkt bleibt unverändert.",
@@ -5713,7 +5726,9 @@
     "verifiedNotice": "Adresse bestätigt. Sie kann zur Anmeldung, Wiederherstellung oder als Hauptadresse verwendet werden.",
     "saved": "E-Mail-Einstellungen gespeichert.",
     "optional": "Weitere E-Mail-Adressen sind freiwillig. Die primäre Adresse genügt zur Einrichtung und Nutzung des Kontos.",
-    "bindingDisabled": "Die Programmverwaltung hat das Hinzufügen weiterer E-Mail-Adressen deaktiviert. Vorhandene Adressen bleiben für Anmeldung, Wiederherstellung, die Wahl der primären Adresse und Entfernung verfügbar; neue Adressen können hier nicht hinzugefügt oder bestätigt werden."
+    "bindingDisabled": "Die Programmverwaltung hat das Hinzufügen weiterer E-Mail-Adressen deaktiviert. Vorhandene Adressen bleiben für Anmeldung, Wiederherstellung, die Wahl der primären Adresse und Entfernung verfügbar; neue Adressen können hier nicht hinzugefügt oder bestätigt werden.",
+    "stepUpSent": "Wir haben einen Sicherheits-Bestätigungscode an {email} gesendet. Geben Sie ihn unten ein, um diese E-Mail-Änderung zu bestätigen.",
+    "stepUpConfirm": "Bestätigen und fortfahren"
   },
   "emailPreferences": {
     "language": "E-Mail-Sprache",
@@ -6389,7 +6404,7 @@
     "recordId": "Datensatz-ID: {id}",
     "scrollHint": "Scrollen Sie die Tabelle seitwärts, um alle Spalten zu sehen.",
     "createAccount": "Reines Verlaufskonto erstellen",
-    "accountSetupHelp": "Geben Sie Ihre eingeladene E-Mail-Adresse ein, um einen 4-stelligen Bestätigungscode zu erhalten, und wählen Sie im nächsten Schritt ein Passwort. Ihr Name wird aus dem historischen Datensatz übernommen.",
+    "accountSetupHelp": "Geben Sie Ihre eingeladene E-Mail-Adresse ein, um einen 6-stelligen Bestätigungscode zu erhalten, und wählen Sie im nächsten Schritt ein Passwort. Ihr Name wird aus dem historischen Datensatz übernommen.",
     "accountConfirm": "Ich bin der vorgesehene Empfänger. Mir ist bekannt, dass hierdurch ein Konto zum Anzeigen meiner früheren Datensätze erstellt wird und keine Einschreibung in die aktuelle Nachhilfe erfolgt.",
     "accountReady": "Ihr Zugang ist bereit",
     "accountReadyHelp": "Melden Sie sich mit Ihrer bestätigten E-Mail-Adresse und Ihrem Passwort an und prüfen und übernehmen Sie anschließend den eingeladenen Datensatz. Falls diese Seite nach der Einrichtung geschlossen wurde, melden Sie sich mit demselben Konto an und erstellen Sie keinen weiteren Zugang.",
@@ -8131,7 +8146,7 @@
     "invitationLabel": "Einladungscode",
     "emailLabel": "E-Mail-Bestätigungscode",
     "invitationHelp": "Geben Sie 5 Zeichen aus Buchstaben und Ziffern ein. Bereits ausgestellte Codes bleiben gültig.",
-    "emailHelp": "Geben Sie die 4 Ziffern aus Ihrer E-Mail ein. Bereits ausgestellte Codes bleiben gültig.",
+    "emailHelp": "Geben Sie die 6 Ziffern aus Ihrer E-Mail ein. Bereits ausgestellte Codes bleiben gültig.",
     "lettersKeyboard": "Code mit Buchstaben eingeben",
     "numericKeyboard": "Zifferntastatur verwenden"
   },
@@ -9539,7 +9554,7 @@
     "selectAtLeastOneSlot": "Wähle mindestens ein Zeitfenster aus.",
     "agreePolicy": "Lies und akzeptiere die Richtlinie vor dem Absenden.",
     "enterSignature": "Gib deinen Namen als Unterschrift ein.",
-    "enterCode": "Gib den 4-stelligen Bestätigungscode ein.",
+    "enterCode": "Gib den 6-stelligen Bestätigungscode ein.",
     "enterInvitationCode": "Gib deinen Einladungscode ein.",
     "enterPassword": "Gib dein Passwort ein.",
     "passwordMinLength": "Verwende mindestens {min} Zeichen.",

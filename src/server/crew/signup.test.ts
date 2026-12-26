@@ -371,6 +371,7 @@ it.each(["STUDENT", "VIEWER", "ADMIN"] as const)(
     );
     const current = await db.user.findUniqueOrThrow({
       where: { id: owner.id },
+      omit: { passwordHash: false },
     });
     expect(current).toMatchObject({
       name: "Existing Identity",

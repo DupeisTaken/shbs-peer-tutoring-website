@@ -43,6 +43,12 @@ parse_env_file() {
 }
 
 if [[ -f .env ]]; then
+  if command -v stat >/dev/null 2>&1; then
+    env_mode="$(stat -c '%a' .env 2>/dev/null || stat -f '%Lp' .env 2>/dev/null || true)"
+    if [[ "$env_mode" =~ ^[0-7]{3,4}$ ]] && (( (8#${env_mode} & 8#077) != 0 )); then
+      echo "[ops-watchdog] Warning: .env permissions are ${env_mode}; tighten with 'chmod 600 .env'." >&2
+    fi
+  fi
   parse_env_file .env
 fi
 
@@ -944,6 +950,9 @@ else
   elif [[ "$STATUS_HTTP_CODE" != "200" ]]; then
     add_alert "app_http_${STATUS_HTTP_CODE}"
   fi
+  if [[ ( "$STATUS_HTTP_CODE" == "404" || "$STATUS_HTTP_CODE" == "401" ) && -z "$OPS_METRICS_TOKEN" ]]; then
+    echo "[ops-watchdog] Hint: /api/internal/status returned HTTP ${STATUS_HTTP_CODE} with OPS_METRICS_TOKEN unset. Configure a 32+ char OPS_METRICS_TOKEN in .env (required in Next.js 16 production)." >&2
+  fi
 
   if ! parse_and_validate_status_json "$STATUS_BODY"; then
     add_alert "app_invalid_status_payload"
@@ -1323,10 +1332,16 @@ emit_webhook() {
     echo "[ops-watchdog] Warning: OPS_ALERT_WEBHOOK_URL is set but curl is not installed." >&2
     return 1
   fi
+  local escaped_url="${OPS_ALERT_WEBHOOK_URL//\\/\\\\}"
+  escaped_url="${escaped_url//\"/\\\"}"
   for (( attempt = 1; attempt <= OPS_WEBHOOK_RETRIES; attempt++ )); do
     http_code=""
     curl_rc=0
-    http_code="$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' -X POST -H "Content-Type: application/json" -d "$payload" -- "$OPS_ALERT_WEBHOOK_URL" 2>/dev/null)" || curl_rc=$?
+    # Pass webhook URL via curl stdin (-K -) so secret webhook tokens never appear on argv.
+    http_code="$(
+      printf 'url = "%s"\n' "$escaped_url" |
+        curl -sS --max-time 10 -o /dev/null -w '%{http_code}' -X POST -H "Content-Type: application/json" -d "$payload" -K - 2>/dev/null
+    )" || curl_rc=$?
     http_code="${http_code%$'\r'}"
     if (( curl_rc == 0 )) && [[ "$http_code" =~ ^2[0-9][0-9]$ ]]; then
       return 0

@@ -173,10 +173,13 @@ if [[ "$DB_PASSWORD" = "password" ]]; then
   fi
 fi
 
+POSTGRES_USER="$DB_USER" \
+POSTGRES_PASSWORD="$DB_PASSWORD" \
+POSTGRES_DB="$DB_NAME" \
 "$DOCKER_CMD" run -d \
   --name "$DB_CONTAINER_NAME" \
-  -e POSTGRES_USER="$DB_USER" \
-  -e POSTGRES_PASSWORD="$DB_PASSWORD" \
-  -e POSTGRES_DB="$DB_NAME" \
+  -e POSTGRES_USER \
+  -e POSTGRES_PASSWORD \
+  -e POSTGRES_DB \
   -p "$DB_BIND_ADDRESS:$DB_PORT:5432" \
   docker.io/postgres:16-alpine && echo "Database container '$DB_CONTAINER_NAME' was successfully created"

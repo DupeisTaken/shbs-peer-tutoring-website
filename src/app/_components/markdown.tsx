@@ -6,6 +6,7 @@ import {
   resolveSignedInLink,
   type SignedInLinkMap,
 } from "~/lib/signed-in-landing-links";
+import { markdownUrlTransform } from "./server-markdown";
 
 /**
  * Render trusted markdown (the admin-edited policy documents) with the app's typography.
@@ -21,6 +22,7 @@ export function Markdown({
 }) {
   return (
     <ReactMarkdown
+      urlTransform={markdownUrlTransform}
       components={{
         h1: ({ node: _n, ...p }) => (
           <h2
@@ -61,9 +63,10 @@ export function Markdown({
         hr: () => <hr className="my-4 border-slate-200" />,
         // Present legacy CMS links consistently without altering stored document evidence.
         a: ({ node: _n, href, children: linkChildren, ...p }) => {
-          const replacement = href
-            ? resolveSignedInLink(href, signedInLinks)
-            : null;
+          if (!href) {
+            return <span>{linkChildren}</span>;
+          }
+          const replacement = resolveSignedInLink(href, signedInLinks);
           if (replacement) {
             return (
               <a className="link" {...p} href={replacement.href}>
@@ -77,7 +80,7 @@ export function Markdown({
               target="_blank"
               rel="noopener noreferrer"
               {...p}
-              href={href ? shortSignupHref(href) : href}
+              href={shortSignupHref(href)}
             >
               {linkChildren}
             </a>
@@ -85,15 +88,19 @@ export function Markdown({
         },
         // Inserted images (e.g. uploaded landing-page art at /api/images/<id>). Constrained,
         // rounded, and lazy so a large image never blows out the column.
-        img: ({ node: _n, alt, ...p }) => (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            className="my-3 h-auto max-w-full rounded-lg border border-slate-200"
-            alt={alt ?? ""}
-            loading="lazy"
-            {...p}
-          />
-        ),
+        img: ({ node: _n, alt, src, ...p }) => {
+          if (!src) return null;
+          return (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              className="my-3 h-auto max-w-full rounded-lg border border-slate-200"
+              alt={alt ?? ""}
+              loading="lazy"
+              src={src}
+              {...p}
+            />
+          );
+        },
         blockquote: ({ node: _n, ...p }) => (
           <blockquote
             className="my-2 border-l-2 border-slate-200 pl-3 text-slate-600"

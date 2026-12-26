@@ -77,13 +77,19 @@ import {
 import { landingDefault } from "~/server/home/defaults";
 import {
   DEFAULT_LAYOUT,
+  isSafeImageId,
   layoutSchema,
   type Block,
 } from "~/server/home/blocks";
 import { pageOwnerKey } from "~/server/home/pages";
 import { programDayStart } from "~/lib/program-time";
 import { getProgramTimeZone } from "~/server/program/time-zone";
-import { translationSetterInputs } from "~/lib/translation-intent";
+import {
+  MAX_HOME_LINE_VALUE_LENGTH,
+  MAX_HOME_MULTILINE_VALUE_LENGTH,
+  MAX_TRANSLATION_LOCALE_LENGTH,
+  translationSetterInputs,
+} from "~/lib/translation-intent";
 import { dispatchTranslationWrite } from "~/server/translation-intents";
 
 /** Parse a Program News publication date in the configured program timezone so date-only
@@ -332,7 +338,7 @@ export const homeRouter = createTRPCRouter({
 
   /** Every landing slot for a locale: its bundled default + the current override (if any). */
   content: translatorProcedure
-    .input(z.object({ locale: z.string().min(1) }))
+    .input(z.object({ locale: z.string().min(1).max(MAX_TRANSLATION_LOCALE_LENGTH) }))
     .query(async ({ ctx, input }) => {
       const rows = await ctx.db.homeContent.findMany({
         where: { locale: { in: Array.from(new Set([input.locale, "en"])) } },
@@ -370,11 +376,45 @@ export const homeRouter = createTRPCRouter({
         business: input,
         work: async (tx, actorSession) => {
           const targetLocale = await requireTranslationLocale(tx, input.locale);
-          if (!isHomeFieldKey(input.key)) {
+          const field = HOME_FIELDS.find((f) => f.key === input.key);
+          if (!field || !isHomeFieldKey(input.key)) {
             throw new TRPCError({
               code: "BAD_REQUEST",
               message: "Unknown content key.",
             });
+          }
+          const maxLen =
+            field.kind === "line"
+              ? MAX_HOME_LINE_VALUE_LENGTH
+              : MAX_HOME_MULTILINE_VALUE_LENGTH;
+          if (field.kind !== "image" && input.value.length > maxLen) {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message: `Content value exceeds maximum length (${maxLen} characters).`,
+            });
+          }
+          if (field.kind === "image") {
+            const trimmed = input.value.trim();
+            if (trimmed.length > 0) {
+              if (!isSafeImageId(trimmed)) {
+                throw new TRPCError({
+                  code: "BAD_REQUEST",
+                  message: "Invalid image ID.",
+                });
+              }
+              await lockEntity(tx, "home:images");
+              const existingImage = await tx.homeImage.findUnique({
+                where: { id: trimmed },
+                select: { id: true },
+              });
+              if (!existingImage) {
+                throw new TRPCError({
+                  code: "BAD_REQUEST",
+                  message:
+                    "Referenced image no longer exists. Reload and choose an existing image.",
+                });
+              }
+            }
           }
           const draftId = await proposeTranslation(
             tx,
@@ -559,7 +599,12 @@ export const homeRouter = createTRPCRouter({
 
   /** Remove a translation. The `en` fallback can't be removed. */
   removeNewsTranslation: adminProcedure
-    .input(z.object({ postId: z.string(), locale: z.string() }))
+    .input(
+      z.object({
+        postId: z.string(),
+        locale: z.string().max(MAX_TRANSLATION_LOCALE_LENGTH),
+      }),
+    )
     .mutation(({ ctx, input }) =>
       withTranslationWrite(
         ctx.db,
@@ -1014,7 +1059,12 @@ export const homeRouter = createTRPCRouter({
     }),
 
   removeSectionTranslation: adminProcedure
-    .input(z.object({ sectionId: z.string(), locale: z.string() }))
+    .input(
+      z.object({
+        sectionId: z.string(),
+        locale: z.string().max(MAX_TRANSLATION_LOCALE_LENGTH),
+      }),
+    )
     .mutation(({ ctx, input }) =>
       withTranslationWrite(
         ctx.db,
@@ -1230,7 +1280,7 @@ export const homeRouter = createTRPCRouter({
         id: z.string(),
         published: z.boolean().optional(),
         showInNav: z.boolean().optional(),
-        navOrder: z.number().int().optional(),
+        navOrder: z.number().int().min(-100_000).max(100_000).optional(),
         slug: z
           .string()
           .trim()

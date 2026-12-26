@@ -10,6 +10,14 @@ import type { NotificationPreferenceAvailability } from "./notification-preferen
 
 const mocks = vi.hoisted(() => ({
   data: undefined as Record<string, unknown> | undefined,
+  meData: undefined as { twoFactorEnabled: boolean } | undefined,
+  meError: null as { message: string; data?: { code?: string } } | null,
+  meFetching: false,
+  meRefetch: vi.fn(),
+  featuresData: undefined as { EMAIL_2FA: boolean } | undefined,
+  featuresError: null as { message: string; data?: { code?: string } } | null,
+  featuresFetching: false,
+  featuresRefetch: vi.fn(),
   emailError: null as { message: string; data?: { code?: string } } | null,
   emailFetching: false,
   emailRefetch: vi.fn(),
@@ -22,9 +30,18 @@ const mocks = vi.hoisted(() => ({
   preferenceRefetch: vi.fn(),
   preferenceError: null as { message: string; data?: { code?: string } } | null,
   preferenceReset: vi.fn(),
+  stepUpMutate: vi.fn(),
+  stepUpReset: vi.fn(),
+  stepUpPending: false,
+  stepUpOnSuccess: null as null | ((result: { sent: true; email: string }) => void),
   request: vi.fn(),
+  requestReset: vi.fn(),
+  requestPending: false,
+  requestSuccess: null as null | ((_: unknown, input: { email: string }) => Promise<void>),
   confirm: vi.fn(),
   manage: vi.fn(),
+  manageReset: vi.fn(),
+  managePending: false,
   manageSuccess: null as null | (() => Promise<void>),
   requestEmailChange: vi.fn(),
   confirmEmailChange: vi.fn(),
@@ -51,6 +68,16 @@ vi.mock("~/trpc/react", () => ({
       },
     }),
     account: {
+      me: {
+        useQuery: () => ({
+          data: mocks.meData,
+          error: mocks.meError,
+          isError: Boolean(mocks.meError),
+          isSuccess: Boolean(mocks.meData) && !mocks.meError,
+          isFetching: mocks.meFetching,
+          refetch: mocks.meRefetch,
+        }),
+      },
       emailSettings: {
         useQuery: () => ({
           data: mocks.data,
@@ -67,8 +94,30 @@ vi.mock("~/trpc/react", () => ({
           refetch: mocks.preferenceRefetch,
         }),
       },
+      requestSecurityStepUpCode: {
+        useMutation: (opts?: {
+          onSuccess?: (result: { sent: true; email: string }) => void;
+        }) => {
+          mocks.stepUpOnSuccess = opts?.onSuccess ?? null;
+          return {
+            mutate: mocks.stepUpMutate,
+            reset: mocks.stepUpReset,
+            isPending: mocks.stepUpPending,
+            error: null,
+          };
+        },
+      },
       requestSecondaryEmail: {
-        useMutation: () => ({ mutate: mocks.request, reset: vi.fn() }),
+        useMutation: (opts?: {
+          onSuccess?: (_: unknown, input: { email: string }) => Promise<void>;
+        }) => {
+          mocks.requestSuccess = opts?.onSuccess ?? null;
+          return {
+            mutate: mocks.request,
+            reset: mocks.requestReset,
+            isPending: mocks.requestPending,
+          };
+        },
       },
       confirmSecondaryEmail: {
         useMutation: () => ({ mutate: mocks.confirm, reset: vi.fn() }),
@@ -76,7 +125,11 @@ vi.mock("~/trpc/react", () => ({
       manageSecondaryEmail: {
         useMutation: (opts?: { onSuccess?: () => Promise<void> }) => {
           mocks.manageSuccess = opts?.onSuccess ?? null;
-          return { mutate: mocks.manage, reset: vi.fn() };
+          return {
+            mutate: mocks.manage,
+            reset: mocks.manageReset,
+            isPending: mocks.managePending,
+          };
         },
       },
       requestEmailChange: {
@@ -94,6 +147,16 @@ vi.mock("~/trpc/react", () => ({
       },
     },
     program: {
+      features: {
+        useQuery: () => ({
+          data: mocks.featuresData,
+          error: mocks.featuresError,
+          isError: Boolean(mocks.featuresError),
+          isSuccess: Boolean(mocks.featuresData) && !mocks.featuresError,
+          isFetching: mocks.featuresFetching,
+          refetch: mocks.featuresRefetch,
+        }),
+      },
       resendStuckEmails: {
         useMutation: () => ({ mutateAsync: vi.fn(), isPending: false }),
       },
@@ -145,6 +208,24 @@ const view = (component: React.ReactNode) =>
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.canEdit = true;
+  mocks.stepUpPending = false;
+  mocks.requestPending = false;
+  mocks.managePending = false;
+  mocks.meData = { twoFactorEnabled: false };
+  mocks.meError = null;
+  mocks.meFetching = false;
+  mocks.meRefetch.mockReset().mockImplementation(async () => ({
+    isSuccess: Boolean(mocks.meData) && !mocks.meError,
+    data: mocks.meData,
+  }));
+  mocks.featuresData = { EMAIL_2FA: true };
+  mocks.featuresError = null;
+  mocks.featuresFetching = false;
+  mocks.featuresRefetch.mockReset().mockImplementation(async () => ({
+    isSuccess: Boolean(mocks.featuresData) && !mocks.featuresError,
+    data: mocks.featuresData,
+  }));
+  mocks.stepUpPending = false;
   mocks.emailError = null;
   mocks.emailFetching = false;
   mocks.emailRefetch.mockReset().mockImplementation(async () => ({
@@ -1147,4 +1228,339 @@ it("focuses the add-email input when password is provided and email is invalid (
   expect(emailInput.getAttribute("aria-invalid")).toBe("true");
   expect(screen.getByText(messages.formValidation.enterValidEmail)).toBeTruthy();
   expect(document.activeElement).toBe(emailInput);
+});
+
+it("wires security step-up with resend and cancel for adding, promoting, and removing secondary emails when login 2FA is active", async () => {
+  mocks.meData = { twoFactorEnabled: true };
+  mocks.featuresData = { EMAIL_2FA: true };
+  view(<AccountEmails />);
+
+  const passwordInput = screen.getByLabelText<HTMLInputElement>(
+    messages.accountEmails.password,
+  );
+  fireEvent.change(passwordInput, { target: { value: "synthetic-password" } });
+
+  // 1. Adding a secondary email triggers request_secondary_email step-up.
+  fireEvent.change(screen.getByLabelText(messages.accountEmails.addLabel), {
+    target: { value: "added2fa@example.test" },
+  });
+  fireEvent.click(
+    screen.getByRole("button", { name: messages.accountEmails.add }),
+  );
+  expect(mocks.stepUpMutate).toHaveBeenCalledWith({
+    operation: "request_secondary_email",
+    currentPassword: "synthetic-password",
+  });
+  expect(mocks.request).not.toHaveBeenCalled();
+
+  await act(async () => {
+    mocks.stepUpOnSuccess?.({ sent: true, email: "p***@example.test" });
+  });
+  expect(screen.getByText(/p\*\*\*@example\.test/)).toBeTruthy();
+
+  // Resend triggers a fresh step-up code.
+  fireEvent.click(
+    screen.getByRole("button", { name: messages.accountEmails.resend }),
+  );
+  expect(mocks.stepUpMutate).toHaveBeenCalledTimes(2);
+
+  // Cancel dismisses the step-up prompt.
+  fireEvent.click(
+    screen.getByRole("button", { name: messages.uiPatterns.cancel }),
+  );
+  expect(screen.queryByText(/p\*\*\*@example\.test/)).toBeNull();
+
+  // Re-submit Add, enter 6-digit code, and confirm requestSecondaryEmail receives stepUpCode.
+  fireEvent.click(
+    screen.getByRole("button", { name: messages.accountEmails.add }),
+  );
+  await act(async () => {
+    mocks.stepUpOnSuccess?.({ sent: true, email: "p***@example.test" });
+  });
+  const stepUpBox = screen.getByRole<HTMLInputElement>("textbox", {
+    name: (name) => name.startsWith(messages.codes.emailLabel),
+  });
+  fireEvent.change(stepUpBox, { target: { value: "112233" } });
+  fireEvent.click(
+    screen.getByRole("button", { name: messages.accountEmails.stepUpConfirm }),
+  );
+  expect(mocks.request).toHaveBeenCalledWith({
+    email: "added2fa@example.test",
+    currentPassword: "synthetic-password",
+    stepUpCode: "112233",
+  });
+  await act(async () => {
+    await mocks.requestSuccess?.({ ok: true }, { email: "added2fa@example.test" });
+  });
+
+  // 2. Promoting a secondary email triggers manage_secondary_email step-up.
+  fireEvent.change(passwordInput, { target: { value: "synthetic-password" } });
+  fireEvent.click(
+    screen.getByRole("button", { name: messages.accountEmails.makePrimary }),
+  );
+  expect(mocks.stepUpMutate).toHaveBeenLastCalledWith({
+    operation: "manage_secondary_email",
+    currentPassword: "synthetic-password",
+  });
+  expect(mocks.manage).not.toHaveBeenCalled();
+  await act(async () => {
+    mocks.stepUpOnSuccess?.({ sent: true, email: "p***@example.test" });
+  });
+  const promoteStepUpBoxes = screen.getAllByRole<HTMLInputElement>("textbox", {
+    name: (name) => name.startsWith(messages.codes.emailLabel),
+  });
+  expect(promoteStepUpBoxes).toHaveLength(1);
+  fireEvent.change(promoteStepUpBoxes[0]!, { target: { value: "445566" } });
+  fireEvent.click(
+    screen.getByRole("button", { name: messages.accountEmails.stepUpConfirm }),
+  );
+  expect(mocks.manage).toHaveBeenCalledWith({
+    email: "secondary@example.test",
+    currentPassword: "synthetic-password",
+    action: "primary",
+    stepUpCode: "445566",
+  });
+  await act(async () => {
+    await mocks.manageSuccess?.();
+  });
+
+  // 3. Removing a secondary email triggers manage_secondary_email step-up.
+  fireEvent.change(passwordInput, { target: { value: "synthetic-password" } });
+  fireEvent.click(
+    screen.getByRole("button", { name: messages.accountEmails.remove }),
+  );
+  expect(mocks.stepUpMutate).toHaveBeenLastCalledWith({
+    operation: "manage_secondary_email",
+    currentPassword: "synthetic-password",
+  });
+  await act(async () => {
+    mocks.stepUpOnSuccess?.({ sent: true, email: "p***@example.test" });
+  });
+  const removeStepUpBox = screen.getByRole<HTMLInputElement>("textbox", {
+    name: (name) => name.startsWith(messages.codes.emailLabel),
+  });
+  fireEvent.change(removeStepUpBox, { target: { value: "778899" } });
+  fireEvent.click(
+    screen.getByRole("button", { name: messages.accountEmails.stepUpConfirm }),
+  );
+  expect(mocks.manage).toHaveBeenLastCalledWith({
+    email: "secondary@example.test",
+    currentPassword: "synthetic-password",
+    action: "remove",
+    stepUpCode: "778899",
+  });
+});
+
+it("freezes initiating controls, shows pending action/target, and hides mailbox verification during secondary-address resend step-up until cancelled", async () => {
+  mocks.meData = { twoFactorEnabled: true };
+  mocks.featuresData = { EMAIL_2FA: true };
+  view(<AccountEmails />);
+
+  const passwordInput = screen.getByLabelText<HTMLInputElement>(
+    messages.accountEmails.password,
+  );
+  const addInput = screen.getByLabelText<HTMLInputElement>(
+    messages.accountEmails.addLabel,
+  );
+  fireEvent.change(passwordInput, { target: { value: "synthetic-password" } });
+
+  // Open the mailbox-verification form for the pending secondary address.
+  fireEvent.click(
+    screen.getByRole("button", { name: messages.accountEmails.verify }),
+  );
+  expect(
+    screen.getByText(
+      messages.accountEmails.verifyAddress.replace(
+        "{email}",
+        "pending@example.test",
+      ),
+    ),
+  ).toBeTruthy();
+
+  // Click Resend code inside the mailbox-verification form -> triggers step-up.
+  fireEvent.click(
+    screen.getByRole("button", { name: messages.accountEmails.resend }),
+  );
+  expect(mocks.stepUpMutate).toHaveBeenCalledWith({
+    operation: "request_secondary_email",
+    currentPassword: "synthetic-password",
+  });
+
+  await act(async () => {
+    mocks.stepUpOnSuccess?.({ sent: true, email: "p***@example.test" });
+  });
+
+  // 1. Mailbox-verification form is hidden so only ONE code input and ONE Resend button exist.
+  expect(
+    screen.queryByText(
+      messages.accountEmails.verifyAddress.replace(
+        "{email}",
+        "pending@example.test",
+      ),
+    ),
+  ).toBeNull();
+  expect(
+    screen.getAllByRole("textbox", {
+      name: (name) => name.startsWith(messages.codes.emailLabel),
+    }),
+  ).toHaveLength(1);
+  expect(
+    screen.getAllByRole("button", { name: messages.accountEmails.resend }),
+  ).toHaveLength(1);
+
+  // 2. Step-up prompt displays the pending action and target email clearly.
+  expect(screen.getByText(/p\*\*\*@example\.test/)).toBeTruthy();
+  expect(
+    screen.getByText(
+      (_, element) =>
+        element?.tagName === "P" &&
+        element.textContent ===
+          `${messages.accountEmails.resend}: pending@example.test`,
+    ),
+  ).toBeTruthy();
+
+  // 3. Initiating controls are frozen so the user cannot mutate drafts to diverge from pending step-up.
+  expect(passwordInput.disabled).toBe(true);
+  expect(addInput.disabled).toBe(true);
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", {
+      name: messages.accountEmails.add,
+    }).disabled,
+  ).toBe(true);
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", {
+      name: messages.accountEmails.makePrimary,
+    }).disabled,
+  ).toBe(true);
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", {
+      name: messages.accountEmails.verify,
+    }).disabled,
+  ).toBe(true);
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", {
+      name: messages.accountEmails.remove,
+    }).disabled,
+  ).toBe(true);
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", {
+      name: messages.accountEmails.cancel,
+    }).disabled,
+  ).toBe(true);
+
+  // 4. Cancelling step-up unfreezes controls and restores the mailbox-verification form.
+  fireEvent.click(
+    screen.getByRole("button", { name: messages.uiPatterns.cancel }),
+  );
+  expect(passwordInput.disabled).toBe(false);
+  expect(addInput.disabled).toBe(false);
+  expect(
+    screen.getByText(
+      messages.accountEmails.verifyAddress.replace(
+        "{email}",
+        "pending@example.test",
+      ),
+    ),
+  ).toBeTruthy();
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", {
+      name: messages.accountEmails.makePrimary,
+    }).disabled,
+  ).toBe(false);
+});
+
+it("gates AccountEmails actions until me and features resolve and shows retry feedback when either fails", () => {
+  // 1. Unresolved me query blocks writes instead of assuming 2FA is disabled.
+  mocks.meData = undefined;
+  mocks.meFetching = true;
+  const rendered = view(<AccountEmails />);
+  expect(
+    screen.getAllByText(messages.participantRecovery.loading).length,
+  ).toBeGreaterThanOrEqual(1);
+  expect(
+    screen.getByLabelText<HTMLInputElement>(messages.accountEmails.password)
+      .disabled,
+  ).toBe(true);
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", {
+      name: messages.accountEmails.add,
+    }).disabled,
+  ).toBe(true);
+
+  // 2. Failed features query keeps controls disabled and offers Retry that refetches prerequisites.
+  mocks.meData = { twoFactorEnabled: true };
+  mocks.meFetching = false;
+  mocks.featuresData = undefined;
+  mocks.featuresError = { message: "Feature flags failed" };
+  rendered.rerender(
+    <NextIntlClientProvider
+      locale="en"
+      messages={messages}
+      timeZone="Asia/Shanghai"
+    >
+      <AccountEmails />
+    </NextIntlClientProvider>,
+  );
+  expect(
+    screen.getAllByText(messages.participantRecovery.loadFailed).length,
+  ).toBeGreaterThanOrEqual(1);
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", {
+      name: messages.accountEmails.add,
+    }).disabled,
+  ).toBe(true);
+  fireEvent.click(
+    screen.getAllByRole("button", { name: messages.uiPatterns.retry })[0]!,
+  );
+  expect(mocks.emailRefetch).toHaveBeenCalled();
+  expect(mocks.meRefetch).toHaveBeenCalled();
+  expect(mocks.featuresRefetch).toHaveBeenCalled();
+});
+
+it("disables the step-up code input and ignores edits while a secondary-email write is pending", () => {
+  mocks.meData = { twoFactorEnabled: true };
+  mocks.featuresData = { EMAIL_2FA: true };
+  const rendered = view(<AccountEmails />);
+
+  fireEvent.change(screen.getByLabelText(messages.accountEmails.password), {
+    target: { value: "correct-horse-battery" },
+  });
+  fireEvent.change(screen.getByLabelText(messages.accountEmails.addLabel), {
+    target: { value: "busy@example.test" },
+  });
+  fireEvent.click(
+    screen.getByRole("button", { name: messages.accountEmails.add }),
+  );
+  act(() => {
+    mocks.stepUpOnSuccess?.({ sent: true, email: "primary@example.test" });
+  });
+
+  const codeInput = screen.getByPlaceholderText<HTMLInputElement>("XXXXXX");
+  expect(codeInput.disabled).toBe(false);
+  fireEvent.change(codeInput, { target: { value: "123456" } });
+  expect(codeInput.value).toBe("123456");
+
+  // Simulate an in-flight secondary-email write: input must become disabled and
+  // programmatic changes must not call reset() or mutate the draft.
+  mocks.requestPending = true;
+  mocks.stepUpReset.mockClear();
+  mocks.requestReset.mockClear();
+  mocks.manageReset.mockClear();
+  rendered.rerender(
+    <NextIntlClientProvider
+      locale="en"
+      messages={messages}
+      timeZone="Asia/Shanghai"
+    >
+      <AccountEmails />
+    </NextIntlClientProvider>,
+  );
+
+  const disabledInput = screen.getByPlaceholderText<HTMLInputElement>("XXXXXX");
+  expect(disabledInput.disabled).toBe(true);
+  fireEvent.change(disabledInput, { target: { value: "999999" } });
+  expect(disabledInput.value).toBe("123456");
+  expect(mocks.stepUpReset).not.toHaveBeenCalled();
+  expect(mocks.requestReset).not.toHaveBeenCalled();
+  expect(mocks.manageReset).not.toHaveBeenCalled();
 });

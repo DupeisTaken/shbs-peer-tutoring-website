@@ -17,11 +17,14 @@ import {
 } from "~/server/auth/credentials";
 import { maskEmail } from "~/server/auth/mask";
 import {
-  PENDING_2FA_COOKIE,
+  HOST_PENDING_2FA_COOKIE,
+  LEGACY_PENDING_2FA_COOKIE,
   PENDING_2FA_MAX_LIFETIME_MS,
   PENDING_2FA_MAX_RESENDS,
   parsePendingTwoFactorCookie,
+  pendingTwoFactorCookieName,
   pendingTwoFactorCookieOptions,
+  readPendingTwoFactorFromCookies,
   serializePendingTwoFactorCookie,
 } from "~/server/auth/pending-two-factor";
 import {
@@ -34,10 +37,60 @@ import { peekRateLimit, rateLimit } from "~/server/rate-limit";
 import { withInFlightRequest } from "~/server/shutdown";
 import { returnDestination } from "~/lib/return-destination";
 
-const TWO_FACTOR_RESEND_COOLDOWN_MS = 30_000;
-const TWO_FACTOR_RESEND_IP_MAX = 30;
-const TWO_FACTOR_RESEND_IP_WINDOW_MS = 15 * 60_000;
+const TWO_FACTOR_SEND_COOLDOWN_MS = 30_000;
+const TWO_FACTOR_SEND_USER_MAX = 6;
+const TWO_FACTOR_SEND_IP_MAX = 30;
+const TWO_FACTOR_SEND_WINDOW_MS = 15 * 60_000;
 const SIGNIN_LOOKUP_GLOBAL_MAX = 3_000;
+
+function twoFactorCooldownKey(userId: string): string {
+  return `signin-2fa-send:cooldown:user:${userId}`;
+}
+
+function twoFactorUserBudgetKey(userId: string): string {
+  return `signin-2fa-send:user:${userId}`;
+}
+
+function twoFactorIpBudgetKey(ip: string): string {
+  return `signin-2fa-send:ip:${ip}`;
+}
+
+function checkTwoFactorSendAllowance(userId: string, ip: string) {
+  const ipLimit = rateLimit(twoFactorIpBudgetKey(ip), {
+    max: TWO_FACTOR_SEND_IP_MAX,
+    windowMs: TWO_FACTOR_SEND_WINDOW_MS,
+  });
+  if (!ipLimit.ok) {
+    return { ok: false as const, reason: "budget" as const, retryAfterMs: ipLimit.retryAfterMs };
+  }
+  const userBudget = peekRateLimit(twoFactorUserBudgetKey(userId), {
+    max: TWO_FACTOR_SEND_USER_MAX,
+    windowMs: TWO_FACTOR_SEND_WINDOW_MS,
+  });
+  if (!userBudget.ok) {
+    return { ok: false as const, reason: "budget" as const, retryAfterMs: userBudget.retryAfterMs };
+  }
+  const cooldown = peekRateLimit(twoFactorCooldownKey(userId), {
+    max: 1,
+    windowMs: TWO_FACTOR_SEND_COOLDOWN_MS,
+  });
+  if (!cooldown.ok) {
+    return { ok: false as const, reason: "cooldown" as const, retryAfterMs: cooldown.retryAfterMs };
+  }
+  return { ok: true as const };
+}
+
+/** Charge shared per-user cooldown and send budget ONLY after mail delivery succeeds so failed deliveries can recover immediately. */
+function recordTwoFactorSendSuccess(userId: string): void {
+  rateLimit(twoFactorCooldownKey(userId), {
+    max: 1,
+    windowMs: TWO_FACTOR_SEND_COOLDOWN_MS,
+  });
+  rateLimit(twoFactorUserBudgetKey(userId), {
+    max: TWO_FACTOR_SEND_USER_MAX,
+    windowMs: TWO_FACTOR_SEND_WINDOW_MS,
+  });
+}
 
 export type SignInState =
   | { step: "password"; error?: string }
@@ -56,11 +109,16 @@ async function clientIp(): Promise<string> {
 }
 
 async function clearPendingTwoFactorCookie(): Promise<void> {
-  (await cookies()).set(
-    PENDING_2FA_COOKIE,
-    "",
-    pendingTwoFactorCookieOptions(0),
-  );
+  const cookieStore = await cookies();
+  const clearOptions = pendingTwoFactorCookieOptions(0);
+  const activeName = pendingTwoFactorCookieName();
+  cookieStore.set(activeName, "", clearOptions);
+  if (
+    activeName === HOST_PENDING_2FA_COOKIE &&
+    cookieStore.get(LEGACY_PENDING_2FA_COOKIE)
+  ) {
+    cookieStore.set(LEGACY_PENDING_2FA_COOKIE, "", clearOptions);
+  }
 }
 
 /**
@@ -96,7 +154,7 @@ async function runSignInAction(
   if (step === "resend") {
     const cookieStore = await cookies();
     const pending = parsePendingTwoFactorCookie(
-      cookieStore.get(PENDING_2FA_COOKIE)?.value,
+      readPendingTwoFactorFromCookies(cookieStore),
     );
     if (!pending) {
       await clearPendingTwoFactorCookie();
@@ -121,19 +179,6 @@ async function runSignInAction(
     }
 
     const ip = await clientIp();
-    const ipLimit = rateLimit(`signin-2fa-resend:ip:${ip}`, {
-      max: TWO_FACTOR_RESEND_IP_MAX,
-      windowMs: TWO_FACTOR_RESEND_IP_WINDOW_MS,
-    });
-    if (!ipLimit.ok) {
-      return {
-        step: "code",
-        email: prevEmail,
-        error: await authError("tooManyAttempts"),
-        resendsRemaining,
-      };
-    }
-
     const features = await getFeatures(db);
     if (!features.EMAIL_2FA) {
       await clearPendingTwoFactorCookie();
@@ -151,21 +196,26 @@ async function runSignInAction(
       };
     }
 
-    const cooldown = rateLimit(`signin-2fa-resend:user:${pending.userId}`, {
-      max: 1,
-      windowMs: TWO_FACTOR_RESEND_COOLDOWN_MS,
-    });
-    if (!cooldown.ok) {
+    const allowance = checkTwoFactorSendAllowance(pending.userId, ip);
+    if (!allowance.ok) {
+      if (allowance.reason === "cooldown") {
+        return {
+          step: "code",
+          email: prevEmail,
+          error: await authError("twoFactor.resendCooldownError"),
+          resendsRemaining,
+          resendCooldownSeconds: Math.max(
+            1,
+            Math.ceil(allowance.retryAfterMs / 1000),
+          ),
+          resendToken: Date.now(),
+        };
+      }
       return {
         step: "code",
         email: prevEmail,
-        error: await authError("twoFactor.resendCooldownError"),
+        error: await authError("tooManyAttempts"),
         resendsRemaining,
-        resendCooldownSeconds: Math.max(
-          1,
-          Math.ceil(cooldown.retryAfterMs / 1000),
-        ),
-        resendToken: Date.now(),
       };
     }
 
@@ -180,6 +230,7 @@ async function runSignInAction(
           ),
         },
       );
+      recordTwoFactorSendSuccess(pending.userId);
       const nextResendCount = pending.resendCount + 1;
       const now = Date.now();
       const maxAgeSeconds = Math.max(
@@ -187,7 +238,7 @@ async function runSignInAction(
         Math.ceil((expiresAt.getTime() - now) / 1000),
       );
       cookieStore.set(
-        PENDING_2FA_COOKIE,
+        pendingTwoFactorCookieName(),
         serializePendingTwoFactorCookie({
           userId: pending.userId,
           sessionVersion: pending.sessionVersion,
@@ -206,7 +257,7 @@ async function runSignInAction(
           0,
           PENDING_2FA_MAX_RESENDS - nextResendCount,
         ),
-        resendCooldownSeconds: Math.ceil(TWO_FACTOR_RESEND_COOLDOWN_MS / 1000),
+        resendCooldownSeconds: Math.ceil(TWO_FACTOR_SEND_COOLDOWN_MS / 1000),
         resendToken: now,
       };
     } catch (error) {
@@ -227,7 +278,7 @@ async function runSignInAction(
   if (step === "code") {
     const cookieStore = await cookies();
     const pending = parsePendingTwoFactorCookie(
-      cookieStore.get(PENDING_2FA_COOKIE)?.value,
+      readPendingTwoFactorFromCookies(cookieStore),
     );
     if (!pending) {
       await clearPendingTwoFactorCookie();
@@ -331,6 +382,17 @@ async function runSignInAction(
           error: await authError("twoFactor.unavailable"),
         };
       }
+      const allowance = checkTwoFactorSendAllowance(verified.user.id, ip);
+      if (!allowance.ok) {
+        return {
+          step: "password",
+          error: await authError(
+            allowance.reason === "cooldown"
+              ? "twoFactor.resendCooldownError"
+              : "tooManyAttempts",
+          ),
+        };
+      }
       try {
         const now = Date.now();
         const { email, codeRowId, expiresAt } = await issueLoginCode(
@@ -340,12 +402,13 @@ async function runSignInAction(
             maxExpiresAt: new Date(now + PENDING_2FA_MAX_LIFETIME_MS),
           },
         );
+        recordTwoFactorSendSuccess(verified.user.id);
         const maxAgeSeconds = Math.max(
           1,
           Math.ceil((expiresAt.getTime() - now) / 1000),
         );
         (await cookies()).set(
-          PENDING_2FA_COOKIE,
+          pendingTwoFactorCookieName(),
           serializePendingTwoFactorCookie({
             userId: verified.user.id,
             sessionVersion: verified.user.sessionVersion,

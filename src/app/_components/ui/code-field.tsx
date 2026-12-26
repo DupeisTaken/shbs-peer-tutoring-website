@@ -40,7 +40,7 @@ export function CodeInput({
     purpose === "invitation" || textKeyboard || /[A-Z]/i.test(code)
       ? "text"
       : "numeric";
-  const positions = purpose === "invitation" ? 5 : 4;
+  const positions = purpose === "invitation" ? 5 : 6;
   const update = (raw: string) => {
     // Do not reinterpret digit 1 while a partially typed legacy code grows.
     const next = normalizeRegCodeDraft(raw, true);
@@ -72,7 +72,7 @@ export function CodeInput({
         spellCheck={false}
         required={required}
         placeholder={"X".repeat(positions)}
-        minLength={positions}
+        minLength={purpose === "invitation" ? 5 : 4}
         pattern={
           purpose === "email"
             ? EMAIL_CODE_PATTERN

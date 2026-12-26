@@ -639,7 +639,7 @@
       "title": "Verification Code",
       "sent": "We emailed a sign-in code to {email}.",
       "code": "Email verification code",
-      "help": "Enter 4 digits from your email. Previously issued codes are still accepted.",
+      "help": "Enter 6 digits from your email. Previously issued codes are still accepted.",
       "verify": "Verify and Sign In",
       "verifying": "Verifying…",
       "invalid": "That code is incorrect or expired. Request a new sign-in code.",
@@ -662,7 +662,13 @@
         "refreshFailed": "Two-factor settings could not be refreshed. Your password draft is kept; try again before saving.",
         "refreshing": "Refreshing two-factor settings…",
         "accessDenied": "Two-factor settings are unavailable.",
-        "savedRefreshFailed": "Saved, but two-factor settings could not refresh. Try refreshing."
+        "savedRefreshFailed": "Saved, but two-factor settings could not refresh. Try refreshing.",
+        "stepUpSent": "We emailed a verification code to {email}. Enter it below to disable two-factor authentication.",
+        "confirmDisable": "Verify and Disable 2FA",
+        "resendCode": "Resend Code",
+        "sendingCode": "Sending code…",
+        "savedReauth": "Two-factor settings updated. For security, your active sessions were signed out. Sign in again to continue.",
+        "signInAgain": "Sign In Again"
       },
       "resend": "Resend Code",
       "resendCooldown": "Resend Code ({seconds}s)",
@@ -706,7 +712,10 @@
       "errors": {
         "invalidLink": "This reset link is invalid or has expired.",
         "mismatch": "Passwords do not match.",
-        "rateLimited": "Too many attempts. Please wait a few minutes and try again."
+        "rateLimited": "Too many attempts. Please wait a few minutes and try again.",
+        "passwordTooCommon": "Choose a less common password.",
+        "passwordMatchesIdentity": "Password cannot match your email address or username.",
+        "passwordPolicy": "Choose a stronger password."
       }
     },
     "onboarding": {
@@ -3202,7 +3211,7 @@
       "lookupHint": "Use the email from your original application. We will verify it before showing your review status.",
       "sendCode": "Send verification code",
       "sent": "We emailed a verification code to {email}.",
-      "verifyHint": "Enter the four-digit code. Email verification submits a new application for review; it does not grant crew access.",
+      "verifyHint": "Enter the 6-digit code. Email verification submits a new application for review; it does not grant crew access.",
       "emailCode": "Email verification code",
       "verify": "Verify email",
       "resend": "Resend code",
@@ -3542,7 +3551,11 @@
     "success": "Your email has been changed.",
     "sentTo": "Enter the verification code sent to {email}.",
     "changeAddress": "Use another email",
-    "savedRefreshFailed": "Email changed, but account details could not refresh. Try refreshing."
+    "savedRefreshFailed": "Email changed, but account details could not refresh. Try refreshing.",
+    "stepUpSent": "We emailed a security verification code to {email}. Enter it below to continue changing your email.",
+    "stepUpConfirm": "Verify and Send Email Code",
+    "resendStepUp": "Resend Code",
+    "sendingCode": "Sending code…"
   },
   "profileCorrection": {
     "edit": "Edit Details",
@@ -3769,7 +3782,7 @@
     "emailLabel": "Email for Sign In",
     "emailHelp": "Use an email you can check. We will send your account setup link here, and you will use this email to sign in.",
     "savedTitle": "Request saved — verify your email to continue",
-    "savedBody": "Enter the four-digit email verification code for {email}.",
+    "savedBody": "Enter the 6-digit email verification code for {email}.",
     "mailFailed": "Your request is saved, but we could not send the verification email. Try resending below; your original submission time is unchanged.",
     "resend": "Resend verification email",
     "resent": "If an open request exists, a new verification email has been sent. Your original submission time is unchanged.",
@@ -5713,7 +5726,9 @@
     "verifiedNotice": "Email verified. You can now use it to sign in, recover this account, or make it primary.",
     "saved": "Email settings saved.",
     "optional": "Secondary emails are optional. Your primary email is enough to set up and use your account.",
-    "bindingDisabled": "Secondary-email binding is disabled by the program administrator. Existing addresses remain available for sign-in, recovery, promotion or removal; new addresses cannot be added or verified here."
+    "bindingDisabled": "Secondary-email binding is disabled by the program administrator. Existing addresses remain available for sign-in, recovery, promotion or removal; new addresses cannot be added or verified here.",
+    "stepUpSent": "We emailed a security verification code to {email}. Enter it below to confirm this email change.",
+    "stepUpConfirm": "Verify and Continue"
   },
   "emailPreferences": {
     "language": "Email language",
@@ -6389,7 +6404,7 @@
     "recordId": "Record ID: {id}",
     "scrollHint": "Scroll the table sideways to view all columns.",
     "createAccount": "Create History-Only Account",
-    "accountSetupHelp": "Enter your invited email to receive a 4-digit verification code, then choose a password on the next step. Your name comes from the historical record.",
+    "accountSetupHelp": "Enter your invited email to receive a 6-digit verification code, then choose a password on the next step. Your name comes from the historical record.",
     "accountConfirm": "I am the intended recipient. I understand this creates an account to view my past records and does not enroll me in current tutoring.",
     "accountReady": "Your login is ready",
     "accountReadyHelp": "Sign in with your verified email and password, then review and claim the invited record. If this page was closed after setup, sign in with the same account; do not create another login.",
@@ -8131,7 +8146,7 @@
     "invitationLabel": "Invitation code",
     "emailLabel": "Email verification code",
     "invitationHelp": "Enter 5 letters and numbers. Previously issued codes are still accepted.",
-    "emailHelp": "Enter 4 digits from your email. Previously issued codes are still accepted.",
+    "emailHelp": "Enter 6 digits from your email. Previously issued codes are still accepted.",
     "lettersKeyboard": "Enter a code with letters",
     "numericKeyboard": "Use numeric keypad"
   },
@@ -9539,7 +9554,7 @@
     "selectAtLeastOneSlot": "Select at least one time slot.",
     "agreePolicy": "Read and agree to the policy before submitting.",
     "enterSignature": "Enter your name to sign.",
-    "enterCode": "Enter the 4-character verification code.",
+    "enterCode": "Enter the 6-digit verification code.",
     "enterInvitationCode": "Enter your invitation code.",
     "enterPassword": "Enter your password.",
     "passwordMinLength": "Use at least {min} characters.",

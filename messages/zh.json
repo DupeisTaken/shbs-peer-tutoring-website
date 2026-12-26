@@ -639,7 +639,7 @@
       "title": "验证码",
       "sent": "我们已向 {email} 发送了登录验证码。",
       "code": "电子邮箱验证码",
-      "help": "请输入邮件中的 4 位数字。之前签发的旧格式代码仍可使用。",
+      "help": "请输入邮件中的 6 位数字。之前签发的旧格式代码仍可使用。",
       "verify": "验证并登录",
       "verifying": "正在验证…",
       "invalid": "验证码错误或已过期，请重新获取。",
@@ -662,7 +662,13 @@
         "refreshFailed": "无法刷新双重验证设置。已保留输入的密码，请重试后再保存。",
         "refreshing": "正在刷新双重验证设置…",
         "accessDenied": "无法访问双重验证设置。",
-        "savedRefreshFailed": "已保存，但双重验证设置未能刷新，请重试刷新。"
+        "savedRefreshFailed": "已保存，但双重验证设置未能刷新，请重试刷新。",
+        "stepUpSent": "我们已向 {email} 发送了验证码。请在下方输入以关闭双重验证。",
+        "confirmDisable": "验证并关闭双重验证",
+        "resendCode": "重新发送验证码",
+        "sendingCode": "正在发送验证码…",
+        "savedReauth": "双重验证设置已更新。为保障账号安全，你的所有活跃会话均已退出。请重新登录以继续。",
+        "signInAgain": "重新登录"
       },
       "resend": "重新发送验证码",
       "resendCooldown": "重新发送验证码（{seconds} 秒）",
@@ -706,7 +712,10 @@
       "errors": {
         "invalidLink": "此重置链接无效或已过期。",
         "mismatch": "两次输入的密码不一致。",
-        "rateLimited": "尝试次数过多，请稍等几分钟后再试。"
+        "rateLimited": "尝试次数过多，请稍等几分钟后再试。",
+        "passwordTooCommon": "请设置更不容易被猜到的密码。",
+        "passwordMatchesIdentity": "密码不能与你的邮箱地址或用户名相同。",
+        "passwordPolicy": "请设置更强的密码。"
       }
     },
     "onboarding": {
@@ -3202,7 +3211,7 @@
       "lookupHint": "请输入原申请使用的邮箱。验证邮箱后，你才能查看审核状态。",
       "sendCode": "发送验证码",
       "sent": "我们已向 {email} 发送了验证码。",
-      "verifyHint": "请输入四位数字验证码。邮箱验证会将新申请提交给管理员审核，不会直接授予巡查队权限。",
+      "verifyHint": "请输入 6 位数字验证码。邮箱验证会将新申请提交给管理员审核，不会直接授予巡查队权限。",
       "emailCode": "电子邮箱验证码",
       "verify": "验证邮箱",
       "resend": "重新发送验证码",
@@ -3542,7 +3551,11 @@
     "success": "邮箱已更改。",
     "sentTo": "请输入发送至 {email} 的验证码。",
     "changeAddress": "更换其他邮箱",
-    "savedRefreshFailed": "邮箱已更改，但账号信息未能刷新，请重试刷新。"
+    "savedRefreshFailed": "邮箱已更改，但账号信息未能刷新，请重试刷新。",
+    "stepUpSent": "我们已向 {email} 发送了安全验证码。请在下方输入以继续更改邮箱。",
+    "stepUpConfirm": "验证并发送新邮箱验证码",
+    "resendStepUp": "重新发送验证码",
+    "sendingCode": "正在发送验证码…"
   },
   "profileCorrection": {
     "edit": "编辑详情",
@@ -3769,7 +3782,7 @@
     "emailLabel": "登录邮箱",
     "emailHelp": "请填写你能查收邮件的邮箱。我们会发送账号设置链接，你也将使用此邮箱登录。",
     "savedTitle": "申请已保存，请验证邮箱以继续",
-    "savedBody": "请输入 {email} 对应的 4 位邮箱验证码。",
+    "savedBody": "请输入 {email} 对应的 6 位邮箱验证码。",
     "mailFailed": "申请已保存，但验证邮件未能发送。请在下方重发，原提交时间不会改变。",
     "resend": "重新发送验证邮件",
     "resent": "如有待验证的申请，新的验证邮件已发送。原提交时间不会改变。",
@@ -5713,7 +5726,9 @@
     "verifiedNotice": "邮箱已验证。现在可用于登录、找回账号或设为主邮箱。",
     "saved": "邮箱设置已保存。",
     "optional": "备用邮箱为可选项。仅使用主邮箱即可完成账号设置并使用网站。",
-    "bindingDisabled": "项目管理员已关闭备用邮箱绑定。现有邮箱仍可用于登录、找回账号、设为主邮箱或移除；无法在此添加或验证新邮箱。"
+    "bindingDisabled": "项目管理员已关闭备用邮箱绑定。现有邮箱仍可用于登录、找回账号、设为主邮箱或移除；无法在此添加或验证新邮箱。",
+    "stepUpSent": "我们已向 {email} 发送了安全验证码。请在下方输入以确认本次邮箱操作。",
+    "stepUpConfirm": "验证并继续"
   },
   "emailPreferences": {
     "language": "邮件语言",
@@ -6389,7 +6404,7 @@
     "recordId": "记录编号：{id}",
     "scrollHint": "左右滑动表格可查看所有列。",
     "createAccount": "创建仅供历史记录访问的账号",
-    "accountSetupHelp": "输入受邀邮箱获取 4 位验证码，随后设置登录密码。姓名沿用历史记录中的姓名。",
+    "accountSetupHelp": "输入受邀邮箱获取 6 位验证码，随后设置登录密码。姓名沿用历史记录中的姓名。",
     "accountConfirm": "我确认自己是收件人，并了解此操作仅创建用于查看历史记录的账号，不会报名当前辅导。",
     "accountReady": "登录账号已准备就绪",
     "accountReadyHelp": "请使用已验证邮箱和密码登录，再核对并关联受邀记录。如设置后关闭了页面，请使用同一账号登录，不要重复创建账号。",
@@ -8131,7 +8146,7 @@
     "invitationLabel": "邀请码",
     "emailLabel": "电子邮箱验证码",
     "invitationHelp": "请输入由字母和数字组成的 5 位代码。之前签发的旧格式代码仍可使用。",
-    "emailHelp": "请输入邮件中的 4 位数字。之前签发的旧格式代码仍可使用。",
+    "emailHelp": "请输入邮件中的 6 位数字。之前签发的旧格式代码仍可使用。",
     "lettersKeyboard": "输入包含字母的代码",
     "numericKeyboard": "使用数字键盘"
   },
@@ -9539,7 +9554,7 @@
     "selectAtLeastOneSlot": "请至少选择一个时间段。",
     "agreePolicy": "提交前请先阅读并同意政策。",
     "enterSignature": "请输入你的姓名作为签名。",
-    "enterCode": "请输入 4 位验证码。",
+    "enterCode": "请输入 6 位验证码。",
     "enterInvitationCode": "请输入邀请码。",
     "enterPassword": "请输入密码。",
     "passwordMinLength": "至少需要 {min} 个字符。",

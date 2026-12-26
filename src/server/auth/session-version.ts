@@ -15,7 +15,21 @@ export interface ScheduleEventsAccessAccount {
   emailVerifiedAt: Date | null;
   role: string;
   schoolDeparture?: { reason: string | null } | null;
+  tutorId?: string | null;
+  tutorAccessRevoked?: boolean;
+  tuteeMember?: boolean;
 }
+
+export interface ScheduleEventsSessionResult {
+  status: ScheduleEventsAccessStatus;
+  isStaff: boolean;
+}
+
+export type SessionCurrentCheckResult =
+  | { current: true }
+  | { current: false; reason: "stale_version" | "invalid" };
+
+const STAFF_ROLES = new Set(["HEAD", "ADMIN", "COORDINATOR"]);
 
 export interface ScheduleEventsAccessToken {
   sub?: string;
@@ -76,26 +90,39 @@ export function evaluateScheduleEventsAccess(
   ) {
     return "forbidden";
   }
+  const hasEntitlementFields =
+    user.tutorId !== undefined ||
+    user.tutorAccessRevoked !== undefined ||
+    user.tuteeMember !== undefined;
+  if (hasEntitlementFields) {
+    const isStaff = STAFF_ROLES.has(user.role);
+    const hasActiveTutor =
+      Boolean(user.tutorId) && user.tutorAccessRevoked !== true;
+    const hasTutee = user.tuteeMember === true;
+    if (!isStaff && !hasActiveTutor && !hasTutee) {
+      return "forbidden";
+    }
+  }
   return "ok";
 }
 
 /** Never cache this check; SSE connect and periodic revalidation read live DB state. */
-export async function checkScheduleEventsSession(
+export async function resolveScheduleEventsSession(
   db: Pick<DomainDb, "user">,
   token: ScheduleEventsAccessToken,
   options?: { requireSessionVersion?: boolean },
-): Promise<ScheduleEventsAccessStatus> {
+): Promise<ScheduleEventsSessionResult> {
   const requireSessionVersion = options?.requireSessionVersion ?? true;
-  if (!token.sub) return "unauthorized";
+  if (!token.sub) return { status: "unauthorized", isStaff: false };
   if (requireSessionVersion && !Number.isSafeInteger(token.sessionVersion)) {
-    return "unauthorized";
+    return { status: "unauthorized", isStaff: false };
   }
   if (
     !requireSessionVersion &&
     token.sessionVersion !== undefined &&
     !Number.isSafeInteger(token.sessionVersion)
   ) {
-    return "unauthorized";
+    return { status: "unauthorized", isStaff: false };
   }
   const expectedHistoryRevision =
     token.historyAccessRevision === undefined ? 0 : token.historyAccessRevision;
@@ -103,7 +130,7 @@ export async function checkScheduleEventsSession(
     !Number.isSafeInteger(expectedHistoryRevision) ||
     (expectedHistoryRevision as number) < 0
   ) {
-    return "unauthorized";
+    return { status: "unauthorized", isStaff: false };
   }
   const user = await db.user.findUnique({
     where: { id: token.sub },
@@ -116,10 +143,53 @@ export async function checkScheduleEventsSession(
       mustChangePassword: true,
       emailVerifiedAt: true,
       role: true,
+      tutorId: true,
+      tutorAccessRevoked: true,
+      tuteeMember: true,
       schoolDeparture: { select: { reason: true } },
     },
   });
-  return evaluateScheduleEventsAccess(user, token, options);
+  const status = evaluateScheduleEventsAccess(user, token, options);
+  return {
+    status,
+    isStaff: status === "ok" && Boolean(user && STAFF_ROLES.has(user.role)),
+  };
+}
+
+/** Never cache this check; SSE connect and periodic revalidation read live DB state. */
+export async function checkScheduleEventsSession(
+  db: Pick<DomainDb, "user">,
+  token: ScheduleEventsAccessToken,
+  options?: { requireSessionVersion?: boolean },
+): Promise<ScheduleEventsAccessStatus> {
+  const result = await resolveScheduleEventsSession(db, token, options);
+  return result.status;
+}
+
+/** Distinguish confirmed older `sessionVersion` generations from other invalid/missing states
+ * so `session-recovery.ts` may negatively cache strictly monotonic stale versions only. */
+export async function checkSessionCurrent(
+  db: Pick<DomainDb, "user">,
+  token: { sub?: string; sessionVersion?: unknown },
+): Promise<SessionCurrentCheckResult> {
+  if (!token.sub || !Number.isSafeInteger(token.sessionVersion)) {
+    return { current: false, reason: "invalid" };
+  }
+  const tokenVersion = token.sessionVersion as number;
+  const user = await db.user.findUnique({
+    where: { id: token.sub },
+    select: { sessionVersion: true, mergedIntoId: true, recoveryVoidedAt: true },
+  });
+  if (!user || user.mergedIntoId || user.recoveryVoidedAt) {
+    return { current: false, reason: "invalid" };
+  }
+  if (user.sessionVersion === tokenVersion) {
+    return { current: true };
+  }
+  if (user.sessionVersion > tokenVersion) {
+    return { current: false, reason: "stale_version" };
+  }
+  return { current: false, reason: "invalid" };
 }
 
 /** Both Auth.js and the HTTP cookie-cleanup boundary use the same fail-closed comparison.
@@ -128,9 +198,7 @@ export async function isSessionCurrent(
   db: Pick<DomainDb, "user">,
   token: { sub?: string; sessionVersion?: unknown },
 ): Promise<boolean> {
-  if (!token.sub || !Number.isSafeInteger(token.sessionVersion)) return false;
-  const user = await db.user.findUnique({ where: { id: token.sub }, select: { sessionVersion: true, mergedIntoId: true, recoveryVoidedAt: true } });
-  return !!user && !user.mergedIntoId && !user.recoveryVoidedAt && user.sessionVersion === token.sessionVersion;
+  return (await checkSessionCurrent(db, token)).current;
 }
 
 /** A verified current password authorizes exactly one password update. The conditional write

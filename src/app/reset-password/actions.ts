@@ -1,8 +1,10 @@
 "use server";
 
 import { headers } from "next/headers";
+import { TRPCError } from "@trpc/server";
 
 import { trustedClientIp } from "~/server/auth/client-ip";
+import { newPasswordPolicyError } from "~/server/auth/password";
 import { resetPassword } from "~/server/auth/password-reset";
 import { rateLimit } from "~/server/rate-limit";
 import { withInFlightRequest } from "~/server/shutdown";
@@ -12,7 +14,23 @@ export type ResetErrorCode =
   | "invalid-link"
   | "mismatch"
   | "password-length"
+  | "password-policy"
+  | "password-too-common"
+  | "password-matches-identity"
   | "rate-limited";
+
+function classifyPasswordPolicyError(message: string): ResetErrorCode {
+  if (message === "Choose a less common password.") {
+    return "password-too-common";
+  }
+  if (
+    message === "Password cannot match your email address." ||
+    message === "Password cannot match your username."
+  ) {
+    return "password-matches-identity";
+  }
+  return "password-policy";
+}
 
 export type ResetState =
   | { ok: true; username: string | null; email: string }
@@ -21,7 +39,7 @@ export type ResetState =
 
 const PASSWORD_RESET_TOKEN_RE = /^[a-f0-9]{64}$/i;
 const RESET_COMPLETE_WINDOW_MS = 15 * 60_000;
-const RESET_COMPLETE_MAX_PER_IP = 20;
+const RESET_COMPLETE_MAX_PER_IP = 60;
 const RESET_COMPLETE_MAX_GLOBAL = 120;
 
 /**
@@ -63,6 +81,13 @@ async function runResetPasswordAction(formData: FormData): Promise<ResetState> {
   }
   const passwordError = newPasswordLengthError(password);
   if (passwordError) return { error: passwordError, code: "password-length" };
+  const policyError = newPasswordPolicyError(password);
+  if (policyError) {
+    return {
+      error: policyError,
+      code: classifyPasswordPolicyError(policyError),
+    };
+  }
   if (password !== confirm) {
     return { error: "Passwords don't match.", code: "mismatch" };
   }
@@ -78,7 +103,18 @@ async function runResetPasswordAction(formData: FormData): Promise<ResetState> {
     };
   }
 
-  const result = await resetPassword(token, password);
+  let result: Awaited<ReturnType<typeof resetPassword>>;
+  try {
+    result = await resetPassword(token, password);
+  } catch (error) {
+    if (error instanceof TRPCError && error.code === "BAD_REQUEST") {
+      return {
+        error: error.message,
+        code: classifyPasswordPolicyError(error.message),
+      };
+    }
+    throw error;
+  }
   if (!result) {
     return {
       error: "This reset link is invalid or has expired.",

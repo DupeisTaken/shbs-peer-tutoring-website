@@ -14,6 +14,7 @@ import {
   type DomainDb,
 } from "~/server/transactions";
 import { maskEmail } from "./mask";
+import * as passwordModule from "./password";
 import { verifyPasswordConfirmationAsync } from "./password-confirmation";
 import { changeVerifiedPassword } from "./session-version";
 import { issueStepUpCode, verifyStepUpCode } from "./step-up";
@@ -138,6 +139,8 @@ export async function changeSelfPassword(
       const liveUser = await tx.user.findUniqueOrThrow({
         where: { id: userId },
         select: {
+          email: true,
+          username: true,
           emailVerifiedAt: true,
           mustChangePassword: true,
           suspendedAt: true,
@@ -163,6 +166,24 @@ export async function changeSelfPassword(
           message:
             "Confirm your email address and password before making account changes.",
         });
+      }
+      if (
+        Object.hasOwn(passwordModule, "newPasswordPolicyError") &&
+        typeof passwordModule.newPasswordPolicyError === "function"
+      ) {
+        const policyError = passwordModule.newPasswordPolicyError(
+          input.newPassword,
+          {
+            email: liveUser.email,
+            username: liveUser.username,
+          },
+        );
+        if (policyError) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: policyError,
+          });
+        }
       }
       // The program flag gates the emailed step-up code. With the feature off, a verified current
       // password is sufficient; with it on, a delivery outage fails closed below.

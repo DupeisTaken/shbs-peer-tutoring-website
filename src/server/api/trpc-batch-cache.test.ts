@@ -33,6 +33,7 @@ import {
   createTRPCContext,
   createTRPCRouter,
   protectedProcedure,
+  translationReviewerProcedure,
 } from "./trpc";
 
 const testRouter = createTRPCRouter({
@@ -40,6 +41,7 @@ const testRouter = createTRPCRouter({
   q2: activeTutorProcedure.query(({ ctx }) => ({ tutorId: ctx.session.tutorId })),
   q3: activeTutorProcedure.query(({ ctx }) => ({ tutorId: ctx.session.tutorId })),
   m1: protectedProcedure.mutation(({ ctx }) => ({ role: ctx.session.role })),
+  reviewList: translationReviewerProcedure.query(() => ({ ok: true })),
 });
 
 const createCaller = createCallerFactory(testRouter);
@@ -50,6 +52,7 @@ const activeAccount = {
   recoveryVoidedAt: null,
   emailVerifiedAt: new Date("2026-01-01T00:00:00Z"),
   mustChangePassword: false,
+  sessionVersion: 2,
   historyAccessRevision: 0,
   tutorId: "tutor-1",
   tutorAccessRevoked: false,
@@ -128,5 +131,57 @@ describe("tRPC per-request account & tutor batch deduplication", () => {
       ([arg]) => Boolean((arg as { select?: Record<string, boolean> }).select?.role),
     );
     expect(afterSecondRequest).toHaveLength(4);
+  });
+
+  it("rejects stale sessionVersion in protectedProcedure with UNAUTHORIZED", async () => {
+    mocks.auth.mockResolvedValue({
+      user: { id: "user-1", name: "Tutor One" },
+      role: "TUTOR",
+      tutorId: "tutor-1",
+      sessionVersion: 1,
+      historyAccessRevision: 0,
+    });
+    const ctx = await createTRPCContext({ headers: new Headers() });
+    await expect(createCaller(ctx).q1()).rejects.toMatchObject({
+      code: "UNAUTHORIZED",
+    });
+
+    mocks.auth.mockResolvedValue({
+      user: { id: "user-1", name: "Tutor One" },
+      role: "TUTOR",
+      tutorId: "tutor-1",
+      sessionVersion: 2,
+      historyAccessRevision: 0,
+    });
+    const ctxCurrent = await createTRPCContext({ headers: new Headers() });
+    await expect(createCaller(ctxCurrent).q1()).resolves.toEqual({
+      role: "TUTOR",
+    });
+  });
+
+  it("excludes VIEWER from translationReviewerProcedure even if canTranslate is true", async () => {
+    mocks.auth.mockResolvedValue({
+      user: { id: "viewer-1", name: "Viewer" },
+      role: "VIEWER",
+      tutorId: null,
+      sessionVersion: 2,
+      historyAccessRevision: 0,
+    });
+    mocks.userFindUnique.mockImplementation(
+      async (args: { select?: Record<string, boolean> }) => {
+        if (args.select && "role" in args.select) {
+          return { ...activeAccount, role: "VIEWER", canTranslate: true };
+        }
+        return {
+          historyAccessRevision: 0,
+          mergedIntoId: null,
+          recoveryVoidedAt: null,
+        };
+      },
+    );
+    const ctx = await createTRPCContext({ headers: new Headers() });
+    await expect(createCaller(ctx).reviewList()).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
   });
 });

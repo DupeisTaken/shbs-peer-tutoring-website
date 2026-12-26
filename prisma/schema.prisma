@@ -84,8 +84,10 @@ model User {
 
   /// scrypt password hash (see src/server/auth/password.ts). Null until a password is set.
   passwordHash String?
-  /// Database-maintained credential generation. Password writes revoke every earlier JWT.
+  /// Database-maintained credential generation. Password, 2FA, and revocation writes revoke earlier JWTs.
   sessionVersion Int @default(0)
+  /// Server-owned timestamp bumped by explicit sign-out-all actions; triggers sessionVersion increment.
+  sessionRevokedAt DateTime?
   /// Server-owned epoch for reviewed private-history access changes.
   historyAccessRevision Int @default(0)
   /// Admission-only credentials were voided. Password/reset writers cannot revive this login.
@@ -759,6 +761,9 @@ model AccountInvitation {
   accountId String?
   sessionVersion Int?
   loginUsedAt DateTime?
+  /// Server-recorded timestamp set only when this invitation created initial credentials for a
+  /// brand-new or previously passwordless account; gates passwordless post-setup sign-in.
+  createdCredentialsAt DateTime?
   completedAt DateTime?
   completedUserId String?
   receipt Json?
@@ -1817,6 +1822,8 @@ model EmailVerificationCode {
 model PasswordResetToken {
   /// Bind the grant to the address proved by the emailed link.
   targetEmail String?
+  /// Explicit token purpose ("RESET" vs "SETUP") so supersession never infers intent from TTL.
+  purpose    String    @default("RESET")
   id         String    @id @default(cuid())
   userId     String
   user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -3495,6 +3502,7 @@ model SignupLease {
  slot String @id
  owner String
  expiresAt DateTime
+ @@index([expiresAt])
 }
 
 model CaptchaProof {

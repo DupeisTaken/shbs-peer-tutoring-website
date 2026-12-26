@@ -615,6 +615,12 @@ export const interviewManagementRouter = createTRPCRouter({
           reviewInterviewCompletion(before, service, input) === "EXACT_RECEIPT"
         )
           return { ok: true };
+        if (!["HEAD", "ADMIN"].includes(actor.role)) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: "Only Admin or Head may record or modify interview hours.",
+          });
+        }
         // The same source-owned write is used by immediate chair approval.
         await writeInterviewCompletion(
           tx,

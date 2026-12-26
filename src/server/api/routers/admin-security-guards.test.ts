@@ -355,4 +355,143 @@ describe("admin router security guards (#1065, #1066, #1061)", () => {
       expect(mocks.sendEmailWithReceipt).not.toHaveBeenCalled();
     },
   );
+
+  it("enforces Pillar 5 input bounds on createAdjustment, subjects, rooms, and subject levels", async () => {
+    const actorId = `admin-${randomUUID()}`;
+    mocks.findUniqueUser.mockResolvedValue(
+      makeAccount({ id: actorId, role: "ADMIN" }),
+    );
+    const admin = caller(actorId, "ADMIN");
+    await expect(
+      admin.admin.createAdjustment({
+        tutorId: "cl00000000000000000000001",
+        month: "2026-10",
+        type: "EXTRA",
+        amount: 201,
+      }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(
+      admin.admin.createAdjustment({
+        tutorId: "cl00000000000000000000001",
+        month: "2026-10",
+        type: "EXTRA",
+        amount: Number.POSITIVE_INFINITY,
+      }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(
+      admin.admin.createSubject({ name: "a".repeat(121) }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(
+      admin.admin.importSubjects({
+        subjects: [{ name: "a".repeat(121) }],
+      }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(
+      admin.admin.createRoom({ name: "r".repeat(121) }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(
+      admin.admin.updateRoom({
+        id: "cl00000000000000000000001",
+        name: "r".repeat(121),
+      }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(
+      admin.admin.createSubjectLevel({ name: "Honors", rank: 100_001 }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    const updateSubjectParser = (
+      router._def.procedures as unknown as Record<
+        string,
+        { _def: { inputs: Array<{ safeParse: (v: unknown) => { success: boolean } }> } }
+      >
+    )["admin.updateSubject"]!._def.inputs[0]!;
+    expect(
+      updateSubjectParser.safeParse({
+        id: "cl00000000000000000000001",
+        name: "a".repeat(161),
+        active: true,
+      }).success,
+    ).toBe(false);
+    const updateSubjectLevelParser = (
+      router._def.procedures as unknown as Record<
+        string,
+        { _def: { inputs: Array<{ safeParse: (v: unknown) => { success: boolean } }> } }
+      >
+    )["admin.updateSubjectLevel"]!._def.inputs[0]!;
+    expect(
+      updateSubjectLevelParser.safeParse({
+        id: "cl00000000000000000000001",
+        rank: -100_001,
+      }).success,
+    ).toBe(false);
+  });
+
+  it("blocks non-HEAD ADMIN from mutating HEAD via setCrewStatus, updateAccountProfile, and setUserCanTutor", async () => {
+    const actorId = `admin-${randomUUID()}`;
+    mocks.findUniqueUser.mockImplementation(
+      async (args: { where: { id: string } }) => {
+        if (args.where.id === TARGET_ID) {
+          return makeAccount({ id: TARGET_ID, role: "HEAD" });
+        }
+        return makeAccount({ id: actorId, role: "ADMIN" });
+      },
+    );
+    mocks.findUniqueOrThrowUser.mockResolvedValue(
+      makeAccount({ id: TARGET_ID, role: "HEAD" }),
+    );
+    const admin = caller(actorId, "ADMIN");
+    await expect(
+      admin.admin.setCrewStatus({ userId: TARGET_ID, status: "INACTIVE" }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(
+      admin.admin.updateAccountProfile({
+        userId: TARGET_ID,
+        name: "Tampered Head",
+        alternativeNames: null,
+        expectedProfileVersion: 0,
+      }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(
+      admin.admin.setUserCanTutor({ userId: TARGET_ID, canTutor: false }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  it("enforces confirmPassword on admin.setMemberships even inside approvalScope replay", async () => {
+    const actorId = `admin-${randomUUID()}`;
+    const { approvalScope } = await import("~/server/db-scope");
+    mocks.verifyPasswordAsync.mockResolvedValue(false);
+    mocks.findUniqueUser.mockResolvedValue(
+      makeAccount({ id: actorId, role: "ADMIN" }),
+    );
+    await expect(
+      approvalScope.run("approval-replay-1", () =>
+        caller(actorId, "ADMIN").admin.setMemberships({
+          userId: TARGET_ID,
+          membership: {
+            viewer: false,
+            rank: "NONE",
+            tutor: false,
+            tutee: true,
+            crew: false,
+            translator: false,
+          },
+        }),
+      ),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(
+      approvalScope.run("approval-replay-1", () =>
+        caller(actorId, "ADMIN").admin.setMemberships({
+          userId: TARGET_ID,
+          confirmPassword: "wrong-password",
+          membership: {
+            viewer: false,
+            rank: "NONE",
+            tutor: false,
+            tutee: true,
+            crew: false,
+            translator: false,
+          },
+        }),
+      ),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
 });

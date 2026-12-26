@@ -1,7 +1,9 @@
 import { retryUsernameSnapshot } from "./username-snapshot";
 import { assertIsolatedShippingTestDatabase } from "~/test/database-guard";
 import { beforeEach, afterAll, expect, it, vi } from "vitest";
-const send = vi.hoisted(() => vi.fn<(message: { text?: string }) => Promise<void>>());
+const send = vi.hoisted(() =>
+  vi.fn<(message: { text?: string; presentation?: { code?: string } }) => Promise<void>>(),
+);
 vi.mock("~/server/auth", () => ({ auth: async () => null }));
 vi.mock("~/server/email/sender", () => ({
   emailSender: { send },
@@ -80,7 +82,8 @@ async function acceptSetup(email: string) {
   const invitationId = /invitation=([a-zA-Z0-9_-]+)/.exec(
     message?.text ?? "",
   )?.[1];
-  const code = / is ([0-9]{4})/.exec(message?.text ?? "")?.[1];
+  const code =
+    message?.presentation?.code ?? /\b([0-9]{6})\b/.exec(message?.text ?? "")?.[1];
   if (!invitationId || !code) throw Error("Expected recipient invitation");
   const { proof } = await verifyAccountInvitation(db, {
     invitationId,

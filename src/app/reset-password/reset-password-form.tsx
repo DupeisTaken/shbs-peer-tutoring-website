@@ -143,13 +143,19 @@ export function ResetPasswordForm({ token }: { token: string }) {
                 min: NEW_PASSWORD_MIN_LENGTH,
                 max: PASSWORD_MAX_LENGTH,
               })
-            : state.code === "mismatch"
-              ? t("auth.reset.errors.mismatch")
-              : state.code === "rate-limited"
-                ? t("auth.reset.errors.rateLimited")
-                : state.code === "invalid-link"
-                  ? t("auth.reset.errors.invalidLink")
-                  : state.error}
+            : state.code === "password-too-common"
+              ? t("auth.reset.errors.passwordTooCommon")
+              : state.code === "password-matches-identity"
+                ? t("auth.reset.errors.passwordMatchesIdentity")
+                : state.code === "password-policy"
+                  ? t("auth.reset.errors.passwordPolicy")
+                  : state.code === "mismatch"
+                    ? t("auth.reset.errors.mismatch")
+                    : state.code === "rate-limited"
+                      ? t("auth.reset.errors.rateLimited")
+                      : state.code === "invalid-link"
+                        ? t("auth.reset.errors.invalidLink")
+                        : state.error}
         </p>
       )}
 

@@ -50,7 +50,7 @@ export function CodeRecipe({ locale }: { locale: "en" | "zh" }) {
         />
         <CodeDisplay
           purpose="email"
-          code="0123"
+          code="012345"
           className="code-border rounded-xl border px-4 py-5 text-center"
         />
       </fieldset>

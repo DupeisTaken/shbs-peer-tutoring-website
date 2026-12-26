@@ -5,28 +5,42 @@ import { staleConflict } from "~/server/concurrency";
 import { lockCatalogue } from "~/server/qualifications";
 import type { TransactionDb } from "~/server/transactions";
 
+const noNullByte = (value: string) => !value.includes("\u0000");
+
 export const expectedCourseGroupSchema = z.object({
-  name: z.string(),
-  subjects: z.array(
-    z.object({
-      subjectId: z.string().min(1),
-      baseName: z.string(),
-      levelId: z.string().nullable(),
-      active: z.boolean(),
-    }),
-  ),
+  name: z.string().max(120),
+  subjects: z
+    .array(
+      z.object({
+        subjectId: z.string().min(1).max(128),
+        baseName: z.string().max(160),
+        levelId: z.string().max(128).nullable(),
+        active: z.boolean(),
+      }),
+    )
+    .max(100),
 });
 
 export const courseGroupInput = z
   .object({
-    id: z.string().min(1).optional(),
-    name: z.string().trim().min(1).max(120),
+    id: z.string().min(1).max(128).optional(),
+    name: z
+      .string()
+      .trim()
+      .min(1)
+      .max(120)
+      .refine(noNullByte, "Course group name cannot contain NUL characters."),
     offerings: z
       .array(
         z.object({
-          subjectId: z.string().min(1).optional(),
-          levelId: z.string().min(1).nullable(),
-          baseName: z.string().trim().min(1).max(160),
+          subjectId: z.string().min(1).max(128).optional(),
+          levelId: z.string().min(1).max(128).nullable(),
+          baseName: z
+            .string()
+            .trim()
+            .min(1)
+            .max(160)
+            .refine(noNullByte, "Course name cannot contain NUL characters."),
         }),
       )
       .min(1)

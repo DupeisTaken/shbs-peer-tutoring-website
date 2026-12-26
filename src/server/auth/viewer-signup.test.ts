@@ -132,7 +132,10 @@ it("rejects another browser that knows a verified email but lacks its proof", as
     password,
     reviewed: true,
   });
-  const account = await db.user.findUniqueOrThrow({ where: { email } });
+  const account = await db.user.findUniqueOrThrow({
+    where: { email },
+    omit: { passwordHash: false },
+  });
   expect(account.role).toBe("VIEWER");
   expect(account.personId).toBeTruthy();
   expect(await db.person.findUniqueOrThrow({ where: { id: account.personId! } })).toMatchObject({ primaryUserId: account.id });

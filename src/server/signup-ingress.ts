@@ -1,5 +1,10 @@
 import { getToken } from "next-auth/jwt";
 import { TRPC_BATCH_OPTIONS } from "~/lib/trpc-batch";
+import {
+  configuredAuthSecrets,
+  extractSessionCookieCandidates,
+  type SessionCookieCandidate,
+} from "~/server/auth/session-cookies";
 import { toResponseBytes } from "~/server/binary-body";
 import { readBoundedRequestBody } from "~/server/bounded-request-body";
 import { isHealthProbeRequest } from "~/server/health-probe";
@@ -135,152 +140,19 @@ export function signupLane(path: string): SignupLane | null {
 // /api/trpc/health stays exempt. Session cookies are cryptographically verified via
 // Auth.js JWT decryption before entering the auth pool, bypassing unauthenticated
 // rate limits, or unlocking larger procedure-scoped body caps.
-const SESSION_COOKIE_PAIR_RE =
-  /^((?:__Secure-)?authjs\.session-token)(?:\.(0|[1-9]\d*))?$/;
-const COMPACT_JWE_RE =
-  /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
-const MAX_SESSION_COOKIE_CHUNKS = 16;
-const MAX_SESSION_COOKIE_VALUE_BYTES = 16_384;
 const AUTH_IN_FLIGHT_MAX = 32;
+export const MAX_AUTH_IN_FLIGHT_PER_USER = 6;
 const PUBLIC_IN_FLIGHT_MAX = 32;
 export const LARGE_TRANSFER_IN_FLIGHT_MAX = 2;
+const TRPC_AUTH_OP_WINDOW_MS = 60_000;
+export const TRPC_AUTH_MAX_OPS_PER_USER = 600;
 const SATURATION_WARN_INTERVAL_MS = 10_000;
-
-interface SessionCookieCandidate {
-  cookieName: string;
-  cookieHeader: string;
-}
-
-function configuredAuthSecrets(): string[] {
-  const secrets: string[] = [];
-  if (process.env.AUTH_SECRET) secrets.push(process.env.AUTH_SECRET);
-  const rotated = Object.keys(process.env)
-    .map((key) => {
-      const match = /^AUTH_SECRET_(\d+)$/.exec(key);
-      return match ? { index: Number(match[1]), value: process.env[key] } : null;
-    })
-    .filter(
-      (entry): entry is { index: number; value: string } =>
-        entry !== null && Boolean(entry.value),
-    )
-    .sort((a, b) => a.index - b.index);
-  for (const entry of rotated) secrets.push(entry.value);
-  if (secrets.length === 0 && process.env.NEXTAUTH_SECRET) {
-    secrets.push(process.env.NEXTAUTH_SECRET);
-  }
-  return secrets;
-}
-
-function decodeCookieValue(raw: string): string | null {
-  const trimmed =
-    raw.length >= 2 && raw.startsWith('"') && raw.endsWith('"')
-      ? raw.slice(1, -1)
-      : raw;
-  if (!trimmed.includes("%")) return trimmed;
-  try {
-    return decodeURIComponent(trimmed);
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Synchronous fast-path extractor for Auth.js session cookies.
- * Returns null immediately when no syntactically valid compact JWE cookie is
- * present, avoiding async crypto work on anonymous and dummy-cookie traffic.
- */
-function extractSessionCookieCandidates(
-  cookieHeader: string | null,
-): SessionCookieCandidate[] | null {
-  if (!cookieHeader?.includes("authjs.session-token")) {
-    return null;
-  }
-  type Group = {
-    single?: { raw: string; decoded: string };
-    chunks: Map<number, { rawName: string; raw: string; decoded: string }>;
-    oversized: boolean;
-  };
-  const groups = new Map<string, Group>();
-  const seenNames = new Set<string>();
-
-  for (const part of cookieHeader.split(";")) {
-    const eq = part.indexOf("=");
-    if (eq <= 0) continue;
-    const rawName = part.slice(0, eq).trim();
-    if (!rawName || seenNames.has(rawName)) continue;
-    const match = SESSION_COOKIE_PAIR_RE.exec(rawName);
-    if (!match) continue;
-    seenNames.add(rawName);
-    const baseName = match[1]!;
-    const chunkIndexStr = match[2];
-    const rawValue = part.slice(eq + 1).trim();
-    const decoded = decodeCookieValue(rawValue);
-    let group = groups.get(baseName);
-    if (!group) {
-      group = { chunks: new Map(), oversized: false };
-      groups.set(baseName, group);
-    }
-    if (decoded === null || decoded.length > MAX_SESSION_COOKIE_VALUE_BYTES) {
-      group.oversized = true;
-      continue;
-    }
-    if (chunkIndexStr === undefined) {
-      group.single = { raw: rawValue, decoded };
-    } else {
-      const idx = Number(chunkIndexStr);
-      if (!Number.isSafeInteger(idx) || idx >= MAX_SESSION_COOKIE_CHUNKS) {
-        group.oversized = true;
-        continue;
-      }
-      group.chunks.set(idx, { rawName, raw: rawValue, decoded });
-    }
-  }
-
-  const candidates: SessionCookieCandidate[] = [];
-  for (const [cookieName, group] of groups) {
-    if (group.oversized) continue;
-    if (group.single && group.chunks.size === 0) {
-      if (COMPACT_JWE_RE.test(group.single.decoded)) {
-        candidates.push({
-          cookieName,
-          cookieHeader: `${cookieName}=${group.single.raw}`,
-        });
-      }
-      continue;
-    }
-    if (group.chunks.size > 0 && !group.single) {
-      let combined = "";
-      const pairs: string[] = [];
-      let contiguous = true;
-      for (let i = 0; i < group.chunks.size; i++) {
-        const chunk = group.chunks.get(i);
-        if (!chunk) {
-          contiguous = false;
-          break;
-        }
-        combined += chunk.decoded;
-        if (combined.length > MAX_SESSION_COOKIE_VALUE_BYTES) {
-          contiguous = false;
-          break;
-        }
-        pairs.push(`${chunk.rawName}=${chunk.raw}`);
-      }
-      if (contiguous && COMPACT_JWE_RE.test(combined)) {
-        candidates.push({
-          cookieName,
-          cookieHeader: pairs.join("; "),
-        });
-      }
-    }
-  }
-  return candidates.length > 0 ? candidates : null;
-}
 
 async function verifySessionCookieCandidates(
   candidates: readonly SessionCookieCandidate[],
-): Promise<boolean> {
+): Promise<string | null> {
   const secrets = configuredAuthSecrets();
-  if (secrets.length === 0) return false;
+  if (secrets.length === 0) return null;
   const secret = secrets.length === 1 ? secrets[0]! : secrets;
   for (const candidate of candidates) {
     try {
@@ -290,13 +162,13 @@ async function verifySessionCookieCandidates(
         secret,
       });
       if (token && typeof token.sub === "string" && token.sub.length > 0) {
-        return true;
+        return token.sub;
       }
     } catch {
       // Fail closed on decryption/format errors and check any remaining namespace.
     }
   }
-  return false;
+  return null;
 }
 
 /**
@@ -309,7 +181,7 @@ export async function hasVerifiedSessionCookie(
 ): Promise<boolean> {
   const candidates = extractSessionCookieCandidates(cookieHeader);
   if (!candidates) return false;
-  return verifySessionCookieCandidates(candidates);
+  return (await verifySessionCookieCandidates(candidates)) !== null;
 }
 
 export interface IngressStats {
@@ -326,6 +198,7 @@ export interface IngressStats {
 
 type IngressState = typeof globalThis & {
   shbsIngressAuthInFlight?: number;
+  shbsIngressAuthInFlightByUser?: Map<string, number>;
   shbsIngressPublicInFlight?: number;
   shbsIngressLargeTransferInFlight?: number;
   shbsIngressAuthRejections?: number;
@@ -421,11 +294,13 @@ export async function signupIngress(
     const sessionCandidates = isSignupPath
       ? null
       : extractSessionCookieCandidates(req.headers.get("cookie"));
-    const hasVerifiedSession = sessionCandidates
+    const verifiedUserId = sessionCandidates
       ? await verifySessionCookieCandidates(sessionCandidates)
-      : false;
+      : null;
+    const hasVerifiedSession = verifiedUserId !== null;
     const publicRequest = isSignupPath || !hasVerifiedSession;
     const pool = publicRequest ? "public" : "auth";
+    let acquiredAuthUserId: string | null = null;
     if (publicRequest) {
       if ((s.shbsIngressPublicInFlight ?? 0) >= PUBLIC_IN_FLIGHT_MAX)
         return reject(429, "SIGNUP_RETRY", 5, "public");
@@ -434,45 +309,79 @@ export async function signupIngress(
     } else {
       if ((s.shbsIngressAuthInFlight ?? 0) >= AUTH_IN_FLIGHT_MAX)
         return reject(429, "SIGNUP_RETRY", 5, "auth");
+      const byUser = (s.shbsIngressAuthInFlightByUser ??= new Map<
+        string,
+        number
+      >());
+      const userInFlight = byUser.get(verifiedUserId) ?? 0;
+      if (userInFlight >= MAX_AUTH_IN_FLIGHT_PER_USER)
+        return reject(429, "SIGNUP_RETRY", 5, "auth");
       s.shbsIngressAuthInFlight = (s.shbsIngressAuthInFlight ?? 0) + 1;
+      byUser.set(verifiedUserId, userInFlight + 1);
+      acquiredAuthUserId = verifiedUserId;
       setIngressInFlight("auth", s.shbsIngressAuthInFlight);
     }
     try {
       // Count every public operation, including malformed JSON/input, and mixed batches.
       const network = signupNetwork(req.headers);
-      let countedSignupLane = false;
+      let nonSignupOps = 0;
       for (const lane of lanes) {
         if (lane) {
-          countedSignupLane = true;
           signupBurst(lane, network);
+        } else {
+          nonSignupOps++;
         }
       }
-      // Also bound unauthenticated traffic hitting non-signup tRPC paths (e.g.
-      // probing protected/unknown procedures) before JSON parsing or auth().
-      if (!hasVerifiedSession && !countedSignupLane) {
-        const ipLimit = rateLimit(`trpc-unauth:ip:${network}`, {
-          max: TRPC_UNAUTH_BURST_MAX_PER_IP,
-          windowMs: TRPC_UNAUTH_BURST_WINDOW_MS,
-        });
-        if (!ipLimit.ok) {
-          return reject(
-            429,
-            "SIGNUP_RETRY",
-            Math.max(1, Math.ceil(ipLimit.retryAfterMs / 1000)),
-            pool,
-          );
+      // Bound EVERY non-signup procedure in unauthenticated requests (including mixed
+      // batches containing both signup and protected/unknown procedures) before JSON
+      // parsing or auth(). Check per-IP before global so one abusive IP cannot drain
+      // the shared global budget.
+      if (!hasVerifiedSession && nonSignupOps > 0) {
+        for (let i = 0; i < nonSignupOps; i++) {
+          const ipLimit = rateLimit(`trpc-unauth:ip:${network}`, {
+            max: TRPC_UNAUTH_BURST_MAX_PER_IP,
+            windowMs: TRPC_UNAUTH_BURST_WINDOW_MS,
+          });
+          if (!ipLimit.ok) {
+            return reject(
+              429,
+              "SIGNUP_RETRY",
+              Math.max(1, Math.ceil(ipLimit.retryAfterMs / 1000)),
+              pool,
+            );
+          }
         }
-        const globalLimit = rateLimit("trpc-unauth:global", {
-          max: TRPC_UNAUTH_BURST_MAX_GLOBAL,
-          windowMs: TRPC_UNAUTH_BURST_WINDOW_MS,
-        });
-        if (!globalLimit.ok) {
-          return reject(
-            429,
-            "SIGNUP_RETRY",
-            Math.max(1, Math.ceil(globalLimit.retryAfterMs / 1000)),
-            pool,
-          );
+        for (let i = 0; i < nonSignupOps; i++) {
+          const globalLimit = rateLimit("trpc-unauth:global", {
+            max: TRPC_UNAUTH_BURST_MAX_GLOBAL,
+            windowMs: TRPC_UNAUTH_BURST_WINDOW_MS,
+          });
+          if (!globalLimit.ok) {
+            return reject(
+              429,
+              "SIGNUP_RETRY",
+              Math.max(1, Math.ceil(globalLimit.retryAfterMs / 1000)),
+              pool,
+            );
+          }
+        }
+      }
+      // Enforce per-user op rate limit across every batched op on verified auth traffic.
+      if (verifiedUserId !== null) {
+        const opCount = paths.length;
+        for (let i = 0; i < opCount; i++) {
+          const userOpLimit = rateLimit(`trpc-auth:user:${verifiedUserId}`, {
+            max: TRPC_AUTH_MAX_OPS_PER_USER,
+            windowMs: TRPC_AUTH_OP_WINDOW_MS,
+          });
+          if (!userOpLimit.ok) {
+            return reject(
+              429,
+              "SIGNUP_RETRY",
+              Math.max(1, Math.ceil(userOpLimit.retryAfterMs / 1000)),
+              pool,
+            );
+          }
         }
       }
       // Body caps are scoped by procedure and verified session: 32 MiB is restricted
@@ -546,6 +455,15 @@ export async function signupIngress(
           0,
           (s.shbsIngressAuthInFlight ?? 1) - 1,
         );
+        if (acquiredAuthUserId !== null && s.shbsIngressAuthInFlightByUser) {
+          const remaining =
+            (s.shbsIngressAuthInFlightByUser.get(acquiredAuthUserId) ?? 1) - 1;
+          if (remaining <= 0) {
+            s.shbsIngressAuthInFlightByUser.delete(acquiredAuthUserId);
+          } else {
+            s.shbsIngressAuthInFlightByUser.set(acquiredAuthUserId, remaining);
+          }
+        }
         setIngressInFlight("auth", s.shbsIngressAuthInFlight);
       }
     }

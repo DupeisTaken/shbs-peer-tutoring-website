@@ -566,6 +566,11 @@ const TUTEE_EXCUSE_AUTO_RED_CARD_COLUMNS = [
   "DisciplinaryCard|excuseId|text",
   "ProgramSettings|tuteeExcusedAbsencesPerRedCard|int4",
 ] as const;
+const SECURITY_HARDENING_AUTH_COLUMNS = [
+  "AccountInvitation|createdCredentialsAt|timestamp",
+  "PasswordResetToken|purpose|text",
+  "User|sessionRevokedAt|timestamp",
+] as const;
 
 function addCount(map: Map<string, number>, key: string) {
   map.set(key, (map.get(key) ?? 0) + 1);
@@ -668,6 +673,12 @@ export function assertReviewedRecoverySchema(
     TUTEE_EXCUSE_AUTO_RED_CARD_COLUMNS.every((col) => counts.get(col) === 1)
   ) {
     for (const col of TUTEE_EXCUSE_AUTO_RED_CARD_COLUMNS) counts.delete(col);
+  }
+  // Auth/session-revocation hardening columns are reviewed together as an additive bundle.
+  if (
+    SECURITY_HARDENING_AUTH_COLUMNS.every((col) => counts.get(col) === 1)
+  ) {
+    for (const col of SECURITY_HARDENING_AUTH_COLUMNS) counts.delete(col);
   }
   // Both additive policy columns are reviewed together. Older complete backups
   // remain readable; a partial upgrade is never silently accepted.

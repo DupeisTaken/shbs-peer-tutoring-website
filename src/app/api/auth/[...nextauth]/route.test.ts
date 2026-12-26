@@ -245,3 +245,29 @@ it("rate-limits excessive GET and POST auth boundary floods per IP with 429 and 
   expect(blockedGet.headers.get("retry-after")).toBeTruthy();
   expect(handlersMock.GET).toHaveBeenCalledTimes(600);
 });
+
+it("enforces Cache-Control: private, no-store and Vary: Cookie while preserving multiple Set-Cookie headers, status, and Location", async () => {
+  const upstreamHeaders = new Headers({
+    Location: "https://school.example.test/",
+    Vary: "Accept-Encoding",
+  });
+  upstreamHeaders.append("Set-Cookie", "authjs.session-token=tok1; Path=/; HttpOnly");
+  upstreamHeaders.append("Set-Cookie", "authjs.csrf-token=csrf1; Path=/; HttpOnly");
+  handlersMock.POST.mockResolvedValueOnce(
+    new Response(null, { status: 302, headers: upstreamHeaders }),
+  );
+
+  const res = await POST(
+    new NextRequest("https://school.example.test/api/auth/callback/credentials", {
+      method: "POST",
+    }),
+  );
+  expect(res.status).toBe(302);
+  expect(res.headers.get("location")).toBe("https://school.example.test/");
+  expect(res.headers.get("cache-control")).toBe("private, no-store");
+  expect(res.headers.get("vary")).toBe("Accept-Encoding, Cookie");
+  expect(res.headers.getSetCookie()).toEqual([
+    "authjs.session-token=tok1; Path=/; HttpOnly",
+    "authjs.csrf-token=csrf1; Path=/; HttpOnly",
+  ]);
+});

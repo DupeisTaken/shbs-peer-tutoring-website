@@ -2,6 +2,7 @@ import { TRPCError } from "@trpc/server";
 import type { z } from "zod";
 import type { Prisma } from "../../generated/prisma";
 import type { departureChange } from "~/lib/school-departure";
+import { assertCanMutateTargetUser } from "./target-protection";
 import { lockUsernameNamespace } from "./auth/username-namespace";
 import { inTransaction, lockEntity, type DomainDb } from "./transactions";
 import { ownedStudentIds } from "./student-ownership";
@@ -124,6 +125,13 @@ export async function changeSchoolDeparture(
         message: user.mergedIntoId
           ? "Admin or Head must review the original retired source's factual return."
           : "Only an active Admin or Head may update school departure.",
+      });
+    }
+    if (actor) {
+      assertCanMutateTargetUser({
+        actorRole: actor.role,
+        targetRole: user.role,
+        action: "update school departure for",
       });
     }
     if (user.mergedIntoId) {

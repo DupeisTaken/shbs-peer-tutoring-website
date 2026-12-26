@@ -67,6 +67,8 @@ export function areAllScheduledCohortParticipantsExcused(
 
 function calendarText(value: string): string {
   return value
+    // Strip RFC 5545 §3.3.11 disallowed control characters (preserving HTAB, LF, CR).
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "")
     .replace(/\\/g, "\\\\")
     .replace(/\r\n|\r|\n/g, "\\n")
     .replace(/;/g, "\\;")

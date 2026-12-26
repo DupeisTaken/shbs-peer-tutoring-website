@@ -1,4 +1,6 @@
 import { cardReviewInput, reviewCard } from "~/server/corrections/card";
+import { rateLimit } from "~/server/rate-limit";
+import { assertCanMutateTargetUser } from "~/server/target-protection";
 import { termDateKey } from "~/lib/period-end-date";
 import { resolveActivePairingCoTuteeIds } from "~/server/request-review";
 import { requestAccountSummary } from "~/server/request-account-summary";
@@ -194,6 +196,7 @@ import {
   batchRemoveRoomBlocksSchema,
   updateRoomAvailabilitySchema,
 } from "~/lib/room-blocks";
+import type { Prisma } from "../../../../generated/prisma";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import {
@@ -370,6 +373,11 @@ async function lockManagementAccounts(
   }
 }
 
+type ManagementActorWithPasswordHash = Prisma.UserGetPayload<
+  Record<string, never>
+>;
+type ManagementActor = Omit<ManagementActorWithPasswordHash, "passwordHash">;
+
 /** Role writers acquire the namespace/leadership barriers first. Freeze the actor
  * afterwards so suspension, retirement or demotion cannot pass a waiting write.
  * Pass `{ prelocked: true }` when the caller already locked `User(userId)` via
@@ -377,13 +385,30 @@ async function lockManagementAccounts(
 async function activeManagementActor(
   tx: TransactionDb,
   userId: string,
+  headOnly: boolean,
+  options: { prelocked?: boolean; includePasswordHash: true },
+): Promise<ManagementActorWithPasswordHash>;
+async function activeManagementActor(
+  tx: TransactionDb,
+  userId: string,
+  headOnly?: boolean,
+  options?: { prelocked?: boolean; includePasswordHash?: false },
+): Promise<ManagementActor>;
+async function activeManagementActor(
+  tx: TransactionDb,
+  userId: string,
   headOnly = false,
-  options?: { prelocked?: boolean },
-) {
+  options?: { prelocked?: boolean; includePasswordHash?: boolean },
+): Promise<ManagementActor | ManagementActorWithPasswordHash> {
   if (!options?.prelocked) {
     await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR SHARE`;
   }
-  const actor = await tx.user.findUnique({ where: { id: userId } });
+  const actor = options?.includePasswordHash
+    ? await tx.user.findUnique({
+        where: { id: userId },
+        omit: { passwordHash: false },
+      })
+    : await tx.user.findUnique({ where: { id: userId } });
   if (
     !actor ||
     actor.suspendedAt ||
@@ -398,6 +423,17 @@ async function activeManagementActor(
         : "Administrator access required.",
     });
   return actor;
+}
+
+const MAX_FULL_PERIOD_REPORT_CONCURRENCY = 2;
+const FULL_PERIOD_REPORT_RATE_LIMIT = {
+  max: 10,
+  windowMs: 15 * 60_000,
+} as const;
+let fullPeriodReportInFlight = 0;
+
+export function resetFullPeriodReportGuardForTest(): void {
+  fullPeriodReportInFlight = 0;
 }
 
 /** Recheck the password against the locked current account, after any barrier wait. */
@@ -1205,7 +1241,7 @@ export const adminRouter = createTRPCRouter({
       z.object({
         name: z.string().trim().min(1).max(60),
         prefix: z.string().trim().max(60).optional(),
-        rank: z.number().int().default(0),
+        rank: z.number().int().min(-100_000).max(100_000).default(0),
         apScored: z.boolean().default(false),
       }),
     )
@@ -1230,7 +1266,7 @@ export const adminRouter = createTRPCRouter({
         id: cuid,
         name: z.string().trim().min(1).max(60).optional(),
         prefix: z.string().trim().max(60).optional(),
-        rank: z.number().int().optional(),
+        rank: z.number().int().min(-100_000).max(100_000).optional(),
         apScored: z.boolean().optional(),
         active: z.boolean().optional(),
         expectedLevel: z
@@ -2009,6 +2045,30 @@ export const adminRouter = createTRPCRouter({
       }),
     )
     .query(async ({ ctx, input }) => {
+      let acquiredFullSlot = false;
+      if (input.depth === "full") {
+        if (fullPeriodReportInFlight >= MAX_FULL_PERIOD_REPORT_CONCURRENCY) {
+          throw new TRPCError({
+            code: "TOO_MANY_REQUESTS",
+            message:
+              "Another full period report is already running. Try again shortly.",
+          });
+        }
+        const limit = rateLimit(
+          `admin:periodReport:full:${ctx.session.user.id}`,
+          FULL_PERIOD_REPORT_RATE_LIMIT,
+        );
+        if (!limit.ok) {
+          throw new TRPCError({
+            code: "TOO_MANY_REQUESTS",
+            message:
+              "Too many full period report exports. Please wait before trying again.",
+          });
+        }
+        fullPeriodReportInFlight += 1;
+        acquiredFullSlot = true;
+      }
+      try {
       const rowLimit = input.limit;
       const queryTake = rowLimit + 1;
       const active = await getActivePeriod(ctx.db);
@@ -2813,6 +2873,11 @@ export const adminRouter = createTRPCRouter({
           statusRequests: boundedStatusRequests.truncated,
         }),
       };
+      } finally {
+        if (acquiredFullSlot) {
+          fullPeriodReportInFlight = Math.max(0, fullPeriodReportInFlight - 1);
+        }
+      }
     }),
 
   /** Head applies now; Admin submits the exact refresh for Head review. */
@@ -3009,7 +3074,7 @@ export const adminRouter = createTRPCRouter({
             await lockUsernameNamespace(tx);
             const account = await tx.user.findUnique({
               where: { tutorId: input.id },
-              select: { id: true, email: true },
+              select: { id: true, email: true, role: true },
             });
             if ((account?.id ?? null) !== (preAccount?.id ?? null))
               staleConflict();
@@ -3018,9 +3083,19 @@ export const adminRouter = createTRPCRouter({
               account ? [account.id] : [],
               [ctx.session.user.id],
             );
-            await activeManagementActor(tx, ctx.session.user.id, false, {
-              prelocked: true,
-            });
+            const actor = await activeManagementActor(
+              tx,
+              ctx.session.user.id,
+              false,
+              { prelocked: true },
+            );
+            if (account) {
+              assertCanMutateTargetUser({
+                actorRole: actor.role,
+                targetRole: account.role,
+                action: "edit the tutor profile of",
+              });
+            }
             await lockCatalogue(tx);
             await lockSessionPlanning(tx);
             await lockEntity(tx, `tutor:${input.id}`);
@@ -4373,7 +4448,7 @@ export const adminRouter = createTRPCRouter({
   createSubject: adminProcedure
     .input(
       z.object({
-        name: z.string().trim().min(1),
+        name: z.string().trim().min(1).max(120),
         levelId: cuid.nullable().optional(),
       }),
     )
@@ -4392,7 +4467,7 @@ export const adminRouter = createTRPCRouter({
     .input(
       z.object({
         id: cuid,
-        name: z.string().trim().min(1),
+        name: z.string().trim().min(1).max(160),
         levelId: cuid.nullable().optional(),
         active: z.boolean(),
         expectedSubject: z
@@ -4537,8 +4612,8 @@ export const adminRouter = createTRPCRouter({
         subjects: z
           .array(
             z.object({
-              name: z.string().trim().min(1),
-              level: z.string().trim().optional(),
+              name: z.string().trim().min(1).max(120),
+              level: z.string().trim().max(60).optional(),
             }),
           )
           .min(1)
@@ -4857,7 +4932,7 @@ export const adminRouter = createTRPCRouter({
     }),
 
   createRoom: adminProcedure
-    .input(z.object({ name: z.string().min(1) }))
+    .input(z.object({ name: z.string().trim().min(1).max(120) }))
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
         await lockUsernameNamespace(tx);
@@ -4887,7 +4962,7 @@ export const adminRouter = createTRPCRouter({
     .input(
       z.object({
         id: cuid,
-        name: z.string().min(1),
+        name: z.string().trim().min(1).max(120),
         expectedName: z.string().optional(),
       }),
     )
@@ -5457,7 +5532,7 @@ export const adminRouter = createTRPCRouter({
         tutorId: cuid,
         month: monthInput,
         type: z.enum(ADJUSTMENT_TYPE),
-        amount: z.number().positive(),
+        amount: z.number().finite().positive().max(200),
         reason: z.string().trim().max(1000).optional(),
       }),
     )
@@ -6639,6 +6714,11 @@ export const adminRouter = createTRPCRouter({
           }
           throw new TRPCError({ code: "NOT_FOUND" });
         }
+        assertCanMutateTargetUser({
+          actorRole: actor.role,
+          targetRole: target.role,
+          action: "modify crew status for",
+        });
         if (target.mergedIntoId || target.recoveryVoidedAt) {
           throw new TRPCError({
             code: "CONFLICT",
@@ -7829,9 +7909,23 @@ export const adminRouter = createTRPCRouter({
           [input.userId],
           [ctx.session.user.id],
         );
-        await activeManagementActor(tx, ctx.session.user.id, false, {
-          prelocked: true,
+        const actor = await activeManagementActor(
+          tx,
+          ctx.session.user.id,
+          false,
+          { prelocked: true },
+        );
+        const target = await tx.user.findUnique({
+          where: { id: input.userId },
+          select: { role: true },
         });
+        if (target) {
+          assertCanMutateTargetUser({
+            actorRole: actor.role,
+            targetRole: target.role,
+            action: "edit academics for",
+          });
+        }
         return confirmCurrentAccountAcademics(tx, input.userId, input, {
           actorId: ctx.session.user.id,
           source: "STAFF",
@@ -7878,6 +7972,17 @@ export const adminRouter = createTRPCRouter({
           false,
           { prelocked: true },
         );
+        const target = await tx.user.findUnique({
+          where: { id: input.userId },
+          select: { role: true },
+        });
+        if (target) {
+          assertCanMutateTargetUser({
+            actorRole: actor.role,
+            targetRole: target.role,
+            action: "edit the profile of",
+          });
+        }
         const { reason, ...profileInput } = input;
         const updated = await updateAccountProfile(
           tx,
@@ -8321,7 +8426,7 @@ export const adminRouter = createTRPCRouter({
           tx,
           ctx.session.user.id,
           false,
-          { prelocked: true },
+          { prelocked: true, includePasswordHash: true },
         );
         await requireManagementPassword(actor, input.confirmPassword);
         const target = await tx.user.findUniqueOrThrow({
@@ -8415,10 +8520,9 @@ export const adminRouter = createTRPCRouter({
             tx,
             ctx.session.user.id,
             false,
-            { prelocked: true },
+            { prelocked: true, includePasswordHash: true },
           );
-          if (!approvalScope.getStore())
-            await requireManagementPassword(actor, input.confirmPassword ?? "");
+          await requireManagementPassword(actor, input.confirmPassword ?? "");
           const target =
             input.expectedProfileVersion !== undefined
               ? await tx.user.findUnique({
@@ -8433,6 +8537,11 @@ export const adminRouter = createTRPCRouter({
             if (input.expectedProfileVersion !== undefined) staleConflict();
             throw new TRPCError({ code: "NOT_FOUND" });
           }
+          assertCanMutateTargetUser({
+            actorRole: actor.role,
+            targetRole: target.role,
+            action: "modify memberships for",
+          });
           if (target.mergedIntoId || target.recoveryVoidedAt) {
             throw new TRPCError({
               code: "CONFLICT",
@@ -8571,7 +8680,7 @@ export const adminRouter = createTRPCRouter({
           tx,
           ctx.session.user.id,
           true,
-          { prelocked: true },
+          { prelocked: true, includePasswordHash: true },
         );
         await requireManagementPassword(actor, input.confirmPassword);
         const liveTarget = await tx.user.findUniqueOrThrow({
@@ -8695,12 +8804,11 @@ export const adminRouter = createTRPCRouter({
         if (!target) {
           throw new TRPCError({ code: "NOT_FOUND" });
         }
-        if (target.role === "HEAD" && actor.role !== "HEAD")
-          throw new TRPCError({
-            code: "FORBIDDEN",
-            message:
-              "Only Head can modify translator access for the Head account.",
-          });
+        assertCanMutateTargetUser({
+          actorRole: actor.role,
+          targetRole: target.role,
+          action: "modify translator access for",
+        });
         if (target.mergedIntoId || target.recoveryVoidedAt) {
           throw new TRPCError({
             code: "CONFLICT",
@@ -9121,9 +9229,12 @@ export const adminRouter = createTRPCRouter({
           [input.userId],
           [ctx.session.user.id],
         );
-        await activeManagementActor(tx, ctx.session.user.id, false, {
-          prelocked: true,
-        });
+        const actor = await activeManagementActor(
+          tx,
+          ctx.session.user.id,
+          false,
+          { prelocked: true },
+        );
         const user =
           input.expectedProfileVersion !== undefined
             ? await tx.user.findUnique({
@@ -9171,6 +9282,11 @@ export const adminRouter = createTRPCRouter({
         if (!user) {
           throw new TRPCError({ code: "NOT_FOUND" });
         }
+        assertCanMutateTargetUser({
+          actorRole: actor.role,
+          targetRole: user.role,
+          action: "modify tutor access for",
+        });
         if (user.mergedIntoId || user.recoveryVoidedAt) {
           throw new TRPCError({
             code: "CONFLICT",

@@ -9,10 +9,14 @@ export type DirectEmailReceipt = { emailed: boolean };
 export async function sendEmailWithReceipt(
   message: EmailMessage,
   receipt: DirectEmailReceipt,
+  onAccepted?: (ctx: { deferred: boolean }) => Promise<void>,
 ): Promise<void> {
-  const send = async () => {
+  const run = async (deferred: boolean) => {
     await emailSender.send(message);
     receipt.emailed = isEmailConfigured(message.category);
+    if (receipt.emailed && onAccepted) {
+      await onAccepted({ deferred });
+    }
   };
-  if (!deferUntilCommit(send)) await send();
+  if (!deferUntilCommit(() => run(true))) await run(false);
 }

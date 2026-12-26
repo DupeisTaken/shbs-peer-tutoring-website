@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type * as RegistrationModule from "~/server/auth/registration";
 import type { db as DbClient } from "~/server/db";
-import { resetRateLimitsForTest } from "~/server/rate-limit";
+import {
+  rateLimitEntryCountForTest,
+  resetRateLimitsForTest,
+} from "~/server/rate-limit";
 
 vi.mock("~/server/auth", () => ({ auth: async () => null }));
 const mocks = vi.hoisted(() => ({
@@ -52,15 +55,15 @@ it("strips PII and kind from registration.check", async () => {
 
 it("ignores spoofed x-forwarded-for/x-real-ip headers and only trusts x-signup-client-ip when SIGNUP_TRUST_PROXY=true", async () => {
   delete process.env.SIGNUP_TRUST_PROXY;
-  // 30 calls with distinct spoofed headers all share reg:ip:unknown and trip the 30/IP limit.
-  for (let i = 0; i < 30; i++) {
+  // 150 calls with distinct spoofed headers all share reg:ip:unknown and trip the 150/IP limit.
+  for (let i = 0; i < 150; i++) {
     const code = `A${String(i).padStart(4, "0")}`;
     const caller = registrationRouter.createCaller({
       db: {} as unknown as typeof DbClient,
       session: null,
       headers: new Headers({
-        "x-forwarded-for": `198.51.100.${i + 1}`,
-        "x-real-ip": `198.51.100.${i + 50}`,
+        "x-forwarded-for": `198.51.100.${(i % 200) + 1}`,
+        "x-real-ip": `198.51.100.${(i % 200) + 50}`,
       }),
     });
     await caller.check({ code });
@@ -86,4 +89,21 @@ it("ignores spoofed x-forwarded-for/x-real-ip headers and only trusts x-signup-c
       })
       .check({ code: "Z9998" }),
   ).resolves.toEqual({ ok: true, emailVerified: false });
+});
+
+it("peeks per-code buckets before lookup and never allocates per-code entries for nonexistent codes", async () => {
+  mocks.resolveUsableCode.mockResolvedValue({ ok: false, error: "not-found" });
+  const caller = registrationRouter.createCaller({
+    db: {} as unknown as typeof DbClient,
+    session: null,
+    headers: new Headers(),
+  });
+  for (let i = 0; i < 40; i++) {
+    const code = `B${String(i).padStart(4, "0")}`;
+    await expect(caller.check({ code })).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+    });
+  }
+  // Only reg:ip and reg:global exist — zero reg:code:* buckets allocated for bogus codes.
+  expect(rateLimitEntryCountForTest("registration")).toBe(2);
 });

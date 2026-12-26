@@ -203,9 +203,25 @@ describe("GET /api/schedule-fingerprint", () => {
       }),
     );
     expect(ok.status).toBe(200);
+    expect(ok.headers.get("vary")).toBe("Cookie, Sec-Fetch-Site");
     expect(
       peekRateLimit("live-poll:fp:global", { max: 2_400, windowMs: 60_000 })
         .remaining,
     ).toBe(2_399);
+  });
+
+  it("rejects cross-site and same-site Sec-Fetch-Site ahead of rate limits and auth", async () => {
+    for (const site of ["cross-site", "same-site"]) {
+      const res = await GET(
+        new Request("http://localhost/api/schedule-fingerprint?role=tutor", {
+          headers: { "sec-fetch-site": site },
+        }),
+      );
+      expect(res.status).toBe(403);
+      expect(res.headers.get("cache-control")).toBe("private, no-store");
+      expect(res.headers.get("vary")).toBe("Cookie, Sec-Fetch-Site");
+    }
+    expect(mocks.auth).not.toHaveBeenCalled();
+    expect(mocks.readSchedulePollFingerprint).not.toHaveBeenCalled();
   });
 });

@@ -40,6 +40,10 @@ import { lockSessionPlanning } from "~/server/session-planning";
 import { lockActivePlanningUsers } from "~/server/session-planning/source-locks";
 
 import { MESSAGING_ADMIN_OPERATIONS } from "~/lib/approval-policy";
+import {
+  assertCanMutateMessagePermissionRole,
+  assertCanMutateTargetUser,
+} from "~/server/target-protection";
 
 /** Explicitly classified supervisor writes execute immediately; future unknown writes fail closed. */
 const supervisorProcedure = adminOnlyProcedure.use(({ path, type, next }) => {
@@ -67,7 +71,7 @@ async function lockUsersForShare(
 async function assertLiveTargetUser(tx: TransactionDb, userId: string) {
   const target = await tx.user.findUnique({
     where: { id: userId },
-    select: { id: true, mergedIntoId: true, recoveryVoidedAt: true },
+    select: { id: true, role: true, mergedIntoId: true, recoveryVoidedAt: true },
   });
   if (!target) throw new TRPCError({ code: "NOT_FOUND" });
   if (target.mergedIntoId || target.recoveryVoidedAt) {
@@ -710,8 +714,18 @@ export const messagingRouter = createTRPCRouter({
           supervisor.name !== undefined || supervisor.username !== undefined
             ? (supervisor.name ?? supervisor.username ?? null)
             : (ctx.session.user.name ?? null);
-        if (input.target.type === "USER") {
-          await assertLiveTargetUser(tx, input.target.userId);
+        if (input.target.type === "ROLE") {
+          assertCanMutateMessagePermissionRole(
+            supervisor.role,
+            input.target.role,
+          );
+        } else {
+          const target = await assertLiveTargetUser(tx, input.target.userId);
+          assertCanMutateTargetUser({
+            actorRole: supervisor.role,
+            targetRole: target.role,
+            action: "change messaging permissions for",
+          });
         }
         const before = await tx.messagePermission.findUnique({
           where: { scope },
@@ -1000,7 +1014,12 @@ export const messagingRouter = createTRPCRouter({
           supervisor.name !== undefined || supervisor.username !== undefined
             ? (supervisor.name ?? supervisor.username ?? null)
             : (ctx.session.user.name ?? null);
-        await assertLiveTargetUser(tx, input.userId);
+        const target = await assertLiveTargetUser(tx, input.userId);
+        assertCanMutateTargetUser({
+          actorRole: supervisor.role,
+          targetRole: target.role,
+          action: "restrict messaging for",
+        });
         const old = await tx.messageRestriction.findUnique({
           where: { userId: input.userId },
         });

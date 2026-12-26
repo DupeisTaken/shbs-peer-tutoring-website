@@ -63,7 +63,7 @@ describe("step-up verification codes", () => {
   it("allows exactly one concurrent consumer", async () => {
     await issueStepUpCode(USER_ID, "PASSWORD_CHANGE");
     const code = extractCode();
-    expect(code).toMatch(/^[0-9]{4}$/);
+    expect(code).toMatch(/^[0-9]{6}$/);
     const message = send.mock.calls.at(-1)![0];
     expect(message.subject).toBe("Password Change Code");
     expect(message.presentation?.locale).toBe("en");
