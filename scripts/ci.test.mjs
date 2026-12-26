@@ -40,6 +40,7 @@ const workflow = yaml.load(
   readFileSync(path.join(root, ".github/workflows/docker-build.yml"), "utf8"),
 );
 const { checks, tests, image, verify, publish } = workflow.jobs;
+const warmCache = workflow.jobs["warm-cache"];
 
 test("typed lint has a bounded step-only heap without weakening the full check", () => {
   const staticSteps = checks.steps.filter(
@@ -393,7 +394,7 @@ test("parallel jobs retain checks, isolated databases, bounded workers and failu
     for (const step of job.steps) assert.ok(step.name);
   }
   for (const command of [
-    "npm ci",
+    "node scripts/install-deps.mjs",
     "npm run check",
     "npm run docs:check",
     "npm run test:ci",
@@ -602,7 +603,7 @@ test("PR capacity includes every automatic workflow and the full profile populat
     }),
   );
   assert.deepEqual(counts, {
-    "docker-build.yml": { displayed: 9, peak: 4 },
+    "docker-build.yml": { displayed: 10, peak: 4 },
     "pr-size.yml": { displayed: 1, peak: 1 },
     "production-network-observation.yml": { displayed: 1, peak: 1 },
     "scheduling-profile.yml": { displayed: 11, peak: 4 },
@@ -621,9 +622,9 @@ test("PR capacity includes every automatic workflow and the full profile populat
     ),
   );
   assert.deepEqual(scenarios, [
-    { displayed: 10, peak: 5 },
-    { displayed: 21, peak: 9 },
-    { displayed: 22, peak: 10 },
+    { displayed: 11, peak: 5 },
+    { displayed: 22, peak: 9 },
+    { displayed: 23, peak: 10 },
   ]);
   assert.equal(
     4 * scenarios[0].peak,
@@ -639,7 +640,7 @@ test("shards run after local setup without retries or dropped coverage", () => {
   const runIndex = tests.steps.findIndex(
     (step) => step.name === "Run test shard",
   );
-  for (const command of ["npm ci", "npm run db:migrate"]) {
+  for (const command of ["node scripts/install-deps.mjs", "npm run db:migrate"]) {
     const setupIndex = tests.steps.findIndex((step) => step.run === command);
     assert.ok(setupIndex >= 0 && setupIndex < runIndex, command);
   }
@@ -1368,7 +1369,8 @@ test("the required image build reads cache without optional export or ignored ve
     format: "table",
     "exit-code": "1",
     "ignore-unfixed": true,
-    "vuln-type": "os",
+    "vuln-type": "os,library",
+    scanners: "vuln,secret",
     severity: "CRITICAL,HIGH",
   });
   assert.equal(smoke.if, undefined);
@@ -1409,14 +1411,17 @@ test("publishing receives only the smoke-tested artifact and cannot bypass the g
     assert.equal(job.permissions?.["id-token"], undefined);
   }
   for (const [name, job] of Object.entries(workflow.jobs)) {
-    if (name === "publish") continue;
-    assert.notEqual(
-      job.permissions?.packages,
-      "write",
-      `${name} must never grant packages: write`,
-    );
-    assert.equal(job.permissions?.attestations, undefined, `${name} attestations`);
-    assert.equal(job.permissions?.["id-token"], undefined, `${name} id-token`);
+    if (name !== "publish" && name !== "warm-cache") {
+      assert.notEqual(
+        job.permissions?.packages,
+        "write",
+        `${name} must never grant packages: write`,
+      );
+    }
+    if (name !== "publish") {
+      assert.equal(job.permissions?.attestations, undefined, `${name} attestations`);
+      assert.equal(job.permissions?.["id-token"], undefined, `${name} id-token`);
+    }
   }
   assert.equal(
     workflow.concurrency["cancel-in-progress"],
@@ -1489,7 +1494,8 @@ test("publishing receives only the smoke-tested artifact and cannot bypass the g
   );
   assert.ok(!steps.some((step) => step.run === "npm run build"));
 
-  // Publish must attest SLSA provenance for the exact pushed digest and warm the GHCR cache non-blockingly.
+  // Publish must attest SLSA provenance for the exact pushed digest and stop immediately
+  // afterward; BuildKit cache warming is isolated in a separate warm-cache job without OIDC/attestation scopes.
   const promoteIndex = publish.steps.indexOf(promote);
   const digestStep = publish.steps.find((step) => step.id === "published-digest");
   const attestStep = publish.steps.find(
@@ -1497,25 +1503,14 @@ test("publishing receives only the smoke-tested artifact and cannot bypass the g
       step.uses ===
       "actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8",
   );
-  const warmUnpackStep = publish.steps.find(
-    (step) => step.run === "node scripts/unpack-help-assets.mjs",
-  );
-  const warmBuildxStep = publish.steps.find(
-    (step) =>
-      step.uses ===
-      "docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069",
-  );
-  const warmCacheAuthStep = publish.steps.find(
-    (step) =>
-      step.name === "Expose cache authentication for cache warming" ||
-      String(step.with?.script ?? "").includes("ACTIONS_RUNTIME_TOKEN"),
-  );
-  const warmCacheStep = publish.steps.find(
-    (step) => step.name === "Warm GHCR BuildKit cache (main only)",
-  );
   assert.ok(digestStep && publish.steps.indexOf(digestStep) > promoteIndex);
   assert.match(digestStep.run, /docker inspect --format '\{\{index \.RepoDigests 0\}\}'/);
   assert.ok(attestStep && publish.steps.indexOf(attestStep) > publish.steps.indexOf(digestStep));
+  assert.equal(
+    publish.steps.indexOf(attestStep),
+    publish.steps.length - 1,
+    "publish job must end immediately after actions/attest-build-provenance",
+  );
   assert.equal(
     attestStep.with["subject-name"],
     "${{ steps.published-digest.outputs.name }}",
@@ -1526,20 +1521,50 @@ test("publishing receives only the smoke-tested artifact and cannot bypass the g
   );
   assert.equal(attestStep.with["push-to-registry"], true);
   assert.equal(attestStep["continue-on-error"], undefined);
+
+  assert.ok(warmCache, "warm-cache job must exist as a separate post-publish job");
+  assert.equal(warmCache.needs, "publish");
+  assert.equal(
+    warmCache["continue-on-error"],
+    true,
+    "warm-cache job must set job-level continue-on-error: true so transient setup/login failures never mark a successful publish red",
+  );
+  assert.deepEqual(warmCache.permissions, {
+    contents: "read",
+    packages: "write",
+  });
+  assert.equal(warmCache.permissions["id-token"], undefined);
+  assert.equal(warmCache.permissions.attestations, undefined);
+  const warmUnpackStep = warmCache.steps.find(
+    (step) => step.run === "node scripts/unpack-help-assets.mjs",
+  );
+  const warmBuildxStep = warmCache.steps.find(
+    (step) =>
+      step.uses ===
+      "docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069",
+  );
+  const warmCacheAuthStep = warmCache.steps.find(
+    (step) =>
+      step.name === "Expose cache authentication for cache warming" ||
+      String(step.with?.script ?? "").includes("ACTIONS_RUNTIME_TOKEN"),
+  );
+  const warmCacheStep = warmCache.steps.find(
+    (step) => step.name === "Warm GHCR BuildKit cache (main only)",
+  );
   assert.equal(
     warmUnpackStep,
     undefined,
-    "publish cache warming targets pre-source build-cache-anchor and needs no help asset unpack",
+    "warm-cache targets pre-source build-cache-anchor and needs no help asset unpack",
   );
   assert.equal(
     warmCacheAuthStep,
     undefined,
-    "unused GHA cache token exposure must stay removed from publish",
+    "unused GHA cache token exposure must stay removed from warm-cache",
   );
   assert.ok(warmBuildxStep && warmCacheStep);
   assert.equal(warmBuildxStep.with?.cleanup, false);
   assert.ok(
-    publish.steps.indexOf(warmCacheStep) > publish.steps.indexOf(warmBuildxStep),
+    warmCache.steps.indexOf(warmCacheStep) > warmCache.steps.indexOf(warmBuildxStep),
   );
   assert.equal(warmBuildxStep["continue-on-error"], true);
   assert.equal(warmCacheStep["continue-on-error"], true);
@@ -2275,7 +2300,28 @@ test("docker-build unpacks baked help assets before image build and help-assets 
   assert.deepEqual(helpPublish.permissions, {
     contents: "write",
     actions: "write",
+    attestations: "write",
+    "id-token": "write",
   });
+  const helpAttestStep = helpPublish.steps.find(
+    (step) =>
+      step.uses ===
+      "actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8",
+  );
+  assert.ok(
+    helpAttestStep,
+    "help-assets.yml publish must attest help-assets-baked.tar.gz with SHA-pinned actions/attest-build-provenance",
+  );
+  assert.equal(
+    helpAttestStep.with?.["subject-path"],
+    ".validation/help-assets-bundle/help-assets-baked.tar.gz",
+  );
+  assert.ok(
+    helpWorkflow.jobs.bake.steps.some(
+      (step) => step.run === "node scripts/install-deps.mjs",
+    ),
+    "help-assets.yml bake must install dependencies via node scripts/install-deps.mjs",
+  );
   const downloadBundle = helpPublish.steps.find((step) =>
     step.name?.includes("Download verified screenshot bundle"),
   );
@@ -2875,5 +2921,56 @@ test("pr-size workflow excludes Python test_* and *_test files from effective co
   assert.ok(
     script.includes('":(glob,exclude)**/*_test.py"'),
     "pr-size.yml testExclusions must exclude **/*_test.py",
+  );
+});
+
+test("CI workflows install dependencies with --ignore-scripts via scripts/install-deps.mjs and package-lock install scripts stay allowlisted", () => {
+  const installScript = readFileSync(
+    path.join(root, "scripts/install-deps.mjs"),
+    "utf8",
+  );
+  assert.match(installScript, /"ci",\s*"--ignore-scripts"/);
+  assert.match(installScript, /@prisma\/engines\/scripts\/postinstall\.js/);
+  assert.match(installScript, /esbuild\/install\.js/);
+  assert.match(installScript, /prisma\/build\/index\.js",\s*"generate"/);
+
+  const rehearsalWorkflow = yaml.load(
+    readFileSync(
+      path.join(root, ".github/workflows/recovery-rehearsal.yml"),
+      "utf8",
+    ),
+  );
+  assert.ok(
+    rehearsalWorkflow.jobs.rehearse.steps.some(
+      (step) => step.run === "node scripts/install-deps.mjs",
+    ),
+    "recovery-rehearsal.yml must install dependencies via node scripts/install-deps.mjs",
+  );
+
+  // Guard against unexpected transitive install scripts entering package-lock.json.
+  const lockfile = JSON.parse(
+    readFileSync(path.join(root, "package-lock.json"), "utf8"),
+  );
+  const actualInstallScriptPackages = Object.entries(lockfile.packages ?? {})
+    .filter(([pkgPath, meta]) => pkgPath !== "" && meta?.hasInstallScript === true)
+    .map(([pkgPath]) => pkgPath)
+    .sort();
+  const auditedAllowlist = new Set([
+    "node_modules/@alicloud/openapi-core",
+    "node_modules/@parcel/watcher",
+    "node_modules/@prisma/engines",
+    "node_modules/esbuild",
+    "node_modules/fsevents",
+    "node_modules/next-intl/node_modules/@swc/core",
+    "node_modules/prisma",
+    "node_modules/unrs-resolver",
+  ]);
+  const unexpected = actualInstallScriptPackages.filter(
+    (pkg) => !auditedAllowlist.has(pkg),
+  );
+  assert.deepEqual(
+    unexpected,
+    [],
+    `Unexpected package(s) with hasInstallScript in package-lock.json: ${unexpected.join(", ")}`,
   );
 });

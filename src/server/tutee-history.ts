@@ -102,7 +102,10 @@ async function snapshot(db: DomainDb, input: z.infer<typeof historyPairInput>) {
         _count: { select: { sessions: true } },
       },
     }),
-    db.user.findUniqueOrThrow({ where: { id: input.userId } }),
+    db.user.findUniqueOrThrow({
+      where: { id: input.userId },
+      omit: { passwordHash: false },
+    }),
     db.studentProfileOwnership.findUnique({
       where: { tuteeId: input.tuteeId },
     }),

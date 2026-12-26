@@ -45,9 +45,12 @@ export default async function RegisterPage({
         session,
       })
     : null;
-  const initialProof = params?.invitation
-    ? (await cookies()).get(`invitation-${params.invitation}`)?.value
-    : undefined;
+  const cookieStore = params?.invitation ? await cookies() : null;
+  const initialProof =
+    params?.invitation && cookieStore
+      ? (cookieStore.get(`__Secure-invitation-${params.invitation}`)?.value ??
+        cookieStore.get(`invitation-${params.invitation}`)?.value)
+      : undefined;
   const hasVerifiedHandoff = Boolean(params?.invitation && initialProof);
   return (
     <PublicFormPage

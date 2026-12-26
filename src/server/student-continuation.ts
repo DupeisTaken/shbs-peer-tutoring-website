@@ -100,6 +100,7 @@ async function currentActor(
   const user = await tx.user.findUnique({
     where: { id: userId },
     include: { academicProfile: true },
+    omit: { passwordHash: false },
   });
   if (
     !user ||

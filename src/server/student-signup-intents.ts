@@ -39,6 +39,7 @@ import {
 import {
   confirmSurvey,
   assertIntakeEligibility,
+  CURRENT_SURVEY_EMAIL_CODE_VERSION,
   surveyEmailCode,
   freshSurveyToken,
   recordPublicSignupEmailConfirmation,
@@ -291,7 +292,7 @@ export async function stageStudentSignupIntent(
         policySnapshot: policy.documents,
         submittedAt: receivedAt,
         tokenHash: hashKey(randomBytes(32).toString("hex")),
-        emailCodeVersion: 1,
+        emailCodeVersion: CURRENT_SURVEY_EMAIL_CODE_VERSION,
         expiresAt: new Date(+receivedAt + 86400000),
       },
     });
@@ -312,7 +313,7 @@ export async function stageStudentSignupIntent(
         payload: input,
         policySnapshot: policy.documents,
         tokenHash: hashKey(randomBytes(32).toString("hex")),
-        emailCodeVersion: 1,
+        emailCodeVersion: CURRENT_SURVEY_EMAIL_CODE_VERSION,
         expiresAt,
         receivedAt,
       },
@@ -464,7 +465,7 @@ export async function resendStudentSignupIntent(
         tokenHash: hashKey(
           freshSurveyToken(intent.tokenHash, intent.emailCodeVersion),
         ),
-        emailCodeVersion: 1,
+        emailCodeVersion: CURRENT_SURVEY_EMAIL_CODE_VERSION,
       };
       const sent = await sendStudentSignupIntent(db, replacement);
       if (sent)

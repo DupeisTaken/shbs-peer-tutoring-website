@@ -29,7 +29,7 @@ const EXPECTED_FALLBACK_ENFORCED_CSP_DIRECTIVES = [
   "connect-src 'self' https://*.aliyuncs.com https://*.alicdn.com",
   "frame-src 'self' https://*.aliyuncs.com https://*.alicdn.com",
   "object-src 'none'",
-  "base-uri 'self'",
+  "base-uri 'none'",
   "form-action 'self'",
   "frame-ancestors 'none'",
   "upgrade-insecure-requests",

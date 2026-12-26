@@ -7,7 +7,7 @@ import { getFeatures } from "~/server/program/features";
 import { getHomeOverrides, applyHomeVars } from "~/server/home/content";
 import { getLandingNews } from "~/server/home/news";
 import { getLandingSections } from "~/server/home/sections";
-import { getLandingLayout, type Block } from "~/server/home/blocks";
+import { getLandingLayout, isSafeImageId, type Block } from "~/server/home/blocks";
 import { getNavPages } from "~/server/home/pages";
 import { APP_TITLE, SUPPORT_EMAIL } from "~/lib/branding";
 import { getAboutContent } from "~/lib/about-content";
@@ -74,7 +74,11 @@ export async function LandingView({
       ? applyHomeVars(override)
       : t(key, { appTitle: APP_TITLE });
   };
-  const heroImageId = overrides.heroImageId;
+  const rawHeroImageId = overrides.heroImageId?.trim();
+  const heroImageId =
+    rawHeroImageId && isSafeImageId(rawHeroImageId)
+      ? rawHeroImageId
+      : undefined;
   const draftLabel = t("preview.draftBadge");
   const about = getAboutContent(locale);
   const privacy = getPrivacyPolicy(locale);
@@ -200,7 +204,7 @@ export async function LandingView({
                   <div className="lg:col-span-5">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
-                      src={`/api/images/${heroImageId}`}
+                      src={`/api/images/${encodeURIComponent(heroImageId)}`}
                       alt=""
                       fetchPriority="high"
                       decoding="async"

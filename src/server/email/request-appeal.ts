@@ -19,11 +19,27 @@ import {
 import { verifyRequestAppealToken } from "./request-appeal-token";
 import { requestStaffDestination } from "~/lib/request-notification-destination";
 
-export const appealBody = z.string().trim().min(10).max(2000);
+const noNullByte = (value: string) => !value.includes("\u0000");
+
+export const appealBody = z
+  .string()
+  .trim()
+  .min(10)
+  .max(2000)
+  .refine(noNullByte, "Appeal text cannot contain NUL characters.");
 export const declineRequestAppealInput = requestNoticeSource.extend({
-  appealId: z.string().min(1).max(128),
+  appealId: z
+    .string()
+    .min(1)
+    .max(128)
+    .refine(noNullByte, "Appeal ID cannot contain NUL characters."),
   expectedReviewVersion: z.number().int().nonnegative(),
-  reason: z.string().trim().min(1).max(1000),
+  reason: z
+    .string()
+    .trim()
+    .min(1)
+    .max(1000)
+    .refine(noNullByte, "Reason cannot contain NUL characters."),
 });
 
 async function eligibleNotice(client: DomainDb, token: string) {

@@ -127,7 +127,7 @@ describe("login 2FA codes", () => {
   it("emails a hashed, single-use login code", async () => {
     const result = await issueLoginCode(USER_ID, 0);
     const code = extractCode();
-    expect(code).toMatch(/^[0-9]{4}$/);
+    expect(code).toMatch(/^[0-9]{6}$/);
 
     expect(result.email).toBe(EMAIL);
     expect(code).toHaveLength(EMAIL_CODE_LENGTH);
@@ -156,7 +156,7 @@ describe("login 2FA codes", () => {
   it("rejects a code after the attempt cap", async () => {
     await issueLoginCode(USER_ID, 0);
     const code = extractCode();
-    expect(code).toMatch(/^[0-9]{4}$/);
+    expect(code).toMatch(/^[0-9]{6}$/);
     const wrong = code === "AAAAA" ? "BBBBB" : "AAAAA";
 
     for (let i = 0; i < MAX_CODE_ATTEMPTS; i++) {
@@ -174,7 +174,7 @@ describe("login 2FA codes", () => {
   it("allows only one concurrent consumer of the same code", async () => {
     await issueLoginCode(USER_ID, 0);
     const code = extractCode();
-    expect(code).toMatch(/^[0-9]{4}$/);
+    expect(code).toMatch(/^[0-9]{6}$/);
 
     const results = await Promise.all(
       Array.from({ length: 8 }, () => verifyLoginCode(USER_ID, code)),

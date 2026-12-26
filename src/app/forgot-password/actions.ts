@@ -20,9 +20,10 @@ async function clientIp(): Promise<string> {
  * Server action behind the forgot-password form. Always returns the same success state
  * (whether or not an account matched) so the form can't be used to enumerate accounts.
  *
- * Throttled to stop abuse now that it sends real email: at most 5 requests per IP / 15 min and
- * 3 per identifier / hour. Over the limit we silently skip issuing (still returning the generic
- * "sent" state) — no email is sent and nothing about account existence is revealed.
+ * Throttled to stop abuse now that it sends real email: at most 40 requests per IP / 15 min
+ * (sized for shared campus NAT), 3 per identifier / hour, and 100 globally / 15 min. Over the
+ * limit we silently skip issuing (still returning the generic "sent" state) — no email is sent
+ * and nothing about account existence is revealed.
  */
 export async function forgotPasswordAction(
   _prevState: ForgotPasswordState | undefined,
@@ -43,7 +44,7 @@ async function runForgotPasswordAction(
   if (!id || identifier.length > MAX_IDENTIFIER_LENGTH) return { sent: true };
 
   const ip = await clientIp();
-  const ipOk = rateLimit(`pwreset:ip:${ip}`, { max: 5, windowMs: 15 * 60_000 }).ok;
+  const ipOk = rateLimit(`pwreset:ip:${ip}`, { max: 40, windowMs: 15 * 60_000 }).ok;
   const idOk = ipOk
     ? rateLimit(`pwreset:id:${id}`, { max: 3, windowMs: 60 * 60_000 }).ok
     : false;

@@ -67,6 +67,7 @@ export const nextCloneEvidenceSchema = z
   .strict();
 const loopback = (host: string) =>
   ["127.0.0.1", "localhost", "::1", "[::1]"].includes(host);
+const SYNTHETIC_AUTH_ORIGIN = "https://recovery.example.test";
 const childEnv = (
   databaseUrl: string,
   secret: string,
@@ -78,7 +79,7 @@ const childEnv = (
   NODE_ENV: "production",
   DATABASE_URL: databaseUrl,
   AUTH_SECRET: secret,
-  AUTH_URL: "https://recovery.example.test",
+  AUTH_URL: SYNTHETIC_AUTH_ORIGIN,
   AUTH_TRUST_HOST: "true",
   AUTH_BOOTSTRAP_ADMIN_EMAILS: "",
   HOSTNAME: "127.0.0.1",
@@ -431,7 +432,7 @@ async function rpc(
     {
       method,
       headers: {
-        Origin: origin,
+        Origin: method === "POST" ? SYNTHETIC_AUTH_ORIGIN : origin,
         "Content-Type": "application/json",
         ...(jar ? { Cookie: jar.header() } : {}),
       },

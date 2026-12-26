@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import en from "../../../../messages/en.json";
 import zh from "../../../../messages/zh.json";
 import HandbookPage from "./page";
@@ -8,8 +8,18 @@ import HandbookPage from "./page";
 const state = vi.hoisted(() => ({
   locale: "en",
   policy: null as { title: string; body: string } | null,
+  auth: vi.fn(),
+  requestUser: vi.fn(),
 }));
-vi.mock("~/server/db", () => ({ db: {} }));
+vi.mock("~/server/auth", () => ({ auth: state.auth }));
+vi.mock("~/server/db", () => ({
+  db: { user: { findUnique: state.requestUser } },
+}));
+vi.mock("next/navigation", () => ({
+  redirect: (path: string) => {
+    throw new Error(`redirect:${path}`);
+  },
+}));
 vi.mock("~/server/policy", () => ({
   localizedPolicy: async () => state.policy,
 }));
@@ -25,7 +35,47 @@ vi.mock("next-intl/server", () => ({
 vi.mock("~/app/_components/markdown", () => ({
   Markdown: ({ children }: { children: string }) => <p>{children}</p>,
 }));
+beforeEach(() => {
+  state.auth.mockResolvedValue({
+    user: { id: "tutor-login", name: "Synthetic Tutor" },
+    tutorId: "tutor-1",
+    role: "TUTOR",
+  });
+  state.requestUser.mockResolvedValue({
+    id: "tutor-login",
+    role: "TUTOR",
+    emailVerifiedAt: new Date("2026-01-01T00:00:00Z"),
+    mustChangePassword: false,
+    suspendedAt: null,
+    mergedIntoId: null,
+    recoveryVoidedAt: null,
+    tutorId: "tutor-1",
+    tutorAccessRevoked: false,
+    schoolDeparture: null,
+    tutor: { id: "tutor-1", status: "ACTIVE" },
+  });
+});
 afterEach(cleanup);
+
+it("redirects unauthenticated or non-tutor callers before loading the handbook", async () => {
+  state.auth.mockResolvedValueOnce(null);
+  await expect(HandbookPage()).rejects.toThrow("redirect:/signin");
+
+  state.requestUser.mockResolvedValueOnce({
+    id: "viewer-1",
+    role: "VIEWER",
+    emailVerifiedAt: new Date("2026-01-01T00:00:00Z"),
+    mustChangePassword: false,
+    suspendedAt: null,
+    mergedIntoId: null,
+    recoveryVoidedAt: null,
+    tutorId: null,
+    tutorAccessRevoked: false,
+    schoolDeparture: null,
+    tutor: null,
+  });
+  await expect(HandbookPage()).rejects.toThrow("redirect:/admin");
+});
 
 it.each(["en", "zh"] as const)(
   "retains one %s page heading with and without a published handbook",

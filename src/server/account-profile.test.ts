@@ -345,16 +345,79 @@ it("allows Admin to rename an account directly despite an outdated Head cookie",
   expect(await db.user.findUniqueOrThrow({ where: { id: "profile-person" } })).toMatchObject({ username: "admincorrection", profileVersion: 1 });
   expect(await db.approvalRequest.count()).toBe(0);
 });
-it.each(["profile-admin", "profile-person", "profile-viewer", "profile-coordinator"])("Head renames %s with current permissions and preserves identity", async (userId) => {
+it.each(["profile-admin", "profile-person", "profile-viewer", "profile-coordinator"])("Head renames %s with current permissions and preserves identity without leaking passwordHash", async (userId) => {
   const head = await headCaller();
-  const before = await db.user.findUniqueOrThrow({ where: { id: userId } });
+  const before = await db.user.findUniqueOrThrow({
+    where: { id: userId },
+    select: {
+      id: true,
+      username: true,
+      role: true,
+      email: true,
+      passwordHash: true,
+      tutorId: true,
+      studentId: true,
+    },
+  });
   const updated = await head.admin.updateAccountUsername({ userId, username: "  NewHandle93  ", expectedProfileVersion: 0 });
-  expect(updated).toMatchObject({ id: userId, username: "newhandle93", role: before.role, email: before.email, passwordHash: before.passwordHash, tutorId: before.tutorId, studentId: before.studentId });
+  expect(updated).toEqual({ id: userId, username: "newhandle93", profileVersion: 1 });
+  expect(updated).not.toHaveProperty("passwordHash");
+  const persisted = await db.user.findUniqueOrThrow({
+    where: { id: userId },
+    select: {
+      id: true,
+      username: true,
+      role: true,
+      email: true,
+      passwordHash: true,
+      tutorId: true,
+      studentId: true,
+      profileVersion: true,
+    },
+  });
+  expect(persisted).toMatchObject({ id: userId, username: "newhandle93", role: before.role, email: before.email, passwordHash: before.passwordHash, tutorId: before.tutorId, studentId: before.studentId, profileVersion: 1 });
   if (before.tutorId) expect(await db.tutor.findUnique({ where: { id: before.tutorId } })).toMatchObject({ username: "newhandle93" });
   expect(await db.auditLog.findFirst({ where: { operation: "admin.updateAccountUsername" } })).toMatchObject({ userId: "profile-admin", entityId: userId, details: { oldUsername: before.username, newUsername: "newhandle93" } });
-  await head.admin.updateAccountUsername({ userId, username: "newhandle93", expectedProfileVersion: 1 });
+  const noop = await head.admin.updateAccountUsername({ userId, username: "newhandle93", expectedProfileVersion: 1 });
+  expect(noop).toEqual({ id: userId, username: "newhandle93", profileVersion: 1 });
+  expect(noop).not.toHaveProperty("passwordHash");
   expect(await db.auditLog.count({ where: { operation: "admin.updateAccountUsername", action: "Updated account username" } })).toBe(1);
   await expect(head.admin.updateAccountUsername({ userId, username: "stale", expectedProfileVersion: 0 })).rejects.toMatchObject({ code: "CONFLICT" });
+});
+it("blocks non-Head admins from editing Head's username and rejects retired, voided, or suspended targets", async () => {
+  await db.user.update({ where: { id: "profile-person" }, data: { role: "HEAD" } });
+  await expect(
+    caller("profile-admin", "ADMIN").admin.updateAccountUsername({
+      userId: "profile-person",
+      username: "hijackedhead",
+      expectedProfileVersion: 0,
+    }),
+  ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  await db.user.update({ where: { id: "profile-person" }, data: { role: "TUTOR", suspendedAt: new Date() } });
+  const head = await headCaller();
+  await expect(
+    head.admin.updateAccountUsername({
+      userId: "profile-person",
+      username: "suspendedrename",
+      expectedProfileVersion: 0,
+    }),
+  ).rejects.toMatchObject({ code: "CONFLICT" });
+  await db.user.update({ where: { id: "profile-person" }, data: { suspendedAt: null, recoveryVoidedAt: new Date() } });
+  await expect(
+    head.admin.updateAccountUsername({
+      userId: "profile-person",
+      username: "voidedrename",
+      expectedProfileVersion: 0,
+    }),
+  ).rejects.toMatchObject({ code: "CONFLICT" });
+  await db.user.update({ where: { id: "profile-person" }, data: { recoveryVoidedAt: null, mergedIntoId: "profile-admin" } });
+  await expect(
+    head.admin.updateAccountUsername({
+      userId: "profile-person",
+      username: "retiredrename",
+      expectedProfileVersion: 0,
+    }),
+  ).rejects.toMatchObject({ code: "CONFLICT" });
 });
 it.each(["profile-coordinator", "profile-person", "profile-viewer"])("uses current authority for rename by %s despite a Head cookie", async (id) => {
   await expect(caller(id, "HEAD").admin.updateAccountUsername({ userId: "profile-person", username: "forbidden", expectedProfileVersion: 0 })).rejects.toMatchObject({ code: id === "profile-coordinator" ? "PRECONDITION_FAILED" : "FORBIDDEN" });

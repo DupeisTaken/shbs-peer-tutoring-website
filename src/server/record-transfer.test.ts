@@ -3874,4 +3874,21 @@ describe("Issue #1359: DisciplinaryCard.excuseId exclusion, round-trip import, a
       ).not.toContain(column);
     }
   });
+
+  it("P1-19 fails closed in production when AUTH_SECRET is missing or blank", () => {
+    const sample = [file("Room", [{ id: "r1", name: "101" }])];
+    try {
+      vi.stubEnv("NODE_ENV", "production");
+      vi.stubEnv("AUTH_SECRET", "");
+      expect(() => previewTicket(sample, "head-1")).toThrow(/AUTH_SECRET/);
+
+      vi.stubEnv("AUTH_SECRET", "   ");
+      expect(() => previewTicket(sample, "head-1")).toThrow(/AUTH_SECRET/);
+
+      vi.stubEnv("AUTH_SECRET", "a-valid-production-secret-at-least-32-chars!");
+      expect(previewTicket(sample, "head-1")).toMatch(/^\d+\.[a-f0-9]{64}$/);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 });

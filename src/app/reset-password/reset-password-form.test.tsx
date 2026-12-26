@@ -56,6 +56,18 @@ it.each([
       [{ error: "raw", code: "mismatch" }, messages.auth.reset.errors.mismatch],
       [{ error: "raw", code: "rate-limited" }, messages.auth.reset.errors.rateLimited],
       [
+        { error: "raw", code: "password-too-common" },
+        messages.auth.reset.errors.passwordTooCommon,
+      ],
+      [
+        { error: "raw", code: "password-matches-identity" },
+        messages.auth.reset.errors.passwordMatchesIdentity,
+      ],
+      [
+        { error: "raw", code: "password-policy" },
+        messages.auth.reset.errors.passwordPolicy,
+      ],
+      [
         { error: "raw", code: "password-length" },
         messages.auth.reset.passwordLength
           .replace("{min}", "8")

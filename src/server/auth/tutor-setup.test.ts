@@ -141,8 +141,12 @@ it.each([
     expect(
       verifyPassword(
         password,
-        (await db.user.findUniqueOrThrow({ where: { id: "target" } }))
-          .passwordHash!,
+        (
+          await db.user.findUniqueOrThrow({
+            where: { id: "target" },
+            omit: { passwordHash: false },
+          })
+        ).passwordHash!,
       ),
     ).toBe(true);
     expect(await resetPassword(token, "OwnerNewPassword123!")).toMatchObject({

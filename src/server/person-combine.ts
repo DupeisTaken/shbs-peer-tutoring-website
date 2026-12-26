@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
+import { assertCanMutateTargetUsers } from "./target-protection";
 import { isHistoricalTutor } from "~/lib/historical-academics";
 import { isHistoricalTutee } from "~/lib/tutee-history";
 import {
@@ -103,8 +104,17 @@ async function plan(db: DomainDb, raw: Selection, reviewingGroup = false) {
       code: "BAD_REQUEST",
       message: "Choose a current login from these records.",
     });
+  const livePasswordRows = live.length
+    ? await db.user.findMany({
+        where: { id: { in: live.map((r) => r.id) } },
+        select: { id: true, passwordHash: true },
+      })
+    : [];
+  const hasPasswordByUserId = new Map(
+    livePasswordRows.map((r) => [r.id, Boolean(r.passwordHash)]),
+  );
   const ready = (row: (typeof live)[number]) =>
-    !!row.passwordHash &&
+    Boolean(hasPasswordByUserId.get(row.id)) &&
     !!row.emailVerifiedAt &&
     !row.mustChangePassword &&
     !row.suspendedAt;
@@ -710,7 +720,10 @@ async function commitPersonReview(
     // Match the existing account-combine lock order; fence independent roster,
     // authority and ownership writers before validating the review snapshot.
     await tx.$executeRaw`LOCK TABLE "User", "Tutor", "Tutee", "Person", "AcademicProfile", "AccountEmail", "MessagePermission", "MessageRestriction", "StudentProfileOwnership", "TutorProfileOwnership", "PolicyAcceptance", "ApprovalRequest", "CrewStatusRequest", "StudentRequestReview", "StudentSurvey", "TutorStatusRequest", "Term", "SchoolDeparture", "Pairing", "PairingTutee", "TuteeHistoryInvitation", "HistoricalRecordInvitation", "EmailDelivery" IN SHARE ROW EXCLUSIVE MODE`;
-    const actor = await tx.user.findUnique({ where: { id: actorId } });
+    const actor = await tx.user.findUnique({
+      where: { id: actorId },
+      omit: { passwordHash: false },
+    });
     if (
       !actor ||
       !["ADMIN", "HEAD"].includes(actor.role) ||
@@ -721,6 +734,11 @@ async function commitPersonReview(
       throw new TRPCError({ code: "FORBIDDEN" });
     const planned = "personId" in input ? await planReview(tx, input) : await plan(tx, input);
     const { graph, live, liveUser, retained, ready, historicalTutee, preview } = planned;
+    assertCanMutateTargetUsers(
+      actor.role,
+      graph.users,
+      "combine or finalize identity records involving",
+    );
     if (preview.requiresHead) {
       if (!["ADMIN", "HEAD"].includes(actor.role))
         throw new TRPCError({
@@ -855,6 +873,10 @@ async function commitPersonReview(
         });
         await tx.studentActionConfirmation.deleteMany({
           where: { userId: duplicate.id },
+        });
+        await tx.sessionCalendarToken.updateMany({
+          where: { userId: duplicate.id, revokedAt: null },
+          data: { revokedAt: new Date() },
         });
         // Settle unadmitted pending deliveries without clobbering leased in-flight
         // SMTP work so worker completion fencing still records the real outcome.

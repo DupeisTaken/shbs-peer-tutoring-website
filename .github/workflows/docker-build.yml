@@ -51,7 +51,7 @@ jobs:
           STORAGE_BASE_REF: ${{ inputs.storage-baseline || github.event.pull_request.base.sha || github.event.before }}
         run: node scripts/compare-runtime-images.mjs scope
       - name: Install dependencies
-        run: npm ci
+        run: node scripts/install-deps.mjs
       - name: Restore TypeScript incremental metadata
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -145,7 +145,7 @@ jobs:
           node-version: 22
           cache: npm
       - name: Install dependencies
-        run: npm ci
+        run: node scripts/install-deps.mjs
       - name: Apply migrations to isolated database
         run: npm run db:migrate
       - name: Check migration and schema agreement
@@ -248,14 +248,15 @@ jobs:
           build-args: SHBS_SKIP_TYPECHECK=1
           # Reuse existing GHCR BuildKit cache without exporting on the required build path.
           cache-from: ${{ steps.ghcr-login.outcome == 'success' && format('type=registry,ref=ghcr.io/{0}:buildcache', steps.repo.outputs.lower) || '' }}
-      - name: Scan built image for fixable High/Critical OS CVEs
+      - name: Scan built image for fixable High/Critical OS and library CVEs and secrets
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: shbs-smoke:local
           format: table
           exit-code: "1"
           ignore-unfixed: true
-          vuln-type: os
+          vuln-type: os,library
+          scanners: vuln,secret
           severity: CRITICAL,HIGH
       # Smoke scripts use native ESM imports (which ignore NODE_PATH) for jsdom,
       # pngjs, and jsqr; install the tiny locked manifest and symlink root
@@ -489,6 +490,33 @@ jobs:
           subject-name: ${{ steps.published-digest.outputs.name }}
           subject-digest: ${{ steps.published-digest.outputs.digest }}
           push-to-registry: true
+
+  warm-cache:
+    # Isolate best-effort BuildKit cache warming away from publish so OIDC/attestation
+    # credentials (id-token: write, attestations: write) are never exposed to cache builds.
+    needs: publish
+    if: >-
+      ${{ always() && !cancelled() &&
+      needs.publish.result == 'success' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
       - name: Set up Docker builder for cache warming
         continue-on-error: true
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1

@@ -39,7 +39,8 @@ import { getFeatures } from "~/server/program/features";
 import { lockAccountProfile } from "~/server/account-profile";
 import { resolveSignedInSignupAccount } from "./signed-in-signup";
 import { lockUsernameNamespace } from "./username";
-import { hashPasswordAsync } from "./password";
+import { hashPasswordAsync, newPasswordPolicyError } from "./password";
+import { PASSWORD_MAX_LENGTH } from "~/lib/password-contract";
 import { normalizeRegCode, REG_CODE_ALPHABET, REG_CODE_LENGTH } from "./code";
 import { isManagementCode } from "~/lib/registration-kind";
 import {
@@ -114,6 +115,7 @@ function invitationEvidence(row: AccountInvitation | null) {
         displayed: row.displayedCode,
         verified: Boolean(row.verifiedAt),
         completed: Boolean(row.completedAt),
+        createdCredentials: Boolean(row.createdCredentialsAt),
         loginUsed: Boolean(row.loginUsedAt),
         attempts: row.attempts,
         expiresAt: row.expiresAt.toISOString(),
@@ -288,6 +290,7 @@ export async function invitationEmailOwner(client: DomainDb, email: string) {
         { emails: { some: { email, verifiedAt: { not: null } } } },
       ],
     },
+    omit: { passwordHash: false },
   });
 }
 
@@ -470,6 +473,7 @@ export type DeliverAccountInvitationInput = {
 type InvitationReceipt = ReturnType<typeof invitationReceipt>;
 type InvitationEmailMessage = {
   readonly category: "SECURITY";
+  readonly signup?: boolean;
   readonly to: string;
 } & ReturnType<typeof invitationVerificationEmailCopy>;
 
@@ -656,6 +660,7 @@ export async function stageAccountInvitation(
     sessionVersion: owner?.sessionVersion ?? null,
     attempts: 0,
     verifiedAt: input.display ? now : null,
+    createdCredentialsAt: null,
     loginUsedAt: null,
     createdAt: now,
   };
@@ -708,6 +713,7 @@ export async function stageAccountInvitation(
   const purpose = invitationPurpose(issued.kind);
   const message: InvitationEmailMessage = {
     category: "SECURITY",
+    ...(input.deliveryReceipt ? {} : { signup: true }),
     to: email,
     ...invitationVerificationEmailCopy({
       locale,
@@ -803,6 +809,7 @@ export async function dispatchStagedAccountInvitation(
                 sessionVersion: staged.prior.sessionVersion,
                 attempts: staged.prior.attempts,
                 verifiedAt: staged.prior.verifiedAt,
+                createdCredentialsAt: staged.prior.createdCredentialsAt,
                 loginUsedAt: staged.prior.loginUsedAt,
                 createdAt: staged.prior.createdAt,
               },
@@ -1156,6 +1163,7 @@ export async function emailDisplayedInvitation(
   const purpose = invitationPurpose(row.kind);
   await emailSender.send({
     category: "SECURITY",
+    signup: true,
     to: row.email,
     ...invitationEmailCopy({
       locale: await accountEmailLocale(
@@ -1239,6 +1247,7 @@ export async function sendInvitationVerification(
     const timeZone = await getProgramTimeZone(tx);
     const message = {
       category: "SECURITY",
+      signup: true,
       to: row.email,
       ...invitationVerificationEmailCopy({
         locale,
@@ -1362,6 +1371,7 @@ export async function inspectAccountInvitation(
         kind: receiptKind(row),
         email: row.email,
         completed: true,
+        createdCredentials: Boolean(row.createdCredentialsAt),
         academicConfirmationRequired: receiptAcademicConfirmation(row),
         signupRequest: null,
         needsPassword: false,
@@ -1418,6 +1428,7 @@ export async function inspectAccountInvitation(
       kind: owner && state.source.type === "viewer" ? "LOGIN" : row.kind,
       email: row.email,
       completed: false,
+      createdCredentials: false,
       academicConfirmationRequired: false,
       signupRequest: state.signupIntent
         ? {
@@ -1647,19 +1658,22 @@ export async function verifyAccountInvitation(
 }
 
 /** Auth.js calls this purpose-specific verifier; no staff code, password replacement or
- * client-selected user ID can create a session. Enforced MFA uses the existing sign-in flow. */
+ * client-selected user ID can create a session. Only invitations that created initial
+ * credentials for a brand-new or previously passwordless account (`createdCredentialsAt !== null`)
+ * may complete passwordless sign-in; established password-bearing accounts must use `/signin`. */
 export async function consumeInvitationLogin(
   invitationId: string,
   proof: string,
 ) {
-  // Lock-free preflight: reject unknown, unverified, expired, consumed, or forged-proof
-  // login exchanges before acquiring global `program:period` and `username-namespace` locks.
+  // Lock-free preflight: reject unknown, unverified, uncompleted, non-initial-credential,
+  // expired, consumed, or forged-proof login exchanges before acquiring global locks.
   const preRow = await db.accountInvitation.findUnique({
     where: { id: invitationId },
   });
   if (
     !preRow?.verifiedAt ||
-    (!preRow.completedAt && preRow.attempts >= MAX_ATTEMPTS) ||
+    !preRow.completedAt ||
+    !preRow.createdCredentialsAt ||
     preRow.expiresAt <= new Date() ||
     preRow.loginUsedAt ||
     !equal(proof, proofFor(preRow))
@@ -1674,13 +1688,13 @@ export async function consumeInvitationLogin(
     });
     if (
       !row?.verifiedAt ||
-      (!row.completedAt && row.attempts >= MAX_ATTEMPTS) ||
+      !row.completedAt ||
+      !row.createdCredentialsAt ||
       row.expiresAt <= new Date() ||
       row.loginUsedAt ||
       !equal(proof, proofFor(row))
     )
       return null;
-    if (!row.completedAt) await sourceState(tx, row);
     const owner = await lockedInvitationOwner(tx, row);
     if (
       !owner ||
@@ -1721,7 +1735,7 @@ export const invitationProfile = z.object({
   preferredName: z.string().trim().max(100).optional(),
   alternativeNames: z.string().trim().max(200).optional(),
   gradeLevel: z.number().int().min(1).max(12).nullable().optional(),
-  password: z.string().min(8).max(200).optional(),
+  password: z.string().min(8).max(PASSWORD_MAX_LENGTH).optional(),
   reviewed: z.literal(true),
 });
 
@@ -1800,11 +1814,24 @@ export async function redeemAccountInvitation(
           message: "INVITATION_PARTICIPATION_RESTRICTED",
         });
     } else if (row.accountId) throw conflict();
-    if (!owner?.passwordHash && !input.password)
+    const hadPasswordBefore = Boolean(owner?.passwordHash);
+    if (!hadPasswordBefore && !input.password)
       throw new TRPCError({
         code: "BAD_REQUEST",
         message: "INVITATION_PASSWORD_REQUIRED",
       });
+    if (!hadPasswordBefore && input.password) {
+      const policyError = newPasswordPolicyError(input.password, {
+        email: owner?.email ?? row.email,
+        username: owner?.username,
+      });
+      if (policyError) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: policyError,
+        });
+      }
+    }
     // Complete genuinely missing credentials only. Existing passwords and forced-change
     // flags are not reset by accepting participation; deliberate recovery remains separate.
     // The staged source checks the credential generation captured at issuance. Complete
@@ -1939,10 +1966,13 @@ export async function redeemAccountInvitation(
     const account = await invitationEmailOwner(tx, row.email);
     if (!account) throw conflict();
     const resultKind = owner && state.viewer ? "LOGIN" : row.kind;
+    const completedAt = new Date();
+    const createdCredentials = !hadPasswordBefore && Boolean(account.passwordHash);
     const completed = await tx.accountInvitation.update({
       where: { id: row.id },
       data: {
-        completedAt: new Date(),
+        completedAt,
+        createdCredentialsAt: createdCredentials ? completedAt : null,
         completedUserId: account.id,
         accountId: account.id,
         sessionVersion: account.sessionVersion,

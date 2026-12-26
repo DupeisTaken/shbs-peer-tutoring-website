@@ -1,7 +1,7 @@
 /**
  * Email-based login 2FA via a one-time code.
  *
- * Codes use four numeric digits, independently of mixed five-character invitation keys. Only the
+ * Codes use six numeric digits, independently of mixed five-character invitation keys. Only the
  * HMAC hash is stored, codes are single-use, and each new login code supersedes older unconsumed
  * login codes for the same user.
  */
@@ -93,18 +93,24 @@ export async function issueLoginCode(
         "Credentials changed; sign in again before requesting a login code.",
       );
     if (options?.expectedCodeRowId) {
-      const locked = await tx.$queryRaw<{ id: string }[]>`
-        SELECT id FROM "EmailVerificationCode"
+      const locked = await tx.$queryRaw<{ id: string; attempts?: number }[]>`
+        SELECT id, attempts FROM "EmailVerificationCode"
         WHERE id = ${options.expectedCodeRowId}
           AND "userId" = ${userId}
           AND purpose = 'LOGIN_2FA'::"VerificationPurpose"
           AND "consumedAt" IS NULL
           AND "expiresAt" > ${now}
+          AND attempts < ${MAX_CODE_ATTEMPTS}
         FOR UPDATE
       `;
-      if (!locked[0]?.id) {
+      const activeRow = locked[0];
+      if (
+        !activeRow?.id ||
+        (typeof activeRow.attempts === "number" &&
+          activeRow.attempts >= MAX_CODE_ATTEMPTS)
+      ) {
         throw new LoginTwoFactorExpiredError(
-          "Pending sign-in challenge expired or was already consumed.",
+          "Pending sign-in challenge expired, was already consumed, or exceeded maximum attempts.",
         );
       }
     }
@@ -144,8 +150,8 @@ export async function issueLoginCode(
       ...codeEmailCopy({
         locale,
         preview: emailText(locale, {
-          en: `Enter this 4-digit code ${validity.within} to finish signing in.`,
-          zh: `${validity.within}输入 4 位验证码以完成登录。`,
+          en: `Enter this 6-digit code ${validity.within} to finish signing in.`,
+          zh: `${validity.within}输入 6 位验证码以完成登录。`,
         }),
         subject: emailText(locale, {
           en: "Sign-In Code",
@@ -158,8 +164,8 @@ export async function issueLoginCode(
         }),
         body: [
           emailText(locale, {
-            en: `Enter this 4-digit code on the website to finish signing in. It ${validity.expiresIn}.`,
-            zh: `请在网站输入此 4 位验证码以完成登录，${validity.expiresIn}。`,
+            en: `Enter this 6-digit code on the website to finish signing in. It ${validity.expiresIn}.`,
+            zh: `请在网站输入此 6 位验证码以完成登录，${validity.expiresIn}。`,
           }),
           deadline,
           emailText(locale, {

@@ -60,6 +60,10 @@ vi.mock("~/server/api/root", () => {
 });
 
 import { GET, POST } from "./route";
+import {
+  installLoopbackTrpcOriginRoute,
+  resolveLoopbackTrpcOriginOverride,
+} from "../../../../../scripts/capture-help-screenshots";
 
 const varyTokens = (res: Response) =>
   (res.headers.get("vary") ?? "")
@@ -93,13 +97,122 @@ describe("/api/trpc/[trpc] route", () => {
     const res = await POST(
       new Request("http://localhost/api/trpc/echo", {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: {
+          origin: "http://localhost",
+          "content-type": "application/json; charset=utf-8",
+        },
         body: JSON.stringify({ json: null }),
       }),
     );
     expect(res.status).toBe(200);
     expect(res.headers.get("cache-control")).toBe("private, no-store");
     expect(varyTokens(res)).toContain("Cookie");
+  });
+
+  it("enforces Origin, Sec-Fetch-Site, and application/json Content-Type perimeter on POST and GET", async () => {
+    // POST: rejects cross-site / same-site / none Sec-Fetch-Site with 403
+    for (const site of ["cross-site", "same-site", "none"]) {
+      const res = await POST(
+        new Request("http://localhost/api/trpc/echo", {
+          method: "POST",
+          headers: {
+            origin: "http://localhost",
+            "sec-fetch-site": site,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ json: null }),
+        }),
+      );
+      expect(res.status, `POST sec-fetch-site=${site}`).toBe(403);
+      expect(res.headers.get("cache-control")).toBe("private, no-store");
+      expect(varyTokens(res)).toContain("Cookie");
+      expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+    }
+
+    // POST: rejects missing or mismatched Origin with 403
+    const badOriginHeaders: HeadersInit[] = [
+      { "content-type": "application/json" },
+      { origin: "https://evil.example", "content-type": "application/json" },
+    ];
+    for (const headers of badOriginHeaders) {
+      const res = await POST(
+        new Request("http://localhost/api/trpc/echo", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ json: null }),
+        }),
+      );
+      expect(res.status).toBe(403);
+      expect(res.headers.get("cache-control")).toBe("private, no-store");
+      expect(varyTokens(res)).toContain("Cookie");
+      expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+    }
+
+    // POST: rejects non-JSON Content-Type with 415
+    for (const ct of ["text/plain", "application/x-www-form-urlencoded", ""]) {
+      const res = await POST(
+        new Request("http://localhost/api/trpc/echo", {
+          method: "POST",
+          headers: {
+            origin: "http://localhost",
+            ...(ct ? { "content-type": ct } : {}),
+          },
+          body: "{}",
+        }),
+      );
+      expect(res.status, `POST content-type=${ct}`).toBe(415);
+      expect(res.headers.get("cache-control")).toBe("private, no-store");
+      expect(varyTokens(res)).toContain("Cookie");
+      expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+    }
+
+    // POST in production strictly matches AUTH_URL origin
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("AUTH_URL", "https://school.example.edu");
+    const prodWrongOrigin = await POST(
+      new Request("http://localhost/api/trpc/echo", {
+        method: "POST",
+        headers: {
+          origin: "http://localhost",
+          "sec-fetch-site": "same-origin",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ json: null }),
+      }),
+    );
+    expect(prodWrongOrigin.status).toBe(403);
+
+    const prodRightOrigin = await POST(
+      new Request("http://localhost/api/trpc/echo", {
+        method: "POST",
+        headers: {
+          origin: "https://school.example.edu",
+          "sec-fetch-site": "same-origin",
+          "content-type": "application/json; charset=utf-8",
+        },
+        body: JSON.stringify({ json: null }),
+      }),
+    );
+    expect(prodRightOrigin.status).toBe(200);
+
+    // GET: rejects cross-site / same-site Sec-Fetch-Site with 403, allows absent / same-origin
+    for (const site of ["cross-site", "same-site"]) {
+      const res = await GET(
+        new Request("http://localhost/api/trpc/ping", {
+          headers: { "sec-fetch-site": site },
+        }),
+      );
+      expect(res.status, `GET sec-fetch-site=${site}`).toBe(403);
+      expect(res.headers.get("cache-control")).toBe("private, no-store");
+      expect(varyTokens(res)).toContain("Cookie");
+      expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+    }
+    const getSameOrigin = await GET(
+      new Request("http://localhost/api/trpc/ping", {
+        headers: { "sec-fetch-site": "same-origin" },
+      }),
+    );
+    expect(getSameOrigin.status).toBe(200);
   });
 
   it("sets Cache-Control: private, no-store and Vary: Cookie on tRPC error responses", async () => {
@@ -148,7 +261,10 @@ describe("/api/trpc/[trpc] route", () => {
     const oversizedPost = await POST(
       new Request("http://localhost/api/trpc/health", {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: {
+          origin: "http://localhost",
+          "content-type": "application/json",
+        },
         body: "x".repeat(32_769),
       }),
     );
@@ -165,7 +281,10 @@ describe("/api/trpc/[trpc] route", () => {
     const pendingHealthPost = POST(
       new Request("http://localhost/api/trpc/health", {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: {
+          origin: "http://localhost",
+          "content-type": "application/json",
+        },
         body: controlledStream,
         duplex: "half",
       } as RequestInit),
@@ -329,6 +448,7 @@ describe("/api/trpc/[trpc] route", () => {
       new Request("http://localhost/api/trpc/slowMutation?batch=1", {
         method: "POST",
         headers: {
+          origin: "http://localhost",
           "content-type": "application/json",
           "trpc-accept": "application/jsonl",
         },
@@ -370,6 +490,7 @@ describe("/api/trpc/[trpc] route", () => {
       new Request("http://localhost/api/trpc/slowMutation?batch=1", {
         method: "POST",
         headers: {
+          origin: "http://localhost",
           "content-type": "application/json",
           "trpc-accept": "application/jsonl",
         },
@@ -393,6 +514,151 @@ describe("/api/trpc/[trpc] route", () => {
       await failedRes.text();
     } finally {
       settlePendingMutation();
+    }
+  });
+
+  it("rewrites only local loopback POST /api/trpc/* Origin in capture-help-screenshots while keeping production tRPC perimeter fail-closed", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("AUTH_URL", "https://demo.shbs-tutoring.example");
+
+    expect(
+      resolveLoopbackTrpcOriginOverride(
+        "http://127.0.0.1:3027",
+        "https://demo.shbs-tutoring.example",
+      ),
+    ).toBe("https://demo.shbs-tutoring.example");
+    expect(
+      resolveLoopbackTrpcOriginOverride(
+        "https://demo.shbs-tutoring.example",
+        "https://demo.shbs-tutoring.example",
+      ),
+    ).toBeNull();
+    expect(
+      resolveLoopbackTrpcOriginOverride(
+        "https://remote.example.edu",
+        "https://demo.shbs-tutoring.example",
+      ),
+    ).toBeNull();
+
+    // Capture the route handler installed by capture-help-screenshots.ts.
+    let registeredPattern: string | undefined;
+    let registeredHandler:
+      | ((route: {
+          request: () => {
+            method: () => string;
+            url: () => string;
+            headers: () => Record<string, string>;
+            allHeaders?: () => Promise<Record<string, string>>;
+          };
+          continue: (overrides?: { headers?: Record<string, string> }) => Promise<void>;
+          fetch: (overrides?: { headers?: Record<string, string> }) => Promise<unknown>;
+          fulfill: (options: { response: unknown }) => Promise<void>;
+        }) => Promise<void> | void)
+      | undefined;
+
+    const installed = await installLoopbackTrpcOriginRoute(
+      {
+        route: async (pattern, handler) => {
+          registeredPattern = pattern;
+          registeredHandler = handler;
+        },
+      },
+      "http://127.0.0.1:3027",
+      "https://demo.shbs-tutoring.example",
+    );
+    expect(installed).toBe(true);
+    expect(registeredPattern).toBe("**/api/trpc/**");
+    expect(registeredHandler).toBeDefined();
+
+    // Un-rewritten browser loopback POST stays strictly rejected (403) by route.ts.
+    const rawLoopbackHeaders = {
+      origin: "http://127.0.0.1:3027",
+      "sec-fetch-site": "same-origin",
+      "content-type": "application/json",
+      cookie: "authjs.session-token=demo-session",
+    };
+    const rawRes = await POST(
+      new Request("http://127.0.0.1:3027/api/trpc/echo", {
+        method: "POST",
+        headers: rawLoopbackHeaders,
+        body: JSON.stringify({ json: null }),
+      }),
+    );
+    expect(rawRes.status).toBe(403);
+
+    // Route interceptor executes via Node-side route.fetch({ headers }) + route.fulfill({ response })
+    // to bypass Chromium's forbidden-header restriction on Origin while preserving Cookie,
+    // Sec-Fetch-Site, and Content-Type.
+    let fetchedHeaders: Record<string, string> | undefined;
+    let fulfilledResponse: Response | undefined;
+    let continueCalledOnPost = false;
+    await registeredHandler!({
+      request: () => ({
+        method: () => "POST",
+        url: () => "http://127.0.0.1:3027/api/trpc/echo",
+        headers: () => ({ origin: "http://127.0.0.1:3027" }),
+        allHeaders: async () => ({
+          ":authority": "127.0.0.1:3027",
+          ...rawLoopbackHeaders,
+        }),
+      }),
+      continue: async () => {
+        continueCalledOnPost = true;
+      },
+      fetch: async (overrides) => {
+        fetchedHeaders = overrides?.headers;
+        return POST(
+          new Request("http://127.0.0.1:3027/api/trpc/echo", {
+            method: "POST",
+            headers: overrides?.headers,
+            body: JSON.stringify({ json: null }),
+          }),
+        );
+      },
+      fulfill: async ({ response }) => {
+        fulfilledResponse = response as Response;
+      },
+    });
+    expect(continueCalledOnPost).toBe(false);
+    expect(fetchedHeaders).toEqual({
+      origin: "https://demo.shbs-tutoring.example",
+      "sec-fetch-site": "same-origin",
+      "content-type": "application/json",
+      cookie: "authjs.session-token=demo-session",
+    });
+    expect(fulfilledResponse).toBeDefined();
+    expect(fulfilledResponse?.status).toBe(200);
+
+    // GET requests and non-matching hosts pass through unmodified via route.continue() without fetch/fulfill.
+    for (const passthrough of [
+      { method: "GET", url: "http://127.0.0.1:3027/api/trpc/ping" },
+      { method: "POST", url: "https://other.example/api/trpc/echo" },
+    ]) {
+      let passthroughOverrides: { headers?: Record<string, string> } | undefined = {
+        headers: { sentinel: "should-clear" },
+      };
+      let fetchCalled = false;
+      let fulfillCalled = false;
+      await registeredHandler!({
+        request: () => ({
+          method: () => passthrough.method,
+          url: () => passthrough.url,
+          headers: () => ({}),
+        }),
+        continue: async (overrides) => {
+          passthroughOverrides = overrides;
+        },
+        fetch: async () => {
+          fetchCalled = true;
+          return undefined;
+        },
+        fulfill: async () => {
+          fulfillCalled = true;
+        },
+      });
+      expect(passthroughOverrides).toBeUndefined();
+      expect(fetchCalled).toBe(false);
+      expect(fulfillCalled).toBe(false);
     }
   });
 });

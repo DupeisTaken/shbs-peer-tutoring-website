@@ -18,7 +18,7 @@ trap cleanup EXIT
 export SMTP_PASSWORD='smoke-private-smtp-sentinel'
 export EMAIL_FROM='smoke-private-sender@example.test'
 export EMAIL_FROM_NAME='Smoke Private Mail Sender'
-export OPS_METRICS_TOKEN='smoke-internal-status-token'
+export OPS_METRICS_TOKEN='smoke-internal-ops-metrics-token-32chars'
 export TEST_BASE_URL='http://127.0.0.1:3100'
 # Public exports must encode the configured HTTPS origin, never the test host.
 export AUTH_URL='https://tutoring.example.test'
@@ -26,6 +26,7 @@ export AUTH_URL='https://tutoring.example.test'
 unset APP_TITLE TEAM_TITLE ORG_NAME SUPPORT_EMAIL PROGRAM_TERM_LABEL
 start_app() {
   docker run --detach --network host --name "$name" \
+    --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m \
     -e DATABASE_URL -e AUTH_SECRET -e AUTH_TRUST_HOST=true \
     -e SMTP_PASSWORD -e EMAIL_FROM -e EMAIL_FROM_NAME -e OPS_METRICS_TOKEN \
     -e APP_TITLE -e TEAM_TITLE -e ORG_NAME -e SUPPORT_EMAIL -e PROGRAM_TERM_LABEL \
@@ -39,6 +40,35 @@ start_app() {
   done
   if [ "$ready" != true ]; then docker logs "$name"; exit 1; fi
   node -e 'const fs=require("fs"); const r=JSON.parse(fs.readFileSync(process.argv[1]));if(r.result?.data?.json?.ok!==true)process.exit(1)' "$health_file"
+  # Verify live Next.js 16 /api/internal/status enforces OPS_METRICS_TOKEN (401 unauthenticated, 200 ready:true with Bearer).
+  local unauth_code
+  unauth_code="$(curl --silent --max-time 10 --output /dev/null --write-out '%{http_code}' "$TEST_BASE_URL/api/internal/status" || true)"
+  if [ "$unauth_code" != "401" ]; then
+    echo "Expected unauthenticated /api/internal/status to return 401, got ${unauth_code}" >&2
+    docker logs "$name" >&2 || true
+    exit 1
+  fi
+  local status_ready=false
+  local auth_code=""
+  for attempt in $(seq 1 30); do
+    auth_code="$(
+      printf 'header = "Authorization: Bearer %s"\n' "$OPS_METRICS_TOKEN" | \
+        curl --silent --max-time 10 --output "$status_file" --write-out '%{http_code}' -K - "$TEST_BASE_URL/api/internal/status" || true
+    )"
+    if [ "$auth_code" = "200" ]; then
+      if node -e 'const fs=require("fs"); const d=JSON.parse(fs.readFileSync(process.argv[1])); process.exit(d && d.ready === true && d.shuttingDown !== true ? 0 : 1)' "$status_file"; then
+        status_ready=true
+        break
+      fi
+    fi
+    sleep 1
+  done
+  if [ "$status_ready" != true ]; then
+    echo "Authenticated /api/internal/status did not return HTTP 200 with ready=true (last status: ${auth_code:-<none>})" >&2
+    cat "$status_file" >&2 || true
+    docker logs "$name" >&2 || true
+    exit 1
+  fi
 }
 verify_internal_health_and_status() {
   # Verify BusyBox proxy-stripped wget healthcheck works inside the Alpine runtime image.
@@ -47,37 +77,6 @@ verify_internal_health_and_status() {
     all_proxy=http://127.0.0.1:9 ALL_PROXY=http://127.0.0.1:9 \
     env -u http_proxy -u HTTP_PROXY -u all_proxy -u ALL_PROXY \
     wget -q -T 4 -O /dev/null http://127.0.0.1:3100/api/trpc/health
-  # Unauthenticated /api/internal/status must be rejected (401/404) when OPS_METRICS_TOKEN is set.
-  local unauth_status
-  unauth_status="$(curl --silent --max-time 5 --output /dev/null --write-out '%{http_code}' "$TEST_BASE_URL/api/internal/status")"
-  if [ "$unauth_status" != "401" ] && [ "$unauth_status" != "404" ]; then
-    echo "Expected unauthenticated /api/internal/status to return 401 or 404, got ${unauth_status:-<empty>}" >&2
-    exit 1
-  fi
-  # Authenticated /api/internal/status must return HTTP 200 with ready: true.
-  local status_ready=false
-  local deadline=$((SECONDS + 15))
-  while true; do
-    local http_status
-    if http_status="$(curl --silent --max-time 5 \
-        -H "Authorization: Bearer $OPS_METRICS_TOKEN" \
-        --output "$status_file" \
-        --write-out '%{http_code}' \
-        "$TEST_BASE_URL/api/internal/status")" &&
-       [ "$http_status" = "200" ] &&
-       node -e 'const fs=require("fs"); const r=JSON.parse(fs.readFileSync(process.argv[1],"utf8")); if(r.ready!==true)process.exit(1)' "$status_file" 2>/dev/null; then
-      status_ready=true
-      break
-    fi
-    if [ "$SECONDS" -ge "$deadline" ]; then break; fi
-    sleep 0.5
-  done
-  if [ "$status_ready" != true ]; then
-    echo "Expected authenticated /api/internal/status to return HTTP 200 with ready: true" >&2
-    cat "$status_file" >&2 || true
-    docker logs "$name" >&2 || true
-    exit 1
-  fi
 }
 start_app
 verify_internal_health_and_status

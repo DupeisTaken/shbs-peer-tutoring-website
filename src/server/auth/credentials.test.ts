@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type * as PasswordModule from "./password";
 import { PASSWORD_MAX_LENGTH } from "~/lib/password-contract";
 import {
+  rateLimit,
   rateLimitEntryCountForTest,
   resetRateLimitsForTest,
 } from "~/server/rate-limit";
@@ -12,14 +13,23 @@ const mocks = vi.hoisted(() => ({
 vi.mock("~/server/db", () => ({
   db: { user: { findFirst: mocks.findFirst } },
 }));
-vi.mock("./password", () => ({ verifyPasswordAsync: mocks.verifyPassword }));
+vi.mock("./password", async (importOriginal) => {
+  const actual = await importOriginal<typeof PasswordModule>();
+  return {
+    ...actual,
+    verifyPasswordAsync: mocks.verifyPassword,
+  };
+});
 import {
   DUMMY_SCRYPT_HASH,
   SIGNIN_IDENTIFIER_MAX_LENGTH,
+  SIGNIN_MAX_GLOBAL,
+  SIGNIN_WINDOW_MS,
   clientIpFromRequest,
   findSigninTwoFactorUser,
   verifySigninPassword,
 } from "./credentials";
+import { ScryptOverloadedError } from "./password";
 
 const originalTrustProxy = process.env.SIGNUP_TRUST_PROXY;
 
@@ -217,12 +227,35 @@ it("runs dummy scrypt equalization on missing and passwordless accounts", async 
   expect(mocks.verifyPassword).toHaveBeenLastCalledWith("pw2", DUMMY_SCRYPT_HASH);
 });
 
-it("uses a syntactically valid DUMMY_SCRYPT_HASH that runs real scrypt without throwing", async () => {
-  expect(DUMMY_SCRYPT_HASH).toMatch(/^scrypt\$[0-9a-f]{32}\$[0-9a-f]{128}$/);
+it("uses a syntactically valid DUMMY_SCRYPT_HASH that runs real scrypt2 without throwing", async () => {
+  expect(DUMMY_SCRYPT_HASH).toMatch(
+    /^scrypt2\$32768\$8\$1\$[0-9a-f]{32}\$[0-9a-f]{128}$/,
+  );
   const actualPassword = await vi.importActual<typeof PasswordModule>("./password");
   expect(
     await actualPassword.verifyPasswordAsync("password", DUMMY_SCRYPT_HASH),
   ).toBe(false);
+});
+
+it("enforces a shared signin:global budget across rotating IPs and identifiers", async () => {
+  for (let i = 0; i < SIGNIN_MAX_GLOBAL; i++) {
+    rateLimit("signin:global", {
+      max: SIGNIN_MAX_GLOBAL,
+      windowMs: SIGNIN_WINDOW_MS,
+    });
+  }
+  expect(
+    await verifySigninPassword("fresh@example.test", "password", "192.0.2.200"),
+  ).toEqual({ ok: false, reason: "rate_limited" });
+  expect(mocks.findFirst).not.toHaveBeenCalled();
+  expect(mocks.verifyPassword).not.toHaveBeenCalled();
+});
+
+it("surfaces ScryptOverloadedError cleanly as rate_limited", async () => {
+  mocks.verifyPassword.mockRejectedValueOnce(new ScryptOverloadedError());
+  expect(
+    await verifySigninPassword("busy@example.test", "password", "192.0.2.201"),
+  ).toEqual({ ok: false, reason: "rate_limited" });
 });
 
 it("rejects passwords exceeding PASSWORD_MAX_LENGTH before querying or hashing", async () => {

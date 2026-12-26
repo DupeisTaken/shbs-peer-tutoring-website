@@ -12,12 +12,14 @@ import {
   type TransactionDb,
 } from "~/server/transactions";
 import { rateLimit } from "~/server/rate-limit";
+import { getFeatures } from "~/server/program/features";
 import { emailSender, isEmailDeliveryAvailable } from "~/server/email/sender";
 import { codeEmailCopy } from "~/server/email/direct-email-copy";
 import { DEFAULT_EMAIL_LOCALE, emailText, normalizeEmailLocale, type EmailLocale } from "~/lib/email-locale";
 import { verifyPasswordConfirmationAsync } from "./password-confirmation";
 import { hashCode, freshEmailCode } from "./registration";
 import { normalizeEmailCode } from "./code";
+import { stepUpErrorMessage, verifySecurityStepUpCode } from "./step-up";
 import { hashesEqual } from "~/server/auth/timing-safe";
 
 export const MAX_SECONDARY_EMAILS = 5;
@@ -93,7 +95,10 @@ export async function authenticateEmailAction(
       message: "Too many attempts. Try again later.",
     });
   if (!options?.skipLock) await lockAccountProfile(tx, userId);
-  const user = await tx.user.findUniqueOrThrow({ where: { id: userId } });
+  const user = await tx.user.findUniqueOrThrow({
+    where: { id: userId },
+    omit: { passwordHash: false },
+  });
   if (user.mergedIntoId || user.recoveryVoidedAt || user.suspendedAt)
     throw new TRPCError({
       code: "FORBIDDEN",
@@ -160,6 +165,7 @@ export async function requestSecondaryEmail(
   inputEmail: string,
   password: string,
   database: DomainDb = db,
+  stepUpCode?: string,
 ) {
   if (!isEmailDeliveryAvailable("SECURITY"))
     throw new TRPCError({
@@ -169,10 +175,32 @@ export async function requestSecondaryEmail(
   const email = normalizeEmail(inputEmail);
   let code = "";
   let emailLocale: EmailLocale = DEFAULT_EMAIL_LOCALE;
-  const challenge = await inTransaction(database, async (tx) => {
+  const txResult = await inTransaction(database, async (tx) => {
+    await lockEntity(tx, "program:period");
     await lockUsernameNamespace(tx);
     await requireSecondaryEmailBinding(tx);
     const user = await authenticateEmailAction(tx, userId, password);
+    if (user.twoFactorEnabled) {
+      const { EMAIL_2FA } = await getFeatures(tx);
+      if (EMAIL_2FA) {
+        if (!stepUpCode) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Request a verification code first.",
+          });
+        }
+        const verified = await verifySecurityStepUpCode(
+          userId,
+          "request_secondary_email",
+          stepUpCode,
+          tx,
+          { skipLock: true },
+        );
+        if (!verified.ok) {
+          return { ok: false as const, error: verified.error };
+        }
+      }
+    }
     emailLocale = normalizeEmailLocale(user.emailLocale);
     if (email === user.email)
       throw new TRPCError({
@@ -243,8 +271,15 @@ export async function requestSecondaryEmail(
         operation: "account.requestSecondaryEmail",
       },
     });
-    return created;
+    return { ok: true as const, challenge: created };
   });
+  if (!txResult.ok) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: stepUpErrorMessage(txResult.error),
+    });
+  }
+  const challenge = txResult.challenge;
   try {
     await emailSender.send({
       category: "SECURITY",
@@ -252,15 +287,15 @@ export async function requestSecondaryEmail(
       ...codeEmailCopy({
         locale: emailLocale,
         preview: emailText(emailLocale, {
-          en: "Enter this 4-digit code within 10 minutes to add your secondary email.",
-          zh: "请在 10 分钟内输入 4 位验证码以添加备用邮箱。",
+          en: "Enter this 6-digit code within 10 minutes to add your secondary email.",
+          zh: "请在 10 分钟内输入 6 位验证码以添加备用邮箱。",
         }),
         subject: emailText(emailLocale, { en: "Verify Secondary Email", zh: "验证备用邮箱" }),
         code,
         eyebrow: emailText(emailLocale, { en: "EMAIL VERIFICATION", zh: "邮箱验证" }),
         body: emailText(emailLocale, {
-          en: "Enter this 4-digit code on the website to add this secondary email to your account. It expires in 10 minutes.\n\nDidn't request this? Ignore this email—nothing will be added.",
-          zh: "请在网站输入此 4 位验证码，将此邮箱添加为你的备用邮箱，10 分钟内有效。\n\n如果这不是你的操作，忽略此邮件即可，不会添加任何邮箱。",
+          en: "Enter this 6-digit code on the website to add this secondary email to your account. It expires in 10 minutes.\n\nDidn't request this? Ignore this email—nothing will be added.",
+          zh: "请在网站输入此 6 位验证码，将此邮箱添加为你的备用邮箱，10 分钟内有效。\n\n如果这不是你的操作，忽略此邮件即可，不会添加任何邮箱。",
         }),
       }),
     });
@@ -426,15 +461,44 @@ export async function manageSecondaryEmail(
   password: string,
   action: "primary" | "remove",
   database: DomainDb = db,
+  stepUpCode?: string,
 ) {
   const email = normalizeEmail(inputEmail);
   let queuedSecurityNotice = false;
   let notifyBuffered = false;
-  await inTransaction(database, async (tx) => {
+  const txResult = await inTransaction(database, async (tx) => {
     queuedSecurityNotice = false;
     notifyBuffered = false;
+    await lockEntity(tx, "program:period");
     await lockUsernameNamespace(tx);
     const user = await authenticateEmailAction(tx, userId, password);
+    if (user.twoFactorEnabled) {
+      const { EMAIL_2FA } = await getFeatures(tx);
+      if (EMAIL_2FA) {
+        if (!isEmailDeliveryAvailable("SECURITY")) {
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message: "Email delivery is unavailable. Contact the program team.",
+          });
+        }
+        if (!stepUpCode) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Request a verification code first.",
+          });
+        }
+        const verified = await verifySecurityStepUpCode(
+          userId,
+          "manage_secondary_email",
+          stepUpCode,
+          tx,
+          { skipLock: true },
+        );
+        if (!verified.ok) {
+          return { ok: false as const, error: verified.error };
+        }
+      }
+    }
     const address = await tx.accountEmail.findUnique({ where: { email } });
     const pending = await tx.emailVerificationCode.findFirst({
       where: {
@@ -449,7 +513,10 @@ export async function manageSecondaryEmail(
         code: "NOT_FOUND",
         message: "Email address not found.",
       });
-    if (action === "primary") return promoteEmail(tx, userId, email);
+    if (action === "primary") {
+      await promoteEmail(tx, userId, email);
+      return { ok: true as const };
+    }
     if (email === user.email)
       throw new TRPCError({
         code: "BAD_REQUEST",
@@ -493,7 +560,14 @@ export async function manageSecondaryEmail(
         operation: "account.manageSecondaryEmail",
       },
     });
+    return { ok: true as const };
   });
+  if (!txResult.ok) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: stepUpErrorMessage(txResult.error),
+    });
+  }
   if (
     queuedSecurityNotice &&
     !notifyBuffered &&

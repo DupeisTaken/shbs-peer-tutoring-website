@@ -106,7 +106,11 @@ export type CheckpointPlan = {
   warnings: string[];
   effects: string[];
   preserved: string[];
-  chronology: CheckpointContext["events"];
+  chronology: Array<{
+    id: string;
+    kind: string;
+    createdAt: Date;
+  }>;
   receiptId: string | null;
   directRoles: readonly ("ADMIN" | "HEAD")[];
   delivery: RecoveryDeliveryInventory;

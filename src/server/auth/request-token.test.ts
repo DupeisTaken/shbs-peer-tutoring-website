@@ -6,6 +6,7 @@ import { hasSessionCookie, readRequestSessionToken } from "./request-token";
 
 const PLAIN_COOKIE = "authjs.session-token";
 const SECURE_COOKIE = "__Secure-authjs.session-token";
+const HOST_COOKIE = "__Host-authjs.session-token";
 
 function getTestSecret(): string {
   const secret = process.env.AUTH_SECRET;
@@ -62,7 +63,7 @@ describe("hasSessionCookie", () => {
     expect(
       hasSessionCookie(
         requestWithCookie(
-          "NEXT_LOCALE=en; =unnamed; x-authjs.session-token=1; __Host-authjs.session-token=1; authjs.session-token.extra=1; authjs.session-token.=1",
+          "NEXT_LOCALE=en; =unnamed; x-authjs.session-token=1; __Evil-authjs.session-token=1; authjs.session-token.extra=1; authjs.session-token.=1; authjs.session-token.01=1",
         ),
       ),
     ).toBe(false);
@@ -71,8 +72,10 @@ describe("hasSessionCookie", () => {
   it.each([
     `${PLAIN_COOKIE}=opaque`,
     `${SECURE_COOKIE}=opaque`,
+    `${HOST_COOKIE}=opaque`,
     `NEXT_LOCALE=zh; ${PLAIN_COOKIE}.0=part0; ${PLAIN_COOKIE}.1=part1`,
     `${SECURE_COOKIE}.0=part0; theme=dark`,
+    `${HOST_COOKIE}.0=part0; ${HOST_COOKIE}.1=part1`,
   ])("returns true when a matching session cookie is present: %s", (cookie) => {
     expect(hasSessionCookie(requestWithCookie(cookie))).toBe(true);
   });
@@ -132,14 +135,18 @@ describe("readRequestSessionToken", () => {
     });
   });
 
-  it("prefers __Secure-authjs.session-token over plain authjs.session-token regardless of header order", async () => {
+  it("prefers __Host- over __Secure- over plain authjs.session-token regardless of header order", async () => {
     const plainJwt = await createSessionJwt({
       cookieName: PLAIN_COOKIE,
       token: { sub: "plain-user", role: "TUTOR", tutorId: "t-1" },
     });
     const secureJwt = await createSessionJwt({
       cookieName: SECURE_COOKIE,
-      token: { sub: "secure-user", role: "HEAD", tutorId: null },
+      token: { sub: "secure-user", role: "ADMIN", tutorId: null },
+    });
+    const hostJwt = await createSessionJwt({
+      cookieName: HOST_COOKIE,
+      token: { sub: "host-user", role: "HEAD", tutorId: null },
     });
 
     const plainFirst = await readRequestSessionToken(
@@ -148,14 +155,21 @@ describe("readRequestSessionToken", () => {
     const secureFirst = await readRequestSessionToken(
       requestWithCookie(`${SECURE_COOKIE}=${secureJwt}; ${PLAIN_COOKIE}=${plainJwt}`),
     );
+    const hostLast = await readRequestSessionToken(
+      requestWithCookie(
+        `${PLAIN_COOKIE}=${plainJwt}; ${SECURE_COOKIE}=${secureJwt}; ${HOST_COOKIE}=${hostJwt}`,
+      ),
+    );
 
     expect(plainFirst?.sub).toBe("secure-user");
-    expect(plainFirst?.role).toBe("HEAD");
+    expect(plainFirst?.role).toBe("ADMIN");
     expect(secureFirst?.sub).toBe("secure-user");
-    expect(secureFirst?.role).toBe("HEAD");
+    expect(secureFirst?.role).toBe("ADMIN");
+    expect(hostLast?.sub).toBe("host-user");
+    expect(hostLast?.role).toBe("HEAD");
   });
 
-  it("falls back to plain authjs.session-token when __Secure-authjs.session-token is invalid", async () => {
+  it("falls back to __Secure- or plain authjs.session-token when higher-priority cookie is invalid", async () => {
     const plainJwt = await createSessionJwt({
       cookieName: PLAIN_COOKIE,
       token: { sub: "fallback-user", role: "COORDINATOR", tutorId: null },
@@ -163,7 +177,7 @@ describe("readRequestSessionToken", () => {
 
     const decoded = await readRequestSessionToken(
       requestWithCookie(
-        `${SECURE_COOKIE}=corrupted.jwt.value; ${PLAIN_COOKIE}=${plainJwt}`,
+        `${HOST_COOKIE}=bad-host; ${SECURE_COOKIE}=corrupted.jwt.value; ${PLAIN_COOKIE}=${plainJwt}`,
       ),
     );
 
@@ -173,7 +187,7 @@ describe("readRequestSessionToken", () => {
     });
   });
 
-  it.each([PLAIN_COOKIE, SECURE_COOKIE] as const)(
+  it.each([PLAIN_COOKIE, SECURE_COOKIE, HOST_COOKIE] as const)(
     "reassembles and decodes chunked .0/.1 cookies for %s",
     async (cookieName) => {
       const jwt = await createSessionJwt({

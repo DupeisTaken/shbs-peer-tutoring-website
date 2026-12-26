@@ -195,7 +195,7 @@ with **EN / 中文**. The dev server logs `[trpc] <type> <path> <ms>`; leave
 
 Public forms (no login required):
 - **Tutee signup** (`/tutee-signup`; `/signup` redirects): collects application,
-  policy agreement and priority timestamp, verifies via 4-digit mailbox code, then
+  policy agreement and priority timestamp, verifies via 6-digit mailbox code, then
   opens the invitation receipt popup to continue to `/register-account`.
 - **Viewer signup** (`/viewer-signup`): verifies mailbox code and opens the shared
   receipt popup (existing accounts take the login path without changing access).
@@ -211,7 +211,7 @@ Public forms (no login required):
   mailbox code for claiming archived records without current enrollment.
 
 Follow [design conventions](design.md#invitation-and-verification-code-presentation)
-for 5-char invitation / 4-digit email code presentation and legacy compatibility.
+for 5-char invitation / 6-digit email code presentation and legacy compatibility.
 Generate synthetic HTML and plain-text email previews (sending no mail) into
 ignored `.validation/email-previews` with:
 
@@ -280,7 +280,7 @@ evidence directory). None of these submit mutations.
 
 | Script | Checks |
 | --- | --- |
-| `node scripts/test-code-fields.mjs` | 5-char invitation & 4-digit email code inputs (plus optional `SHBS_EMAIL_PREVIEWS`), legacy codes, EN/ZH, 390/1440 px, 200% text, 6 themes |
+| `node scripts/test-code-fields.mjs` | 5-char invitation & 6-digit email code inputs (plus optional `SHBS_EMAIL_PREVIEWS`), legacy codes, EN/ZH, 390/1440 px, 200% text, 6 themes |
 | `node scripts/test-table-action-layout.mjs` | Shared table-action targets (`24 px` desktop / `44 px` narrow), sticky actions and dialogs across Time Slots, Users & Roles, Tutee Roster and gallery |
 | `node scripts/test-tutor-form-layout.mjs` | Tutor creation dialog layout, draft retention, focus and validation across 5 widths in EN/ZH |
 | `node --test --test-concurrency=1 scripts/test-public-signup-urls.mjs` | Canonical public signup routes, permanent redirects, query preservation and feature-disabled states (see [URL convention](../reference/technical-report.md#public-signup-url-convention)) |

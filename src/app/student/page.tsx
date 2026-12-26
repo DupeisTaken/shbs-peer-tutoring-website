@@ -1,9 +1,8 @@
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { pageMetadata } from "~/server/branding-metadata";
-import { auth } from "~/server/auth";
+import { requireStudentPageAccess } from "~/server/auth/page-guards";
 import { randomUUID } from "node:crypto";
-import { accountPortalAccess } from "~/server/portal-access";
 import Link from "next/link";
 import { DepartureBanner } from "~/app/_components/school-departure";
 import { getTranslations } from "next-intl/server";
@@ -39,52 +38,43 @@ export default async function StudentPage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const [session, params] = await Promise.all([auth(), searchParams]);
+  const [params, { session, actor, access, hasTuteePortalAccess }] =
+    await Promise.all([searchParams, requireStudentPageAccess()]);
   // Legacy deep links: redirect before resolving the 5-tab tutee workspace (#928).
   if (params.view === "account") redirect("/my-account");
   if (params.view === "messages") {
-    redirect(session?.role ? messageDestination(session.role) : "/messages");
+    redirect(messageDestination(actor.role));
   }
-  const [t, signup, access, intake, workflows] = await Promise.all([
+  // When `student/layout.tsx` renders the inline tutee-policy consent gate,
+  // skip protected DB queries cleanly without causing a redirect loop.
+  if (!hasTuteePortalAccess) {
+    return null;
+  }
+  const [t, signup, intake, workflows] = await Promise.all([
     getTranslations("tuteePortal"),
     getTranslations("public.signup"),
-    session?.user ? accountPortalAccess(session.user.id) : Promise.resolve(null),
     // A read snapshot binds the displayed period and restriction without taking
     // the exclusive period barrier used by signup and refresh writers.
     inTransaction(
       db,
       async (tx) => {
-        const [currentPeriod, features, studentSettings, liveAccount] =
-          await Promise.all([
-            getActivePeriodOrNull(tx),
-            getFeatures(tx),
-            tx.studentSettings.findUnique({
-              where: { id: "program" },
-              select: { shareFeedbackWithTutors: true },
-            }),
-            session?.user
-              ? tx.user.findUnique({
-                  where: { id: session.user.id },
-                  select: {
-                    role: true,
-                    tutorId: true,
-                    tutorAccessRevoked: true,
-                  },
-                })
-              : Promise.resolve(null),
-          ]);
-        const restriction = session?.user
-          ? await readStudentSignupRestriction(
-              tx,
-              currentPeriod?.termId ?? null,
-              session.user.id,
-            )
-          : null;
+        const [currentPeriod, features, studentSettings] = await Promise.all([
+          getActivePeriodOrNull(tx),
+          getFeatures(tx),
+          tx.studentSettings.findUnique({
+            where: { id: "program" },
+            select: { shareFeedbackWithTutors: true },
+          }),
+        ]);
+        const restriction = await readStudentSignupRestriction(
+          tx,
+          currentPeriod?.termId ?? null,
+          actor.id,
+        );
         return {
           currentPeriod,
           features,
           restriction,
-          liveAccount,
           shareFeedbackWithTutors:
             studentSettings?.shareFeedbackWithTutors ?? false,
         };
@@ -93,20 +83,11 @@ export default async function StudentPage({
     ),
     getTranslations("workflows"),
   ]);
-  const {
-    currentPeriod,
-    features,
-    restriction,
-    liveAccount,
-    shareFeedbackWithTutors,
-  } = intake;
-  const isStaffSupport =
-    !!liveAccount &&
-    ["HEAD", "ADMIN", "COORDINATOR"].includes(liveAccount.role);
+  const { currentPeriod, features, restriction, shareFeedbackWithTutors } =
+    intake;
+  const isStaffSupport = ["HEAD", "ADMIN", "COORDINATOR"].includes(actor.role);
   const canViewTutorSupport =
-    !!liveAccount?.tutorId &&
-    !liveAccount.tutorAccessRevoked &&
-    shareFeedbackWithTutors;
+    !!actor.tutorId && !actor.tutorAccessRevoked && shareFeedbackWithTutors;
   const feedbackHref = isStaffSupport
     ? "/admin/student-support"
     : canViewTutorSupport
@@ -145,7 +126,7 @@ export default async function StudentPage({
             </div>
             <StudentSignupAction
               initiallyBlocked={restriction?.blocked ?? false}
-              departed={access?.departed ?? false}
+              departed={access.departed}
             />
           </div>
           <Suspense
@@ -158,7 +139,7 @@ export default async function StudentPage({
       <div className="mx-auto max-w-6xl space-y-5 px-4 py-5 sm:py-6 lg:px-6">
         <DepartureBanner />
         <StudentSignupRestrictionFeedback />
-        {(view === "dashboard" || view === "requests") && !access?.departed && (
+        {(view === "dashboard" || view === "requests") && !access.departed && (
           <LegacyContinuation key={viewScope} />
         )}
         {view === "dashboard" && <TuteeOverview viewScope={viewScope} />}
@@ -176,9 +157,7 @@ export default async function StudentPage({
             <p className="muted text-sm">{t("supportHelp")}</p>
             <div className="flex flex-wrap items-center gap-3">
               <Link
-                href={
-                  session?.role ? messageDestination(session.role) : "/messages"
-                }
+                href={messageDestination(actor.role)}
                 className="btn-secondary"
               >
                 {t("messages")}

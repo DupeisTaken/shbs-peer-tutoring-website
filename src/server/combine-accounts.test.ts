@@ -211,7 +211,10 @@ it("invalidates an already verified invitation proof and login exchange when the
     consumeInvitationLogin(invitation.invitationId, invitation.proof),
   ).rejects.toThrow();
   expect(
-    await db.user.findUnique({ where: { id: duplicateId } }),
+    await db.user.findUnique({
+      where: { id: duplicateId },
+      omit: { passwordHash: false },
+    }),
   ).toMatchObject({ mergedIntoId: survivorId, passwordHash: null });
 });
 
@@ -405,7 +408,10 @@ it("combines historical read and delivery ownership, preserves immutable evidenc
     alternativeNames: null,
   });
   expect(
-    await db.user.findUniqueOrThrow({ where: { id: duplicateId } }),
+    await db.user.findUniqueOrThrow({
+      where: { id: duplicateId },
+      omit: { passwordHash: false },
+    }),
   ).toMatchObject({
     mergedIntoId: survivorId,
     passwordHash: null,

@@ -39,9 +39,9 @@ import {
   resolveRememberedInvitation,
   switchInvitationAccount,
 } from "./actions";
-const input = { invitationId: "recipient-invitation", proof: "a".repeat(64) };
+const input = { invitationId: "recipientInvitation1", proof: "a".repeat(64) };
 
-it("scopes server-validated HttpOnly proof to the canonical account page", async () => {
+it("scopes server-validated HttpOnly proof to the canonical account page and uses __Secure- in production HTTPS", async () => {
   const handoff = { invitationId: "receipt123", proof: "a".repeat(64) };
   await rememberInvitation(handoff);
   expect(state.inspect).toHaveBeenCalledWith({}, handoff);
@@ -51,20 +51,55 @@ it("scopes server-validated HttpOnly proof to the canonical account page", async
     expect.objectContaining({
       httpOnly: true,
       sameSite: "lax",
+      secure: false,
       path: "/register-account",
       maxAge: 900,
     }),
   );
+
+  // In production HTTPS, writes __Secure-invitation-<id> with secure: true and path: /register-account.
+  vi.stubEnv("NODE_ENV", "production");
+  vi.stubEnv("AUTH_URL", "https://pt.example.test");
+  state.cookie.mockClear();
+  await rememberInvitation(handoff);
+  expect(state.cookie).toHaveBeenCalledWith(
+    "__Secure-invitation-receipt123",
+    handoff.proof,
+    expect.objectContaining({
+      httpOnly: true,
+      sameSite: "lax",
+      secure: true,
+      path: "/register-account",
+      maxAge: 900,
+    }),
+  );
+  vi.unstubAllEnvs();
+
   state.cookie.mockClear();
   state.inspect.mockRejectedValueOnce(Error("invalid proof"));
   await expect(rememberInvitation(handoff)).rejects.toThrow("invalid proof");
   expect(state.cookie).not.toHaveBeenCalled();
 });
 
-it("recovers only a server-validated HttpOnly handoff cookie for manual code entry", async () => {
+it("rejects malformed or hyphenated invitationIds in rememberInvitation and invitationSignIn", async () => {
+  for (const badId of ["recipient-invitation", "bad/id", "has space", "a".repeat(129)]) {
+    await expect(
+      rememberInvitation({ invitationId: badId, proof: "a".repeat(64) }),
+    ).rejects.toThrow();
+    await expect(
+      invitationSignIn({ invitationId: badId, proof: "a".repeat(64) }),
+    ).rejects.toThrow();
+  }
+  expect(state.inspect).not.toHaveBeenCalled();
+});
+
+it("recovers only a server-validated HttpOnly handoff cookie for manual code entry (__Secure- preferred with legacy fallback)", async () => {
   const proof = "b".repeat(64);
-  state.cookieGet.mockReturnValueOnce({ value: proof });
+  state.cookieGet.mockImplementation((name: string) =>
+    name === "invitation-receipt123" ? { value: proof } : undefined,
+  );
   await expect(resolveRememberedInvitation("receipt123")).resolves.toBe(proof);
+  expect(state.cookieGet).toHaveBeenCalledWith("__Secure-invitation-receipt123");
   expect(state.cookieGet).toHaveBeenCalledWith("invitation-receipt123");
   expect(state.inspect).toHaveBeenCalledWith(
     {},
@@ -74,17 +109,26 @@ it("recovers only a server-validated HttpOnly handoff cookie for manual code ent
     },
   );
 
-  state.cookieGet.mockReturnValueOnce(undefined);
+  const secureProof = "c".repeat(64);
+  state.cookieGet.mockImplementation((name: string) =>
+    name === "__Secure-invitation-receipt123" ? { value: secureProof } : { value: proof },
+  );
+  await expect(resolveRememberedInvitation("receipt123")).resolves.toBe(secureProof);
+
+  state.cookieGet.mockReturnValue(undefined);
   await expect(resolveRememberedInvitation("receipt123")).resolves.toBeNull();
 
-  state.cookieGet.mockReturnValueOnce({ value: "not-hex" });
+  state.cookieGet.mockReturnValue({ value: "not-hex" });
   await expect(resolveRememberedInvitation("receipt123")).resolves.toBeNull();
 
-  state.cookieGet.mockReturnValueOnce({ value: proof });
+  state.cookieGet.mockImplementation((name: string) =>
+    name === "invitation-receipt123" ? { value: proof } : undefined,
+  );
   state.inspect.mockRejectedValueOnce(Error("expired"));
   await expect(resolveRememberedInvitation("receipt123")).resolves.toBeNull();
 
   await expect(resolveRememberedInvitation("bad/id")).resolves.toBeNull();
+  await expect(resolveRememberedInvitation("bad-hyphen")).resolves.toBeNull();
 });
 beforeEach(() => {
   vi.clearAllMocks();
@@ -99,29 +143,50 @@ beforeEach(() => {
     mfaRequired: false,
     needsPassword: false,
     completed: false,
+    createdCredentials: false,
   });
   state.signIn.mockResolvedValue(undefined);
   state.signOut.mockResolvedValue(undefined);
   state.owner.mockResolvedValue({ id: "recipient" });
   state.redeem.mockResolvedValue({ completed: true });
 });
-it("records sign-in-only completion after an accepted session exchange", async () => {
-  await expect(invitationSignIn(input)).resolves.toMatchObject({
+it("P1-1 refuses passwordless invitationSignIn for established password-bearing accounts (createdCredentials: false)", async () => {
+  await expect(invitationSignIn(input)).resolves.toEqual({
+    signedIn: false,
+    mfaRequired: false,
+    completedLogin: false,
+  });
+  expect(state.signIn).not.toHaveBeenCalled();
+  expect(state.redeem).not.toHaveBeenCalled();
+});
+it("allows single-use post-setup invitationSignIn only when the invitation created initial credentials", async () => {
+  state.inspect.mockResolvedValue({
+    kind: "TUTOR",
+    email: "recipient@example.test",
+    requiresSignIn: true,
+    mfaRequired: false,
+    needsPassword: false,
+    completed: true,
+    createdCredentials: true,
+  });
+  await expect(invitationSignIn(input)).resolves.toEqual({
     signedIn: true,
-    completedLogin: true,
+    mfaRequired: false,
+    completedLogin: false,
   });
   expect(state.signIn).toHaveBeenCalledOnce();
-  expect(state.redeem).toHaveBeenCalledWith(
-    {},
-    { ...input, reviewed: true, firstName: "", lastName: "" },
-    "recipient",
-    true,
-  );
-  expect(state.signIn.mock.invocationCallOrder[0]).toBeLessThan(
-    state.redeem.mock.invocationCallOrder[0]!,
-  );
+  expect(state.redeem).not.toHaveBeenCalled();
 });
-it("never records completion after failed session creation", async () => {
+it("never records completion after failed session creation for an initial-credential invitation", async () => {
+  state.inspect.mockResolvedValue({
+    kind: "TUTOR",
+    email: "recipient@example.test",
+    requiresSignIn: true,
+    mfaRequired: false,
+    needsPassword: false,
+    completed: true,
+    createdCredentials: true,
+  });
   state.signIn.mockRejectedValue(new Error("Session write failed"));
   await expect(invitationSignIn(input)).rejects.toThrow("Session write failed");
   expect(state.redeem).not.toHaveBeenCalled();
@@ -186,12 +251,13 @@ it("prevents forged-proof spam against a victim invitationId from locking out th
     async (_db: unknown, args: { invitationId: string; proof: string }) => {
       if (args.invitationId === victimId && args.proof === validProof) {
         return {
-          kind: "LOGIN",
+          kind: "TUTOR",
           email: "victim@example.test",
           requiresSignIn: true,
           mfaRequired: false,
           needsPassword: false,
-          completed: false,
+          completed: true,
+          createdCredentials: true,
         };
       }
       throw new Error("INVITATION_INVALID");
@@ -216,7 +282,7 @@ it("prevents forged-proof spam against a victim invitationId from locking out th
   ).resolves.toBeUndefined();
   await expect(
     invitationSignIn({ invitationId: victimId, proof: validProof }),
-  ).resolves.toMatchObject({ signedIn: true, completedLogin: true });
+  ).resolves.toMatchObject({ signedIn: true, completedLogin: false });
 });
 
 it("retains enforced MFA without consuming a sign-in-only source", async () => {
@@ -225,6 +291,7 @@ it("retains enforced MFA without consuming a sign-in-only source", async () => {
     requiresSignIn: true,
     mfaRequired: true,
     needsPassword: false,
+    createdCredentials: false,
   });
   await expect(invitationSignIn(input)).resolves.toMatchObject({
     signedIn: false,
@@ -234,7 +301,7 @@ it("retains enforced MFA without consuming a sign-in-only source", async () => {
   expect(state.redeem).not.toHaveBeenCalled();
 });
 
-it("resumes sign-in-only completion after the exact recipient completes MFA", async () => {
+it("resumes sign-in-only completion after the exact recipient completes normal sign-in/MFA", async () => {
   state.auth.mockResolvedValue({ user: { id: "recipient" } });
   state.inspect.mockResolvedValue({
     kind: "LOGIN",
@@ -242,6 +309,7 @@ it("resumes sign-in-only completion after the exact recipient completes MFA", as
     requiresSignIn: false,
     mfaRequired: true,
     needsPassword: false,
+    createdCredentials: false,
   });
   await expect(invitationSignIn(input)).resolves.toMatchObject({
     completedLogin: true,
@@ -250,17 +318,19 @@ it("resumes sign-in-only completion after the exact recipient completes MFA", as
   expect(state.redeem).toHaveBeenCalledOnce();
 });
 
-it("never automatically accepts participation when the code signs in an existing account", async () => {
+it("never automatically accepts participation for an existing unauthenticated account", async () => {
   state.inspect.mockResolvedValue({
     kind: "CREW",
     requiresSignIn: true,
     mfaRequired: false,
     needsPassword: false,
+    createdCredentials: false,
   });
   await expect(invitationSignIn(input)).resolves.toMatchObject({
-    signedIn: true,
+    signedIn: false,
     completedLogin: false,
   });
+  expect(state.signIn).not.toHaveBeenCalled();
   expect(state.redeem).not.toHaveBeenCalled();
 });
 
@@ -274,10 +344,10 @@ it("tracks switchInvitationAccount in-flight requests until signOut settles on r
   );
 
   expect(getInFlightRequestCount()).toBe(0);
-  const pendingResolve = switchInvitationAccount("inv-123");
+  const pendingResolve = switchInvitationAccount("inv123");
   await vi.waitFor(() => {
     expect(state.signOut).toHaveBeenCalledWith({
-      redirectTo: "/signin?callbackUrl=%2Fregister%3Finvitation%3Dinv-123",
+      redirectTo: "/signin?callbackUrl=%2Fregister%3Finvitation%3Dinv123",
     });
   });
   expect(getInFlightRequestCount()).toBe(1);
@@ -294,7 +364,7 @@ it("tracks switchInvitationAccount in-flight requests until signOut settles on r
       }),
   );
 
-  const pendingRedirect = switchInvitationAccount("inv-456");
+  const pendingRedirect = switchInvitationAccount("inv456");
   await vi.waitFor(() => {
     expect(state.signOut).toHaveBeenCalledTimes(2);
   });

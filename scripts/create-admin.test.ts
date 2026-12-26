@@ -170,6 +170,8 @@ void test("bootstrapAdminInTransaction counts only live HEADs and ignores recove
 
   const countQueries: unknown[] = [];
   const selectQueries: unknown[] = [];
+  const updatePayloads: unknown[] = [];
+  const auditRows: unknown[] = [];
   const initializedSources: Array<{ kind: "USER"; id: string }> = [];
   const fixedNow = new Date("2026-09-01T12:00:00Z");
 
@@ -224,6 +226,7 @@ void test("bootstrapAdminInTransaction counts only live HEADs and ignores recove
           passwordHash: string;
           mustChangePassword: false;
           emailVerifiedAt: Date;
+          profileVersion: { increment: 1 };
         };
         create: {
           email: string;
@@ -234,6 +237,7 @@ void test("bootstrapAdminInTransaction counts only live HEADs and ignores recove
           emailVerifiedAt: Date;
         };
       }) => {
+        updatePayloads.push(update);
         const current = users.get(where.email);
         if (current) {
           const next = { ...current, ...update };
@@ -249,6 +253,12 @@ void test("bootstrapAdminInTransaction counts only live HEADs and ignores recove
         };
         users.set(where.email, created);
         return { id: created.id, email: created.email, role: created.role };
+      },
+    },
+    auditLog: {
+      create: async ({ data }: { data: unknown }) => {
+        auditRows.push(data);
+        return data;
       },
     },
   };
@@ -286,6 +296,60 @@ void test("bootstrapAdminInTransaction counts only live HEADs and ignores recove
     suspendedAt: true,
   });
   assert.deepEqual(initializedSources, [{ kind: "USER", id: firstHead.id }]);
+  assert.deepEqual(
+    (updatePayloads[0] as Record<string, unknown>).profileVersion,
+    { increment: 1 },
+  );
+  assert.equal(
+    Object.hasOwn(updatePayloads[0] as Record<string, unknown>, "sessionVersion"),
+    false,
+    "create-admin must not manually increment sessionVersion (PG trigger owns it)",
+  );
+  assert.deepEqual(auditRows[0], {
+    userId: null,
+    userName: "CLI Operator",
+    action: "CLI_BOOTSTRAP_ADMIN",
+    entity: "User",
+    entityId: firstHead.id,
+    operation: "cli.createAdmin",
+    details: {
+      outcome: "CREATED",
+      role: "HEAD",
+      previousRole: null,
+    },
+  });
+  assert.equal(
+    JSON.stringify(auditRows[0]).includes("hash-1"),
+    false,
+    "CLI audit row must never contain password hashes or secrets",
+  );
+
+  // Re-running on an existing account records outcome UPDATED without touching sessionVersion.
+  const repairedHead = await bootstrapAdminInTransaction(
+    tx,
+    {
+      email: "new-head@school.edu",
+      name: "Repaired Head",
+      passwordHash: "hash-1-rotated",
+      schoolYear: "26-27",
+      quarter: "Q1",
+    },
+    deps,
+  );
+  assert.equal(repairedHead.id, firstHead.id);
+  assert.deepEqual(auditRows[1], {
+    userId: null,
+    userName: "CLI Operator",
+    action: "CLI_BOOTSTRAP_ADMIN",
+    entity: "User",
+    entityId: firstHead.id,
+    operation: "cli.createAdmin",
+    details: {
+      outcome: "UPDATED",
+      role: "HEAD",
+      previousRole: "HEAD",
+    },
+  });
 
   // Creating a second admin now sees the live HEAD and assigns ADMIN.
   const secondAdmin = await bootstrapAdminInTransaction(

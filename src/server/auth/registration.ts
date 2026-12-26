@@ -885,6 +885,7 @@ async function completeRegistrationLocked(
         },
       ],
     },
+    omit: { passwordHash: false },
   });
   if (
     owner &&
@@ -1162,7 +1163,10 @@ async function completeRegistrationLocked(
         gradeLevel != null && term
           ? graduationYear(gradeLevel, term.schoolYear)
           : null;
-      const existingUser = await tx.user.findUnique({ where: { email } });
+      const existingUser = await tx.user.findUnique({
+        where: { email },
+        omit: { passwordHash: false },
+      });
       await assertPrimaryName(
         tx,
         existingUser?.name?.trim()
@@ -1340,7 +1344,10 @@ async function completeRegistrationLocked(
   const result = await inTransaction(client, async (tx) => {
     await lockEntity(tx, "program:period");
     await lockUsernameNamespace(tx);
-    let existingUser = await tx.user.findUnique({ where: { email } });
+    let existingUser = await tx.user.findUnique({
+      where: { email },
+      omit: { passwordHash: false },
+    });
     if (existingUser) {
       if (!options?.skipLock) await lockAccountProfile(tx, existingUser.id);
     }
@@ -1364,6 +1371,7 @@ async function completeRegistrationLocked(
       // edit may have committed while registration was waiting for the account lock.
       existingUser = await tx.user.findUniqueOrThrow({
         where: { id: existingUser.id },
+        omit: { passwordHash: false },
       });
       if (
         existingUser.suspendedAt ||

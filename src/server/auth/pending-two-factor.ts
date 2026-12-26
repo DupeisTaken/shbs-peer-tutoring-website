@@ -1,11 +1,41 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { env } from "~/env";
 
-export const PENDING_2FA_COOKIE = "shbs-pending-2fa";
+export const LEGACY_PENDING_2FA_COOKIE = "shbs-pending-2fa";
+export const HOST_PENDING_2FA_COOKIE = "__Host-shbs-pending-2fa";
+export const PENDING_2FA_COOKIE = LEGACY_PENDING_2FA_COOKIE;
 /** Absolute cap on a pending 2FA session from initial password verification. */
 export const PENDING_2FA_MAX_LIFETIME_MS = 15 * 60_000;
 /** Maximum code resends permitted within a single password-verified 2FA flow. */
 export const PENDING_2FA_MAX_RESENDS = 3;
+
+/** Use `__Host-` / `__Secure-` cookie prefixes in production HTTPS while preserving HTTP dev. */
+export function shouldUseSecureCookiePrefix(): boolean {
+  if (process.env.NODE_ENV !== "production") return false;
+  const configuredOrigin = (
+    process.env.AUTH_URL ??
+    process.env.NEXTAUTH_URL ??
+    ""
+  ).trim();
+  if (configuredOrigin.startsWith("http://")) return false;
+  return true;
+}
+
+export function pendingTwoFactorCookieName(): string {
+  return shouldUseSecureCookiePrefix()
+    ? HOST_PENDING_2FA_COOKIE
+    : LEGACY_PENDING_2FA_COOKIE;
+}
+
+export function readPendingTwoFactorFromCookies(cookieStore: {
+  get(name: string): { value: string } | undefined;
+}): string | null {
+  return (
+    cookieStore.get(HOST_PENDING_2FA_COOKIE)?.value ??
+    cookieStore.get(LEGACY_PENDING_2FA_COOKIE)?.value ??
+    null
+  );
+}
 
 export interface PendingTwoFactorPayload {
   userId: string;
@@ -112,25 +142,30 @@ export function parsePendingTwoFactorCookie(
   };
 }
 
-/** Extract the raw `shbs-pending-2fa` value from a `Cookie` header. */
+/** Extract the pending 2FA cookie from a `Cookie` header (`__Host-` preferred, legacy fallback). */
 export function extractPendingTwoFactorFromHeader(
   cookieHeader: string | null | undefined,
 ): string | null {
   if (!cookieHeader) return null;
+  let legacyValue: string | null = null;
   for (const part of cookieHeader.split(";")) {
     const eq = part.indexOf("=");
     if (eq <= 0) continue;
     const name = part.slice(0, eq).trim();
-    if (name === PENDING_2FA_COOKIE) {
-      const value = part.slice(eq + 1).trim();
-      try {
-        return decodeURIComponent(value);
-      } catch {
-        return value;
-      }
+    if (name !== HOST_PENDING_2FA_COOKIE && name !== LEGACY_PENDING_2FA_COOKIE) {
+      continue;
     }
+    const raw = part.slice(eq + 1).trim();
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(raw);
+    } catch {
+      decoded = raw;
+    }
+    if (name === HOST_PENDING_2FA_COOKIE) return decoded;
+    legacyValue ??= decoded;
   }
-  return null;
+  return legacyValue;
 }
 
 export function pendingTwoFactorCookieOptions(maxAgeSeconds: number) {
@@ -138,7 +173,7 @@ export function pendingTwoFactorCookieOptions(maxAgeSeconds: number) {
     path: "/",
     httpOnly: true,
     sameSite: "lax" as const,
-    secure: process.env.NODE_ENV === "production",
+    secure: shouldUseSecureCookiePrefix(),
     maxAge: Math.max(0, Math.floor(maxAgeSeconds)),
   };
 }

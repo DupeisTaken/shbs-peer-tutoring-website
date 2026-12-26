@@ -11,8 +11,30 @@ import {
   invitationEmailOwner,
   redeemAccountInvitation,
 } from "~/server/auth/account-invitations";
+import { shouldUseSecureCookiePrefix } from "~/server/auth/pending-two-factor";
 import { peekRateLimit, rateLimit } from "~/server/rate-limit";
 import { withInFlightRequest } from "~/server/shutdown";
+
+const invitationIdSchema = z
+  .string()
+  .regex(/^[a-z0-9]+$/i)
+  .max(128);
+
+function invitationCookieName(invitationId: string): string {
+  return shouldUseSecureCookiePrefix()
+    ? `__Secure-invitation-${invitationId}`
+    : `invitation-${invitationId}`;
+}
+
+function readInvitationProofCookie(
+  cookieStore: { get(name: string): { value: string } | undefined },
+  invitationId: string,
+): string | undefined {
+  return (
+    cookieStore.get(`__Secure-invitation-${invitationId}`)?.value ??
+    cookieStore.get(`invitation-${invitationId}`)?.value
+  );
+}
 
 const REGISTER_ACTION_WINDOW_MS = 15 * 60_000;
 // A school shares one public IP; keep per-IP headroom for onboarding cohorts while
@@ -89,25 +111,26 @@ export async function rememberInvitation(input: {
   return withInFlightRequest(async () => {
     const parsed = z
       .object({
-        invitationId: z
-          .string()
-          .regex(/^[a-z0-9]+$/i)
-          .max(128),
+        invitationId: invitationIdSchema,
         proof: z.string().regex(/^[a-f0-9]{64}$/),
       })
       .parse(input);
     await enforceRegisterActionPreRateLimit("remember", parsed.invitationId);
     await inspectAccountInvitation(db, parsed);
     chargeVerifiedInvitationRateLimit("remember", parsed.invitationId);
-    (await cookies()).set(`invitation-${parsed.invitationId}`, parsed.proof, {
-      httpOnly: true,
-      sameSite: "lax",
-      secure: process.env.NODE_ENV === "production",
-      // The short /register link redirects before rendering; only the canonical
-      // account page needs proof. A /register cookie does not match /register-account.
-      path: "/register-account",
-      maxAge: 15 * 60,
-    });
+    (await cookies()).set(
+      invitationCookieName(parsed.invitationId),
+      parsed.proof,
+      {
+        httpOnly: true,
+        sameSite: "lax",
+        secure: shouldUseSecureCookiePrefix(),
+        // The short /register link redirects before rendering; only the canonical
+        // account page needs proof. A /register cookie does not match /register-account.
+        path: "/register-account",
+        maxAge: 15 * 60,
+      },
+    );
   });
 }
 
@@ -116,13 +139,9 @@ export async function resolveRememberedInvitation(
   invitationId: string,
 ): Promise<string | null> {
   return withInFlightRequest(async () => {
-    const parsed = z
-      .string()
-      .regex(/^[a-z0-9]+$/i)
-      .max(128)
-      .safeParse(invitationId);
+    const parsed = invitationIdSchema.safeParse(invitationId);
     if (!parsed.success) return null;
-    const proof = (await cookies()).get(`invitation-${parsed.data}`)?.value;
+    const proof = readInvitationProofCookie(await cookies(), parsed.data);
     if (!proof || !/^[a-f0-9]{64}$/.test(proof)) return null;
     try {
       await enforceRegisterActionPreRateLimit("resolve", parsed.data);
@@ -147,7 +166,7 @@ export async function invitationSignIn(input: {
   return withInFlightRequest(async () => {
     const parsed = z
       .object({
-        invitationId: z.string().min(1).max(128),
+        invitationId: invitationIdSchema,
         proof: z.string().regex(/^[a-f0-9]{64}$/),
       })
       .parse(input);
@@ -183,6 +202,10 @@ export async function invitationSignIn(input: {
     if (!details.requiresSignIn) return acceptedSession();
     if (details.mfaRequired)
       return { signedIn: false, mfaRequired: true, completedLogin: false };
+    // Established password-bearing accounts must authenticate via normal /signin (+ 2FA);
+    // only invitations that just created initial credentials may exchange for a session.
+    if (!details.createdCredentials)
+      return { signedIn: false, mfaRequired: false, completedLogin: false };
     try {
       await signIn("credentials", {
         intent: "account_invitation",
@@ -201,7 +224,7 @@ export async function invitationSignIn(input: {
 /** Explicit account switch retains the invitation destination without trusting an external URL. */
 export async function switchInvitationAccount(invitationId: string) {
   return withInFlightRequest(async () => {
-    const id = z.string().min(1).max(128).parse(invitationId);
+    const id = invitationIdSchema.parse(invitationId);
     await signOut({
       redirectTo: `/signin?callbackUrl=${encodeURIComponent(`/register?invitation=${id}`)}`,
     });

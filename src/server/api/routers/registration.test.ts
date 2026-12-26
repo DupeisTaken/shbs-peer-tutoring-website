@@ -12,10 +12,22 @@ const mocks = vi.hoisted(() => ({
   abortStagedAccountInvitation: vi.fn(),
   lockUsernameNamespace: vi.fn(),
   hashesEqualSpy: vi.fn(),
+  withSignupAdmission: vi.fn(
+    async (
+      _db: unknown,
+      _headers: unknown,
+      _lane: unknown,
+      _identity: unknown,
+      work: () => Promise<unknown>,
+    ) => work(),
+  ),
 }));
 
 vi.mock("~/server/auth", () => ({ auth: vi.fn() }));
 vi.mock("~/server/db", () => ({ db: {} }));
+vi.mock("~/server/signup-admission", () => ({
+  withSignupAdmission: mocks.withSignupAdmission,
+}));
 vi.mock("~/server/email/sender", () => ({
   isEmailDeliveryAvailable: () => true,
 }));
@@ -288,6 +300,13 @@ describe("registration.sendEmailCode off-lock SMTP and conditional compensation 
     await expect(
       caller.sendEmailCode({ code: "AB23C", email: "candidate@example.test" }),
     ).resolves.toEqual({ ok: true, invitationId: "inv-reg-ok" });
+    expect(mocks.withSignupAdmission).toHaveBeenCalledWith(
+      fakeDb,
+      expect.any(Headers),
+      "mail",
+      "candidate@example.test",
+      expect.any(Function),
+    );
     expect(updateManyRegCode).not.toHaveBeenCalled();
   });
 

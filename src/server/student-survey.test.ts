@@ -920,7 +920,10 @@ describe("survey-first enrollment", () => {
       code: "BAD_REQUEST",
     });
     await confirmSurvey(db, lastToken(), password);
-    const user = await db.user.findUniqueOrThrow({ where: { email } });
+    const user = await db.user.findUniqueOrThrow({
+      where: { email },
+      omit: { passwordHash: false },
+    });
     expect(user.role).toBe("TUTOR");
     expect(verifyPassword(password, user.passwordHash!)).toBe(true);
   });
@@ -1099,7 +1102,10 @@ describe("survey-first enrollment", () => {
     const invitation = await db.accountInvitation.findFirstOrThrow({
       where: { email },
     });
-    const code = / is ([0-9]{4})/.exec(send.mock.calls.at(-1)![0].text)?.[1];
+    const lastMail = send.mock.calls.at(-1)?.[0];
+    const code =
+      lastMail?.presentation?.code ??
+      / is ([0-9]{6})/.exec(lastMail?.text ?? "")?.[1];
     if (!code) throw Error("Expected recipient invitation code");
     const { proof } = await verifyAccountInvitation(db, {
       invitationId: invitation.id,
@@ -1182,6 +1188,7 @@ describe("survey-first enrollment", () => {
     const user = await db.user.findUniqueOrThrow({
       where: { email },
       include: { student: true },
+      omit: { passwordHash: false },
     });
     expect(user.role).toBe("STUDENT");
     expect(user.emailVerifiedAt).not.toBeNull();
@@ -1213,13 +1220,17 @@ describe("survey-first enrollment", () => {
         passwordHash: hashPasswordForTest(password),
         emailVerifiedAt: new Date(),
       },
+      omit: { passwordHash: false },
     });
     await submitSurvey(db, input());
     expect(await inspectSurvey(db, lastToken())).toMatchObject({
       needsAccount: false,
     });
     await confirmSurvey(db, lastToken(), "IgnoredNewPassword");
-    const updated = await db.user.findUniqueOrThrow({ where: { id: user.id } });
+    const updated = await db.user.findUniqueOrThrow({
+      where: { id: user.id },
+      omit: { passwordHash: false },
+    });
     expect(updated.passwordHash).toBe(user.passwordHash);
     expect(updated.role).toBe("COORDINATOR");
     expect(updated.studentId).not.toBeNull();
@@ -2294,7 +2305,10 @@ it("refuses an old signup link after its passwordless account is retired", async
     code: "FORBIDDEN",
   });
   expect(
-    await db.user.findUniqueOrThrow({ where: { id: account.id } }),
+    await db.user.findUniqueOrThrow({
+      where: { id: account.id },
+      omit: { passwordHash: false },
+    }),
   ).toMatchObject({
     passwordHash: null,
     studentId: null,

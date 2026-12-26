@@ -169,7 +169,7 @@ Email verification during signup is for setting up or proving ownership of an un
 [`src/server/auth/code.ts`](../../src/server/auth/code.ts) keeps invitation and verification code generation/normalization strictly separate:
 
 - **Displayed invitations & staff keys:** 5 mixed alphanumeric characters from `023456789ABCDEFGHIJKMNPQRSTUVWXYZ` (must contain both a letter and a digit; derived under `display:mixed:v3` with stored collision nonce so retries reproduce the same code). Green background in UI (`XXXXX` placeholder) and dark green (`#18342C`) in HTML mail. Older still-valid 5-digit, 5-char, and 12-char codes remain accepted until expiry/revocation.
-- **Email verification codes:** 4 digits (`0–9`), preserved as strings so leading zeros survive; 5–6 failure cap per challenge (`emailCodeVersion = 1`; legacy hex rows keep `version = 0`). Blue background in UI (`XXXX` placeholder) and `#172F49` in HTML mail.
+- **Email verification codes:** 6 digits (`0–9`), preserved as strings so leading zeros survive; 5–6 failure cap per challenge (`emailCodeVersion = 2`; legacy 4-digit rows keep `version = 1` and legacy hex rows keep `version = 0`). Blue background in UI (`XXXXXX` placeholder) and `#172F49` in HTML mail.
 
 Codes are opaque: no character encodes role or identity. Server resolution checks authorization, recipient, expiry, and purpose against database records.
 

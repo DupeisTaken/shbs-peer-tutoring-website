@@ -76,3 +76,47 @@ it("builds a direct public confirmation URL and rejects unsafe configured origin
   vi.stubEnv("AUTH_URL", "https://evil.example/path");
   expect(() => notificationUnsubscribeUrl("notice-1")).toThrow();
 });
+
+it("supports scoped previous-key grace period only when >=32 chars and valid future ISO expiry are set", () => {
+  const previousSecret = "old-secret-at-least-32-characters-long!";
+  const newSecret = "new-secret-at-least-32-characters-long!";
+  vi.stubEnv("AUTH_SECRET", previousSecret);
+  const oldToken = createUnsubscribeToken("notice-old", now);
+
+  vi.stubEnv("AUTH_SECRET", newSecret);
+  // Without grace env vars, old token fails.
+  expect(verifyUnsubscribeToken(oldToken, now)).toBeNull();
+
+  // Valid grace window accepts old token; new tokens are still signed with AUTH_SECRET.
+  vi.stubEnv("EMAIL_CAPABILITY_PREVIOUS_SECRET", previousSecret);
+  vi.stubEnv(
+    "EMAIL_CAPABILITY_PREVIOUS_SECRET_EXPIRES_AT",
+    new Date(now + 60_000).toISOString(),
+  );
+  expect(verifyUnsubscribeToken(oldToken, now)).toBe("notice-old");
+  const newToken = createUnsubscribeToken("notice-new", now);
+  vi.stubEnv("EMAIL_CAPABILITY_PREVIOUS_SECRET", "");
+  expect(verifyUnsubscribeToken(newToken, now)).toBe("notice-new");
+
+  // Expired grace timestamp rejects old token.
+  vi.stubEnv("EMAIL_CAPABILITY_PREVIOUS_SECRET", previousSecret);
+  vi.stubEnv(
+    "EMAIL_CAPABILITY_PREVIOUS_SECRET_EXPIRES_AT",
+    new Date(now).toISOString(),
+  );
+  expect(verifyUnsubscribeToken(oldToken, now)).toBeNull();
+
+  // Malformed timestamp or <32 char previous secret rejects old token.
+  vi.stubEnv("EMAIL_CAPABILITY_PREVIOUS_SECRET_EXPIRES_AT", "not-an-iso-date");
+  expect(verifyUnsubscribeToken(oldToken, now)).toBeNull();
+
+  vi.stubEnv("AUTH_SECRET", "short-old-secret");
+  const shortSigned = createUnsubscribeToken("notice-short", now);
+  vi.stubEnv("AUTH_SECRET", newSecret);
+  vi.stubEnv("EMAIL_CAPABILITY_PREVIOUS_SECRET", "short-old-secret");
+  vi.stubEnv(
+    "EMAIL_CAPABILITY_PREVIOUS_SECRET_EXPIRES_AT",
+    new Date(now + 60_000).toISOString(),
+  );
+  expect(verifyUnsubscribeToken(shortSigned, now)).toBeNull();
+});

@@ -17,6 +17,8 @@ function wrapper({ children }: { children: ReactNode }) {
 const mocks = vi.hoisted((): {
   role: "ADMIN" | "COORDINATOR" | "VIEWER" | "STUDENT";
   managementReadOnly: boolean;
+  emailVerifiedAt: Date | null;
+  mustChangePassword: boolean;
   pendingSignupCount: number;
   crewEnabled: boolean;
   crewHours: number;
@@ -53,6 +55,8 @@ const mocks = vi.hoisted((): {
 } => ({
   role: "ADMIN",
   managementReadOnly: false,
+  emailVerifiedAt: new Date("2026-01-01T00:00:00Z"),
+  mustChangePassword: false,
   pendingSignupCount: 7,
   crewEnabled: false,
   crewHours: 0,
@@ -89,7 +93,27 @@ vi.mock("~/server/portal-access", () => ({
 vi.mock("~/server/db", () => ({
   db: {
     user: {
-      findUnique: async () => ({ role: mocks.role }),
+      findUnique: async () => ({
+        id: "user-1",
+        role: mocks.role,
+        emailVerifiedAt: mocks.emailVerifiedAt,
+        mustChangePassword: mocks.mustChangePassword,
+        suspendedAt: null,
+        mergedIntoId: null,
+        recoveryVoidedAt: null,
+        tutorId: null,
+        tutorAccessRevoked: false,
+        tuteeMember: false,
+        crewStatus: null,
+        canTranslate: false,
+        schoolDeparture: mocks.managementReadOnly && mocks.role !== "VIEWER"
+          ? {
+              reason: "GRADUATED",
+              observerRevoked: false,
+              tutorDerived: false,
+            }
+          : null,
+      }),
     },
   },
 }));
@@ -158,6 +182,8 @@ afterEach(() => {
   cleanup();
   mocks.role = "ADMIN";
   mocks.managementReadOnly = false;
+  mocks.emailVerifiedAt = new Date("2026-01-01T00:00:00Z");
+  mocks.mustChangePassword = false;
   mocks.pendingSignupCount = 7;
   mocks.crewEnabled = false;
   mocks.crewHours = 0;
@@ -269,6 +295,24 @@ describe("AdminHome triage ordering and shared Pending Signups rule", () => {
     mocks.role = "STUDENT";
     mocks.managementReadOnly = true;
 
+    render(await AdminHome(), { wrapper });
+    expect(mocks.getDashboardTriage).not.toHaveBeenCalled();
+    expect(
+      screen.queryByRole("heading", { name: "admin.activity.hero.title" }),
+    ).toBeNull();
+  });
+
+  it("omits staff triage when onboarding is incomplete (unverified email or mustChangePassword)", async () => {
+    mocks.emailVerifiedAt = null;
+    render(await AdminHome(), { wrapper });
+    expect(mocks.getDashboardTriage).not.toHaveBeenCalled();
+    expect(
+      screen.queryByRole("heading", { name: "admin.activity.hero.title" }),
+    ).toBeNull();
+
+    cleanup();
+    mocks.emailVerifiedAt = new Date("2026-01-01T00:00:00Z");
+    mocks.mustChangePassword = true;
     render(await AdminHome(), { wrapper });
     expect(mocks.getDashboardTriage).not.toHaveBeenCalled();
     expect(

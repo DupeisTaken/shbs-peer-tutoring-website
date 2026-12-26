@@ -42,6 +42,12 @@ parse_env_file() {
   done < "$file"
 }
 if [ -f .env ]; then
+  if command -v stat >/dev/null 2>&1; then
+    env_mode="$(stat -c '%a' .env 2>/dev/null || stat -f '%Lp' .env 2>/dev/null || true)"
+    if [[ "$env_mode" =~ ^[0-7]{3,4}$ ]] && (( (8#${env_mode} & 8#077) != 0 )); then
+      echo "[backup] Warning: .env permissions are ${env_mode}; tighten with 'chmod 600 .env'." >&2
+    fi
+  fi
   parse_env_file .env
 fi
 
@@ -88,6 +94,30 @@ if [[ -n "${BACKUP_HEARTBEAT_URL:-}" ]]; then
     exit 1
   fi
 fi
+if [[ -n "${BACKUP_RCLONE_REMOTE:-}" ]]; then
+  if [[ "$BACKUP_RCLONE_REMOTE" == -* || "$BACKUP_RCLONE_REMOTE" == *$'\n'* || "$BACKUP_RCLONE_REMOTE" == *$'\r'* ]]; then
+    echo "[backup] BACKUP_RCLONE_REMOTE cannot start with '-' or contain line breaks." >&2
+    exit 1
+  fi
+fi
+if [[ -n "${BACKUP_S3_URI:-}" ]]; then
+  if [[ ! "$BACKUP_S3_URI" =~ ^s3://[^[:space:][:cntrl:]]+$ ]]; then
+    echo "[backup] BACKUP_S3_URI must start with s3:// and contain no whitespace or control characters." >&2
+    exit 1
+  fi
+fi
+if [[ -n "${BACKUP_SCP_DEST:-}" ]]; then
+  if [[ "$BACKUP_SCP_DEST" == -* || "$BACKUP_SCP_DEST" == *$'\n'* || "$BACKUP_SCP_DEST" == *$'\r'* ]]; then
+    echo "[backup] BACKUP_SCP_DEST cannot start with '-' or contain line breaks." >&2
+    exit 1
+  fi
+fi
+if [[ -n "${BACKUP_AGE_RECIPIENT:-}" ]]; then
+  if [[ "$BACKUP_AGE_RECIPIENT" == -* || "$BACKUP_AGE_RECIPIENT" =~ [[:space:][:cntrl:]] ]]; then
+    echo "[backup] BACKUP_AGE_RECIPIENT cannot start with '-' or contain whitespace or control characters." >&2
+    exit 1
+  fi
+fi
 
 mkdir -p -m 700 -- "$BACKUP_DIR"
 BACKUP_DIR="$(cd -- "$BACKUP_DIR" && pwd -P)"
@@ -110,7 +140,10 @@ send_heartbeat() {
   fi
   local base="${BACKUP_HEARTBEAT_URL%/}"
   local url="${base}${suffix}"
-  if ! curl -fsS --max-time 10 -- "$url" >/dev/null 2>&1; then
+  local escaped_url="${url//\\/\\\\}"
+  escaped_url="${escaped_url//\"/\\\"}"
+  # Pass heartbeat URL via curl stdin (-K -) so secret ping tokens never appear on argv.
+  if ! printf 'url = "%s"\n' "$escaped_url" | curl -fsS --max-time 10 -K - >/dev/null 2>&1; then
     echo "[backup] Warning: heartbeat ping (${suffix:-success}) failed." >&2
   fi
   return 0
@@ -249,6 +282,8 @@ if ! mkdir -m 700 -- "$LOCK_DIR"; then
 fi
 TEMP_FILE=""
 TEMP_SHA_FILE=""
+TEMP_AGE_FILE=""
+TEMP_AGE_SHA_FILE=""
 RETENTION_LIST="$LOCK_DIR/retention.list"
 BUDGET_LIST="$LOCK_DIR/budget.list"
 cleanup() {
@@ -257,6 +292,8 @@ cleanup() {
   # These exact paths belong to this invocation. Never sweep other partials.
   if [[ -n "$TEMP_FILE" ]]; then rm -f -- "$TEMP_FILE" || status=1; fi
   if [[ -n "$TEMP_SHA_FILE" ]]; then rm -f -- "$TEMP_SHA_FILE" || status=1; fi
+  if [[ -n "$TEMP_AGE_FILE" ]]; then rm -f -- "$TEMP_AGE_FILE" || status=1; fi
+  if [[ -n "$TEMP_AGE_SHA_FILE" ]]; then rm -f -- "$TEMP_AGE_SHA_FILE" || status=1; fi
   rm -f -- "$OWNER_FILE" "$RETENTION_LIST" "$BUDGET_LIST" || status=1
   rmdir -- "$LOCK_DIR" || status=1
   write_status_file "$status" 0 "$BACKUP_SIZE_BYTES"
@@ -328,8 +365,10 @@ fi
 
 # Check configured upload tools before spending time on a dump. No rotation is
 # permitted until every configured transfer has returned success.
+HAS_REMOTE=0
 for setting in BACKUP_RCLONE_REMOTE BACKUP_S3_URI BACKUP_SCP_DEST; do
   if [[ -z "${!setting:-}" ]]; then continue; fi
+  HAS_REMOTE=1
   case "$setting" in
     BACKUP_RCLONE_REMOTE) tool=rclone ;;
     BACKUP_S3_URI) tool=aws ;;
@@ -340,6 +379,12 @@ for setting in BACKUP_RCLONE_REMOTE BACKUP_S3_URI BACKUP_SCP_DEST; do
     exit 1
   fi
 done
+if (( HAS_REMOTE == 1 )) && [[ -n "${BACKUP_AGE_RECIPIENT:-}" ]]; then
+  if ! command -v age >/dev/null 2>&1; then
+    echo "[backup] BACKUP_AGE_RECIPIENT is set but age is not installed." >&2
+    exit 1
+  fi
+fi
 
 TEMP_FILE="$(mktemp "$LOCK_DIR/dump.partial.XXXXXXXXXX")"
 TEMP_SHA_FILE="${TEMP_FILE}.sha256"
@@ -448,7 +493,7 @@ upload_file() {
   local target_file="$1"
   if [ -n "${BACKUP_RCLONE_REMOTE:-}" ]; then
     echo "[backup] Copying ${target_file} to rclone remote ${BACKUP_RCLONE_REMOTE}"
-    run_upload_with_retry "rclone" rclone copy "$target_file" "$BACKUP_RCLONE_REMOTE"
+    run_upload_with_retry "rclone" rclone copy -- "$target_file" "$BACKUP_RCLONE_REMOTE"
   fi
 
   if [ -n "${BACKUP_S3_URI:-}" ]; then
@@ -463,8 +508,37 @@ upload_file() {
   fi
 }
 
-upload_file "$FILE"
-upload_file "$SHA_FILE"
+if (( HAS_REMOTE == 1 )); then
+  if [[ -n "${BACKUP_AGE_RECIPIENT:-}" ]]; then
+    AGE_BASENAME="${FILE##*/}.age"
+    TEMP_AGE_FILE="$LOCK_DIR/${AGE_BASENAME}"
+    TEMP_AGE_SHA_FILE="${TEMP_AGE_FILE}.sha256"
+    echo "[backup] Encrypting off-host staging copy with age recipient."
+    age -r "$BACKUP_AGE_RECIPIENT" -o "$TEMP_AGE_FILE" -- "$FILE"
+    if command -v sha256sum >/dev/null 2>&1; then
+      age_sha256="$(sha256sum < "$TEMP_AGE_FILE" | awk '{ print $1 }')"
+    else
+      age_sha256="$(shasum -a 256 < "$TEMP_AGE_FILE" | awk '{ print $1 }')"
+    fi
+    if [[ ! "$age_sha256" =~ ^[0-9a-f]{64}$ ]]; then
+      echo "[backup] Failed to compute SHA-256 digest for encrypted backup." >&2
+      exit 1
+    fi
+    printf '%s  %s\n' "$age_sha256" "$AGE_BASENAME" > "$TEMP_AGE_SHA_FILE"
+    upload_file "$TEMP_AGE_FILE"
+    upload_file "$TEMP_AGE_SHA_FILE"
+    rm -f -- "$TEMP_AGE_FILE" "$TEMP_AGE_SHA_FILE"
+    TEMP_AGE_FILE=""
+    TEMP_AGE_SHA_FILE=""
+  elif [[ "${BACKUP_ALLOW_UNENCRYPTED_REMOTE:-0}" == "1" ]]; then
+    echo "[backup] Warning: BACKUP_ALLOW_UNENCRYPTED_REMOTE=1 is set; uploading unencrypted backup to remote destination. Configure BACKUP_AGE_RECIPIENT." >&2
+    upload_file "$FILE"
+    upload_file "$SHA_FILE"
+  else
+    echo "[backup] Refusing unencrypted off-host upload: set BACKUP_AGE_RECIPIENT (or temporary BACKUP_ALLOW_UNENCRYPTED_REMOTE=1). Local backup preserved at ${FILE}." >&2
+    exit 1
+  fi
+fi
 
 is_owned_unheld_rotatable() {
   local candidate="$1" name suffix

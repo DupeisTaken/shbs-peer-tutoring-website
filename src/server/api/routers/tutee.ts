@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { emailLocaleFromHeaders } from "~/lib/email-locale";
 import { continueInEmailedInvitation } from "~/server/auth/legacy-invitation";
 import { captchaGrantInput } from "~/lib/captcha";
@@ -20,7 +21,7 @@ import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { recoveryDraftReference } from "~/lib/recovery-workflow";
 import { readRecoveryWorkflowDraft } from "~/server/recovery/workflow-draft";
-import type { PrismaClient } from "../../../../generated/prisma";
+import type { AppPrismaClient } from "~/server/db";
 import {
   stageStudentSignupIntent,
   recoverStudentSignupIntent,
@@ -72,7 +73,7 @@ const publicSubmission = surveyInput.extend({
 /** Completion must disclose an already committed signup even if a later change
  * makes its optional recovery draft unavailable. It never performs adoption. */
 async function recoveryDraftAcknowledgement<T extends { intentId: string }>(
-  db: PrismaClient,
+  db: AppPrismaClient,
   receipt: T,
   reference: z.infer<typeof recoveryDraftReference> | undefined,
   userId: string | undefined,
@@ -106,44 +107,40 @@ async function recoveryDraftAcknowledgement<T extends { intentId: string }>(
   return { ...receipt, recoveryDraftState };
 }
 async function submitTuteeSignup(
-  db: PrismaClient,
+  db: AppPrismaClient,
   headers: Headers,
   input: z.infer<typeof publicSubmission>,
   userId?: string,
 ) {
   const answers = surveyInput.parse(input);
-  // Recover an accepted exact intent before consuming a fresh CAPTCHA/mail cooldown.
-  // This completion lane cannot authorize or run another write or delivery.
-  const accepted = await withSignupAdmission(
-    db,
-    headers,
-    "complete",
-    input.clientKey,
-    () => recoverStudentSignupIntent(db, answers, input.clientKey, userId),
-  );
-  if (accepted)
-    return recoveryDraftAcknowledgement(
+  // Bounded indexed precheck keeps fresh signups from entering and draining the
+  // "complete" admission lane; locked recovery + a second check inside the
+  // per-clientKey lease remain authoritative for retries and races.
+  const keyHash = createHash("sha256").update(input.clientKey).digest("hex");
+  const existingIntent = await db.studentSignupIntent.findUnique({
+    where: { keyHash },
+    select: { id: true },
+  });
+  if (existingIntent) {
+    // Recover an accepted exact intent before consuming a fresh CAPTCHA/mail cooldown.
+    // This completion lane cannot authorize or run another write or delivery.
+    const accepted = await withSignupAdmission(
       db,
-      accepted,
-      input.recoveryDraft,
-      userId,
+      headers,
+      "complete",
+      input.clientKey,
+      () => recoverStudentSignupIntent(db, answers, input.clientKey, userId),
     );
-  if (input.recoveryDraft) {
-    if (!userId) throw new TRPCError({ code: "UNAUTHORIZED" });
-    const draft = await readRecoveryWorkflowDraft(
-      db,
-      { draftId: input.recoveryDraft.draftId },
-      { id: userId },
-    );
-    if (
-      draft.state !== "PENDING_OWNER_REVIEW" ||
-      draft.version !== input.recoveryDraft.expectedVersion
-    )
-      throw new TRPCError({
-        code: "CONFLICT",
-        message:
-          "Review the current recovery draft before making a new submission.",
-      });
+    if (accepted)
+      return recoveryDraftAcknowledgement(
+        db,
+        accepted,
+        input.recoveryDraft,
+        userId,
+      );
+  }
+  if (input.recoveryDraft && !userId) {
+    throw new TRPCError({ code: "UNAUTHORIZED" });
   }
   // Cover the pre-stage admission window without unbounded waits or a reusable CAPTCHA.
   const saved = await withSignupLease(
@@ -158,6 +155,22 @@ async function submitTuteeSignup(
         true,
       );
       if (racedReceipt) return racedReceipt;
+      if (input.recoveryDraft && userId) {
+        const draft = await readRecoveryWorkflowDraft(
+          db,
+          { draftId: input.recoveryDraft.draftId },
+          { id: userId },
+        );
+        if (
+          draft.state !== "PENDING_OWNER_REVIEW" ||
+          draft.version !== input.recoveryDraft.expectedVersion
+        )
+          throw new TRPCError({
+            code: "CONFLICT",
+            message:
+              "Review the current recovery draft before making a new submission.",
+          });
+      }
       return withProtectedSignup(
         db,
         headers,

@@ -76,11 +76,23 @@ vi.mock("~/trpc/react", async () => {
         features: {
           useQuery: () => ({
             data: { EMAIL_2FA: false, EMAIL_DELIVERY_AVAILABLE: true },
+            error: null,
+            isSuccess: true,
+            isFetching: false,
+            refetch: vi.fn(),
           }),
         },
       },
       account: {
-        me: empty,
+        me: {
+          useQuery: () => ({
+            data: { twoFactorEnabled: false },
+            error: null,
+            isSuccess: true,
+            isFetching: false,
+            refetch: vi.fn(),
+          }),
+        },
         emailSettings: {
           useQuery: () => ({
             data: mocks.emailSettings,
@@ -105,6 +117,7 @@ vi.mock("~/trpc/react", async () => {
             refetch: vi.fn(),
           }),
         },
+        requestSecurityStepUpCode: inert,
         requestSecondaryEmail: inert,
         confirmSecondaryEmail: inert,
         manageSecondaryEmail: inert,

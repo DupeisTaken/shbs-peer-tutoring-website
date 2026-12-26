@@ -1,7 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { encode } from "next-auth/jwt";
 import { NextRequest } from "next/server";
-import { recoverInvalidSession } from "./session-recovery";
+import {
+  MAX_RECOVERY_IN_FLIGHT,
+  STALE_VERSION_CACHE_TTL_MS,
+  recoverInvalidSession,
+  resetSessionRecoveryForTest,
+} from "./session-recovery";
 
 const secret = "isolated-session-recovery-test-secret-2026";
 const cookieName = "authjs.session-token";
@@ -16,6 +21,13 @@ const token = (key = secret, salt = cookieName, maxAge = 3600) =>
   });
 
 describe("session recovery at the HTTP boundary", () => {
+  beforeEach(() => {
+    resetSessionRecoveryForTest();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    resetSessionRecoveryForTest();
+  });
   it("expires a correctly signed but revoked session, including every chunk", async () => {
     const value = await token();
     const response = await recoverInvalidSession(
@@ -235,5 +247,123 @@ describe("session recovery at the HTTP boundary", () => {
       value: "1",
       secure: false,
     });
+  });
+
+  it("clears invalid __Host- session cookies with Secure and Vary: Cookie", async () => {
+    const hostCookie = `__Host-${cookieName}`;
+    const res = await recoverInvalidSession(
+      request(`${hostCookie}=malformed-host-cookie`, "/messages"),
+      secret,
+    );
+    expect(res?.cookies.get(hostCookie)).toMatchObject({
+      maxAge: 0,
+      secure: true,
+      httpOnly: true,
+      sameSite: "lax",
+    });
+    expect(res?.headers.get("cache-control")).toBe("private, no-store");
+    expect(res?.headers.get("vary")).toBe("Cookie");
+  });
+
+  it("caches only confirmed stale_version generations and never caches generic false or DB exceptions", async () => {
+    vi.useFakeTimers();
+    const staleJwt = await encode({
+      secret,
+      salt: cookieName,
+      maxAge: 3600,
+      token: { sub: "user-stale", role: "TUTOR", tutorId: null, sessionVersion: 1 },
+    });
+    const isCurrent = vi
+      .fn()
+      .mockResolvedValue({ current: false as const, reason: "stale_version" as const });
+
+    const first = await recoverInvalidSession(
+      request(`${cookieName}=${staleJwt}`, "/messages"),
+      secret,
+      isCurrent,
+    );
+    expect(first?.status).toBe(307);
+    expect(isCurrent).toHaveBeenCalledTimes(1);
+
+    // Second hit within TTL uses negative stale-version cache without calling DB.
+    const second = await recoverInvalidSession(
+      request(`${cookieName}=${staleJwt}`, "/messages"),
+      secret,
+      isCurrent,
+    );
+    expect(second?.status).toBe(307);
+    expect(isCurrent).toHaveBeenCalledTimes(1);
+
+    // After TTL expires, re-checks DB.
+    await vi.advanceTimersByTimeAsync(STALE_VERSION_CACHE_TTL_MS + 1);
+    const third = await recoverInvalidSession(
+      request(`${cookieName}=${staleJwt}`, "/messages"),
+      secret,
+      isCurrent,
+    );
+    expect(third?.status).toBe(307);
+    expect(isCurrent).toHaveBeenCalledTimes(2);
+
+    // Generic boolean `false` and DB errors are never cached.
+    const boolCheck = vi.fn().mockResolvedValue(false);
+    const otherJwt = await encode({
+      secret,
+      salt: cookieName,
+      maxAge: 3600,
+      token: { sub: "user-bool", role: "TUTOR", tutorId: null, sessionVersion: 2 },
+    });
+    await recoverInvalidSession(request(`${cookieName}=${otherJwt}`), secret, boolCheck);
+    await recoverInvalidSession(request(`${cookieName}=${otherJwt}`), secret, boolCheck);
+    expect(boolCheck).toHaveBeenCalledTimes(2);
+
+    const errCheck = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("transient db error"))
+      .mockResolvedValueOnce({ current: true as const });
+    const errJwt = await encode({
+      secret,
+      salt: cookieName,
+      maxAge: 3600,
+      token: { sub: "user-err", role: "TUTOR", tutorId: null, sessionVersion: 3 },
+    });
+    await expect(
+      recoverInvalidSession(request(`${cookieName}=${errJwt}`), secret, errCheck),
+    ).rejects.toThrow("transient db error");
+    expect(
+      await recoverInvalidSession(request(`${cookieName}=${errJwt}`), secret, errCheck),
+    ).toBeNull();
+    expect(errCheck).toHaveBeenCalledTimes(2);
+  });
+
+  it("returns bounded 503 with Retry-After when concurrent recovery saturates", async () => {
+    const validJwt = await encode({
+      secret,
+      salt: cookieName,
+      maxAge: 3600,
+      token: { sub: "user-sat", role: "TUTOR", tutorId: null, sessionVersion: 1 },
+    });
+    const releases: Array<() => void> = [];
+    const hold = () =>
+      new Promise<{ current: true }>((resolve) => {
+        releases.push(() => resolve({ current: true }));
+      });
+    const pending = Array.from({ length: MAX_RECOVERY_IN_FLIGHT }, () =>
+      recoverInvalidSession(request(`${cookieName}=${validJwt}`, "/messages"), secret, hold),
+    );
+    try {
+      await vi.waitFor(() => expect(releases).toHaveLength(MAX_RECOVERY_IN_FLIGHT));
+      const overflow = await recoverInvalidSession(
+        request(`${cookieName}=${validJwt}`, "/messages"),
+        secret,
+        hold,
+      );
+      expect(overflow?.status).toBe(503);
+      expect(overflow?.headers.get("retry-after")).toBe("5");
+      expect(overflow?.headers.get("cache-control")).toBe("private, no-store");
+      expect(overflow?.headers.get("vary")).toBe("Cookie");
+    } finally {
+      for (const release of releases) release();
+      await Promise.all(pending);
+    }
   });
 });

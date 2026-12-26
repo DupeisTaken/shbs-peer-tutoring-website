@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import type { PrismaClient } from "../../generated/prisma";
+import type { AppPrismaClient } from "./db";
 import type { DomainDb, TransactionDb } from "./transactions";
 import {
   isNotifyTrackedModel,
@@ -183,7 +183,7 @@ export function notifyAfterCommit(
   ) {
     return;
   }
-  const base = databaseBases.get(database as PrismaClient) ?? database;
+  const base = databaseBases.get(database) ?? database;
   void publishPgNotifications(base, entries);
 }
 
@@ -339,19 +339,23 @@ function getPrimarySqlTag(): SqlTagFn | undefined {
   return (globalThis as { prismaSql?: SqlTagFn }).prismaSql;
 }
 
-export function scopedDatabase(base: PrismaClient): PrismaClient {
-  base = databaseBases.get(base) ?? base;
+export function scopedDatabase<TClient extends DomainDb = AppPrismaClient>(
+  base: TClient,
+): TClient {
+  base = (databaseBases.get(base) as TClient | undefined) ?? base;
   const proxy = new Proxy(base, {
     get(target, key) {
       const current = databaseScope.getStore();
-      const tx = current ? databaseBases.get(current as PrismaClient) ?? current : undefined;
+      const tx = current
+        ? ((databaseBases.get(current) as TransactionDb | undefined) ?? current)
+        : undefined;
       if (tx && key === "$transaction") {
         // Existing handlers use both Prisma transaction forms. Compose, never nest.
         return (
           work:
             ((client: TransactionDb) => Promise<unknown>) | Promise<unknown>[],
         ) => {
-          if (typeof work === "function") return work(scopedDatabase(tx as PrismaClient));
+          if (typeof work === "function") return work(scopedDatabase(tx));
           return (async () => {
             const results: unknown[] = [];
             for (const statement of work) results.push(await statement);
@@ -391,7 +395,7 @@ export function scopedDatabase(base: PrismaClient): PrismaClient {
                   target,
                   [
                     (inner: TransactionDb) => {
-                      const wrappedInner = scopedDatabase(inner as PrismaClient);
+                      const wrappedInner = scopedDatabase(inner);
                       const runWork = () =>
                         collector
                           ? txNotifyScope.run(collector, () => work(wrappedInner))
@@ -478,14 +482,14 @@ export function scopedDatabase(base: PrismaClient): PrismaClient {
     has(target, key) {
       const current = databaseScope.getStore();
       if (current && key === "$transaction") return false;
-      return Reflect.has(current ? databaseBases.get(current as PrismaClient) ?? current : target, key);
+      return Reflect.has(current ? (databaseBases.get(current) ?? current) : target, key);
     },
   });
   databaseBases.set(proxy, base);
   return proxy;
 }
 
-const databaseBases = new WeakMap<PrismaClient, PrismaClient>();
+const databaseBases = new WeakMap<object, object>();
 
 const PRISMA_TX_SCOPE_SYMBOL = Symbol.for(
   "prisma.client.transaction.scope_context",
@@ -514,7 +518,7 @@ export type PrismaSavepointContext = {
 /** Unwrap any `scopedDatabase` proxy to its underlying Prisma client/tx object. */
 export function unwrapDatabaseClient(client: unknown): object | null {
   if (!client || typeof client !== "object") return null;
-  const unwrapped: unknown = databaseBases.get(client as PrismaClient) ?? client;
+  const unwrapped: unknown = databaseBases.get(client) ?? client;
   return unwrapped && typeof unwrapped === "object" ? unwrapped : null;
 }
 
@@ -549,9 +553,7 @@ export function getPrismaSavepointContext(
   const scoped = databaseScope.getStore();
   const unwrappedScoped = scoped ? unwrapDatabaseClient(scoped) : null;
   const isProxy =
-    client && typeof client === "object"
-      ? databaseBases.has(client as PrismaClient)
-      : false;
+    client && typeof client === "object" ? databaseBases.has(client) : false;
   const raw =
     isProxy && unwrappedScoped ? unwrappedScoped : unwrapDatabaseClient(client);
   if (!raw) return null;
@@ -619,13 +621,13 @@ export function resolveTransactionClientIdentity(
   if (!client || typeof client !== "object") return null;
   const scoped = databaseScope.getStore();
   const unwrappedScoped = scoped
-    ? (databaseBases.get(scoped as PrismaClient) ?? scoped)
+    ? (databaseBases.get(scoped) ?? scoped)
     : undefined;
-  const isProxy = databaseBases.has(client as PrismaClient);
+  const isProxy = databaseBases.has(client);
   const raw: unknown =
     isProxy && unwrappedScoped
       ? unwrappedScoped
-      : (databaseBases.get(client as PrismaClient) ?? client);
+      : (databaseBases.get(client) ?? client);
   if (!raw || typeof raw !== "object") return null;
 
   const prismaScopeState = getPrismaScopeStateIdentity(raw);

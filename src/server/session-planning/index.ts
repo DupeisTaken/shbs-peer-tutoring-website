@@ -136,7 +136,12 @@ const planInclude = {
   tutor: { include: { user: true } },
   term: true,
 } satisfies Prisma.SessionPlanInclude;
-type Plan = Prisma.SessionPlanGetPayload<{ include: typeof planInclude }>;
+type RawPlan = Prisma.SessionPlanGetPayload<{ include: typeof planInclude }>;
+type Plan = Omit<RawPlan, "tutor"> & {
+  tutor: Omit<RawPlan["tutor"], "user"> & {
+    user: Omit<NonNullable<RawPlan["tutor"]["user"]>, "passwordHash"> | null;
+  };
+};
 type RecipientPlan = Pick<Plan, "tutorId"> & {
   id?: string;
   tutor: { user: Plan["tutor"]["user"] };
@@ -161,9 +166,10 @@ const requestInclude = {
   offers: { include: { responses: true } },
   plan: { include: planInclude },
 } satisfies Prisma.SessionPlanningRequestInclude;
-type Request = Prisma.SessionPlanningRequestGetPayload<{
+type RawRequest = Prisma.SessionPlanningRequestGetPayload<{
   include: typeof requestInclude;
 }>;
+type Request = Omit<RawRequest, "plan"> & { plan: Plan };
 type Cohort = Prisma.SessionPlanCohortGetPayload<Record<string, never>>;
 type PlanningComputation = {
   calendar: ReturnType<typeof createSchoolCalendarSnapshot>;
@@ -6137,9 +6143,11 @@ const agendaCohortInclude = {
   sessions: { select: { id: true, createdAt: true } },
 } satisfies Prisma.SessionPlanCohortInclude;
 type AgendaTuteeExcuse = Prisma.SessionTuteeExcuseGetPayload<Record<string, never>>;
-type AgendaCohortRow = Prisma.SessionPlanCohortGetPayload<{
+type RawAgendaCohortRow = Prisma.SessionPlanCohortGetPayload<{
   include: typeof agendaCohortInclude;
-}> & {
+}>;
+type AgendaCohortRow = Omit<RawAgendaCohortRow, "plan"> & {
+  plan: Plan;
   tuteeExcuses?: AgendaTuteeExcuse[];
 };
 
@@ -6277,6 +6285,213 @@ function resolveNewScheduleMove(
   };
 }
 
+type LiveAgendaEligibility =
+  | {
+      role: "tutor";
+      tutorId: string;
+    }
+  | {
+      role: "tutee";
+      currentStudentIds: string[];
+      currentStudentIdSet: ReadonlySet<string>;
+    };
+
+type LiveFutureAgendaVisibility =
+  | {
+      role: "tutor";
+      visibility: Prisma.SessionPlanWhereInput;
+    }
+  | {
+      role: "tutee";
+      allowedParticipantIds: string[];
+      visibility: Prisma.SessionPlanWhereInput;
+    };
+
+/**
+ * Resolve live operational participation eligibility without throwing or scanning
+ * session plans/participants. Returns `null` when the caller is inactive, revoked,
+ * departed, unconsented, or a VIEWER — allowing `readSessionAgendaHistory` to serve
+ * retained historical records while withholding unfinished/future cohorts and
+ * redacting third-party excuse text.
+ */
+async function tryLiveAgendaEligibility(
+  tx: TransactionDb,
+  actor: Actor,
+  role: "tutor" | "tutee",
+  preloaded: Pick<
+    Awaited<ReturnType<typeof agendaActorContext>>,
+    "account" | "owned" | "tutor"
+  >,
+): Promise<LiveAgendaEligibility | null> {
+  const { account, owned, tutor } = preloaded;
+  if (
+    !account ||
+    account.role === "VIEWER" ||
+    account.suspendedAt ||
+    account.mergedIntoId ||
+    account.recoveryVoidedAt
+  ) {
+    return null;
+  }
+  const departure = await tx.schoolDeparture.findUnique({
+    where: { userId: actor.id },
+    select: { reason: true },
+  });
+  if (departure?.reason) return null;
+
+  if (role === "tutor") {
+    if (!account.tutorId || account.tutorAccessRevoked) return null;
+    if (tutor?.status !== "ACTIVE") return null;
+    return { role: "tutor", tutorId: tutor.id };
+  }
+
+  if (
+    !account.tuteeMember ||
+    (account.tutorId &&
+      !(await findAccountPolicy(tx, account.id, "tutee-policy")))
+  ) {
+    return null;
+  }
+  const currentStudentIds = owned.length
+    ? (
+        await tx.tutee.findMany({
+          where: { id: { in: owned }, status: "ACTIVE" },
+          select: { id: true },
+        })
+      ).map((row) => row.id)
+    : [];
+  if (!currentStudentIds.length) return null;
+  return {
+    role: "tutee",
+    currentStudentIds,
+    currentStudentIdSet: new Set(currentStudentIds),
+  };
+}
+
+/**
+ * Resolve live execution visibility restricted strictly to unfinished/future
+ * non-extra-source cohorts (`endsAt > now`). Only called for `view === "all"`
+ * when `tryLiveAgendaEligibility` confirms the caller is currently eligible.
+ */
+async function resolveLiveFutureAgendaVisibility(
+  tx: TransactionDb,
+  eligibility: LiveAgendaEligibility,
+  now: Date,
+): Promise<LiveFutureAgendaVisibility | null> {
+  if (eligibility.role === "tutor") {
+    const native = await tx.sessionPlan.findMany({
+      where: {
+        tutorId: eligibility.tutorId,
+        generationKey: {
+          not: { startsWith: EXTRA_SOURCE_GENERATION_PREFIX },
+        },
+        cohorts: { some: { endsAt: { gt: now } } },
+      },
+      select: { id: true },
+    });
+    const nativeIds = native.map((row) => row.id);
+    // SessionPlanExecution has no Prisma @relation to SessionPlan, so filter
+    // incoming execution transfers directly in PostgreSQL against non-extra-source
+    // plans that still have an unfinished/future cohort (`endsAt > now`).
+    const [outgoing, incoming] = await Promise.all([
+      nativeIds.length
+        ? tx.sessionPlanExecution.findMany({
+            where: { planId: { in: nativeIds } },
+            select: { planId: true, tutorId: true },
+          })
+        : Promise.resolve([]),
+      tx.$queryRaw<{ planId: string }[]>`
+        SELECT e."planId"
+        FROM "SessionPlanExecution" e
+        INNER JOIN "SessionPlan" p ON p.id = e."planId"
+        WHERE e."tutorId" = ${eligibility.tutorId}
+          AND NOT starts_with(p."generationKey", ${EXTRA_SOURCE_GENERATION_PREFIX})
+          AND EXISTS (
+            SELECT 1
+            FROM "SessionPlanCohort" c
+            WHERE c."planId" = p.id
+              AND c."endsAt" > ${now}
+          )
+      `,
+    ]);
+    const outgoingByPlanId = new Map(
+      outgoing.map((row) => [row.planId, row.tutorId]),
+    );
+    const allowedPlanIdSet = new Set<string>();
+    for (const id of nativeIds) {
+      const executorId = outgoingByPlanId.get(id);
+      if (!executorId || executorId === eligibility.tutorId) {
+        allowedPlanIdSet.add(id);
+      }
+    }
+    for (const row of incoming) {
+      allowedPlanIdSet.add(row.planId);
+    }
+    if (!allowedPlanIdSet.size) return null;
+    return {
+      role: "tutor",
+      visibility: { id: { in: [...allowedPlanIdSet] } },
+    };
+  }
+
+  const native = await tx.sessionPlanParticipant.findMany({
+    where: {
+      tuteeId: { in: eligibility.currentStudentIds },
+      cohort: {
+        endsAt: { gt: now },
+        plan: {
+          generationKey: {
+            not: { startsWith: EXTRA_SOURCE_GENERATION_PREFIX },
+          },
+        },
+      },
+    },
+    select: { id: true },
+  });
+  const nativeIds = native.map((row) => row.id);
+  // SessionParticipantExecution has no Prisma @relation to SessionPlanParticipant,
+  // so constrain incoming execution transfers in PostgreSQL to unfinished/future
+  // non-extra-source cohorts (`endsAt > now`) rather than loading historical rows.
+  const [outgoing, incoming] = await Promise.all([
+    nativeIds.length
+      ? tx.sessionParticipantExecution.findMany({
+          where: { participantId: { in: nativeIds } },
+          select: { participantId: true, tuteeId: true },
+        })
+      : Promise.resolve([]),
+    tx.$queryRaw<{ participantId: string }[]>`
+      SELECT e."participantId"
+      FROM "SessionParticipantExecution" e
+      INNER JOIN "SessionPlanParticipant" sp ON sp.id = e."participantId"
+      INNER JOIN "SessionPlanCohort" c ON c.id = sp."cohortId"
+      INNER JOIN "SessionPlan" p ON p.id = c."planId"
+      WHERE e."tuteeId" = ANY(${eligibility.currentStudentIds}::text[])
+        AND c."endsAt" > ${now}
+        AND NOT starts_with(p."generationKey", ${EXTRA_SOURCE_GENERATION_PREFIX})
+    `,
+  ]);
+  const outgoingByParticipantId = new Map(
+    outgoing.map((mapping) => [mapping.participantId, mapping.tuteeId]),
+  );
+  const allowedParticipantIdSet = new Set<string>();
+  for (const id of nativeIds) {
+    const executorTuteeId = outgoingByParticipantId.get(id);
+    if (!executorTuteeId || eligibility.currentStudentIdSet.has(executorTuteeId)) {
+      allowedParticipantIdSet.add(id);
+    }
+  }
+  for (const row of incoming) {
+    allowedParticipantIdSet.add(row.participantId);
+  }
+  if (!allowedParticipantIdSet.size) return null;
+  const allowedParticipantIds = [...allowedParticipantIdSet];
+  return {
+    role: "tutee",
+    allowedParticipantIds,
+    visibility: { participants: { some: { id: { in: allowedParticipantIds } } } },
+  };
+}
+
 /** History reads captured planning evidence, never live Pairings or actual attendance.
  * A fully moved/cancelled source can have no remaining cohort joins; its immutable
  * published assignment roster still identifies the planned source participants. */
@@ -6291,6 +6506,7 @@ function projectAgendaCohort(
   tutoringPauses: readonly TutoringPauseRange[] = [],
   recurringSchedule?: RecurringSchedule | null,
   newScheduleMove?: NewScheduleMove | null,
+  redactThirdPartyExcuseText?: (tuteeId: string) => boolean,
 ) {
   if (!history && row.refreshSuppressed) return [];
   const roster = row.participants.filter(
@@ -6392,15 +6608,16 @@ function projectAgendaCohort(
   const projectExcuse = (tuteeId: string) => {
     const excuse = excuseByTuteeId.get(tuteeId);
     if (!excuse || excuse.status === "CANCELLED") return null;
+    const redact = redactThirdPartyExcuseText?.(tuteeId) ?? false;
     return {
       id: excuse.id,
       version: excuse.version,
       status: excuse.status,
       isLate: excuse.isLate,
-      reason: excuse.reason,
+      reason: redact ? "" : excuse.reason,
       submittedAt: excuse.submittedAt,
       reviewedAt: excuse.reviewedAt,
-      reviewNote: excuse.reviewNote,
+      reviewNote: redact ? null : excuse.reviewNote,
     };
   };
   const myOwnedPerson =
@@ -6534,94 +6751,149 @@ export async function readSessionAgendaHistory(
     db,
     async (tx) => {
       const context = await agendaActorContext(tx, actor, input.role, true);
+      const liveEligibility = await tryLiveAgendaEligibility(
+        tx,
+        actor,
+        input.role,
+        context,
+      );
+      const liveFuture =
+        input.view === "all" && liveEligibility
+          ? await resolveLiveFutureAgendaVisibility(tx, liveEligibility, now)
+          : null;
       const limit = Math.min(50, Math.max(1, input.limit ?? 50));
-      const filters: Prisma.SessionPlanCohortWhereInput[] = [
-        {
-          plan: {
-            generationKey: {
-              not: { startsWith: EXTRA_SOURCE_GENERATION_PREFIX },
-            },
+      const nonExtraSourceFilter: Prisma.SessionPlanCohortWhereInput = {
+        plan: {
+          generationKey: {
+            not: { startsWith: EXTRA_SOURCE_GENERATION_PREFIX },
           },
         },
-      ];
-      if (input.view !== "all") {
-        // Include same-day attendance recorded before the planned end time so
-        // early submissions move immediately into History instead of vanishing.
-        // Exclude refresh-suppressed cohorts and (for tutees) cohorts where the
-        // learner's own participation was cancelled, so future CANCELLED cards
-        // never leak into History before endsAt.
-        const earlyRecorded: Prisma.SessionPlanCohortWhereInput = {
-          refreshSuppressed: false,
-          OR: [{ status: "RECORDED" }, { sessions: { some: {} } }],
-          ...(input.role === "tutee"
-            ? {
-                participants: {
-                  some: {
-                    tuteeId: { in: context.owned },
-                    status: { not: "CANCELLED" },
+      };
+      // Include same-day attendance recorded before the planned end time so
+      // early submissions move immediately into History instead of vanishing.
+      // Exclude refresh-suppressed cohorts and (for tutees) cohorts where the
+      // learner's own participation was cancelled, so future CANCELLED cards
+      // never leak into History before endsAt.
+      const earlyRecorded: Prisma.SessionPlanCohortWhereInput = {
+        refreshSuppressed: false,
+        OR: [{ status: "RECORDED" }, { sessions: { some: {} } }],
+        ...(input.role === "tutee"
+          ? {
+              participants: {
+                some: {
+                  tuteeId: { in: context.owned },
+                  status: { not: "CANCELLED" },
+                },
+              },
+            }
+          : {}),
+      };
+      const tuteeHistoryFilter: Prisma.SessionPlanCohortWhereInput | null =
+        input.role === "tutee"
+          ? {
+              OR: [
+                {
+                  participants: {
+                    some: { tuteeId: { in: context.owned } },
                   },
                 },
-              }
-            : {}),
-        };
-        filters.push({
-          OR: [{ endsAt: { lte: now } }, earlyRecorded],
-        });
-      }
-      if (input.role === "tutee") {
-        filters.push({
-          OR: [
-            {
-              participants: {
-                some: { tuteeId: { in: context.owned } },
-              },
-            },
-            {
-              participants: { none: {} },
-              plan: {
-                OR: [
-                  {
-                    assignments: {
-                      some: {
-                        OR: context.owned.map((id) => ({
-                          tuteeIds: { array_contains: [id] },
-                        })),
+                {
+                  participants: { none: {} },
+                  plan: {
+                    OR: [
+                      {
+                        assignments: {
+                          some: {
+                            OR: context.owned.map((id) => ({
+                              tuteeIds: { array_contains: [id] },
+                            })),
+                          },
+                        },
                       },
-                    },
+                      {
+                        continuationMembers: {
+                          some: { tuteeId: { in: context.owned } },
+                        },
+                      },
+                    ],
                   },
-                  {
-                    continuationMembers: {
-                      some: { tuteeId: { in: context.owned } },
+                },
+              ],
+            }
+          : null;
+      const historyBranchWhere: Prisma.SessionPlanCohortWhereInput = {
+        plan: context.visibility,
+        AND: [
+          { OR: [{ endsAt: { lte: now } }, earlyRecorded] },
+          ...(tuteeHistoryFilter ? [tuteeHistoryFilter] : []),
+        ],
+      };
+      // For `view: "all"`, compose (a) retained historical records + (b) unfinished/future
+      // cohorts strictly gated by live participation eligibility and execution ownership
+      // BEFORE applying `(startsAt, id)` cursor pagination.
+      const liveFutureBranchWhere: Prisma.SessionPlanCohortWhereInput | null =
+        liveFuture
+          ? {
+              plan: liveFuture.visibility,
+              AND: [
+                { endsAt: { gt: now } },
+                ...(liveFuture.role === "tutee"
+                  ? [
+                      {
+                        participants: {
+                          some: {
+                            id: { in: liveFuture.allowedParticipantIds },
+                          },
+                        },
+                      },
+                    ]
+                  : []),
+              ],
+            }
+          : null;
+      const branchWhere: Prisma.SessionPlanCohortWhereInput =
+        liveFutureBranchWhere
+          ? { OR: [historyBranchWhere, liveFutureBranchWhere] }
+          : historyBranchWhere;
+      const where: Prisma.SessionPlanCohortWhereInput = {
+        AND: [
+          nonExtraSourceFilter,
+          branchWhere,
+          ...(input.cursor
+            ? [
+                {
+                  OR: [
+                    { startsAt: { lt: input.cursor.startsAt } },
+                    {
+                      startsAt: input.cursor.startsAt,
+                      id: { lt: input.cursor.id },
                     },
-                  },
-                ],
-              },
-            },
-          ],
-        });
-      }
-      if (input.cursor) {
-        filters.push({
-          OR: [
-            { startsAt: { lt: input.cursor.startsAt } },
-            {
-              startsAt: input.cursor.startsAt,
-              id: { lt: input.cursor.id },
-            },
-          ],
-        });
-      }
+                  ],
+                },
+              ]
+            : []),
+        ],
+      };
       const rows = await tx.sessionPlanCohort.findMany({
-        where: {
-          plan: context.visibility,
-          ...(filters.length ? { AND: filters } : {}),
-        },
+        where,
         include: agendaCohortInclude,
         orderBy: [{ startsAt: "desc" }, { id: "desc" }],
         take: limit + 1,
       });
       const page = rows.slice(0, limit);
-      const [rooms, calendar, refreshSchedules, excusesByCohort] = await Promise.all([
+      const pagePlanIds = [...new Set(page.map((row) => row.planId))];
+      const pageParticipantIds =
+        input.role === "tutee"
+          ? [...new Set(page.flatMap((row) => row.participants.map((p) => p.id)))]
+          : [];
+      const [
+        rooms,
+        calendar,
+        refreshSchedules,
+        excusesByCohort,
+        planExecutions,
+        participantExecutions,
+      ] = await Promise.all([
         tx.room.findMany({ select: { id: true, name: true } }),
         tx.schoolCalendarDay.findMany(),
         readSessionRefreshSchedules(tx),
@@ -6629,13 +6901,66 @@ export async function readSessionAgendaHistory(
           tx,
           page.map((row) => row.id),
         ),
+        input.role === "tutor" && pagePlanIds.length
+          ? tx.sessionPlanExecution.findMany({
+              where: { planId: { in: pagePlanIds } },
+              select: { planId: true, tutorId: true },
+            })
+          : Promise.resolve([]),
+        input.role === "tutee" && pageParticipantIds.length
+          ? tx.sessionParticipantExecution.findMany({
+              where: { participantId: { in: pageParticipantIds } },
+              select: { participantId: true, tuteeId: true },
+            })
+          : Promise.resolve([]),
       ]);
+      const planExecByPlanId = new Map(
+        planExecutions.map((row) => [row.planId, row.tutorId]),
+      );
+      const participantExecById = new Map(
+        participantExecutions.map((row) => [row.participantId, row.tuteeId]),
+      );
       const roomNameById = new Map(rooms.map((room) => [room.id, room.name]));
       const calendarSnapshot = createSchoolCalendarSnapshot(calendar);
       const last = page.at(-1);
       return {
-        cohorts: page.flatMap((row) =>
-          projectAgendaCohort(
+        cohorts: page.flatMap((row) => {
+          let rowContext = context;
+          let redactExcuseText: (tuteeId: string) => boolean;
+          if (input.role === "tutor") {
+            const liveTutorId =
+              planExecByPlanId.get(row.planId) ?? row.plan.tutorId;
+            const isLiveExecutor =
+              liveEligibility?.role === "tutor" &&
+              liveEligibility.tutorId === liveTutorId;
+            redactExcuseText = () => !isLiveExecutor;
+          } else {
+            const liveExecutedSourceTuteeIds = new Set<string>();
+            if (liveEligibility?.role === "tutee") {
+              for (const person of row.participants) {
+                const liveTuteeId =
+                  participantExecById.get(person.id) ?? person.tuteeId;
+                if (liveEligibility.currentStudentIdSet.has(liveTuteeId)) {
+                  liveExecutedSourceTuteeIds.add(person.tuteeId);
+                }
+              }
+            }
+            if (
+              input.view === "all" &&
+              row.endsAt > now &&
+              liveExecutedSourceTuteeIds.size > 0
+            ) {
+              rowContext = {
+                ...context,
+                owned: [
+                  ...new Set([...context.owned, ...liveExecutedSourceTuteeIds]),
+                ],
+              };
+            }
+            redactExcuseText = (tuteeId: string) =>
+              !liveExecutedSourceTuteeIds.has(tuteeId);
+          }
+          return projectAgendaCohort(
             {
               ...row,
               tuteeExcuses: excusesByCohort.get(row.id) ?? [],
@@ -6649,13 +6974,17 @@ export async function readSessionAgendaHistory(
                   )),
             },
             input.role,
-            context,
+            rowContext,
             roomNameById,
             calendarSnapshot,
             now,
             true,
-          ),
-        ),
+            undefined,
+            undefined,
+            undefined,
+            redactExcuseText,
+          );
+        }),
         // The cursor belongs to the last source row, not a mutable count or offset.
         nextCursor:
           rows.length > limit && last
@@ -7209,6 +7538,10 @@ export async function readSessionAgenda(
     for (const row of rows) {
       if (row.refreshSuppressed || (!row.sessions.length && sessionRefreshSuppressed(row, refreshSchedules.get(row.plan.termId), now))) continue;
       const rowContext = role === "tutee" ? { ...context, owned: ownedSources(row.plan) } : context;
+      const redactLiveExcuseText =
+        role === "tutor" && tutor?.status !== "ACTIVE"
+          ? () => true
+          : undefined;
       const projectedRows = projectAgendaCohort(
         { ...row, tuteeExcuses: excusesByCohort.get(row.id) ?? [] },
         role,
@@ -7220,6 +7553,7 @@ export async function readSessionAgenda(
         tutoringPauses,
         options.includeRecurringSchedule ? null : undefined,
         options.includeRecurringSchedule ? null : undefined,
+        redactLiveExcuseText,
       );
       if (projectedRows.some((projected) => projected.canArrangeException)) {
         let isCurrent = planCurrentCache.get(row.planId);

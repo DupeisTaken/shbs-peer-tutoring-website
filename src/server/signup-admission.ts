@@ -1,7 +1,7 @@
 import "server-only";
 import { createHmac, randomUUID } from "node:crypto";
 import { TRPCError } from "@trpc/server";
-import type { PrismaClient } from "../../generated/prisma";
+import type { AppPrismaClient } from "./db";
 import { trustedClientIp } from "~/server/auth/client-ip";
 import {
   afterCommitDatabase,
@@ -65,6 +65,26 @@ export function signupConfig(
  * X-Forwarded-For and X-Real-IP from the public client are never used by signup. */
 export function signupNetwork(headers: Headers) {
   return trustedClientIp(headers);
+}
+
+/**
+ * Provider-specific mailbox canonicalization strictly for rate-limit, cooldown,
+ * and mail-identity lease keys. Strips local-part dots exclusively for
+ * `gmail.com` / `googlemail.com` (and unifies `googlemail.com` -> `gmail.com`)
+ * so Gmail dot-aliases share one rate-limit bucket while exact normalized
+ * addresses are preserved everywhere else (storage, lookup, grants, delivery).
+ */
+export function canonicalRateLimitMailbox(email: string): string {
+  const normalized = email.trim().toLowerCase();
+  const at = normalized.lastIndexOf("@");
+  if (at <= 0 || at === normalized.length - 1) return normalized;
+  const local = normalized.slice(0, at);
+  const domain = normalized.slice(at + 1);
+  if (domain === "gmail.com" || domain === "googlemail.com") {
+    const stripped = local.replace(/\./g, "");
+    return stripped.length > 0 ? `${stripped}@gmail.com` : normalized;
+  }
+  return normalized;
 }
 
 export function signupKey(value: string) {
@@ -175,7 +195,7 @@ export type SignupQuota = { key: string; max: number; windowMs: number };
  * One short admission lock makes the multi-key allowance atomic across processes. Global quotas
  * are checked before inserting identities, bounding cardinality even with rotating addresses. */
 export async function reserveSignupQuotas(
-  db: PrismaClient,
+  db: AppPrismaClient,
   quotas: SignupQuota[],
 ) {
   const rejection = await db.$transaction(
@@ -215,7 +235,7 @@ export async function reserveSignupQuotas(
   }
 }
 
-type LeaseDb = Pick<PrismaClient, "$transaction" | "$executeRaw">;
+type LeaseDb = Pick<AppPrismaClient, "$transaction" | "$executeRaw">;
 
 async function acquireSignupLeaseSlot(
   db: LeaseDb,
@@ -256,7 +276,7 @@ async function releaseSignupLeaseSlot(
  * Crash recovery expires a lease after 120 seconds; SMTP has a much shorter transport timeout.
  * A random owner prevents a late finally from releasing a newer process's lease. */
 export async function withSignupLease<T>(
-  db: PrismaClient,
+  db: AppPrismaClient,
   lane: string,
   work: () => Promise<T>,
   slots = 8,
@@ -315,7 +335,7 @@ export async function tryWithSignupLease<T>(
 }
 
 export async function withSignupAdmission<T>(
-  db: PrismaClient,
+  db: AppPrismaClient,
   headers: Headers,
   lane: SignupLane,
   identity: string | undefined,
@@ -342,8 +362,20 @@ export async function withSignupAdmission<T>(
       windowMs,
     },
   ];
-  if (identity) {
-    const key = signupKey(identity.trim().toLowerCase());
+  if (lane === "mail") {
+    quotas.push({
+      key: "mail:global:day",
+      max: signupConfig("SIGNUP_MAIL_DAY", 1000),
+      windowMs: 24 * 60 * 60_000,
+    });
+  }
+  const normalizedIdentity = identity
+    ? lane === "mail"
+      ? canonicalRateLimitMailbox(identity)
+      : identity.trim().toLowerCase()
+    : undefined;
+  if (normalizedIdentity) {
+    const key = signupKey(normalizedIdentity);
     quotas.push({
       key: `${lane}:identity:${key}`,
       max: lane === "mail" ? 6 : 20,
@@ -358,10 +390,10 @@ export async function withSignupAdmission<T>(
   }
   return withSignupLease(db, lane, async () => {
     await reserveSignupQuotas(db, quotas);
-    return lane === "mail" && identity
+    return lane === "mail" && normalizedIdentity
       ? withSignupLease(
           db,
-          `mail-identity:${signupKey(identity.trim().toLowerCase())}`,
+          `mail-identity:${signupKey(normalizedIdentity)}`,
           work,
           1,
         )

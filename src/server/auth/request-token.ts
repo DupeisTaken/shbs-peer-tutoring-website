@@ -1,38 +1,21 @@
-import NextAuth, { type NextAuthConfig } from "next-auth";
 import { getToken, type JWT } from "next-auth/jwt";
 import { authConfig } from "./config";
+import {
+  configuredAuthSecrets,
+  extractSessionCookieCandidates,
+  parseSessionCookieNames,
+} from "./session-cookies";
 
-const SESSION_COOKIE_PATTERN =
-  /^(?:__Secure-)?authjs\.session-token(?:\.\d+)?$/;
-
-let cachedSecret: NextAuthConfig["secret"] | undefined;
-function resolveAuthSecret(): NextAuthConfig["secret"] {
-  if (cachedSecret !== undefined) return cachedSecret;
-  const runtimeAuthConfig: NextAuthConfig = { ...authConfig };
-  NextAuth(runtimeAuthConfig);
-  cachedSecret =
-    runtimeAuthConfig.secret ??
-    process.env.AUTH_SECRET ??
-    process.env.NEXTAUTH_SECRET;
-  return cachedSecret;
-}
-
-function parseCookieNames(cookieHeader: string): string[] {
-  const names: string[] = [];
-  for (const part of cookieHeader.split(";")) {
-    const eq = part.indexOf("=");
-    if (eq <= 0) continue;
-    const name = part.slice(0, eq).trim();
-    if (SESSION_COOKIE_PATTERN.test(name)) {
-      names.push(name);
-    }
-  }
-  return names;
+function resolveAuthSecret(): string | string[] | null {
+  const secrets = configuredAuthSecrets(
+    "secret" in authConfig ? (authConfig as { secret?: string | string[] }).secret : undefined,
+  );
+  if (secrets.length === 0) return null;
+  return secrets.length === 1 ? secrets[0]! : secrets;
 }
 
 export function hasSessionCookie(request: Request): boolean {
-  const cookieHeader = request.headers.get("cookie");
-  return !!cookieHeader && parseCookieNames(cookieHeader).length > 0;
+  return parseSessionCookieNames(request.headers.get("cookie")).length > 0;
 }
 
 /**
@@ -44,31 +27,26 @@ export function hasSessionCookie(request: Request): boolean {
 export async function readRequestSessionToken(
   request: Request,
 ): Promise<JWT | null> {
-  const cookieHeader = request.headers.get("cookie");
-  if (!cookieHeader) return null;
-  const matchedNames = parseCookieNames(cookieHeader);
+  const candidates = extractSessionCookieCandidates(
+    request.headers.get("cookie"),
+  );
   const secret = resolveAuthSecret();
-  if (!matchedNames.length || !secret || (Array.isArray(secret) && !secret.length)) {
+  if (!candidates || !secret) {
     return null;
   }
-  const baseNames = new Set(
-    matchedNames.map((name) => name.replace(/\.\d+$/, "")),
-  );
-  // Prefer the __Secure- cookie name when both are present, matching Auth.js.
-  const ordered = [...baseNames].sort((a, b) =>
-    a.startsWith("__Secure-") === b.startsWith("__Secure-")
-      ? 0
-      : a.startsWith("__Secure-")
-        ? -1
-        : 1,
-  );
-  for (const cookieName of ordered) {
-    const token = await getToken({
-      req: { headers: new Headers({ cookie: cookieHeader }) },
-      cookieName,
-      secret,
-    });
-    if (token?.sub) return token;
+  for (const candidate of candidates) {
+    try {
+      const token = await getToken({
+        req: { headers: new Headers({ cookie: candidate.cookieHeader }) },
+        cookieName: candidate.cookieName,
+        secret,
+      });
+      if (token && typeof token.sub === "string" && token.sub.length > 0) {
+        return token;
+      }
+    } catch {
+      // Fail closed on decryption/format errors and check any remaining namespace.
+    }
   }
   return null;
 }

@@ -127,16 +127,19 @@ it("ensures every src/app/**/route.ts handler participates in the shutdown in-fl
   expect(missing).toEqual([]);
 });
 
-it("rate-limits /api/session-identity floods per IP before invoking auth()", async () => {
+it("rate-limits /api/session-identity floods per IP at 600/min before invoking auth()", async () => {
   vi.stubEnv("SIGNUP_TRUST_PROXY", "true");
   mocks.auth.mockResolvedValue(null);
-  for (let i = 0; i < 240; i++) {
+  for (let i = 0; i < 600; i++) {
     const res = await GET(
       new Request("http://localhost/api/session-identity", {
         headers: { "x-signup-client-ip": "192.0.2.90" },
       }),
     );
     expect(res.status).toBe(200);
+    if (i === 0) {
+      expect(res.headers.get("vary")).toBe("Cookie, Sec-Fetch-Site");
+    }
   }
   mocks.auth.mockClear();
   const blocked = await GET(
@@ -147,5 +150,20 @@ it("rate-limits /api/session-identity floods per IP before invoking auth()", asy
   expect(blocked.status).toBe(429);
   expect(blocked.headers.get("retry-after")).toBeTruthy();
   expect(blocked.headers.get("cache-control")).toBe("private, no-store");
+  expect(blocked.headers.get("vary")).toBe("Cookie, Sec-Fetch-Site");
+  expect(mocks.auth).not.toHaveBeenCalled();
+});
+
+it("rejects cross-site and same-site Sec-Fetch-Site ahead of rate limits and auth", async () => {
+  for (const site of ["cross-site", "same-site"]) {
+    const res = await GET(
+      new Request("http://localhost/api/session-identity", {
+        headers: { "sec-fetch-site": site },
+      }),
+    );
+    expect(res.status).toBe(403);
+    expect(res.headers.get("cache-control")).toBe("private, no-store");
+    expect(res.headers.get("vary")).toBe("Cookie, Sec-Fetch-Site");
+  }
   expect(mocks.auth).not.toHaveBeenCalled();
 });

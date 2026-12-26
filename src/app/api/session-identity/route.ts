@@ -9,8 +9,19 @@ import {
 } from "~/server/shutdown";
 
 const IDENTITY_WINDOW_MS = 60_000;
-const IDENTITY_MAX_PER_IP = 240;
+// Match campus shared-NAT headroom of `/api/schedule-fingerprint` and `/api/schedule-events`.
+const IDENTITY_MAX_PER_IP = 600;
 const IDENTITY_MAX_GLOBAL = 2_400;
+const IDENTITY_BASE_HEADERS = {
+  "Cache-Control": "private, no-store",
+  Vary: "Cookie, Sec-Fetch-Site",
+  "X-Content-Type-Options": "nosniff",
+} as const;
+
+function isDisallowedFetchSite(request?: Request): boolean {
+  const site = request?.headers.get("sec-fetch-site")?.trim().toLowerCase();
+  return site === "cross-site" || site === "same-site";
+}
 
 function identityEtag(identity: string): string {
   return `"${createHash("sha256").update(identity).digest("hex").slice(0, 12)}"`;
@@ -29,8 +40,7 @@ function throttledIdentityResponse(retryAfterMs: number): Response {
   return new Response(null, {
     status: 429,
     headers: {
-      "Cache-Control": "private, no-store",
-      "X-Content-Type-Options": "nosniff",
+      ...IDENTITY_BASE_HEADERS,
       "Retry-After": String(Math.max(1, Math.ceil(retryAfterMs / 1000))),
     },
   });
@@ -40,6 +50,10 @@ function throttledIdentityResponse(retryAfterMs: number): Response {
  * renew an old JWT cookie after a concurrent sign-out has already cleared it. */
 export async function GET(request?: Request) {
   return withInFlightRequest(async () => {
+    if (isDisallowedFetchSite(request)) {
+      return new Response(null, { status: 403, headers: IDENTITY_BASE_HEADERS });
+    }
+
     const ip = trustedClientIp(request?.headers);
     const ipLimit = rateLimit(`live-poll:identity:ip:${ip}`, {
       max: IDENTITY_MAX_PER_IP,
@@ -58,8 +72,7 @@ export async function GET(request?: Request) {
     const identity = sessionIdentity(await auth());
     const etag = identityEtag(identity);
     const headers = {
-      "Cache-Control": "private, no-store",
-      "X-Content-Type-Options": "nosniff",
+      ...IDENTITY_BASE_HEADERS,
       ETag: etag,
     };
     if (

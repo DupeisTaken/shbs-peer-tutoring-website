@@ -19,13 +19,13 @@ vi.mock("crypto", async (importOriginal) => {
 });
 afterEach(() => vi.mocked(randomInt).mockReset());
 
-it("issues mixed five-character invitations and four-digit mailbox codes", () => {
+it("issues mixed five-character invitations and six-digit mailbox codes", () => {
   for (let i = 0; i < 250; i++) {
     const invitation = generateRegistrationCode();
     expect(invitation).toMatch(/^[023456789ABCDEFGHIJKMNPQRSTUVWXYZ]{5}$/);
     expect(invitation).toMatch(/[A-Z]/);
     expect(invitation).toMatch(/[0-9]/);
-    expect(generateEmailVerificationCode()).toMatch(/^[0-9]{4}$/);
+    expect(generateEmailVerificationCode()).toMatch(/^[0-9]{6}$/);
   }
 });
 
@@ -55,11 +55,11 @@ it("keeps leading zeros and digit one in numeric mailbox codes", () => {
     // crypto also exposes a callback overload returning void; implementations
     // retain the synchronous numeric draws without narrowing that public API.
     .mockImplementationOnce(() => 1)
-    .mockImplementationOnce(() => 9999);
-  expect(generateEmailVerificationCode()).toBe("0001");
-  expect(generateEmailVerificationCode()).toBe("9999");
-  expect(randomInt).toHaveBeenNthCalledWith(1, 0, 10000);
-  expect(randomInt).toHaveBeenNthCalledWith(2, 0, 10000);
+    .mockImplementationOnce(() => 999999);
+  expect(generateEmailVerificationCode()).toBe("000001");
+  expect(generateEmailVerificationCode()).toBe("999999");
+  expect(randomInt).toHaveBeenNthCalledWith(1, 0, 1000000);
+  expect(randomInt).toHaveBeenNthCalledWith(2, 0, 1000000);
 });
 
 it.each([" 00-1 11 ", "00111"])("preserves numeric invitation %s", (input) => {
@@ -81,8 +81,8 @@ it("preserves longer legacy hexadecimal receipts and six-character OTPs", () => 
   expect(normalizeRegCode(" a1b2-cod4-e5f6 ")).toBe("A1B2C0D4E5F6");
   expect(normalizeEmailCode(" a1b2co ")).toBe("A1B2C0");
 });
-it.each(["0001", "AB10D", "A1B2C0", "A1B2C0D4E5F6"])(
-  "accepts current and outstanding mailbox shapes %s",
+it.each(["0001", "000001", "AB10D", "A1B2C0", "A1B2C0D4E5F6"])(
+  "accepts current six-digit and outstanding four-digit/legacy mailbox shapes %s",
   (input) => expect(isEmailCodeFormat(input)).toBe(true),
 );
 it.each(["", "123", "ABCD", "ABCDEFZ", "1234567"])(

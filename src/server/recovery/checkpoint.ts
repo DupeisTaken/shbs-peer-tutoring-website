@@ -695,6 +695,7 @@ async function graph(tx: TransactionDb, checkpointId: string) {
 export async function inspectRecoveryCheckpoint(
   db: DomainDb,
   input: { checkpointId: string },
+  options?: { actorRole?: string },
 ) {
   const checkpointId = id.parse(input.checkpointId);
   const ownsTransaction = "$transaction" in db && !databaseScope.getStore();
@@ -703,7 +704,25 @@ export async function inspectRecoveryCheckpoint(
     async (tx) => {
       if (ownsTransaction)
         await tx.$executeRawUnsafe("SET TRANSACTION READ ONLY");
-      return (await graph(tx, checkpointId)).plan;
+      const { checkpoint, plan } = await graph(tx, checkpointId);
+      if (
+        checkpoint.adapter === "PROGRAM_REFRESH" &&
+        options?.actorRole &&
+        !["ADMIN", "HEAD"].includes(options.actorRole)
+      ) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Administrator access required for program refresh recovery.",
+        });
+      }
+      return {
+        ...plan,
+        chronology: plan.chronology.map(({ id: eventId, kind, createdAt }) => ({
+          id: eventId,
+          kind,
+          createdAt,
+        })),
+      };
     },
     { isolationLevel: "RepeatableRead" },
   );

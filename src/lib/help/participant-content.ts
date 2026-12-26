@@ -233,8 +233,8 @@ export const participantArticles: HelpArticle[] = [
       {
         title: t("Verify this submission (guests only)", "验证本次提交（仅限访客）"),
         body: t(
-          "If you applied while signed out, enter the four-digit emailed verification code, keeping leading zeros, or open and explicitly confirm an emailed confirmation link. Use the code step's resend if mail is missing. Verified signed-in accounts skip this step and immediately see Tutoring Request Confirmed.",
-          "未登录提交时，请输入邮件中的四位验证码（保留开头的零），或打开确认邮件链接并明确确认；未收到邮件时可使用验证码步骤中的重发操作。已完成验证的已登录账号会跳过此步骤，直接显示“辅导申请已确认”。",
+          "If you applied while signed out, enter the six-digit emailed verification code, keeping leading zeros, or open and explicitly confirm an emailed confirmation link. Use the code step's resend if mail is missing. Verified signed-in accounts skip this step and immediately see Tutoring Request Confirmed.",
+          "未登录提交时，请输入邮件中的六位验证码（保留开头的零），或打开确认邮件链接并明确确认；未收到邮件时可使用验证码步骤中的重发操作。已完成验证的已登录账号会跳过此步骤，直接显示“辅导申请已确认”。",
         ),
       },
       {

@@ -14,12 +14,57 @@ import { sendEmailWithReceipt, type DirectEmailReceipt } from "~/server/email/di
 import { linkedEmailCopy } from "~/server/email/direct-email-copy";
 import { emailText, normalizeEmailLocale, type EmailLocale } from "~/lib/email-locale";
 import { emailOrigin } from "~/server/email/urls";
-import { hashPasswordAsync } from "./password";
+import { hashPasswordAsync, newPasswordPolicyError } from "./password";
 import { TRPCError } from "@trpc/server";
 import { rateLimit } from "~/server/rate-limit";
+import { logWarn } from "~/server/observability/logger";
 import { recordAudit } from "~/server/audit/log";
-import { inTransaction, lockEntity, type DomainDb } from "~/server/transactions";
+import {
+  inTransaction,
+  lockEntity,
+  type DomainDb,
+} from "~/server/transactions";
 import { newPasswordLengthError } from "~/lib/password-contract";
+
+type PasswordResetTokenPurpose = "RESET" | "SETUP";
+
+/**
+ * Purpose-scoped supersession: revokes prior unconsumed tokens of the SAME explicit `purpose`
+ * only AFTER SMTP accepts the replacement link, so:
+ * 1) a failed SMTP resend never destroys a user's existing working setup/reset grant, and
+ * 2) a public forgot-password RESET request never revokes an active SETUP link (whether
+ *    7-day staff verification, 60-minute onboarding/alternate setup, or a pre-migration LEGACY row).
+ */
+async function supersedePriorPasswordTokens(
+  database: DomainDb,
+  userId: string,
+  purpose: PasswordResetTokenPurpose,
+  excludeTokenId: string,
+): Promise<void> {
+  const tokenDelegate = database.passwordResetToken as
+    | Partial<typeof database.passwordResetToken>
+    | undefined;
+  if (typeof tokenDelegate?.updateMany !== "function") {
+    return;
+  }
+  try {
+    await tokenDelegate.updateMany({
+      where: {
+        userId,
+        purpose,
+        consumedAt: null,
+        id: { not: excludeTokenId },
+      },
+      data: { consumedAt: new Date() },
+    });
+  } catch (error) {
+    logWarn("password-reset", "supersede_prior_tokens_failed", {
+      userId,
+      purpose,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
 
 /** Staff can resend setup to an existing account ID, never to a client-supplied address.
  * Uses the existing email-proof/password setup flow and does not alter any participation link. */
@@ -81,35 +126,55 @@ export async function issueAccountVerification(
         code: "TOO_MANY_REQUESTS",
         message: "Wait one minute before sending another verification link.",
       });
-    await tx.passwordResetToken.create({
+    const now = new Date();
+    const created = (await tx.passwordResetToken.create({
       data: {
         userId,
         targetEmail: user.email,
+        purpose: "SETUP",
         tokenHash: hashToken(token),
-        expiresAt: new Date(Date.now() + SETUP_TOKEN_TTL_MINUTES * 60_000),
+        createdAt: now,
+        expiresAt: new Date(now.getTime() + SETUP_TOKEN_TTL_MINUTES * 60_000),
       },
-    });
-    return { email: user.email, locale: normalizeEmailLocale(user.emailLocale) };
+    })) as { id?: string } | undefined;
+    return {
+      email: user.email,
+      locale: normalizeEmailLocale(user.emailLocale),
+      tokenId: created?.id ?? null,
+    };
   });
   const link = `${appBaseUrl()}/reset-password?token=${token}`;
-  await sendEmailWithReceipt({
-    category: "SECURITY",
-    to: recipient.email,
-    ...linkedEmailCopy({
-      locale: recipient.locale,
-      preview: emailText(recipient.locale, {
-        en: "Verify your email and choose a password within 7 days.",
-        zh: "请在 7 天内验证邮箱并设置登录密码。",
+  await sendEmailWithReceipt(
+    {
+      category: "SECURITY",
+      to: recipient.email,
+      ...linkedEmailCopy({
+        locale: recipient.locale,
+        preview: emailText(recipient.locale, {
+          en: "Verify your email and choose a password within 7 days.",
+          zh: "请在 7 天内验证邮箱并设置登录密码。",
+        }),
+        subject: emailText(recipient.locale, { en: "Finish Account Setup", zh: "完成账号设置" }),
+        eyebrow: emailText(recipient.locale, { en: "ACCOUNT SETUP", zh: "账号设置" }),
+        body: emailText(recipient.locale, {
+          en: "The program team sent you this link to verify your email and choose a password. Your existing tutor or tutee participation stays the same. This link expires in 7 days.\n\nIf you weren't expecting this, ignore this email.",
+          zh: "项目团队为你发送了此链接，用于验证邮箱并设置密码。你现有的辅导伙伴或学习伙伴身份不受影响。链接 7 天内有效。\n\n如果你没有申请账号，忽略此邮件即可。",
+        }),
+        action: { label: emailText(recipient.locale, { en: "Set up your account", zh: "设置账号" }), url: link },
       }),
-      subject: emailText(recipient.locale, { en: "Finish Account Setup", zh: "完成账号设置" }),
-      eyebrow: emailText(recipient.locale, { en: "ACCOUNT SETUP", zh: "账号设置" }),
-      body: emailText(recipient.locale, {
-        en: "The program team sent you this link to verify your email and choose a password. Your existing tutor or tutee participation stays the same. This link expires in 7 days.\n\nIf you weren't expecting this, ignore this email.",
-        zh: "项目团队为你发送了此链接，用于验证邮箱并设置密码。你现有的辅导伙伴或学习伙伴身份不受影响。链接 7 天内有效。\n\n如果你没有申请账号，忽略此邮件即可。",
-      }),
-      action: { label: emailText(recipient.locale, { en: "Set up your account", zh: "设置账号" }), url: link },
-    }),
-  }, receipt);
+    },
+    receipt,
+    async ({ deferred }) => {
+      if (recipient.tokenId) {
+        await supersedePriorPasswordTokens(
+          deferred ? db : database,
+          userId,
+          "SETUP",
+          recipient.tokenId,
+        );
+      }
+    },
+  );
   return receipt;
 }
 
@@ -183,21 +248,41 @@ export async function issueOnboardingSetup(
       where: { email: liveEmail },
     });
     if (address?.userId !== id) return false;
-    await tx.passwordResetToken.create({
+    const now = new Date();
+    const created = (await tx.passwordResetToken.create({
       data: {
         userId: id,
         targetEmail: liveEmail,
+        purpose: "SETUP",
         tokenHash: hashToken(token),
-        expiresAt: new Date(Date.now() + TOKEN_TTL_MINUTES * 60_000),
+        createdAt: now,
+        expiresAt: new Date(now.getTime() + TOKEN_TTL_MINUTES * 60_000),
       },
-    });
+    })) as { id?: string } | undefined;
     return {
       email: liveEmail,
       locale: normalizeEmailLocale(current.emailLocale),
+      tokenId: created?.id ?? null,
     };
   });
   if (issued) {
-    await deliverResetLink(issued.email, token, issued.locale, receipt, "setup");
+    await deliverResetLink(
+      issued.email,
+      token,
+      issued.locale,
+      receipt,
+      "setup",
+      async ({ deferred }) => {
+        if (issued.tokenId) {
+          await supersedePriorPasswordTokens(
+            deferred ? db : database,
+            id,
+            "SETUP",
+            issued.tokenId,
+          );
+        }
+      },
+    );
   }
   return receipt;
 }
@@ -323,14 +408,19 @@ async function issuePasswordResetDelivery(
       (current.email !== targetEmail && !address.verifiedAt)
     )
       return false;
-    await tx.passwordResetToken.create({
+    const now = new Date();
+    const tokenPurpose: PasswordResetTokenPurpose =
+      mode === "setup" ? "SETUP" : "RESET";
+    const created = (await tx.passwordResetToken.create({
       data: {
         userId: user.id,
         targetEmail,
+        purpose: tokenPurpose,
         tokenHash: hashToken(token),
-        expiresAt: new Date(Date.now() + TOKEN_TTL_MINUTES * 60_000),
+        createdAt: now,
+        expiresAt: new Date(now.getTime() + TOKEN_TTL_MINUTES * 60_000),
       },
-    });
+    })) as { id?: string } | undefined;
     if (auditTutorSetup && actorId) {
       const lockedTutor = await tx.tutor.findUnique({
         where: { id: auditTutorSetup.tutorId },
@@ -350,9 +440,31 @@ async function issuePasswordResetDelivery(
         tx,
       );
     }
-    return { locale: normalizeEmailLocale(current.emailLocale) };
+    return {
+      locale: normalizeEmailLocale(current.emailLocale),
+      purpose: tokenPurpose,
+      tokenId: created?.id ?? null,
+    };
   });
-  if (issued) await deliverResetLink(targetEmail, token, issued.locale, receipt, mode);
+  if (issued) {
+    await deliverResetLink(
+      targetEmail,
+      token,
+      issued.locale,
+      receipt,
+      mode,
+      async ({ deferred }) => {
+        if (issued.tokenId) {
+          await supersedePriorPasswordTokens(
+            deferred ? db : database,
+            user.id,
+            issued.purpose,
+            issued.tokenId,
+          );
+        }
+      },
+    );
+  }
   return receipt;
 }
 
@@ -366,6 +478,7 @@ async function deliverResetLink(
   locale: EmailLocale,
   receipt: DirectEmailReceipt,
   mode: "reset" | "setup" = "reset",
+  onAccepted?: (ctx: { deferred: boolean }) => Promise<void>,
 ): Promise<void> {
   const link = `${appBaseUrl()}/reset-password?token=${token}`;
   const isSetup = mode === "setup";
@@ -421,7 +534,7 @@ async function deliverResetLink(
         url: link,
       },
     }),
-  }, receipt);
+  }, receipt, onAccepted);
 }
 
 /**
@@ -441,7 +554,8 @@ export async function resetPassword(
 ): Promise<{ username: string | null; email: string } | null> {
   // Reject before even inspecting the grant: invalid new credentials must not
   // consume proof, rotate a session, or incur password hashing work.
-  const passwordError = newPasswordLengthError(newPassword);
+  const passwordError =
+    newPasswordLengthError(newPassword) ?? newPasswordPolicyError(newPassword);
   if (passwordError)
     throw new TRPCError({ code: "BAD_REQUEST", message: passwordError });
   const normalizedToken = token.trim();
@@ -466,6 +580,7 @@ export async function resetPassword(
       return null;
     const account = await tx.user.findUniqueOrThrow({
       where: { id: grant.userId },
+      include: { tutor: { select: { username: true } } },
     });
     const address = await tx.accountEmail.findUnique({
       where: { email: grant.targetEmail },
@@ -477,6 +592,15 @@ export async function resetPassword(
       (address.email !== account.email && !address.verifiedAt)
     )
       return null;
+    const identityPasswordError = newPasswordPolicyError(newPassword, {
+      email: account.email,
+      username: account.username ?? account.tutor?.username,
+    });
+    if (identityPasswordError)
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: identityPasswordError,
+      });
     const now = new Date();
     const updated = await tx.user.update({
       where: { id: account.id },
@@ -639,14 +763,17 @@ export async function issueTutorSetupLink(
       ) {
         return false;
       }
-      await tx.passwordResetToken.create({
+      const now = new Date();
+      const created = (await tx.passwordResetToken.create({
         data: {
           userId: linkedUserId,
           targetEmail: liveEmail,
+          purpose: "RESET",
           tokenHash: hashToken(token),
-          expiresAt: new Date(Date.now() + TOKEN_TTL_MINUTES * 60_000),
+          createdAt: now,
+          expiresAt: new Date(now.getTime() + TOKEN_TTL_MINUTES * 60_000),
         },
-      });
+      })) as { id?: string } | undefined;
       if (options?.recordSetupAudit) {
         const liveActorName = currentActor.name ?? currentActor.username ?? null;
         const trimmedName = currentTutor.englishName?.trim() ?? "";
@@ -664,12 +791,30 @@ export async function issueTutorSetupLink(
         );
       }
       return {
+        userId: linkedUserId,
         email: liveEmail,
         locale: normalizeEmailLocale(currentTutor.user.emailLocale),
+        tokenId: created?.id ?? null,
       };
     });
     if (issued) {
-      await deliverResetLink(issued.email, token, issued.locale, delivery, "reset");
+      await deliverResetLink(
+        issued.email,
+        token,
+        issued.locale,
+        delivery,
+        "reset",
+        async ({ deferred }) => {
+          if (issued.tokenId) {
+            await supersedePriorPasswordTokens(
+              deferred ? db : database,
+              issued.userId,
+              "RESET",
+              issued.tokenId,
+            );
+          }
+        },
+      );
     }
     return { ok: true, delivery };
   }
