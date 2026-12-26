@@ -10,7 +10,7 @@ import {
 } from "./participant-execution";
 import { lockEntity, type DomainDb, type TransactionDb } from "./transactions";
 import { releaseSessionRequestParticipation } from "./session-planning";
-import { requireStudentSchoolParticipation } from "./school-departure";
+import { requireStudentSchoolParticipation } from "./school-departure-guards";
 
 export type RequestExecutionSource = Pick<StudentSurvey, "id" | "tuteeId" | "intakeTermId">;
 export type RequestExecutionAssignment = {

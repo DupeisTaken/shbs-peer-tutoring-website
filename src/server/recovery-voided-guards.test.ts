@@ -20,6 +20,15 @@ vi.mock("~/server/request-invalidity", async (importOriginal) => {
     assertRequestProcessable: vi.fn(),
   };
 });
+vi.mock("~/server/request-review", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return {
+    ...actual,
+    lockApplicationReview: vi.fn(async () => undefined),
+    lockStudentRequestReview: vi.fn(async () => undefined),
+    assertRequestProcessable: vi.fn(),
+  };
+});
 vi.mock("~/server/qualifications", () => ({
   lockCatalogue: vi.fn(async () => undefined),
 }));

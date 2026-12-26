@@ -41,6 +41,8 @@ vi.mock("./event-reminders", () => ({
 // this fixture isolates routing, with real identity/outbox admission retained.
 vi.mock("./reminder-source-locks", () => ({
   lockEventReminderSource: async () => true,
+  lockSharedReminderAccountPrefix: async () => undefined,
+  trySharedProtocol: async () => undefined,
   isReminderSourceBusy: () => false,
 }));
 import { deliverNotifications } from "./notification-delivery";

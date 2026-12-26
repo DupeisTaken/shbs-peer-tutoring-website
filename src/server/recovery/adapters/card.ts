@@ -1,14 +1,16 @@
-import { z } from "zod";
 import type { DisciplinaryCard } from "../../../../generated/prisma";
 import { correctCardReview } from "~/server/corrections/card";
-import { executionParticipantId } from "~/server/participant-execution";
-import { getFeatures } from "~/server/program/features";
-import {
-  lockTuteeReviewsInOrder,
-  resolveActivePairingCoTuteeIds,
-} from "~/server/request-review";
-import type { TransactionDb } from "~/server/transactions";
 import { recoveryHash, recoveryJson } from "../capture";
+import {
+  captureAdapters,
+  captureCardCheckpoint,
+  cardCheckpointState,
+  cardIssuance,
+  cardSnapshotSchema,
+  lockCardCheckpoint,
+  lockCorrectionTutees,
+} from "../checkpoint-capture-adapters";
+export { lockCorrectionTutees };
 import type {
   CheckpointAdapter,
   CheckpointJournalChange,
@@ -19,19 +21,11 @@ import {
   preservedCheckpointChange,
 } from "./shared";
 import {
-  correctionParticipant,
   correctionParticipantState,
   inspectCorrectionRestoration,
   lockCorrectionAssignments,
 } from "./correction-state";
 
-const snapshot = z.object({
-  version: z.union([z.literal(1), z.literal(2)]),
-  id: z.string(),
-  issuanceHash: z.string(),
-  reviewStatus: z.enum(["PENDING", "VALID", "INVALID"]),
-  participant: correctionParticipant,
-});
 const reviewFields = [
   "reviewStatus",
   "reviewNote",
@@ -49,20 +43,6 @@ function issuanceV1(card: DisciplinaryCard) {
     reason: card.reason,
     issuedByTutorId: card.issuedByTutorId,
     sessionId: card.sessionId,
-    createdAt: card.createdAt,
-  };
-}
-/** Current v2 issuance payload including excuse provenance. */
-function issuance(card: DisciplinaryCard) {
-  return {
-    id: card.id,
-    tuteeId: card.tuteeId,
-    color: card.color,
-    source: card.source,
-    reason: card.reason,
-    issuedByTutorId: card.issuedByTutorId,
-    sessionId: card.sessionId,
-    excuseId: card.excuseId ?? null,
     createdAt: card.createdAt,
   };
 }
@@ -170,100 +150,22 @@ export function supportedCardConsequence(
     );
   return false;
 }
-async function state(tx: TransactionDb, id: string) {
-  const card = await tx.disciplinaryCard.findUniqueOrThrow({ where: { id } });
-  return {
-    card,
-    features: await getFeatures(tx),
-    participant: await correctionParticipantState(tx, card.tuteeId),
-    cards: await tx.disciplinaryCard.findMany({
-      where: { tuteeId: card.tuteeId },
-      orderBy: { id: "asc" },
-    }),
-  };
-}
-/**
- * Resolve raw + consolidated execution tutee IDs and acquire canonical two-phase
- * locks before card/session-flag fences:
- *   1. All `student-survey:<email>` advisory locks + `StudentSurvey FOR UPDATE`
- *      in ascending `(email, surveyId, tuteeId)` order.
- *   2. All `tutee:<id>` advisory locks + `Tutee FOR UPDATE` uniformly via
- *      `lockLegacySignupReview` (which also maps PG `40001` serialization
- *      conflicts to `TRPCError CONFLICT`) in ascending `tuteeId` order.
- *
- * Pre-locking both phases up front ensures `adapter.apply` -> `correctCardReview` /
- * `correctAttendance` -> `syncPunishmentRemoval` only re-enters already-held locks
- * and never inverts `student-survey:* -> tutee:*`, email ordering, ascending
- * `tutee:*` / `Tutee FOR UPDATE` ordering, or `tutee:* -> card/session-flag`.
- */
-export async function lockCorrectionTutees(
-  tx: TransactionDb,
-  rawTuteeIds: readonly string[],
-): Promise<string[]> {
-  const uniqueRaw = [...new Set(rawTuteeIds)].sort();
-  const allTuteeIds = new Set<string>(uniqueRaw);
-  if (
-    uniqueRaw.length > 0 &&
-    typeof tx.participantConsolidation?.findUnique === "function"
-  ) {
-    for (const rawId of uniqueRaw) {
-      allTuteeIds.add(await executionParticipantId(tx, "TUTEE", rawId));
-    }
-  }
-  return lockTuteeReviewsInOrder(tx, [...allTuteeIds]);
-}
-
 export const cardCheckpointAdapter: CheckpointAdapter = {
-  id: "CARD",
-  version: 1,
-  sourceEntity: "DisciplinaryCard",
-  directRoles: ["ADMIN", "HEAD"],
-  async lock(tx, id, raw) {
-    await lockCorrectionAssignments(tx);
-    const card = await tx.disciplinaryCard.findUniqueOrThrow({
-      where: { id },
-      select: { tuteeId: true },
-    });
-    const saved = raw ? snapshot.parse(raw) : null;
-    const baseTuteeIds = [
-      ...new Set([card.tuteeId, ...(saved ? [saved.participant.id] : [])]),
-    ];
-    const coTuteeIds = await resolveActivePairingCoTuteeIds(tx, baseTuteeIds);
-    await lockCorrectionTutees(tx, [...baseTuteeIds, ...coTuteeIds]);
-    await tx.$queryRaw`SELECT id FROM "DisciplinaryCard" WHERE id=${id} FOR UPDATE`;
-  },
-  async capture(tx, id) {
-    const current = await state(tx, id);
-    return {
-      snapshot: recoveryJson(
-        snapshot.parse({
-          version: 2,
-          id,
-          issuanceHash: recoveryHash(issuance(current.card)),
-          reviewStatus: current.card.reviewStatus,
-          participant: current.participant.snapshot,
-        }),
-      ),
-      scope: [
-        { entity: "Tutee", recordId: current.card.tuteeId },
-        ...current.participant.identity.ownerIds.map((recordId) => ({
-          entity: "User",
-          recordId,
-        })),
-        ...current.participant.memberships.map((row) => ({
-          entity: "Pairing",
-          recordId: row.pairingId,
-        })),
-        ...current.participant.groupPairings.map((row) => ({
-          entity: "Pairing",
-          recordId: row.id,
-        })),
-      ],
-    };
-  },
+  id: captureAdapters.CARD.id,
+  version: captureAdapters.CARD.version,
+  sourceEntity: captureAdapters.CARD.sourceEntity,
+  directRoles: captureAdapters.CARD.directRoles,
+  lock: (tx, id, raw) =>
+    lockCardCheckpoint(tx, id, raw, lockCorrectionAssignments),
+  capture: (tx, id) =>
+    captureCardCheckpoint(tx, id, correctionParticipantState),
   async inspect(tx, id, raw, context) {
-    const saved = snapshot.parse(raw);
-    const current = await state(tx, id);
+    const saved = cardSnapshotSchema.parse(raw);
+    const current = await cardCheckpointState(
+      tx,
+      id,
+      correctionParticipantState,
+    );
     const restoration = await inspectCorrectionRestoration(
       tx,
       saved.participant,
@@ -278,7 +180,7 @@ export const cardCheckpointAdapter: CheckpointAdapter = {
     // while any new/mutated excuse binding fails closed.
     const expectedIssuanceHash =
       saved.version === 2
-        ? recoveryHash(issuance(current.card))
+        ? recoveryHash(cardIssuance(current.card))
         : (current.card.excuseId ?? null) === null
           ? recoveryHash(issuanceV1(current.card))
           : null;
@@ -339,8 +241,12 @@ export const cardCheckpointAdapter: CheckpointAdapter = {
     };
   },
   async apply(tx, id, raw, actor, reason) {
-    const saved = snapshot.parse(raw);
-    const current = await state(tx, id);
+    const saved = cardSnapshotSchema.parse(raw);
+    const current = await cardCheckpointState(
+      tx,
+      id,
+      correctionParticipantState,
+    );
     await correctCardReview(
       tx,
       {

@@ -13,7 +13,12 @@ import {
   type WeeklyScheduleCalendarNotice,
   type WeeklyScheduleItem,
   type WeeklyScheduleRoleScope,
-} from "~/lib/weekly-schedule-reminder";
+} from "./weekly-schedule-reminder";
+import {
+  emailPreferenceLabel,
+  formatEmailSentLine,
+  requiredCategoryFooter,
+} from "./copy-primitives";
 import type {
   EmailBlock,
   EmailPresentation,
@@ -543,33 +548,17 @@ export function weeklyScheduleEmailCopy(input: {
     textSections.push(`${rescheduleTitle}\n${rescheduleLines.join("\n")}`);
   }
 
-  const sentTime = new Intl.DateTimeFormat(locale, {
-    dateStyle: "long",
-    timeStyle: "short",
-    timeZone: input.timeZone,
-  }).format(input.createdAt);
-  const issued = emailText(locale, {
-    en: `Sent: ${sentTime} (${input.timeZone})`,
-    zh: `发送时间：${sentTime}（${input.timeZone}）`,
-  });
+  const issued = formatEmailSentLine(input.createdAt, input.timeZone, locale);
   blocks.push({ type: "paragraph", text: issued, tone: "muted" });
   textSections.push(issued);
 
   if (requiredByProgram) {
-    const requiredFooter = emailText(locale, {
-      en: "This notification category is required by the program. You can manage optional emails in Account Settings.",
-      zh: "此类别邮件为项目必发通知。你可以在账号设置中管理其他可选邮件。",
-    });
+    const requiredFooter = requiredCategoryFooter(locale);
     blocks.push({ type: "paragraph", text: requiredFooter, tone: "muted" });
     textSections.push(requiredFooter);
   }
 
-  const preferenceLabel = emailText(
-    locale,
-    requiredByProgram
-      ? { en: "Manage email preferences", zh: "管理邮件偏好" }
-      : { en: "Unsubscribe", zh: "取消订阅" },
-  );
+  const preferenceLabel = emailPreferenceLabel(locale, requiredByProgram);
   const actionLabel =
     input.roleScope === "tutee"
       ? emailText(locale, {

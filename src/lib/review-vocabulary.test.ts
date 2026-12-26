@@ -319,7 +319,37 @@ it.each(Object.entries({ en, zh, de, el, es, fr, ja, ko }))(
   },
 );
 
-it("covers every current schema model and enum value and reports schema drift", () => {
+const PRISMA_SCALAR_TYPES = new Set([
+  "String",
+  "Int",
+  "BigInt",
+  "Float",
+  "Decimal",
+  "Boolean",
+  "DateTime",
+  "Json",
+  "Bytes",
+]);
+
+/**
+ * Prisma scalar fields currently absent from `reviewSchema[model].fields`.
+ * Any future Prisma scalar field must either be registered in `reviewSchema`
+ * (and classified for audit presentation/privacy) or explicitly documented here.
+ */
+const REVIEW_VOCABULARY_EXCLUDED_SCALAR_FIELDS = [
+  "AccountInvitation.completedAt",
+  "EmailDelivery.schoolHoursLinkOpenedAt",
+  "EmailDelivery.schoolHoursReminderIntentHash",
+  "EmailDelivery.schoolHoursReminderLinkVersion",
+  "EmailDelivery.schoolHoursReminderSourceId",
+  "EmailDelivery.schoolHoursScheduledFor",
+  "EmailDelivery.schoolHoursSendKey",
+  "Notification.recoveryWithdrawnAt",
+  "SessionPlanCohort.refreshSuppressed",
+  "SessionPlanContinuationMember.sourceSurveyId",
+] as const;
+
+it("covers every current schema model, enum value, and scalar field and reports schema drift", () => {
   const schema = readFileSync(
     new URL("../../prisma/schema.prisma", import.meta.url),
     "utf8",
@@ -338,16 +368,38 @@ it("covers every current schema model and enum value and reports schema drift", 
   }
   // Reusing an existing enum on a new field is schema drift too: merely checking
   // the enum's value list would miss that new display path.
+  const absentScalarFields: string[] = [];
   for (const match of schema.matchAll(/^model (\w+) \{([\s\S]*?)^\}/gm)) {
+    const modelName = match[1]!;
+    const modelBody = match[2]!;
+    const modelSchema = reviewSchema[modelName as keyof typeof reviewSchema];
     const enumFields = Object.fromEntries(
-      [...match[2]!.matchAll(/^\s*(\w+)\s+(\w+)[?\[\]\s]/gm)]
+      [...modelBody.matchAll(/^\s*(\w+)\s+(\w+)[?\[\]\s]/gm)]
         .filter((field) => Object.hasOwn(reviewEnumValues, field[2]!))
         .map((field) => [field[1]!, field[2]!]),
     );
-    expect(reviewSchema[match[1] as keyof typeof reviewSchema].enums).toEqual(
-      enumFields,
-    );
+    expect(modelSchema.enums).toEqual(enumFields);
+
+    const registeredFields = new Set<string>(modelSchema.fields);
+    for (const line of modelBody.split(/\r?\n/)) {
+      const trimmed = line.split("//")[0]!.trim();
+      if (!trimmed || trimmed.startsWith("@@")) continue;
+      const fieldMatch = /^(\w+)\s+(\w+)(?:\[\])?(?:\?)?(?:\s|$)/.exec(trimmed);
+      if (!fieldMatch) continue;
+      const fieldName = fieldMatch[1]!;
+      const fieldType = fieldMatch[2]!;
+      if (
+        (PRISMA_SCALAR_TYPES.has(fieldType) ||
+          Object.hasOwn(reviewEnumValues, fieldType)) &&
+        !registeredFields.has(fieldName)
+      ) {
+        absentScalarFields.push(`${modelName}.${fieldName}`);
+      }
+    }
   }
+  expect(absentScalarFields.sort()).toEqual(
+    [...REVIEW_VOCABULARY_EXCLUDED_SCALAR_FIELDS].sort(),
+  );
 });
 
 it("gives closed String states their owning workflow meaning without translating literal text", () => {

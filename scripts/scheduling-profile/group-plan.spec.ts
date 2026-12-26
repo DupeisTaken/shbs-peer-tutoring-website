@@ -121,6 +121,15 @@ void test("scheduling-profile workflow auto-triggers on focused scheduling paths
   };
   assert.equal(parent.on.pull_request.types, undefined);
   assert.deepEqual([...parent.on.pull_request.paths].sort(), [...SCHEDULING_TRIGGER_PATHS].sort());
+  for (const requiredExtractedPath of [
+    "src/server/api/routers/admin/scheduling.ts",
+    "src/server/tutors/scheduling.ts",
+  ]) {
+    assert.ok(
+      parent.on.pull_request.paths.includes(requiredExtractedPath),
+      `missing extracted scheduling trigger path: ${requiredExtractedPath}`,
+    );
+  }
   for (const noisyPath of [
     "package.json",
     "package-lock.json",

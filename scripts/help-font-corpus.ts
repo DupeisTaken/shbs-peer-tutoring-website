@@ -28,15 +28,25 @@ export function assembleHelpFontCorpus(
 }
 
 export async function getHelpFontCorpus(root = process.cwd()) {
-  const [pdfSource, accountSetupPdfSource, screenshotsSource] =
-    await Promise.all([
-      fs.readFile(path.join(root, "src/server/help/pdf.ts"), "utf8"),
-      fs.readFile(
-        path.join(root, "src/server/help/account-setup-pdf.ts"),
-        "utf8",
-      ),
-      fs.readFile(path.join(root, "src/lib/help/screenshots.ts"), "utf8"),
-    ]);
+  const [
+    pdfSource,
+    pdfPrimitivesSource,
+    accountSetupPdfSource,
+    accountSetupPdfComponentsSource,
+    screenshotsSource,
+  ] = await Promise.all([
+    fs.readFile(path.join(root, "src/server/help/pdf.ts"), "utf8"),
+    fs.readFile(path.join(root, "src/server/help/pdf-primitives.ts"), "utf8"),
+    fs.readFile(
+      path.join(root, "src/server/help/account-setup-pdf.ts"),
+      "utf8",
+    ),
+    fs.readFile(
+      path.join(root, "src/server/help/account-setup-pdf-components.ts"),
+      "utf8",
+    ),
+    fs.readFile(path.join(root, "src/lib/help/screenshots.ts"), "utf8"),
+  ]);
   return assembleHelpFontCorpus(
     {
       articles: helpArticles,
@@ -49,7 +59,13 @@ export async function getHelpFontCorpus(root = process.cwd()) {
       captures: { info: helpCaptureInfo, screenshots: helpScreenshots },
       annotationLabels,
     },
-    [pdfSource, accountSetupPdfSource, screenshotsSource],
+    [
+      pdfSource,
+      pdfPrimitivesSource,
+      accountSetupPdfSource,
+      accountSetupPdfComponentsSource,
+      screenshotsSource,
+    ],
   );
 }
 

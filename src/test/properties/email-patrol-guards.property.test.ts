@@ -58,7 +58,7 @@ import {
   computeNextAccountRequirementsWakeMs,
   currentAccountRequirementsWindow,
   isoWeekdayOfDateKey,
-} from "~/lib/account-requirements-reminder";
+} from "~/server/email/account-requirements-reminder";
 import { accountRequirementsReminderKey } from "~/server/email/account-requirements-reminders";
 import {
   WEEKLY_SCHEDULE_CATEGORY,
@@ -67,7 +67,7 @@ import {
   computeNextWeeklyScheduleWakeMs,
   currentWeeklyScheduleWindow,
   weeklyScheduleIsoWeekday,
-} from "~/lib/weekly-schedule-reminder";
+} from "~/server/email/weekly-schedule-reminder";
 import {
   interviewReminderDestination,
   queueEventReminders,

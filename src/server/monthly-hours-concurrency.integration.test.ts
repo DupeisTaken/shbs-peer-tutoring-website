@@ -22,7 +22,6 @@ import { createCaller } from "~/server/api/root";
 import { emailSender, type EmailSender } from "~/server/email/sender";
 import { lockEntity } from "~/server/transactions";
 import { databaseScope } from "~/server/db-scope";
-import { monthlyHoursLock, sweepMonthlyHours } from "./monthly-hours";
 import { admitMonthlyHoursDelivery } from "./monthly-hours-delivery";
 
 assertIsolatedTestDatabase(process.env.DATABASE_URL);
@@ -32,8 +31,6 @@ const coordinatorId = `${prefix}coordinator`;
 const reportId = `${prefix}saved-report`;
 const deliveryId = `${prefix}delivery`;
 const automaticMonth = "1987-10";
-const automaticKey = `automatic:${automaticMonth}`;
-const preservedAutomaticReports = new Set<string>();
 let savedSchedule: MonthlyHoursSchedule | null;
 let savedSettings: ProgramSettings | null;
 let savedFeature: ProgramFeature | null;
@@ -161,16 +158,7 @@ async function cleanup() {
   const links = proposals.map(
     (proposal) => `/admin/approvals?request=${proposal.id}`,
   );
-  const automatic = await db.monthlyHoursReport.findMany({
-    where: { generationKey: automaticKey },
-    select: { id: true },
-  });
-  const reportIds = [
-    reportId,
-    ...automatic
-      .filter((report) => !preservedAutomaticReports.has(report.id))
-      .map((report) => report.id),
-  ];
+  const reportIds = [reportId];
   await db.emailDelivery.deleteMany({
     where: {
       OR: [
@@ -209,11 +197,6 @@ beforeAll(async () => {
     db.programSettings.findUnique({ where: { id: "program" } }),
     db.programFeature.findUnique({ where: { key: "SERVICE_HOURS" } }),
   ]);
-  for (const report of await db.monthlyHoursReport.findMany({
-    where: { generationKey: automaticKey },
-    select: { id: true },
-  }))
-    preservedAutomaticReports.add(report.id);
   await db.user.createMany({
     data: [
       {
@@ -460,35 +443,6 @@ it("waits for an effective feature change under the program-period fence before 
   }
 }, 20_000);
 
-/** Pause actual admission after its recipient lock. The competing operation
- * releases it when requesting its outer fence; old schedule-first code instead
- * releases it only after owning the schedule, reproducing the former cycle. */
-function overlappingAdmission() {
-  const accountLocked = gate<void>();
-  const proceed = gate<void>();
-  const admissionDatabase = observedDatabase(async (query) => {
-    if (
-      query.phase === "after" &&
-      query.sql.includes('FROM "User"') &&
-      query.sql.includes("FOR UPDATE") &&
-      query.parameters.includes(adminId)
-    ) {
-      accountLocked.resolve();
-      await deadline(proceed.promise, "competing operation's outer fence");
-    }
-  });
-  const competingDatabase = observedDatabase((query) => {
-    if (
-      (query.phase === "before" &&
-        (advisory(query, "program:period") ||
-          advisory(query, "identity:username-namespace"))) ||
-      (query.phase === "after" && advisory(query, monthlyHoursLock))
-    )
-      proceed.resolve();
-  });
-  return { accountLocked, proceed, admissionDatabase, competingDatabase };
-}
-
 it("a stale Coordinator save cannot revive an overview while its retired delivery is being claimed", async () => {
   const before = await db.monthlyHoursSchedule.findUniqueOrThrow({
     where: { id: "program" },
@@ -521,30 +475,3 @@ it("a stale Coordinator save cannot revive an overview while its retired deliver
     await db.emailDelivery.findUniqueOrThrow({ where: { id: deliveryId } }),
   ).toMatchObject({ status: "SKIPPED", lastError: "WORKFLOW_REPLACED" });
 });
-
-it("historical snapshot insertion and a retiring recipient do not invert schedule and delivery foreign-key locks", async () => {
-  const overlap = overlappingAdmission();
-  const pending = admission(overlap.admissionDatabase);
-  void pending.catch(() => undefined);
-  let generation: ReturnType<typeof sweepMonthlyHours> | undefined;
-  try {
-    await deadline(overlap.accountLocked.promise, "admission's recipient lock");
-    generation = sweepMonthlyHours(
-      overlap.competingDatabase,
-      new Date("1987-11-04T00:00:00Z"),
-    );
-    expect(await pending).toBeNull();
-    await expect(generation).resolves.toEqual({ generated: 1 });
-    const report = await db.monthlyHoursReport.findUniqueOrThrow({
-      where: { generationKey: automaticKey },
-    });
-    expect(
-      await db.emailDelivery.count({
-        where: { monthlyHoursReportId: report.id, userId: adminId },
-      }),
-    ).toBe(1);
-  } finally {
-    overlap.proceed.resolve();
-    await Promise.allSettled([pending, ...(generation ? [generation] : [])]);
-  }
-}, 20_000);

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isPlainRecord } from "./is-plain-record";
 import {
   contactMentionsPhoneMethod,
   detectContactMethodPreset,
@@ -84,10 +85,6 @@ export const DEFAULT_TUTEE_CONTACT_CONFIG: TuteeContactConfig = {
   phoneSample: "",
   contactSample: "",
 };
-
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
 
 /**
  * Reads `ProgramSettings.signupFields.tuteeContact`, falling back safely to built-in

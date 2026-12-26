@@ -27,6 +27,7 @@ export {
 };
 import { recordDomainAudit } from "./audit/evidence";
 import { withRecoveryDeliverySource, type RecoveryDeliverySource } from "./recovery/delivery-effects";
+import { withAutomaticRecoveryCheckpoint } from "./recovery/checkpoint-context";
 import { TRPCError } from "@trpc/server";
 import type { StudentSurvey } from "../../generated/prisma";
 import {
@@ -250,8 +251,6 @@ export async function expireStudentRequests(
       for (const item of due) {
         try {
           count += await inTransaction(rootDb, async (tx) => {
-            const { withAutomaticRecoveryCheckpoint } =
-              await import("~/server/recovery/checkpoint");
             return withAutomaticRecoveryCheckpoint(
               tx,
               { adapter: "STUDENT_WORKFLOW", sourceId: item.id },

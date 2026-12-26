@@ -2,11 +2,10 @@ import { describe, expect, it, vi } from "vitest";
 import superjson from "superjson";
 import type * as TransactionsModule from "~/server/transactions";
 import type { DomainDb, TransactionDb } from "~/server/transactions";
-import {
-  notificationData,
-  notifyUsers,
-  reconcileManagementReviewNotifications,
-} from "./create";
+import { AppRouterDispatchNotRegisteredError } from "~/server/api/dispatch";
+import { parseProposal } from "~/server/approvals";
+import { notificationData, notifyUsers } from "./create";
+import { reconcileManagementReviewNotifications } from "./management-reconcile";
 
 vi.mock("~/server/db", () => ({ db: {} }));
 vi.mock("~/server/transactions", async (importOriginal) => {
@@ -172,5 +171,39 @@ describe("in-app notification fan-out", () => {
           (d.link.includes("req-refresh") || d.link.includes("req-missing")),
       ),
     ).toBe(false);
+  });
+
+  it("rethrows AppRouterDispatchNotRegisteredError instead of silently skipping pending approvals", async () => {
+    vi.mocked(parseProposal).mockRejectedValueOnce(
+      new AppRouterDispatchNotRegisteredError(),
+    );
+    const tx = {
+      user: {
+        findMany: vi
+          .fn()
+          .mockResolvedValueOnce([{ id: "admin-1", role: "ADMIN" }])
+          .mockResolvedValueOnce([{ id: "coord-1", role: "COORDINATOR" }]),
+      },
+      approvalRequest: {
+        findMany: vi.fn().mockResolvedValueOnce([
+          {
+            id: "req-1",
+            operation: "admin.createRoom",
+            payload: superjson.serialize({ name: "Room 101" }),
+            targets: {},
+            requesterId: "coord-1",
+            requesterName: "Coordinator",
+          },
+        ]),
+      },
+      notification: {
+        findMany: vi.fn().mockResolvedValue([]),
+        createMany: vi.fn(),
+      },
+    } as unknown as DomainDb;
+
+    await expect(reconcileManagementReviewNotifications(tx)).rejects.toThrow(
+      AppRouterDispatchNotRegisteredError,
+    );
   });
 });

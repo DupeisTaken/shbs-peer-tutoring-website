@@ -38,6 +38,9 @@ vi.mock("./refresh-boundary", () => ({
 vi.mock("~/server/school-departure", () => ({
   requireSchoolParticipation: mocks.requireSchoolParticipation,
 }));
+vi.mock("~/server/school-departure-guards", () => ({
+  requireSchoolParticipation: mocks.requireSchoolParticipation,
+}));
 vi.mock("~/server/participant-source-restrictions", () => ({
   requireParticipantSourceParticipation: vi.fn().mockResolvedValue(undefined),
 }));

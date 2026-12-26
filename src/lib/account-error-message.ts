@@ -1,7 +1,7 @@
 /**
  * Client-safe account error localizer.
  *
- * Heavy multi-locale static dictionaries live in `src/lib/account-error-catalog.ts`
+ * Heavy multi-locale static dictionaries live in `src/server/i18n/account-error-catalog.ts`
  * and are served per active locale through the cached `/api/i18n/bundle/<locale>/...`
  * script onto `globalThis.__SHBS_ACCOUNT_ERRORS__` (0 bytes for English), keeping
  * ~330 KB of 7-language error strings out of every client JS chunk.
@@ -32,7 +32,7 @@ function getLocaleErrorTable(locale: string): Record<string, string> | undefined
 }
 
 /** Friendly English overrides for raw tRPC codes and internal sentinel strings. */
-const EN_ACCOUNT_ERRORS: Record<string, string> = {
+export const EN_ACCOUNT_ERRORS: Readonly<Record<string, string>> = {
   "Email delivery is unavailable; refusing to issue a step-up code.": "Email delivery is unavailable. Contact the program team.",
   "UNAUTHORIZED": "Sign in again to continue.",
   "FORBIDDEN": "You don't have permission to do this.",

@@ -1,31 +1,13 @@
 "use client";
 
 import type { ReactNode, Ref } from "react";
-import * as nextIntl from "next-intl";
 import {
   localizeAccountError,
   localizeAccountErrorOrFallback,
 } from "~/lib/account-error-message";
+import { useSafeLocale } from "../use-safe-locale";
 import { Button } from "./button";
 import { InlineNotice, StatePanel } from "./patterns";
-
-const readLocale: () => string = (() => {
-  try {
-    return typeof nextIntl.useLocale === "function"
-      ? nextIntl.useLocale
-      : () => "en";
-  } catch {
-    return () => "en";
-  }
-})();
-
-function useSafeLocale(): string {
-  try {
-    return readLocale();
-  } catch {
-    return "en";
-  }
-}
 
 export type QueryFeedbackProps = {
   /** Presence, not record count. An empty array is a completed read. */

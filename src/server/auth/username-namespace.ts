@@ -1,3 +1,4 @@
+import { USERNAME_NAMESPACE_LOCK } from "../lock-keys";
 import { lockEntity, type TransactionDb } from "../transactions";
 import {
   isSerializationFailure,
@@ -7,7 +8,7 @@ import {
 /** Shared CLI/server lock: do not import application config or the global client.
  * Acquire BEFORE account/profile/row writes and hold through persistence. */
 export async function lockUsernameNamespace(tx: TransactionDb): Promise<void> {
-  await lockEntity(tx, "identity:username-namespace");
+  await lockEntity(tx, USERNAME_NAMESPACE_LOCK);
   try {
     // Advisory locks serialize writers, but cannot refresh an old Serializable snapshot.
     // Updating one persistent tuple makes PostgreSQL reject that stale snapshot BEFORE

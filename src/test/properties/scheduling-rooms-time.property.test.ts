@@ -205,11 +205,6 @@ import {
 } from "~/lib/session-planning";
 import { formatWeekday, hmToMin, minToHm } from "~/lib/time";
 import {
-  tutorUpcoming,
-  type UpcomingInterview,
-  type UpcomingPairing,
-} from "~/lib/tutor-upcoming";
-import {
   assignedBlocks,
   effectivePreferredMaximum,
   proposedAssignedCount,
@@ -2236,7 +2231,7 @@ describe("5. Program wall-clock time, DST, planned session windows, cutoffs & re
     );
   });
 
-  it("tutorUpcoming keeps ongoing sessions visible, excludes needsRepair groups, and sorts deterministically by (start, id)", () => {
+  it("agenda upcoming/history boundaries keep ongoing sessions visible until endsAt, flag needsRepair groups, and sort previews deterministically", () => {
     fc.assert(
       fc.property(
         isoDateKeyArb,
@@ -2250,10 +2245,14 @@ describe("5. Program wall-clock time, DST, planned session windows, cutoffs & re
             `${date}T${minToHm(startMin)}`,
             timeZone,
           );
+          const end = parseProgramDateTime(
+            `${date}T${minToHm(endMin)}`,
+            timeZone,
+          );
           const nowOngoing = new Date(start.getTime() + elapsedMin * 60_000);
           const nowEnded = new Date(start.getTime() + 45 * 60_000);
 
-          const goodPairing: UpcomingPairing = {
+          const goodPairing: GroupablePairing = {
             id: "p-ok",
             groupId: null,
             group: null,
@@ -2264,11 +2263,10 @@ describe("5. Program wall-clock time, DST, planned session windows, cutoffs & re
             roomId: "r1",
             timeSlotId: "slot1",
             subject: "Math",
-            room: { name: "Room 101" },
             tutees: [{ tuteeId: "s1" }],
           };
           // Broken group: single member with a groupId -> needsRepair
-          const brokenGroupPairing: UpcomingPairing = {
+          const brokenGroupPairing: GroupablePairing = {
             id: "p-broken",
             groupId: "g-broken",
             group: { primaryPairingId: "p-broken" },
@@ -2279,66 +2277,56 @@ describe("5. Program wall-clock time, DST, planned session windows, cutoffs & re
             roomId: "r2",
             timeSlotId: "slot1",
             subject: "Physics",
-            room: { name: "Room 102" },
             tutees: [{ tuteeId: "s2" }],
           };
-          const interviews: UpcomingInterview[] = [
-            {
-              id: "iv-b",
-              name: "B",
-              status: "INTERVIEW",
-              isInvalid: false,
-              interviewAt: new Date(nowOngoing.getTime() + 60_000),
-            },
-            {
-              id: "iv-a",
-              name: "A",
-              status: "PENDING",
-              isInvalid: false,
-              interviewAt: new Date(nowOngoing.getTime() + 60_000),
-            },
-            {
-              id: "iv-invalid",
-              name: "Invalid",
-              status: "PENDING",
-              isInvalid: true,
-              interviewAt: new Date(nowOngoing.getTime() + 60_000),
-            },
-          ];
 
-          const resOngoing = tutorUpcoming({
-            pairings: [goodPairing, brokenGroupPairing],
-            interviews,
-            now: nowOngoing,
-            timeZone,
-            // Ensure `date` is a school day even on weekends
-            schoolCalendar: [{ date, isSchoolDay: true, timetableWeekday: dayOfWeek, active: true }],
-          });
-          expect(resOngoing.groupsNeedingRepair).toBe(1);
-          expect(resOngoing.events.some((e) => e.id === `session:p-ok:${date}`)).toBe(true);
-          expect(resOngoing.events.some((e) => e.id.includes("g-broken"))).toBe(false);
-          expect(resOngoing.events.some((e) => e.id === "interview:iv-invalid")).toBe(false);
+          const entries = pairingEntries([goodPairing, brokenGroupPairing]);
+          expect(
+            entries.filter((e) => e.groupStatus === "needsRepair"),
+          ).toHaveLength(1);
+          expect(
+            entries.some(
+              (e) => e.id === "p-ok" && e.groupStatus !== "needsRepair",
+            ),
+          ).toBe(true);
 
-          // Deterministic (start, id) sort
-          for (let i = 1; i < resOngoing.events.length; i++) {
-            const prev = resOngoing.events[i - 1];
-            const curr = resOngoing.events[i];
-            if (!prev || !curr) continue;
-            const cmp =
-              prev.start.getTime() - curr.start.getTime() ||
-              (prev.id < curr.id ? -1 : prev.id > curr.id ? 1 : 0);
-            expect(cmp).toBeLessThanOrEqual(0);
-          }
+          const cohort = {
+            status: "SCHEDULED",
+            needsAttendance: false,
+            endsAt: end,
+            date,
+          };
+          const window = { start: date, end: date };
 
-          // Once `now === end`, the session is no longer upcoming
-          const resEnded = tutorUpcoming({
-            pairings: [goodPairing],
-            interviews: [],
-            now: nowEnded,
-            timeZone,
-            schoolCalendar: [{ date, isSchoolDay: true, timetableWeekday: dayOfWeek, active: true }],
-          });
-          expect(resEnded.events.some((e) => e.id === `session:p-ok:${date}`)).toBe(false);
+          // Ongoing session (start <= now < end) stays in Upcoming, not History
+          expect(isCohortInUpcomingAgenda(cohort, nowOngoing, window)).toBe(
+            true,
+          );
+          expect(isCohortInHistoryAgenda(cohort, nowOngoing)).toBe(false);
+
+          // Once `now === end`, the session leaves Upcoming and enters History
+          expect(isCohortInUpcomingAgenda(cohort, nowEnded, window)).toBe(
+            false,
+          );
+          expect(isCohortInHistoryAgenda(cohort, nowEnded)).toBe(true);
+
+          // Deterministic (startsAt, id) tie-breaking in upcomingPreview
+          const soon = new Date(nowOngoing.getTime() + 60_000);
+          const preview = upcomingPreview([
+            { id: "iv-b", startsAt: soon, sortAt: soon, needsAction: false },
+            { id: "iv-a", startsAt: soon, sortAt: soon, needsAction: false },
+            {
+              id: `session:p-ok:${date}`,
+              startsAt: start,
+              sortAt: start,
+              needsAction: false,
+            },
+          ]);
+          expect(preview.map((item) => item.id)).toEqual([
+            `session:p-ok:${date}`,
+            "iv-a",
+            "iv-b",
+          ]);
         },
       ),
       { numRuns: PROP_RUNS.standard },

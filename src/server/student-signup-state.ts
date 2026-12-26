@@ -6,14 +6,15 @@ import { randomUUID } from "node:crypto";
 import {
   INSUFFICIENT_AVAILABILITY_SLOTS_ERROR,
   hasEnoughTuteeAvailabilitySlots,
-  surveyInput,
 } from "~/lib/student-signup";
 import { validateChoices, type ChoiceValidationMode } from "./student-signup-validation";
 import {
   currentStudentSignupPayload,
   nextStudentSignupEditedAt,
+  studentSignupAnswersInput,
   studentSignupIntentDigest,
 } from "./student-signup-answers";
+export { studentSignupAnswersInput };
 import { ownedStudentIds } from "./student-ownership";
 import { lockStudentRequestReview } from "./request-review";
 import { lockAccountProfile } from "./account-profile-lock";
@@ -37,7 +38,12 @@ import {
 } from "./program/profile-policy";
 import { fullPersonName } from "~/lib/person-name";
 import { normalizeGrade } from "~/lib/academics";
-import { requireSchoolParticipation } from "./school-departure";
+import { requireSchoolParticipation } from "./school-departure-guards";
+import {
+  lockCheckpointActorAndProfiles,
+  resolveCheckpointProfileLockIds,
+  withAutomaticRecoveryCheckpoint,
+} from "./recovery/checkpoint-context";
 import { lockPolicy, requirePolicy } from "./policy-acceptance";
 import { recordDomainAudit } from "./audit/evidence";
 import { staleConflict } from "./concurrency";
@@ -55,14 +61,6 @@ import {
   remainingActiveSubjectCount,
 } from "~/lib/subject-drop";
 
-// Identity email, original signature and policy evidence are deliberately absent from edits.
-export const studentSignupAnswersInput = surveyInput.omit({
-  email: true,
-  preferredLatinName: true,
-  signatureName: true,
-  agreed: true,
-  policyRevision: true,
-});
 export const studentSignupEditInput = z
   .object({
     id: z.string().min(1).max(128),
@@ -509,11 +507,6 @@ export async function editStudentSignupAnswers(
     } else {
       assertSignupActorEligible(await readSignupActor(tx, userId), true);
     }
-    const {
-      withAutomaticRecoveryCheckpoint,
-      resolveCheckpointProfileLockIds,
-      lockCheckpointActorAndProfiles,
-    } = await import("~/server/recovery/checkpoint");
     // Pre-lock through Tier 4 (or Tier 5 policy:tutee-policy when !management)
     // before checkpoint capture acquires Tier 6-8 locks.
     await lockEntity(tx, "program:period");

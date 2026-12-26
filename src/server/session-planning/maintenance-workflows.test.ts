@@ -1,5 +1,6 @@
 import { Client } from "pg";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Prisma } from "../../../generated/prisma";
 import { db } from "~/server/db";
 import { utcDatabaseUrl } from "~/server/database-url";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
@@ -62,9 +63,16 @@ function agendaAfterPublication(
           return result;
         };
       if (key === "$queryRaw" && observeCandidates)
-        return async (parts: TemplateStringsArray, ...values: unknown[]) => {
-          if (parts.join("").includes('SELECT r.id FROM "SessionPlanningRequest" r')) {
-            const rows = await target.$queryRaw<{ id: string }[]>(parts, ...values);
+        return async (
+          parts: TemplateStringsArray | Prisma.Sql,
+          ...values: unknown[]
+        ) => {
+          const sql = ("strings" in parts ? parts.strings : parts).join("");
+          if (sql.includes('SELECT r.id FROM "SessionPlanningRequest" r')) {
+            const rows = await target.$queryRaw<{ id: string }[]>(
+              parts,
+              ...values,
+            );
             observeCandidates(rows.map((row) => row.id));
             return rows;
           }

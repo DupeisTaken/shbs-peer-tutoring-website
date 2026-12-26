@@ -2,6 +2,11 @@ import { createTranslator } from "next-intl";
 import en from "../../../messages/en.json";
 import zh from "../../../messages/zh.json";
 import { formatNotificationEvent } from "~/lib/notification-events";
+import {
+  emailPreferenceLabel,
+  formatEmailSentLine,
+  requiredCategoryFooter,
+} from "./copy-primitives";
 import { notificationEmailDetail } from "./notification-policy";
 import type { EmailPresentation } from "./template";
 import {
@@ -72,32 +77,16 @@ export function notificationEmailContent(input: {
   const essential = category === "security";
   const requiredByProgram = !essential && input.requiredByProgram === true;
   const copy = notificationEmailCopy(input.event, input.context, locale);
-  const time = new Intl.DateTimeFormat(locale, {
-    dateStyle: "long",
-    timeStyle: "short",
-    timeZone,
-  }).format(input.createdAt);
-  const issued = emailText(locale, {
-    en: `Sent: ${time} (${timeZone})`,
-    zh: `发送时间：${time}（${timeZone}）`,
-  });
+  const issued = formatEmailSentLine(input.createdAt, timeZone, locale);
   const footer = essential
     ? emailText(locale, {
         en: "If you didn't make this change, contact the program team right away.",
         zh: "如果这不是你的操作，请尽快联系项目团队。",
       })
     : requiredByProgram
-      ? emailText(locale, {
-          en: "This notification category is required by the program. You can manage optional emails in Account Settings.",
-          zh: "此类别邮件为项目必发通知。你可以在账号设置中管理其他可选邮件。",
-        })
+      ? requiredCategoryFooter(locale)
       : "";
-  const preferenceLabel = emailText(
-    locale,
-    requiredByProgram
-      ? { en: "Manage email preferences", zh: "管理邮件偏好" }
-      : { en: "Unsubscribe", zh: "取消订阅" },
-  );
+  const preferenceLabel = emailPreferenceLabel(locale, requiredByProgram);
   return {
     subject: copy.subject,
     text: `${copy.description}\n\n${issued}${footer ? `\n\n${footer}` : ""}\n\n${link}${unsubscribeUrl ? `\n\n${preferenceLabel}: ${unsubscribeUrl}` : ""}`,

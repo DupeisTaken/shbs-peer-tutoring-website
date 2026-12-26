@@ -14,7 +14,7 @@ vi.mock("~/server/auth", () => ({ auth: async () => null }));
 
 import { db } from "~/server/db";
 import { createCaller } from "~/server/api/root";
-import { currentWeeklyScheduleWindow } from "~/lib/weekly-schedule-reminder";
+import { currentWeeklyScheduleWindow } from "~/server/email/weekly-schedule-reminder";
 import { queueEventReminders } from "~/server/email/event-reminders";
 import { evaluateWeeklyScheduleForUser } from "~/server/email/weekly-schedule-reminders";
 import {

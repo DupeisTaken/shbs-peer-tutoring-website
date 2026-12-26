@@ -35,7 +35,7 @@ import {
   isReviewReference,
 } from "~/lib/approval-summary";
 import { approvalPresentation } from "~/lib/approval-presentation";
-import { approvalNotificationDetail } from "~/lib/approval-notification-detail";
+import { approvalNotificationDetail } from "~/server/approvals/notification-detail";
 import { requesterLabels } from "~/lib/requester-labels";
 import { reviewInstant, reviewInstantValue } from "~/lib/review-instant";
 import {
@@ -74,10 +74,6 @@ import {
   inheritedSubjectIds,
   sortCourseChoices,
 } from "~/lib/course-catalogue";
-import {
-  filterTutorQualifications,
-  groupTutorQualifications,
-} from "~/lib/interview-groups";
 import { qualificationSnapshot } from "~/lib/qualification-applications";
 import { assertQualificationReviewer } from "~/server/qualification-applications";
 import {
@@ -2238,7 +2234,48 @@ describe("Cluster 4: Qualifications, course catalogue ordering, inheritance & as
     );
   });
 
-  it("keeps same-name tutors distinct in groupTutorQualifications and partitions ALL into QUALIFIED and NONE", () => {
+  it("keeps same-name tutors distinct when grouping qualifications by ID and partitions ALL into QUALIFIED and NONE", () => {
+    const groupByTutorId = (
+      tutors: { id: string; englishName: string; status: string }[],
+      subjects: { id: string; name: string }[],
+      qualifications: { tutorId: string; subjectId: string }[],
+    ) => {
+      const subjectNames = new Map(subjects.map((s) => [s.id, s.name]));
+      const byTutor = new Map<string, { subjectId: string; name: string }[]>();
+      for (const q of qualifications) {
+        const rows = byTutor.get(q.tutorId) ?? [];
+        rows.push({
+          subjectId: q.subjectId,
+          name: subjectNames.get(q.subjectId) ?? q.subjectId,
+        });
+        byTutor.set(q.tutorId, rows);
+      }
+      return tutors
+        .filter((t) => t.status === "ACTIVE" || byTutor.has(t.id))
+        .map((t) => ({ ...t, subjects: byTutor.get(t.id) ?? [] }));
+    };
+    const filterGroups = <
+      T extends { englishName: string; subjects: { name: string }[] },
+    >(
+      groups: T[],
+      search: string,
+      status: "ALL" | "QUALIFIED" | "NONE",
+    ) => {
+      const needle = search.trim().toLocaleLowerCase();
+      return groups.filter(
+        (group) =>
+          (status === "ALL" ||
+            (status === "NONE"
+              ? group.subjects.length === 0
+              : group.subjects.length > 0)) &&
+          (!needle ||
+            [
+              group.englishName,
+              ...group.subjects.map((subject) => subject.name),
+            ].some((value) => value.toLocaleLowerCase().includes(needle))),
+      );
+    };
+
     fc.assert(
       fc.property(
         fc.uniqueArray(
@@ -2270,7 +2307,7 @@ describe("Cluster 4: Qualifications, course catalogue ordering, inheritance & as
               : [];
           });
 
-          const grouped = groupTutorQualifications(tutors, subjects, quals);
+          const grouped = groupByTutorId(tutors, subjects, quals);
           // Every returned row has a unique tutor ID (same-name tutors never merged)
           expect(new Set(grouped.map((g) => g.id)).size).toBe(grouped.length);
 
@@ -2281,13 +2318,9 @@ describe("Cluster 4: Qualifications, course catalogue ordering, inheritance & as
             .map((t) => t.id);
           expect(grouped.map((g) => g.id)).toEqual(expectedIds);
 
-          const all = filterTutorQualifications(grouped, search, "ALL");
-          const qualified = filterTutorQualifications(
-            grouped,
-            search,
-            "QUALIFIED",
-          );
-          const none = filterTutorQualifications(grouped, search, "NONE");
+          const all = filterGroups(grouped, search, "ALL");
+          const qualified = filterGroups(grouped, search, "QUALIFIED");
+          const none = filterGroups(grouped, search, "NONE");
 
           expect(qualified.length + none.length).toBe(all.length);
           expect(

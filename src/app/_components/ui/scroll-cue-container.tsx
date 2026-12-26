@@ -1,31 +1,9 @@
 "use client";
 
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  type HTMLAttributes,
-  type PointerEvent,
-  type ReactNode,
-  type RefObject,
-} from "react";
+import type { HTMLAttributes, ReactNode, RefObject } from "react";
+import { useCustomScrollThumb } from "./use-custom-scroll-thumb";
 
-type EdgeState = {
-  hasOverflow: boolean;
-  canScrollUp: boolean;
-  canScrollDown: boolean;
-};
-
-const EMPTY_EDGES: EdgeState = {
-  hasOverflow: false,
-  canScrollUp: false,
-  canScrollDown: false,
-};
-
-const OVERFLOW_THRESHOLD_PX = 2;
 const MIN_THUMB_PX = 24;
-const ACTIVE_SETTLE_MS = 650;
 const RAIL_DEFAULT_INSET_PX = 6;
 
 export type ScrollCueContainerProps = {
@@ -77,292 +55,22 @@ export function ScrollCueContainer({
   topInsetRef,
   syncKey,
 }: ScrollCueContainerProps) {
-  const scrollRef = useRef<HTMLElement | null>(null);
-  const trackRef = useRef<HTMLDivElement>(null);
-  const thumbRef = useRef<HTMLDivElement>(null);
-  const dragStateRef = useRef<{
-    pointerId: number;
-    startY: number;
-    startScrollTop: number;
-    maxScroll: number;
-    travel: number;
-  } | null>(null);
-
-  const [edges, setEdges] = useState<EdgeState>(EMPTY_EDGES);
-  const [scrolling, setScrolling] = useState(false);
-  const [dragging, setDragging] = useState(false);
-
-  const syncMetrics = useCallback(() => {
-    const el = scrollRef.current;
-    if (!el) return;
-
-    const { scrollTop, scrollHeight, clientHeight } = el;
-    const maxScroll = Math.max(0, scrollHeight - clientHeight);
-    const hasOverflow = clientHeight > 0 && maxScroll > OVERFLOW_THRESHOLD_PX;
-    const canScrollUp = hasOverflow && scrollTop > OVERFLOW_THRESHOLD_PX;
-    const canScrollDown =
-      hasOverflow && scrollTop < maxScroll - OVERFLOW_THRESHOLD_PX;
-
-    const track = trackRef.current;
-    const thumb = thumbRef.current;
-    const insetEl = topInsetRef?.current ?? null;
-    const insetHeight = insetEl ? insetEl.offsetHeight : 0;
-    const topInset =
-      insetHeight > 0
-        ? insetHeight + RAIL_DEFAULT_INSET_PX
-        : RAIL_DEFAULT_INSET_PX;
-
-    if (insetEl && insetHeight > 0) {
-      el.style.scrollPaddingTop = `${insetHeight + 8}px`;
-    } else {
-      el.style.removeProperty("scroll-padding-top");
-    }
-
-    if (!hasOverflow && dragStateRef.current) {
-      const activePointerId = dragStateRef.current.pointerId;
-      dragStateRef.current = null;
-      setDragging(false);
-      try {
-        track?.releasePointerCapture(activePointerId);
-      } catch {
-        // Ignore if pointer capture already ended.
-      }
-    }
-
-    if (track && thumb) {
-      if (insetEl) {
-        track.style.top = `${topInset}px`;
-      } else {
-        track.style.removeProperty("top");
-      }
-
-      const fallbackTrackHeight = Math.max(
-        0,
-        clientHeight - topInset - RAIL_DEFAULT_INSET_PX,
-      );
-      const trackHeight = track.clientHeight || fallbackTrackHeight;
-
-      if (!hasOverflow || trackHeight <= 0) {
-        thumb.style.height = "0px";
-        thumb.style.transform = "translateY(0px)";
-      } else {
-        const thumbHeight = Math.min(
-          trackHeight,
-          Math.max(MIN_THUMB_PX, (clientHeight / scrollHeight) * trackHeight),
-        );
-        const travel = Math.max(0, trackHeight - thumbHeight);
-        const ratio =
-          maxScroll > 0 ? Math.min(1, Math.max(0, scrollTop / maxScroll)) : 0;
-        thumb.style.height = `${thumbHeight.toFixed(1)}px`;
-        thumb.style.transform = `translateY(${(ratio * travel).toFixed(1)}px)`;
-      }
-    }
-
-    setEdges((prev) => {
-      if (
-        prev.hasOverflow === hasOverflow &&
-        prev.canScrollUp === canScrollUp &&
-        prev.canScrollDown === canScrollDown
-      ) {
-        return prev;
-      }
-      return { hasOverflow, canScrollUp, canScrollDown };
-    });
-  }, [topInsetRef]);
-
-  useEffect(() => {
-    const el = scrollRef.current;
-    const track = trackRef.current;
-    if (!el) return;
-    let frame: number | null = null;
-    let settleTimer: number | null = null;
-    syncMetrics();
-
-    const scheduleSync = () => {
-      if (frame !== null) return;
-      frame = requestAnimationFrame(() => {
-        frame = null;
-        syncMetrics();
-      });
-    };
-
-    const onScroll = () => {
-      setScrolling(true);
-      if (settleTimer !== null) {
-        window.clearTimeout(settleTimer);
-      }
-      settleTimer = window.setTimeout(() => {
-        settleTimer = null;
-        setScrolling(false);
-      }, ACTIVE_SETTLE_MS);
-      scheduleSync();
-    };
-
-    el.addEventListener("scroll", onScroll, { passive: true });
-    window.addEventListener("resize", scheduleSync, { passive: true });
-
-    const observedChildren = new Set<Element>();
-    const resizeObserver =
-      typeof ResizeObserver === "undefined"
-        ? null
-        : new ResizeObserver(scheduleSync);
-    resizeObserver?.observe(el);
-    const insetEl = topInsetRef?.current;
-    if (insetEl && insetEl.parentElement !== el) {
-      resizeObserver?.observe(insetEl);
-    }
-
-    const reconcileObservedChildren = () => {
-      if (!resizeObserver) return;
-      const currentChildren = new Set(Array.from(el.children));
-      for (const child of Array.from(observedChildren)) {
-        if (!currentChildren.has(child)) {
-          resizeObserver.unobserve(child);
-          observedChildren.delete(child);
-        }
-      }
-      for (const child of currentChildren) {
-        if (!observedChildren.has(child)) {
-          observedChildren.add(child);
-          resizeObserver.observe(child);
-        }
-      }
-    };
-    reconcileObservedChildren();
-
-    const mutationObserver =
-      typeof MutationObserver === "undefined"
-        ? null
-        : new MutationObserver(() => {
-            reconcileObservedChildren();
-            scheduleSync();
-          });
-    mutationObserver?.observe(el, { childList: true });
-
-    // Child effects run before parent NativeDialog calls dialog.showModal().
-    // Observing the enclosing <dialog>'s `open` attribute syncs measurements
-    // immediately on open (before first paint and without relying on ResizeObserver).
-    const enclosingDialog = el.closest("dialog");
-    const dialogOpenObserver =
-      enclosingDialog && typeof MutationObserver !== "undefined"
-        ? new MutationObserver(() => {
-            if (enclosingDialog.hasAttribute("open")) {
-              syncMetrics();
-            }
-          })
-        : null;
-    if (enclosingDialog) {
-      dialogOpenObserver?.observe(enclosingDialog, {
-        attributes: true,
-        attributeFilter: ["open"],
-      });
-    }
-
-    return () => {
-      el.removeEventListener("scroll", onScroll);
-      window.removeEventListener("resize", scheduleSync);
-      resizeObserver?.disconnect();
-      observedChildren.clear();
-      mutationObserver?.disconnect();
-      dialogOpenObserver?.disconnect();
-      el.style.removeProperty("scroll-padding-top");
-      track?.style.removeProperty("top");
-      dragStateRef.current = null;
-      setDragging(false);
-      if (frame !== null) {
-        cancelAnimationFrame(frame);
-        frame = null;
-      }
-      if (settleTimer !== null) {
-        window.clearTimeout(settleTimer);
-        settleTimer = null;
-      }
-      setScrolling(false);
-    };
-  }, [as, syncMetrics, topInsetRef]);
-
-  useEffect(() => {
-    syncMetrics();
-  }, [syncKey, syncMetrics]);
-
-  const handleTrackPointerDown = (event: PointerEvent<HTMLDivElement>) => {
-    if (dragStateRef.current) return;
-    if (event.pointerType === "mouse" && event.button !== 0) return;
-    const el = scrollRef.current;
-    const track = trackRef.current;
-    const thumb = thumbRef.current;
-    if (!el || !track || !thumb) return;
-    const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
-    if (maxScroll <= OVERFLOW_THRESHOLD_PX) return;
-
-    const trackRect = track.getBoundingClientRect();
-    const thumbHeight = Math.min(
-      trackRect.height,
-      Math.max(
-        MIN_THUMB_PX,
-        (el.clientHeight / el.scrollHeight) * trackRect.height,
-      ),
-    );
-    const travel = trackRect.height - thumbHeight;
-    if (travel <= 0) return;
-
-    event.preventDefault();
-
-    const thumbRect = thumb.getBoundingClientRect();
-    const hitThumb =
-      event.clientY >= thumbRect.top - 4 &&
-      event.clientY <= thumbRect.bottom + 4;
-
-    if (!hitThumb) {
-      const clickOffset = event.clientY - trackRect.top - thumbHeight / 2;
-      const ratio = Math.min(1, Math.max(0, clickOffset / travel));
-      el.scrollTop = ratio * maxScroll;
-      syncMetrics();
-    }
-
-    dragStateRef.current = {
-      pointerId: event.pointerId,
-      startY: event.clientY,
-      startScrollTop: el.scrollTop,
-      maxScroll,
-      travel,
-    };
-    setDragging(true);
-    try {
-      track.setPointerCapture(event.pointerId);
-    } catch {
-      // Ignore synthetic events without active pointer capture.
-    }
-  };
-
-  const handleTrackPointerMove = (event: PointerEvent<HTMLDivElement>) => {
-    const drag = dragStateRef.current;
-    const el = scrollRef.current;
-    if (!drag || !el || drag.pointerId !== event.pointerId) return;
-    const currentMaxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
-    if (el.clientHeight <= 0 || currentMaxScroll <= OVERFLOW_THRESHOLD_PX) {
-      endDrag(event);
-      syncMetrics();
-      return;
-    }
-    const deltaY = event.clientY - drag.startY;
-    const nextScrollTop =
-      drag.startScrollTop + (deltaY / drag.travel) * currentMaxScroll;
-    el.scrollTop = Math.min(currentMaxScroll, Math.max(0, nextScrollTop));
-    syncMetrics();
-  };
-
-  const endDrag = (event: PointerEvent<HTMLDivElement>) => {
-    const drag = dragStateRef.current;
-    if (drag?.pointerId !== event.pointerId) return;
-    dragStateRef.current = null;
-    setDragging(false);
-    try {
-      trackRef.current?.releasePointerCapture(event.pointerId);
-    } catch {
-      // Ignore if pointer capture already ended.
-    }
-  };
+  const {
+    scrollRef,
+    trackRef,
+    thumbRef,
+    edges,
+    scrolling,
+    dragging,
+    trackHandlers,
+  } = useCustomScrollThumb<HTMLElement>({
+    minThumbPx: MIN_THUMB_PX,
+    railInsetPx: RAIL_DEFAULT_INSET_PX,
+    topInsetRef,
+    observeEnclosingDialog: true,
+    resyncDep: as,
+    syncKey,
+  });
 
   const topFadeHeight = fadeSize === "md" ? "h-8" : "h-6";
   const bottomFadeHeight = fadeSize === "md" ? "h-9" : "h-7";
@@ -439,11 +147,7 @@ export function ScrollCueContainer({
         aria-hidden="true"
         data-scroll-rail=""
         data-overflow={edges.hasOverflow ? "true" : "false"}
-        onPointerDown={handleTrackPointerDown}
-        onPointerMove={handleTrackPointerMove}
-        onPointerUp={endDrag}
-        onPointerCancel={endDrag}
-        onLostPointerCapture={endDrag}
+        {...trackHandlers}
         className={`group/rail absolute inset-y-1.5 ${railEndClassName} z-20 flex w-3 touch-none justify-center transition-opacity duration-200 ease-out select-none forced-colors:hidden ${
           edges.hasOverflow
             ? "cursor-pointer opacity-100"

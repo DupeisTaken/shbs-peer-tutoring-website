@@ -12,7 +12,7 @@ import {
   stepForCaptureView,
 } from "./screenshots";
 import type { HelpText } from "./types";
-import { validateHelpCallouts } from "~/app/help/screenshot-annotations";
+import { validateHelpCallouts } from "./screenshot-annotations";
 
 function requireBilingual(value: HelpText, context: string) {
   for (const locale of ["en", "zh"] as const) {

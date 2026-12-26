@@ -286,6 +286,11 @@ export async function register() {
       shutdownState.shbsShutdownPromise !== undefined;
     if (isShutdownStarted()) return;
 
+    // Register the root tRPC router dispatch before any non-tRPC route (such as
+    // Auth.js sign-in role bumps) or background worker validates approval payloads.
+    await import("./server/api/root");
+    if (isShutdownStarted()) return;
+
     // Workers stay enabled by default in development so live queues and schedules
     // match production. Developers doing pure UI iteration can explicitly opt out
     // with `SHBS_DISABLE_DEV_WORKERS=1` while keeping PG LISTEN, SSE, and caches alive.

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { normalizeEmailLocale } from "~/lib/email-locale";
 import { TRPCError } from "@trpc/server";
-import type { SessionNotice } from "../../generated/prisma";
+import { Prisma, type SessionNotice } from "../../generated/prisma";
 import { db } from "~/server/db";
 import { afterCommitDatabase, deferUntilCommit } from "~/server/db-scope";
 import { inTransaction, safeErrorMeta, type DomainDb, type TransactionDb } from "~/server/transactions";
@@ -13,7 +13,10 @@ import { findAccountPolicy } from "~/server/policy-acceptance";
 import { portalAccess } from "~/lib/portal-access";
 import { isExtraSourcePlan } from "~/lib/session-planning";
 import { ensureSessionPlanningWindow, lockSessionPlanning, markSessionResponseDelivered, sweepSessionPlanning } from "~/server/session-planning";
-import { SCHEDULING_MAINTENANCE_VERSION } from "./session-planning/maintenance";
+import {
+  sqlPendingSweepExists,
+  sqlSchedulingMetadataClean,
+} from "./session-planning/sql-predicates";
 import { isPgListenerConnected } from "./realtime/notify-bus";
 import {
   recordWorkerNextWake,
@@ -809,105 +812,11 @@ async function probeSessionPlanningWork(now: Date) {
       noticesDue: boolean;
       nextWakeAt: Date | null;
     }[]
-  >`
+  >(Prisma.sql`
     SELECT
       NOT (
-        public.scheduling_verify_maintenance_triggers()
-        AND EXISTS (
-          SELECT 1 FROM public."SchedulingMaintenanceState" s
-          WHERE s.id = 'program'
-            AND s."settlementVersion" = ${SCHEDULING_MAINTENANCE_VERSION}
-            AND NOT s."settlementBatchActive"
-        )
-        AND NOT EXISTS (
-          SELECT 1 FROM public."SchedulingDirtyEvent" e
-          WHERE e."settlementPending"
-        )
-        AND NOT EXISTS (
-          SELECT 1
-          FROM "SessionPlanningRequest" r
-          LEFT JOIN "SessionPlanningOffer" o ON o.id = r."currentOfferId"
-          LEFT JOIN "SessionPlanCohort" c ON c.id = r."cohortId"
-          LEFT JOIN "SessionPlan" p ON p.id = c."planId"
-          WHERE r.status IN ('PENDING', 'SPLIT_REQUESTED')
-            AND (
-              (r.status = 'PENDING' AND (
-                o."cutoffAt" <= ${now}
-                OR o."startsAt" <= ${now}
-                OR c."startsAt" <= ${now}
-                OR (
-                  c.status <> 'SCHEDULED'
-                  AND NOT (
-                    r.kind <> 'CANCEL'
-                    AND (
-                      EXISTS (
-                        SELECT 1 FROM "SessionPlanParticipant" sp
-                        WHERE sp."cohortId" = c.id
-                          AND sp."tutoringPauseSuppressed"
-                      )
-                      OR (
-                        r.kind = 'EXTRA'
-                        AND p."generationKey" LIKE 'extra-source:%'
-                        AND NOT c."sourceInvalidated"
-                      )
-                      OR (
-                        NOT c.rescheduled
-                        AND p.kind = 'REGULAR'
-                        AND (
-                          c."sourceInvalidated"
-                          OR EXISTS (
-                            SELECT 1 FROM "SessionPlanParticipant" sp
-                            WHERE sp."cohortId" = c.id
-                              AND sp."calendarSuppressed"
-                          )
-                        )
-                      )
-                    )
-                  )
-                )
-                OR EXISTS (
-                  SELECT 1 FROM "SessionPlanningResponse" s
-                  WHERE s."offerId" = o.id
-                    AND s.state = 'PENDING'
-                    AND s."deliveredAt" IS NOT NULL
-                    AND s.deadline <= ${now}
-                )
-              ))
-              OR (r.status = 'SPLIT_REQUESTED' AND (
-                c."startsAt" <= ${now}
-                OR (
-                  c.status <> 'SCHEDULED'
-                  AND NOT (
-                    r.kind <> 'CANCEL'
-                    AND (
-                      EXISTS (
-                        SELECT 1 FROM "SessionPlanParticipant" sp
-                        WHERE sp."cohortId" = c.id
-                          AND sp."tutoringPauseSuppressed"
-                      )
-                      OR (
-                        r.kind = 'EXTRA'
-                        AND p."generationKey" LIKE 'extra-source:%'
-                        AND NOT c."sourceInvalidated"
-                      )
-                      OR (
-                        NOT c.rescheduled
-                        AND p.kind = 'REGULAR'
-                        AND (
-                          c."sourceInvalidated"
-                          OR EXISTS (
-                            SELECT 1 FROM "SessionPlanParticipant" sp
-                            WHERE sp."cohortId" = c.id
-                              AND sp."calendarSuppressed"
-                          )
-                        )
-                      )
-                    )
-                  )
-                )
-              ))
-            )
-        )
+        ${sqlSchedulingMetadataClean()}
+        AND NOT ${sqlPendingSweepExists(now)}
       ) AS "sweepNeeded",
       EXISTS (
         SELECT 1 FROM "SessionNotice"
@@ -950,7 +859,7 @@ async function probeSessionPlanningWork(now: Date) {
           FROM "SessionNotice"
           WHERE status IN ('PENDING', 'SENDING') AND "leaseUntil" > ${now}
         )
-      ) AS "nextWakeAt"`;
+      ) AS "nextWakeAt"`);
   return probe ?? null;
 }
 

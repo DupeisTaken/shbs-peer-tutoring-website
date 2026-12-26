@@ -24,15 +24,7 @@ import {
   encodeWithinBudget,
   resolveHelpImageBudget,
 } from "../src/lib/help/image-budget";
-import { layoutHelpCallouts } from "../src/app/help/screenshot-annotations";
 import { directionsSha256 } from "./help-capture-validation";
-import {
-  solveCalloutPlacements,
-  snapClipToCleanBoundaries,
-  type DomObstacle,
-  type PlacedCallout,
-  type Rect,
-} from "./help-capture-layout";
 import type { HelpCaptureDynamicTokens } from "./help-capture-fixtures";
 import {
   DEMO_ACCOUNTS,
@@ -42,8 +34,39 @@ import {
   type DemoAccountKey,
   type PreCaptureStep,
 } from "./help-capture-recipes";
+import {
+  boxIntersectsFrame,
+  boxVisibleFraction,
+  canLayoutCalloutsForDimensions,
+  computeViewportClip,
+  normalizeCalloutBounds,
+  projectedEncodedDimensions,
+  type BoundingBox,
+} from "./help-capture/geometry";
+import {
+  ensureProfileComplete,
+  loadPlaywright,
+  measureFrameCallouts,
+  resolveFocusedClip,
+  runPreCaptureSteps,
+  signIn,
+  solveFrameCalloutPlacements,
+} from "./help-capture/browser";
 
-export { DEMO_ACCOUNTS, accountForAudience, type DemoAccountKey };
+export {
+  DEMO_ACCOUNTS,
+  accountForAudience,
+  boxIntersectsFrame,
+  boxVisibleFraction,
+  canLayoutCalloutsForDimensions,
+  computeViewportClip,
+  ensureProfileComplete,
+  measureFrameCallouts,
+  normalizeCalloutBounds,
+  projectedEncodedDimensions,
+  type BoundingBox,
+  type DemoAccountKey,
+};
 
 export type CaptureRecipe = {
   id: string;
@@ -86,9 +109,7 @@ export function buildCaptureRecipes(limit?: number): CaptureRecipe[] {
       );
       const accountKey = stepOverride?.accountKey ?? defaultAccount.accountKey;
       const role =
-        accountKey === "guest"
-          ? "PUBLIC"
-          : DEMO_ACCOUNTS[accountKey].role;
+        accountKey === "guest" ? "PUBLIC" : DEMO_ACCOUNTS[accountKey].role;
       const anchorSelector = anchorSelectorForRoute(route);
       const cropSelector =
         stepOverride && "cropSelector" in stepOverride
@@ -102,8 +123,7 @@ export function buildCaptureRecipes(limit?: number): CaptureRecipe[] {
         role,
         accountKey,
         cropSelector,
-        readySelector:
-          stepOverride?.readySelector ?? anchorSelector ?? "main",
+        readySelector: stepOverride?.readySelector ?? anchorSelector ?? "main",
         preCapture: stepOverride?.preCapture,
         callouts: stepOverride?.callouts,
       });
@@ -124,768 +144,12 @@ type SharpFactory = (input: Uint8Array) => {
   metadata: () => Promise<{ width?: number; height?: number }>;
 };
 
-type BoundingBox = {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-};
-
-type PlaywrightLocator = {
-  count: () => Promise<number>;
-  first: () => PlaywrightLocator;
-  nth: (index: number) => PlaywrightLocator;
-  locator: (sel: string) => PlaywrightLocator;
-  boundingBox: (opts?: { timeout?: number }) => Promise<BoundingBox | null>;
-  click: (opts?: { timeout?: number }) => Promise<void>;
-  fill?: (value: string, opts?: { timeout?: number }) => Promise<void>;
-  selectOption: (
-    values: string | { index: number },
-    opts?: { timeout?: number },
-  ) => Promise<string[]>;
-  inputValue: (opts?: { timeout?: number }) => Promise<string>;
-  getAttribute?: (
-    name: string,
-    opts?: { timeout?: number },
-  ) => Promise<string | null>;
-  isEnabled?: (opts?: { timeout?: number }) => Promise<boolean>;
-  scrollIntoViewIfNeeded?: (opts?: { timeout?: number }) => Promise<void>;
-  evaluate?: <T, A = undefined>(
-    fn: (el: Element, arg: A) => T,
-    arg?: A,
-  ) => Promise<T>;
-};
-
-type PlaywrightPage = {
-  goto: (url: string, opts?: Record<string, unknown>) => Promise<unknown>;
-  addStyleTag: (opts: { content: string }) => Promise<unknown>;
-  waitForLoadState: (
-    state: string,
-    opts?: Record<string, unknown>,
-  ) => Promise<unknown>;
-  waitForSelector: (
-    sel: string,
-    opts?: Record<string, unknown>,
-  ) => Promise<unknown>;
-  evaluate: <T, A = undefined>(fn: (arg: A) => T, arg?: A) => Promise<T>;
-  locator: (sel: string) => PlaywrightLocator;
-  screenshot: (opts: Record<string, unknown>) => Promise<Buffer>;
-};
-
-type PlaywrightModule = {
-  chromium: {
-    launch: (opts?: Record<string, unknown>) => Promise<{
-      newContext: (opts?: Record<string, unknown>) => Promise<{
-        addCookies: (cookies: Array<Record<string, unknown>>) => Promise<void>;
-        addInitScript: (script: string) => Promise<void>;
-        newPage: () => Promise<PlaywrightPage>;
-        close: () => Promise<void>;
-      }>;
-      close: () => Promise<void>;
-    }>;
-  };
-};
-
 function currentRevision() {
   try {
     return execSync("git rev-parse HEAD", { encoding: "utf8" }).trim();
   } catch {
     return "0".repeat(40);
   }
-}
-
-async function signIn(
-  page: PlaywrightPage,
-  baseUrl: string,
-  account: { identifier: string; password: string },
-) {
-  await page.goto(`${baseUrl}/signin`, { waitUntil: "load" });
-  const outcome = await page.evaluate(
-    async ({ id, pw }: { id: string; pw: string }) => {
-      const csrfRes = await fetch("/api/auth/csrf");
-      if (!csrfRes.ok) {
-        return {
-          ok: false as const,
-          reason: `CSRF endpoint failed with HTTP ${csrfRes.status} (ensure AUTH_TRUST_HOST=true for local next start)`,
-        };
-      }
-      const { csrfToken } = (await csrfRes.json()) as {
-        csrfToken?: string;
-      };
-      if (!csrfToken) {
-        return {
-          ok: false as const,
-          reason: "Missing csrfToken from /api/auth/csrf",
-        };
-      }
-      const body = new URLSearchParams({
-        identifier: id,
-        password: pw,
-        csrfToken,
-        callbackUrl: `${window.location.origin}/`,
-      });
-      const loginRes = await fetch("/api/auth/callback/credentials", {
-        method: "POST",
-        headers: {
-          "content-type": "application/x-www-form-urlencoded",
-          "X-Auth-Return-Redirect": "1",
-        },
-        redirect: "manual",
-        body: body.toString(),
-      });
-      const sessionRes = await fetch("/api/auth/session");
-      const session = sessionRes.ok
-        ? ((await sessionRes.json()) as { user?: { email?: string } } | null)
-        : null;
-      if (!session?.user) {
-        return {
-          ok: false as const,
-          reason: `Credentials login did not establish a session (HTTP ${loginRes.status})`,
-        };
-      }
-      return { ok: true as const };
-    },
-    { id: account.identifier, pw: account.password },
-  );
-  if (!outcome.ok) {
-    throw new Error(
-      `Failed to sign in demo account ${account.identifier}: ${outcome.reason}`,
-    );
-  }
-}
-
-export function boxIntersectsFrame(
-  box: BoundingBox,
-  frameOriginX: number,
-  frameOriginY: number,
-  frameWidth: number,
-  frameHeight: number,
-): boolean {
-  if (
-    ![
-      box.x,
-      box.y,
-      box.width,
-      box.height,
-      frameOriginX,
-      frameOriginY,
-      frameWidth,
-      frameHeight,
-    ].every(Number.isFinite) ||
-    box.width <= 0 ||
-    box.height <= 0 ||
-    frameWidth <= 0 ||
-    frameHeight <= 0
-  ) {
-    return false;
-  }
-  return (
-    box.x + box.width > frameOriginX &&
-    box.x < frameOriginX + frameWidth &&
-    box.y + box.height > frameOriginY &&
-    box.y < frameOriginY + frameHeight
-  );
-}
-
-export function boxVisibleFraction(
-  box: BoundingBox,
-  frame: BoundingBox,
-): number {
-  if (!boxIntersectsFrame(box, frame.x, frame.y, frame.width, frame.height)) {
-    return 0;
-  }
-  const left = Math.max(box.x, frame.x);
-  const top = Math.max(box.y, frame.y);
-  const right = Math.min(box.x + box.width, frame.x + frame.width);
-  const bottom = Math.min(box.y + box.height, frame.y + frame.height);
-  const area = Math.max(0, right - left) * Math.max(0, bottom - top);
-  return area / (box.width * box.height);
-}
-
-/**
- * Compute a strictly viewport-clamped crop rectangle around `box` (plus any
- * visible callout boxes) so `page.screenshot({ clip })` NEVER silently truncates
- * the bitmap below `clip.height` and callout coordinates match the bitmap 1:1.
- */
-export function computeViewportClip(
-  box: BoundingBox,
-  viewport: { width: number; height: number },
-  pad: number,
-  options?: {
-    minWidth?: number;
-    minHeight?: number;
-    extraBoxes?: BoundingBox[];
-  },
-): BoundingBox | undefined {
-  const minW = Math.min(viewport.width, options?.minWidth ?? 640);
-  const minH = Math.min(viewport.height, options?.minHeight ?? 300);
-
-  // Clamp the primary box itself to the visible viewport before expanding.
-  const clampToViewport = (b: BoundingBox): BoundingBox | null => {
-    const left = Math.max(0, b.x);
-    const top = Math.max(0, b.y);
-    const right = Math.min(viewport.width, b.x + b.width);
-    const bottom = Math.min(viewport.height, b.y + b.height);
-    if (right - left < 20 || bottom - top < 20) return null;
-    return { x: left, y: top, width: right - left, height: bottom - top };
-  };
-
-  let union = clampToViewport(box);
-  if (!union) return undefined;
-
-  for (const extra of options?.extraBoxes ?? []) {
-    const clamped = clampToViewport(extra);
-    if (!clamped) continue;
-    const left = Math.min(union.x, clamped.x);
-    const top = Math.min(union.y, clamped.y);
-    const right = Math.max(union.x + union.width, clamped.x + clamped.width);
-    const bottom = Math.max(union.y + union.height, clamped.y + clamped.height);
-    union = { x: left, y: top, width: right - left, height: bottom - top };
-  }
-
-  let targetW = Math.min(
-    viewport.width,
-    Math.max(minW, Math.ceil(union.width + pad * 2)),
-  );
-  let targetH = Math.min(
-    viewport.height,
-    Math.max(minH, Math.ceil(union.height + pad * 2)),
-  );
-
-  // Center horizontal expansion around the union when minWidth widens a narrow card.
-  const centerX = union.x + union.width / 2;
-  const centerY = union.y + union.height / 2;
-  const desiredX =
-    union.width + pad * 2 < targetW
-      ? Math.floor(centerX - targetW / 2)
-      : Math.floor(union.x - pad);
-  const desiredY =
-    union.height + pad * 2 < targetH
-      ? Math.floor(centerY - targetH / 2)
-      : Math.floor(union.y - pad);
-
-  const x = Math.max(0, Math.min(viewport.width - targetW, desiredX));
-  const y = Math.max(0, Math.min(viewport.height - targetH, desiredY));
-  targetW = Math.min(viewport.width - x, targetW);
-  targetH = Math.min(viewport.height - y, targetH);
-
-  if (targetW < 360 || targetH < 240) return undefined;
-  return { x, y, width: targetW, height: targetH };
-}
-
-export function projectedEncodedDimensions(
-  width: number,
-  height: number,
-  maxWidth: number,
-): { width: number; height: number } {
-  if (
-    !Number.isFinite(width) ||
-    !Number.isFinite(height) ||
-    width <= 0 ||
-    height <= 0
-  ) {
-    return { width, height };
-  }
-  if (!Number.isFinite(maxWidth) || maxWidth <= 0 || width <= maxWidth) {
-    return { width: Math.round(width), height: Math.round(height) };
-  }
-  const scale = maxWidth / width;
-  return {
-    width: Math.round(maxWidth),
-    height: Math.max(1, Math.round(height * scale)),
-  };
-}
-
-export function normalizeCalloutBounds(
-  box: BoundingBox,
-  frameOriginX: number,
-  frameOriginY: number,
-  frameWidth: number,
-  frameHeight: number,
-) {
-  const left = Math.max(0, Math.min(0.98, (box.x - frameOriginX) / frameWidth));
-  const top = Math.max(0, Math.min(0.98, (box.y - frameOriginY) / frameHeight));
-  const right = Math.max(
-    left + 0.01,
-    Math.min(1, (box.x + box.width - frameOriginX) / frameWidth),
-  );
-  const bottom = Math.max(
-    top + 0.01,
-    Math.min(1, (box.y + box.height - frameOriginY) / frameHeight),
-  );
-  return {
-    x: Number(left.toFixed(5)),
-    y: Number(top.toFixed(5)),
-    width: Number((right - left).toFixed(5)),
-    height: Number((bottom - top).toFixed(5)),
-  };
-}
-
-async function measureLocatorBox(
-  loc: PlaywrightLocator,
-): Promise<BoundingBox | null> {
-  if ((await loc.count().catch(() => 0)) === 0) {
-    return null;
-  }
-  if (loc.evaluate) {
-    try {
-      const evaluated = await loc.evaluate((el) => {
-        const style = window.getComputedStyle(el);
-        if (
-          style.display === "none" ||
-          style.visibility === "hidden" ||
-          Number(style.opacity) === 0
-        ) {
-          return null;
-        }
-        let target: Element = el;
-        // Expand bare checkboxes/radios to their enclosing <label> so the highlight
-        // wraps both control and label text instead of colliding with its first letter.
-        if (
-          el instanceof HTMLInputElement &&
-          (el.type === "checkbox" || el.type === "radio")
-        ) {
-          const label = el.closest("label");
-          if (label) {
-            const lr = label.getBoundingClientRect();
-            if (lr.width >= 20 && lr.width <= 460 && lr.height >= 14 && lr.height <= 96) {
-              target = label;
-            }
-          }
-        }
-        const rect = target.getBoundingClientRect();
-        if (rect.width < 2 || rect.height < 2) return null;
-
-        let left = rect.left;
-        let top = rect.top;
-        let right = rect.right;
-        let bottom = rect.bottom;
-
-        // Clip to any enclosing open <dialog> or scrollable container so highlights
-        // never spill outside a modal onto the dimmed backdrop.
-        let parent: Element | null = target.parentElement;
-        while (parent && parent !== document.body && parent !== document.documentElement) {
-          const ps = window.getComputedStyle(parent);
-          const clipsY =
-            ps.overflowY === "auto" ||
-            ps.overflowY === "scroll" ||
-            ps.overflowY === "hidden" ||
-            ps.overflowY === "clip";
-          const clipsX =
-            ps.overflowX === "auto" ||
-            ps.overflowX === "scroll" ||
-            ps.overflowX === "hidden" ||
-            ps.overflowX === "clip";
-          if (clipsY || clipsX || parent.tagName === "DIALOG") {
-            const pr = parent.getBoundingClientRect();
-            if (pr.width > 0 && pr.height > 0) {
-              if (clipsX || parent.tagName === "DIALOG") {
-                left = Math.max(left, pr.left);
-                right = Math.min(right, pr.right);
-              }
-              if (clipsY || parent.tagName === "DIALOG") {
-                top = Math.max(top, pr.top);
-                bottom = Math.min(bottom, pr.bottom);
-              }
-            }
-          }
-          parent = parent.parentElement;
-        }
-        if (right - left < 4 || bottom - top < 4) return null;
-        return { x: left, y: top, width: right - left, height: bottom - top };
-      });
-      if (evaluated) return evaluated;
-    } catch {
-      // Fall through to boundingBox fallback.
-    }
-  }
-  return loc.boundingBox({ timeout: 500 }).catch(() => null);
-}
-
-async function collectViewportGeometry(page: PlaywrightPage): Promise<{
-  stickyHeaderBottom: number;
-  textRects: Rect[];
-  obstacles: DomObstacle[];
-}> {
-  return page.evaluate(() => {
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    let stickyHeaderBottom = 0;
-
-    const openDialog =
-      document.querySelector("dialog[open]") ??
-      document.querySelector('[role="dialog"][aria-modal="true"]');
-    const root: Node = openDialog ?? document.body;
-
-    if (!openDialog) {
-      for (const el of document.querySelectorAll(
-        "header[data-sticky-header], header, nav",
-      )) {
-        const s = window.getComputedStyle(el);
-        if (s.position !== "sticky" && s.position !== "fixed") continue;
-        if (s.display === "none" || s.visibility === "hidden") continue;
-        const r = el.getBoundingClientRect();
-        if (r.top <= 4 && r.bottom > 20 && r.bottom < 140 && r.width > vw * 0.5) {
-          stickyHeaderBottom = Math.max(stickyHeaderBottom, r.bottom);
-        }
-      }
-    }
-
-    const textRects: Array<{ x: number; y: number; width: number; height: number }> = [];
-    const obstacles: Array<{
-      x: number;
-      y: number;
-      width: number;
-      height: number;
-      kind: "text" | "control";
-    }> = [];
-
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-    const range = document.createRange();
-    let node: Node | null;
-    while ((node = walker.nextNode())) {
-      if (!node.nodeValue?.trim()) continue;
-      const parent = node.parentElement;
-      if (!parent) continue;
-      const ps = window.getComputedStyle(parent);
-      if (
-        ps.display === "none" ||
-        ps.visibility === "hidden" ||
-        Number(ps.opacity) === 0
-      ) {
-        continue;
-      }
-      const pr = parent.getBoundingClientRect();
-      if (pr.width <= 1 && pr.height <= 1 && ps.overflow === "hidden") {
-        continue;
-      }
-      try {
-        range.selectNodeContents(node);
-        for (const r of range.getClientRects()) {
-          if (r.width < 2 || r.height < 6 || r.height > 110) continue;
-          if (r.right <= 0 || r.left >= vw || r.bottom <= 0 || r.top >= vh) {
-            continue;
-          }
-          const rect = { x: r.left, y: r.top, width: r.width, height: r.height };
-          textRects.push(rect);
-          obstacles.push({ ...rect, kind: "text" });
-        }
-      } catch {
-        // Ignore detached or non-selectable text nodes.
-      }
-    }
-
-    const scopeEl = openDialog ?? document;
-    for (const el of scopeEl.querySelectorAll(
-      'button, a, input, select, textarea, [role="tab"], [role="button"], [role="switch"], svg, img',
-    )) {
-      const es = window.getComputedStyle(el);
-      if (
-        es.display === "none" ||
-        es.visibility === "hidden" ||
-        Number(es.opacity) === 0
-      ) {
-        continue;
-      }
-      const r = el.getBoundingClientRect();
-      if (r.width <= 1 && r.height <= 1 && es.overflow === "hidden") continue;
-      if (r.width < 6 || r.height < 6) continue;
-      if (r.width > vw * 0.72 && r.height > vh * 0.45) continue;
-      if (r.right <= 0 || r.left >= vw || r.bottom <= 0 || r.top >= vh) {
-        continue;
-      }
-      obstacles.push({
-        x: r.left,
-        y: r.top,
-        width: r.width,
-        height: r.height,
-        kind: "control",
-      });
-    }
-
-    return { stickyHeaderBottom, textRects, obstacles };
-  });
-}
-
-export async function measureFrameCallouts(
-  page: Pick<PlaywrightPage, "locator">,
-  recipe: Pick<CaptureRecipe, "callouts">,
-  _stepTitle: { en: string; zh: string },
-  frame: BoundingBox,
-): Promise<PlacedCallout[]> {
-  if (!recipe.callouts?.length) {
-    return [];
-  }
-  const result: PlacedCallout[] = [];
-  for (const calloutDef of recipe.callouts) {
-    const box = await measureLocatorBox(page.locator(calloutDef.selector).first());
-    if (box && boxVisibleFraction(box, frame) >= 0.35) {
-      result.push({
-        bounds: normalizeCalloutBounds(
-          box,
-          frame.x,
-          frame.y,
-          frame.width,
-          frame.height,
-        ),
-        label: calloutDef.label,
-      });
-    }
-  }
-  return result;
-}
-
-export function canLayoutCalloutsForDimensions(
-  step: (typeof helpArticles)[number]["steps"][number],
-  params: {
-    id: string;
-    route: string;
-    locale: HelpLocale;
-    role: string;
-    width: number;
-    height: number;
-    clip?: BoundingBox;
-    callouts: PlacedCallout[];
-  },
-): boolean {
-  const probe = {
-    id: params.id,
-    file: `${params.id}.${params.locale}.jpg`,
-    route: params.route,
-    locale: params.locale,
-    capturedAt: new Date().toISOString(),
-    viewport: { width: params.width, height: params.height },
-    captureMode: params.clip ? ("cropped" as const) : ("viewport" as const),
-    ...(params.clip ? { crop: params.clip } : {}),
-    role: params.role,
-    sha256: "0".repeat(64),
-    callouts: params.callouts,
-  };
-  try {
-    layoutHelpCallouts(step, probe, "en");
-    layoutHelpCallouts(step, probe, "zh");
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/** Execute read-only UI preparation actions (tab clicks, disclosures, read-only dialogs, scrolls). */
-async function runPreCaptureSteps(
-  page: PlaywrightPage,
-  steps: PreCaptureStep[] | undefined,
-  recipeId: string,
-) {
-  if (!steps?.length) return;
-  for (const action of steps) {
-    try {
-      const loc = page.locator(action.selector).first();
-      if (action.kind === "waitFor") {
-        await page.waitForSelector(action.selector, { timeout: 5_000 });
-        await page
-          .waitForLoadState("networkidle", { timeout: 1_500 })
-          .catch(() => undefined);
-        continue;
-      }
-      if (action.kind === "scrollIntoView") {
-        const count = await loc.count();
-        if (count === 0) {
-          if (!action.optional) {
-            console.warn(
-              `[preCapture:${recipeId}] scrollIntoView missing: ${action.selector}`,
-            );
-          }
-          continue;
-        }
-        if (loc.evaluate) {
-          await loc.evaluate((el, block: "start" | "center" | "end") => {
-            el.scrollIntoView({ behavior: "instant", block });
-            const dialog = el.closest("dialog[open]");
-            if (dialog) {
-              if (block === "end") {
-                dialog.scrollTop = dialog.scrollHeight;
-                return;
-              }
-              const sticky = dialog.querySelector(".sticky");
-              const stickyBottom = sticky
-                ? sticky.getBoundingClientRect().bottom
-                : dialog.getBoundingClientRect().top;
-              const rect = el.getBoundingClientRect();
-              if (block === "start" && rect.top < stickyBottom + 12) {
-                dialog.scrollTop -= stickyBottom + 16 - rect.top;
-              }
-              return;
-            }
-            // Clear any fixed/sticky top header on either scrollable main or window.
-            if (block === "start") {
-              const rect = el.getBoundingClientRect();
-              let headerBottom = 0;
-              for (const h of document.querySelectorAll("header, nav")) {
-                const s = window.getComputedStyle(h);
-                if (s.position !== "sticky" && s.position !== "fixed") continue;
-                const hr = h.getBoundingClientRect();
-                if (hr.top <= 4 && hr.bottom > 20 && hr.bottom < 140) {
-                  headerBottom = Math.max(headerBottom, hr.bottom);
-                }
-              }
-              if (headerBottom > 0 && rect.top < headerBottom + 12) {
-                const scrollParent = el.closest("main#admin-content");
-                if (
-                  scrollParent &&
-                  scrollParent.scrollHeight > scrollParent.clientHeight + 4
-                ) {
-                  scrollParent.scrollTop -= headerBottom + 18 - rect.top;
-                } else {
-                  window.scrollBy(0, -(headerBottom + 18 - rect.top));
-                }
-              }
-            }
-          }, action.block ?? "start");
-        } else if (loc.scrollIntoViewIfNeeded) {
-          await loc.scrollIntoViewIfNeeded({ timeout: 3_000 });
-        }
-        continue;
-      }
-      if (action.kind === "click") {
-        const count = await loc.count();
-        if (count === 0) {
-          if (!action.optional) {
-            console.warn(
-              `[preCapture:${recipeId}] click target missing: ${action.selector}`,
-            );
-          }
-          continue;
-        }
-        if (action.ifNotSelected && loc.getAttribute) {
-          const selected = await loc
-            .getAttribute("aria-selected", { timeout: 1_000 })
-            .catch(() => null);
-          if (selected === "true") {
-            if (action.waitFor) {
-              await page
-                .waitForSelector(action.waitFor, { timeout: 4_000 })
-                .catch(() => undefined);
-            }
-            continue;
-          }
-        }
-        await loc.click({ timeout: 4_000 });
-        if (action.waitFor) {
-          await page.waitForSelector(action.waitFor, { timeout: 5_000 });
-        }
-        await page
-          .waitForLoadState("networkidle", { timeout: 1_500 })
-          .catch(() => undefined);
-        continue;
-      }
-      if (action.kind === "fill") {
-        const count = await loc.count();
-        if (count > 0 && loc.fill) {
-          await loc.fill(action.value, { timeout: 4_000 });
-          await page
-            .waitForLoadState("networkidle", { timeout: 1_500 })
-            .catch(() => undefined);
-        }
-        continue;
-      }
-      if (action.kind === "select") {
-        const count = await loc.count();
-        if (count > 0) {
-          await loc.selectOption(action.value, { timeout: 4_000 });
-          await page
-            .waitForLoadState("networkidle", { timeout: 2_000 })
-            .catch(() => undefined);
-        }
-        continue;
-      }
-      if (action.kind === "selectFirstOption") {
-        const count = await loc.count();
-        if (count > 0) {
-          const enabled =
-            action.ifEnabled && loc.isEnabled
-              ? await loc.isEnabled({ timeout: 1_000 }).catch(() => false)
-              : true;
-          if (enabled) {
-            await loc.selectOption({ index: 1 }, { timeout: 3_000 });
-          }
-        }
-      }
-    } catch (error) {
-      if (!action.optional) {
-        console.warn(
-          `[preCapture:${recipeId}] ${action.kind} (${action.selector}) failed: ${error instanceof Error ? error.message : String(error)}`,
-        );
-      }
-    }
-  }
-}
-
-/** Complete the mandatory ProfileCompletionGate dialog once on the disposable
- * demo DB so signed-in demo accounts render clean workspaces without blocking modals. */
-export async function ensureProfileComplete(
-  page: PlaywrightPage,
-  baseUrl: string,
-  accountKey: string,
-) {
-  await page.goto(`${baseUrl}/my-account`, {
-    waitUntil: "load",
-    timeout: 20_000,
-  });
-  await page
-    .waitForLoadState("networkidle", { timeout: 4_000 })
-    .catch(() => undefined);
-
-  await page
-    .waitForSelector("dialog[open]", { timeout: 1_500 })
-    .catch(() => undefined);
-  const dialogCount = await page.locator("dialog[open]").count();
-  if (dialogCount === 0) return;
-
-  // Fill any required <select> that still has an empty placeholder selected (e.g., Reported Grade).
-  const selects = page.locator("dialog[open] select");
-  const selectCount = await selects.count();
-  for (let i = 0; i < selectCount; i++) {
-    const sel = selects.nth(i);
-    const current = await sel.inputValue({ timeout: 1_000 }).catch(() => "ok");
-    if (!current) {
-      await sel.selectOption({ index: 1 }, { timeout: 2_000 });
-    }
-  }
-
-  // In each choice group / section with ChoiceButtons (e.g., Preferred Sessions, Availability),
-  // pick a non-zero option if nothing is pressed yet. Scope through sections.nth(i)
-  // rather than per-parent CSS :nth-of-type() so nested wrapper elements still match.
-  const sections = page.locator("dialog[open] section");
-  const sectionCount = await sections.count();
-  for (let i = 0; i < sectionCount; i++) {
-    const section = sections.nth(i);
-    const pressed = await section
-      .locator('button[aria-pressed="true"]')
-      .count();
-    if (pressed > 0) continue;
-    const choices = section.locator('button[aria-pressed="false"]');
-    const choiceCount = await choices.count();
-    if (choiceCount > 0) {
-      // Prefer index 2 ("2" sessions) when available, otherwise the first option.
-      await choices
-        .nth(choiceCount >= 3 ? 2 : 0)
-        .click({ timeout: 2_000 });
-    }
-  }
-
-  await page.locator("dialog[open] button.btn-primary").first().click({
-    timeout: 2_000,
-  });
-  await page
-    .waitForSelector("dialog[open]", { state: "detached", timeout: 15_000 })
-    .catch(() => {
-      throw new Error(
-        `ProfileCompletionGate remained open for demo account '${accountKey}' after submitting required details`,
-      );
-    });
-  await page
-    .waitForLoadState("networkidle", { timeout: 3_000 })
-    .catch(() => undefined);
 }
 
 async function run() {
@@ -937,31 +201,7 @@ async function run() {
   const require = createRequire(import.meta.url);
   const nextRequire = createRequire(require.resolve("next/package.json"));
   const sharp = nextRequire("sharp") as SharpFactory;
-
-  let playwright: PlaywrightModule | undefined;
-  const playwrightPkg = "playwright";
-  try {
-    playwright = (await import(playwrightPkg)) as PlaywrightModule;
-  } catch {
-    for (const dir of (process.env.NODE_PATH ?? "")
-      .split(path.delimiter)
-      .filter(Boolean)) {
-      try {
-        const externalRequire = createRequire(
-          path.join(path.resolve(dir), "_"),
-        );
-        playwright = externalRequire(playwrightPkg) as PlaywrightModule;
-        break;
-      } catch {
-        // Continue checking remaining NODE_PATH entries.
-      }
-    }
-  }
-  if (!playwright) {
-    throw new Error(
-      "Playwright is required to capture screenshots. Run inside `.github/workflows/help-assets.yml` or install Playwright into an isolated prefix and pass `NODE_PATH=<prefix>/node_modules`.",
-    );
-  }
+  const playwright = await loadPlaywright();
 
   let recipes = buildCaptureRecipes(
     limit && Number.isSafeInteger(limit) && limit > 0 ? limit : undefined,
@@ -1099,111 +339,15 @@ async function run() {
                 }),
             );
 
-            let clip: BoundingBox | undefined;
-            if (cropMode === "focused" && recipe.cropSelector !== null) {
-              const candidates = [
-                ...(recipe.cropSelector ? [recipe.cropSelector] : []),
-                "main",
-              ];
-              for (const selector of candidates) {
-                const loc = page.locator(selector).first();
-                let box = await loc
-                  .boundingBox({ timeout: 500 })
-                  .catch(() => null);
-                // If target crop element is scrolled out of view, scroll it into view
-                // (except dialogs which are top-layer centered) and re-measure.
-                if (
-                  box &&
-                  selector !== "main" &&
-                  !selector.includes("dialog[open]") &&
-                  (box.y < 0 || box.y + Math.min(box.height, 400) > viewport.height)
-                ) {
-                  if (loc.evaluate) {
-                    await loc
-                      .evaluate((el) => {
-                        el.scrollIntoView({
-                          behavior: "instant",
-                          block: "start",
-                        });
-                        const rect = el.getBoundingClientRect();
-                        let headerBottom = 0;
-                        for (const h of document.querySelectorAll("header, nav")) {
-                          const s = window.getComputedStyle(h);
-                          if (s.position !== "sticky" && s.position !== "fixed") continue;
-                          const hr = h.getBoundingClientRect();
-                          if (hr.top <= 4 && hr.bottom > 20 && hr.bottom < 140) {
-                            headerBottom = Math.max(headerBottom, hr.bottom);
-                          }
-                        }
-                        if (headerBottom > 0 && rect.top < headerBottom + 12) {
-                          const scrollParent = el.closest("main#admin-content");
-                          if (
-                            scrollParent &&
-                            scrollParent.scrollHeight > scrollParent.clientHeight + 4
-                          ) {
-                            scrollParent.scrollTop -= headerBottom + 18 - rect.top;
-                          } else {
-                            window.scrollBy(0, -(headerBottom + 18 - rect.top));
-                          }
-                        }
-                      })
-                      .catch(() => undefined);
-                    await page.evaluate(
-                      () =>
-                        new Promise<void>((resolve) =>
-                          requestAnimationFrame(() =>
-                            requestAnimationFrame(() => resolve()),
-                          ),
-                        ),
-                    );
-                    box = await loc
-                      .boundingBox({ timeout: 500 })
-                      .catch(() => null);
-                  }
-                }
-                if (box && box.width >= 40 && box.height >= 40) {
-                  // Collect visible callout boxes so the crop cleanly encloses them.
-                  const visibleCalloutBoxes: BoundingBox[] = [];
-                  for (const c of recipe.callouts ?? []) {
-                    const cb = await page
-                      .locator(c.selector)
-                      .first()
-                      .boundingBox({ timeout: 250 })
-                      .catch(() => null);
-                    if (
-                      cb &&
-                      boxVisibleFraction(cb, {
-                        x: 0,
-                        y: 0,
-                        width: viewport.width,
-                        height: viewport.height,
-                      }) >= 0.4
-                    ) {
-                      visibleCalloutBoxes.push(cb);
-                    }
-                  }
-                  const computed = computeViewportClip(
-                    box,
+            let clip: BoundingBox | undefined =
+              cropMode === "focused"
+                ? await resolveFocusedClip(page, {
+                    cropSelector: recipe.cropSelector,
+                    callouts: recipe.callouts,
                     viewport,
-                    budget.cropPaddingPx,
-                    { extraBoxes: visibleCalloutBoxes },
-                  );
-                  if (computed) {
-                    const geom = await collectViewportGeometry(page);
-                    clip = snapClipToCleanBoundaries(
-                      computed,
-                      viewport,
-                      geom.stickyHeaderBottom,
-                      geom.textRects,
-                      visibleCalloutBoxes.length > 0
-                        ? visibleCalloutBoxes
-                        : [box],
-                    );
-                    break;
-                  }
-                }
-              }
-            }
+                    cropPaddingPx: budget.cropPaddingPx,
+                  })
+                : undefined;
 
             const captureAndEncode = async (
               activeClip: BoundingBox | undefined,
@@ -1245,9 +389,7 @@ async function run() {
             // If a cropped frame missed configured callouts that DO exist in the full
             // viewport, widen to full viewport so configured callouts are not lost.
             const expectedCount = recipe.callouts?.length ?? 0;
-            const matchedConfigured = (
-              list: typeof measuredCallouts,
-            ): number =>
+            const matchedConfigured = (list: typeof measuredCallouts): number =>
               list.filter((c) =>
                 (recipe.callouts ?? []).some(
                   (spec) =>
@@ -1256,7 +398,11 @@ async function run() {
                 ),
               ).length;
 
-            if (clip && expectedCount > 0 && matchedConfigured(measuredCallouts) === 0) {
+            if (
+              clip &&
+              expectedCount > 0 &&
+              matchedConfigured(measuredCallouts) === 0
+            ) {
               const fullCallouts = await measureFrameCallouts(
                 page,
                 recipe,
@@ -1336,12 +482,17 @@ async function run() {
               encoded = await captureAndEncode(undefined);
             }
 
-            if (expectedCount > 0 && matchedConfigured(measuredCallouts) < expectedCount) {
+            if (
+              expectedCount > 0 &&
+              matchedConfigured(measuredCallouts) < expectedCount
+            ) {
               const matched = matchedConfigured(measuredCallouts);
               const missingDetails: string[] = [];
               for (const spec of recipe.callouts ?? []) {
                 const found = measuredCallouts.some(
-                  (c) => c.label.en === spec.label.en && c.label.zh === spec.label.zh,
+                  (c) =>
+                    c.label.en === spec.label.en &&
+                    c.label.zh === spec.label.zh,
                 );
                 if (!found) {
                   const box = await page
@@ -1362,84 +513,17 @@ async function run() {
             const { bytes, quality, encodedWidth, encodedHeight } = encoded;
 
             // Solve DOM-aware non-overlapping labelPosition & badgePosition in final encoded pixels.
-            if (measuredCallouts.length > 0) {
-              const finalFrame: BoundingBox = clip ?? {
-                x: 0,
-                y: 0,
-                width: viewport.width,
-                height: viewport.height,
-              };
-              const scaleX = encodedWidth / finalFrame.width;
-              const scaleY = encodedHeight / finalFrame.height;
-              const geom = await collectViewportGeometry(page);
-              const frameObstacles: DomObstacle[] = [];
-              for (const obs of geom.obstacles) {
-                if (
-                  !boxIntersectsFrame(
-                    obs,
-                    finalFrame.x,
-                    finalFrame.y,
-                    finalFrame.width,
-                    finalFrame.height,
-                  )
-                ) {
-                  continue;
-                }
-                const ox = Math.max(finalFrame.x, obs.x) - finalFrame.x;
-                const oy = Math.max(finalFrame.y, obs.y) - finalFrame.y;
-                const or =
-                  Math.min(finalFrame.x + finalFrame.width, obs.x + obs.width) -
-                  finalFrame.x;
-                const ob =
-                  Math.min(
-                    finalFrame.y + finalFrame.height,
-                    obs.y + obs.height,
-                  ) - finalFrame.y;
-                if (or - ox >= 2 && ob - oy >= 2) {
-                  frameObstacles.push({
-                    x: ox * scaleX,
-                    y: oy * scaleY,
-                    width: (or - ox) * scaleX,
-                    height: (ob - oy) * scaleY,
-                    kind: obs.kind,
-                  });
-                }
-              }
-              const stickyInFramePx =
-                geom.stickyHeaderBottom > finalFrame.y
-                  ? (geom.stickyHeaderBottom - finalFrame.y) * scaleY
-                  : 0;
-
-              const solved = solveCalloutPlacements({
-                callouts: measuredCallouts,
-                locale,
-                frameWidth: encodedWidth,
-                frameHeight: encodedHeight,
-                obstacles: frameObstacles,
-                stickyHeaderHeightPx: stickyInFramePx,
-              });
-
-              const validatePlaced = (cand: PlacedCallout[]) =>
-                canLayoutCalloutsForDimensions(step, {
-                  id: recipe.id,
-                  route: recipe.route,
-                  locale,
-                  role: recipe.role,
-                  width: encodedWidth,
-                  height: encodedHeight,
-                  clip,
-                  callouts: cand,
-                });
-
-              if (validatePlaced(solved)) {
-                measuredCallouts = solved;
-              } else {
-                const labelsOnly = solved.map(({ badgePosition: _b, ...rest }) => rest);
-                if (validatePlaced(labelsOnly)) {
-                  measuredCallouts = labelsOnly;
-                }
-              }
-            }
+            measuredCallouts = await solveFrameCalloutPlacements(page, step, {
+              id: recipe.id,
+              route: recipe.route,
+              locale,
+              role: recipe.role,
+              viewport,
+              clip,
+              encodedWidth,
+              encodedHeight,
+              callouts: measuredCallouts,
+            });
             if (clip) {
               const expectedDims = projectedEncodedDimensions(
                 clip.width,

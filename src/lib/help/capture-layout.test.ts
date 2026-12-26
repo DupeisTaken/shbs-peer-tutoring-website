@@ -4,7 +4,7 @@ import {
   solveCalloutPlacements,
   type DomObstacle,
 } from "../../../scripts/help-capture-layout";
-import { layoutHelpCallouts } from "~/app/help/screenshot-annotations";
+import { layoutHelpCallouts } from "./screenshot-annotations";
 import type { HelpScreenshot } from "./screenshots";
 import type { HelpStep } from "./types";
 

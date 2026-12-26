@@ -11,8 +11,6 @@ export function hmToMin(hhmm: string): number {
   return (h ?? 0) * 60 + (m ?? 0);
 }
 
-export const DAY_NAMES = ["", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-
 /** Display a stored ISO weekday without interpreting it as an appointment date.
  * The fixed Monday/UTC reference prevents locale or time-zone changes from
  * shifting the numeric day; program-zone clocks and scheduling stay untouched. */

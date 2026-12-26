@@ -7,9 +7,10 @@ import {
 import {
   normalizeMissingPolicies,
   normalizeMissingProfileFields,
-} from "~/lib/account-requirements-reminder";
+} from "./account-requirements-reminder";
 import type { PolicySlug } from "~/lib/policy-evidence";
 import type { RequiredProfileField } from "~/lib/profile-completion";
+import { formatEmailSentLine } from "./copy-primitives";
 import type { EmailPresentation } from "./template";
 
 const FIELD_LABELS: Record<RequiredProfileField, { en: string; zh: string }> = {
@@ -99,16 +100,7 @@ export function accountRequirementsEmailCopy(input: {
     sections.push(`${heading}\n${list}`);
   }
 
-  const time = new Intl.DateTimeFormat(locale, {
-    dateStyle: "long",
-    timeStyle: "short",
-    timeZone: input.timeZone,
-  }).format(input.createdAt);
-
-  const issued = emailText(locale, {
-    en: `Sent: ${time} (${input.timeZone})`,
-    zh: `发送时间：${time}（${input.timeZone}）`,
-  });
+  const issued = formatEmailSentLine(input.createdAt, input.timeZone, locale);
 
   const footer = emailText(locale, {
     en: "This weekly reminder is sent every Monday at 12:00 PM to active members whose required account information or policy confirmations are incomplete. It stops automatically once completed.",

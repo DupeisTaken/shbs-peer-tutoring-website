@@ -51,6 +51,11 @@ vi.mock("~/server/request-invalidity", () => ({
   lockStudentRequestReview: mocks.lockStudentRequestReview,
   assertRequestProcessable: vi.fn(() => undefined),
 }));
+vi.mock("~/server/request-review", () => ({
+  lockApplicationReview: mocks.lockApplicationReview,
+  lockStudentRequestReview: mocks.lockStudentRequestReview,
+  assertRequestProcessable: vi.fn(() => undefined),
+}));
 vi.mock("~/server/student-request-execution", () => ({
   lockStudentRequestExecution: mocks.lockStudentRequestExecution,
 }));

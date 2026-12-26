@@ -33,7 +33,12 @@ const mocks = vi.hoisted(() => {
     ...navigation,
     enabled: true,
     applicationsFetching: false,
-    applicationsError: null as null | { message: string },
+    applicationsError: null as null | {
+      message: string;
+      data?: { code?: string };
+    },
+    deleted: false,
+    noHistory: false,
     history: vi.fn(),
     identity: vi.fn(),
     invalidate: vi.fn(),
@@ -177,9 +182,11 @@ vi.mock("~/trpc/react", () => ({
           isFetching: mocks.applicationsFetching,
           isSuccess: !mocks.applicationsError,
           error: mocks.applicationsError,
-          data: mocks.minimized
-            ? projectManagementRead("admin.tutorApplications", [applicationRow])
-            : [
+          data: mocks.deleted
+            ? []
+            : mocks.minimized
+              ? projectManagementRead("admin.tutorApplications", [applicationRow])
+              : [
                 {
                   id: "candidate",
                   isInvalid: mocks.invalid,
@@ -230,43 +237,50 @@ vi.mock("~/trpc/react", () => ({
                         },
                       ]
                     : [],
-                  interviewers: mocks.interview
-                    ? mocks.interviewPanel.map((id) => ({
-                        isHead: id === "chair",
-                        attended: false,
-                        tutor: { id, englishName: id },
-                      }))
-                    : mocks.additional
-                      ? []
-                      : [
-                          {
-                            isHead: true,
-                            tutor: { id: "chair", englishName: "Panel Chair" },
+                  interviewers: mocks.noHistory
+                    ? []
+                    : mocks.interview
+                      ? mocks.interviewPanel.map((id) => ({
+                          isHead: id === "chair",
+                          attended: false,
+                          tutor: { id, englishName: id },
+                        }))
+                      : mocks.additional
+                        ? []
+                        : [
+                            {
+                              isHead: true,
+                              tutor: { id: "chair", englishName: "Panel Chair" },
+                            },
+                          ],
+                  votes: mocks.noHistory
+                    ? []
+                    : mocks.interview
+                      ? mocks.interviewVotes.map((accept, index) => ({
+                          accept,
+                          comment: "Reviewed",
+                          tutor: {
+                            englishName:
+                              mocks.interviewPanel[index] ?? "Panelist",
                           },
-                        ],
-                  votes: mocks.interview
-                    ? mocks.interviewVotes.map((accept, index) => ({
-                        accept,
-                        comment: "Reviewed",
-                        tutor: {
-                          englishName:
-                            mocks.interviewPanel[index] ?? "Panelist",
-                        },
-                      }))
-                    : mocks.additional
-                      ? []
-                      : [
-                          {
-                            accept: true,
-                            comment: "Preserved vote",
-                            tutor: { englishName: "Panel Chair" },
-                          },
-                        ],
-                  decisionComment: mocks.additional
-                    ? null
-                    : "Preserved decision",
+                        }))
+                      : mocks.additional
+                        ? []
+                        : [
+                            {
+                              accept: true,
+                              comment: "Preserved vote",
+                              tutor: { englishName: "Panel Chair" },
+                            },
+                          ],
+                  decisionComment:
+                    mocks.noHistory || mocks.additional
+                      ? null
+                      : "Preserved decision",
                   decidedByTutor:
-                    mocks.additional || mocks.appStatus === "PENDING"
+                    mocks.noHistory ||
+                    mocks.additional ||
+                    mocks.appStatus === "PENDING"
                       ? null
                       : { englishName: "Panel Chair" },
                 },
@@ -308,6 +322,8 @@ beforeEach(() => {
   sessionStorage.clear();
   mocks.applicationsFetching = false;
   mocks.applicationsError = null;
+  mocks.deleted = false;
+  mocks.noHistory = false;
   mocks.success = undefined;
   mocks.invalidate.mockResolvedValue(undefined);
   mocks.invalidateApplications.mockResolvedValue(undefined);
@@ -1379,3 +1395,169 @@ it("panel save uses single primary fetch with all-settled refresh boundary even 
   expect(mocks.fetchApplications).toHaveBeenCalledTimes(2);
   expect(mocks.assignInterviewers).toHaveBeenCalledOnce();
 });
+
+it.each(["accept", "delete"] as const)(
+  "keeps the hoisted review dialog alive for refresh retry and restores focus when %s hides the filtered row",
+  async (action) => {
+    let now = 100;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    Object.defineProperty(HTMLDialogElement.prototype, "showModal", {
+      configurable: true,
+      value: function (this: HTMLDialogElement) {
+        this.setAttribute("open", "");
+      },
+    });
+    Object.defineProperty(HTMLDialogElement.prototype, "close", {
+      configurable: true,
+      value: function (this: HTMLDialogElement) {
+        this.removeAttribute("open");
+      },
+    });
+    mocks.appStatus = "PENDING";
+    mocks.promotedTutorId = null;
+    mocks.setupTutorId = null;
+    mocks.interview = false;
+    mocks.additional = false;
+    mocks.enabled = false;
+    mocks.noHistory = true;
+    mocks.setStatus.mockResolvedValue({ ok: true });
+    mocks.deleteApp.mockResolvedValue({ ok: true });
+
+    const view = render(content());
+    fireEvent.change(
+      screen.getByRole("combobox", {
+        name: en.admin.applications.filters.status,
+      }),
+      {
+        target: { value: "PENDING" },
+      },
+    );
+
+    const triggerName =
+      action === "accept"
+        ? en.admin.applications.accept
+        : en.admin.applications.delete;
+    const trigger = screen.getByRole("button", { name: triggerName });
+    trigger.focus();
+    fireEvent.click(trigger);
+
+    const expectedTitle =
+      action === "accept"
+        ? en.admin.interventions.confirmAcceptAppTitle
+        : en.admin.applications.delete;
+    const dialog = screen.getByRole("dialog", { name: expectedTitle });
+
+    act(() => {
+      now += 3_000;
+      fireEvent.focus(window);
+    });
+    fireEvent.change(within(dialog).getByRole("textbox"), {
+      target: { value: "Verified screening update" },
+    });
+
+    // Primary refresh updates/removes the row out of the active PENDING filter
+    // while a sibling refresh fails. The page-level review host must survive.
+    mocks.invalidateApplications.mockImplementationOnce(async () => {
+      if (action === "accept") mocks.appStatus = "ACCEPTED";
+      else mocks.deleted = true;
+      view.rerender(content());
+    });
+    mocks.invalidateOptions.mockRejectedValueOnce(
+      new Error("Sibling refresh failed"),
+    );
+
+    const confirmName =
+      action === "accept" ? en.admin.applications.accept : en.common.delete;
+    fireEvent.click(within(dialog).getByRole("button", { name: confirmName }));
+
+    await waitFor(() =>
+      expect(
+        within(dialog).getByText(en.actionReview.refreshFailed),
+      ).toBeTruthy(),
+    );
+    expect(screen.queryByRole("button", { name: /Candidate One/ })).toBeNull();
+    expect(screen.getByRole("dialog", { name: expectedTitle })).toBe(dialog);
+
+    // Retrying refresh performs reads only without repeating the committed mutation.
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: en.actionReview.retry }),
+    );
+    await waitFor(() =>
+      expect(within(dialog).getByText(en.actionReview.applied)).toBeTruthy(),
+    );
+    if (action === "accept") {
+      expect(mocks.setStatus).toHaveBeenCalledExactlyOnceWith({
+        id: "candidate",
+        status: "ACCEPTED",
+        expectedUpdatedAt: new Date("2026-09-01"),
+        reason: "Verified screening update",
+      });
+    } else {
+      expect(mocks.deleteApp).toHaveBeenCalledExactlyOnceWith({
+        id: "candidate",
+        reason: "Verified screening update",
+      });
+    }
+
+    // Closing after the opener card unmounted falls back to the applications heading.
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: en.actionReview.close }),
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(
+      screen.getByRole("heading", { name: en.admin.applications.title }),
+    );
+    vi.restoreAllMocks();
+  },
+);
+
+it.each(["denied", "readOnly"] as const)(
+  "conceals and revokes an open application review on %s transition",
+  (boundary) => {
+    Object.defineProperty(HTMLDialogElement.prototype, "showModal", {
+      configurable: true,
+      value: function (this: HTMLDialogElement) {
+        this.setAttribute("open", "");
+      },
+    });
+    Object.defineProperty(HTMLDialogElement.prototype, "close", {
+      configurable: true,
+      value: function (this: HTMLDialogElement) {
+        this.removeAttribute("open");
+      },
+    });
+    mocks.appStatus = "PENDING";
+    mocks.promotedTutorId = null;
+    mocks.setupTutorId = null;
+    mocks.interview = false;
+    mocks.additional = false;
+    mocks.enabled = false;
+    mocks.noHistory = true;
+
+    const view = render(content(false));
+    fireEvent.click(
+      screen.getByRole("button", { name: en.admin.applications.delete }),
+    );
+    expect(
+      screen.getByRole("dialog", { name: en.admin.applications.delete }),
+    ).toBeTruthy();
+
+    if (boundary === "denied") {
+      mocks.applicationsError = {
+        message: "Forbidden",
+        data: { code: "FORBIDDEN" },
+      };
+      view.rerender(content(false));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      mocks.applicationsError = null;
+      view.rerender(content(false));
+    } else {
+      view.rerender(content(true));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      view.rerender(content(false));
+    }
+    // Revocation must prevent the old dialog from reappearing after returning.
+    expect(screen.queryByRole("dialog")).toBeNull();
+    vi.restoreAllMocks();
+  },
+);

@@ -90,6 +90,10 @@ vi.mock("./assignment-eligibility", () => ({
   recoveryAssignmentSnapshot: recoveryAssignmentSnapshotMock,
 }));
 
+vi.mock("./assignment-snapshot", () => ({
+  recoveryAssignmentSnapshot: recoveryAssignmentSnapshotMock,
+}));
+
 vi.mock("./shared", async () => {
   const actual = await vi.importActual<typeof SharedModule>("./shared");
   return {
@@ -98,10 +102,14 @@ vi.mock("./shared", async () => {
   };
 });
 
-vi.mock("~/server/participant-execution", () => ({
-  executionParticipantId: executionParticipantIdMock,
-  executionSourceIds: executionSourceIdsMock,
-}));
+vi.mock("~/server/participant-execution", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return {
+    ...actual,
+    executionParticipantId: executionParticipantIdMock,
+    executionSourceIds: executionSourceIdsMock,
+  };
+});
 
 import { attendanceCheckpointAdapter } from "./attendance";
 

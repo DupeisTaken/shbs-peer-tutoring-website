@@ -436,7 +436,7 @@ const {
             if (hasNewTutorLink) await updateAccountProfile(tx, userId);
             if (roleBump) {
               const { reconcileManagementReviewNotifications } = await import(
-                "~/server/notifications/create"
+                "~/server/notifications/management-reconcile"
               );
               await reconcileManagementReviewNotifications(tx);
             }

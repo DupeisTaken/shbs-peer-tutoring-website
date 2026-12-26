@@ -12,7 +12,7 @@ import { emailSender, isEmailDeliveryAvailable } from "./email/sender";
 import { historyInvitationScope } from "./email/required-notice-details";
 import { historyInvitationEmailCopy } from "./email/direct-email-copy";
 import { personGraph, syncParticipantPerson } from "./person-identity";
-import { historyInvitationReceipt, historyTokenDigest as digest, requireHistoryManager, supersedeHistoryInvitationAttempts, type HistoryInvitationReceipt } from "./tutee-history";
+import { historyInvitationReceipt, historyTokenDigest as digest, requireHistoryManager, supersedeHistoryInvitationAttempts, type HistoryInvitationReceipt } from "./history-ownership-helpers";
 import { findSchoolHoursIdentityCollapseConflict } from "./school-hours";
 import { inTransaction, lockEntity, type DomainDb, type TransactionDb } from "./transactions";
 

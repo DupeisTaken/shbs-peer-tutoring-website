@@ -1,68 +1,20 @@
-import { z } from "zod";
 import type { Prisma } from "../../../../generated/prisma";
-import { lockAccountProfiles } from "~/server/account-profile-lock";
-import { lockCatalogue } from "~/server/qualifications";
-import { lockSessionPlanning } from "~/server/session-planning";
-import { lockStudentRequestReview } from "~/server/request-review";
-import { currentStudentSignupPayload, studentSignupLocalAnswers } from "~/server/student-signup-answers";
 import { activeDroppedSubjectIds } from "~/lib/subject-drop";
-import { assignedSignupSubjects, droppedSignupSubjects, normalizeStudentSignupAnswers, restoreStudentSignupAnswers, studentSignupAnswersInput } from "~/server/student-signup-state";
-import { lockEntity, type TransactionDb } from "~/server/transactions";
+import { assignedSignupSubjects, droppedSignupSubjects, normalizeStudentSignupAnswers, restoreStudentSignupAnswers } from "~/server/student-signup-state";
+import {
+  captureAdapters,
+  serializeSubjectDropReviews,
+  studentWorkflowOwnerIds,
+  studentWorkflowSavedSchema,
+  studentWorkflowState,
+} from "../checkpoint-capture-adapters";
+export { studentWorkflowOwnerIds };
+import type { TransactionDb } from "~/server/transactions";
 import { recoveryHash, recoveryJson } from "../capture";
 import type { CheckpointAdapter, CheckpointJournalChange } from "../checkpoint-contract";
 import { createRecoveryWorkflowDraft } from "../workflow-draft";
-import { lockParticipantDomain, participantOwnerIds, tuteeCheckpointAdapter } from "./participant";
-import { eligibilityBlocker, fieldsOnly, participantIdentity, preservedCheckpointChange } from "./shared";
-
-const subjectDropReviewSchema = z.object({
-  id: z.string(),
-  state: z.enum(["PENDING", "APPROVED", "DENIED", "RECALLED", "REINSTATED"]),
-  subjectId: z.string().nullable(),
-  resolvedAt: z.string().nullable(),
-  resolvedByUserId: z.string().nullable(),
-  reopenEligibleAt: z.string().nullable(),
-  reopenedAt: z.string().nullable(),
-});
-const savedSchema = z.object({ version: z.literal(1), id: z.string(), intakeTermId: z.string(),
-  tuteeId: z.string().nullable(), state: z.string(), bindingHash: z.string().nullable(),
-  priorityAt: z.string().nullable().optional(),
-  subjectDropReviews: z.array(subjectDropReviewSchema).optional(),
-  answers: studentSignupAnswersInput, participant: z.json().nullable() });
-async function state(tx: TransactionDb, id: string) {
-  const row = await tx.studentSurvey.findUniqueOrThrow({ where: { id } });
-  const identity = row.tuteeId ? await participantIdentity(tx, "TUTEE", row.tuteeId) : null;
-  const term = await tx.term.findUniqueOrThrow({ where: { id: row.intakeTermId }, select: { id: true, active: true } });
-  const answers = studentSignupAnswersInput.parse(currentStudentSignupPayload(row));
-  const subjectDropReviews = await tx.studentRequestReview.findMany({
-    where: { surveyId: id, kind: "SUBJECT_DROP" },
-    select: {
-      id: true,
-      state: true,
-      subjectId: true,
-      resolvedAt: true,
-      resolvedByUserId: true,
-      reopenEligibleAt: true,
-      reopenedAt: true,
-    },
-    orderBy: { id: "asc" },
-  });
-  return { row, identity, term, subjectDropReviews, answers };
-}
-function serializeSubjectDropReviews(
-  reviews: Awaited<ReturnType<typeof state>>["subjectDropReviews"],
-) {
-  return reviews.map((review) => ({
-    id: review.id,
-    state: review.state,
-    subjectId: review.subjectId,
-    resolvedAt: review.resolvedAt ? review.resolvedAt.toISOString() : null,
-    resolvedByUserId: review.resolvedByUserId,
-    reopenEligibleAt: review.reopenEligibleAt
-      ? review.reopenEligibleAt.toISOString()
-      : null,
-    reopenedAt: review.reopenedAt ? review.reopenedAt.toISOString() : null,
-  }));
-}
+import { tuteeCheckpointAdapter } from "./participant";
+import { eligibilityBlocker, fieldsOnly, preservedCheckpointChange } from "./shared";
 function localChange(
   change: CheckpointJournalChange,
   sourceId: string,
@@ -90,36 +42,6 @@ function localChange(
   if (change.entity === "StudentQuarterBlock" && change.operation === "INSERT" && key.surveyId === sourceId) return true;
   return false;
 }
-export async function studentWorkflowOwnerIds(
-  tx: TransactionDb,
-  id: string,
-  raw?: unknown,
-): Promise<string[]> {
-  const survey = await tx.studentSurvey.findUnique({
-    where: { id },
-    select: { tuteeId: true },
-  });
-  const parsed = raw !== undefined ? savedSchema.safeParse(raw) : null;
-  const saved = parsed?.success ? parsed.data : null;
-  const tuteeIds = [
-    ...new Set(
-      [survey?.tuteeId, saved?.tuteeId].filter(
-        (value): value is string => !!value,
-      ),
-    ),
-  ].sort();
-  const ownerIds = new Set<string>();
-  for (const tuteeId of tuteeIds) {
-    for (const ownerId of await participantOwnerIds(
-      tx,
-      "TUTEE",
-      tuteeId,
-      saved?.participant ?? undefined,
-    ))
-      ownerIds.add(ownerId);
-  }
-  return [...ownerIds].sort();
-}
 export type StudentWorkflowCheckpointAdapter = Omit<
   CheckpointAdapter,
   "lock"
@@ -132,38 +54,15 @@ export type StudentWorkflowCheckpointAdapter = Omit<
   ): Promise<void>;
 };
 export const studentWorkflowCheckpointAdapter: StudentWorkflowCheckpointAdapter = {
-  id: "STUDENT_WORKFLOW", version: 1, sourceEntity: "StudentSurvey", directRoles: ["ADMIN", "HEAD"],
-  async lock(tx, id, raw, options) {
-    const saved = raw ? savedSchema.parse(raw) : null;
-    if (!options?.prelockedProfiles) {
-      const ownerIds = await studentWorkflowOwnerIds(tx, id, raw);
-      await lockAccountProfiles(tx, ownerIds);
-    }
-    const current = await tx.studentSurvey.findUniqueOrThrow({ where: { id } });
-    if (current.tuteeId) {
-      await lockParticipantDomain(tx, "TUTEE", current.tuteeId, saved?.participant ?? undefined);
-    } else {
-      await lockCatalogue(tx);
-      // Match lockParticipantDomain: always acquire room-schedule + session-planning
-      // before student-survey:<email> and signup-fields so workflow writers never invert locks.
-      await lockSessionPlanning(tx);
-    }
-    await lockStudentRequestReview(tx, current);
-    await lockEntity(tx, "signup-fields");
-  },
-  async capture(tx, id) {
-    const current = await state(tx, id);
-    const participant = current.row.tuteeId ? await tuteeCheckpointAdapter.capture(tx, current.row.tuteeId) : null;
-    return { snapshot: recoveryJson(savedSchema.parse({ version: 1, id, intakeTermId: current.row.intakeTermId,
-      tuteeId: current.row.tuteeId, state: current.row.state,
-      bindingHash: current.identity ? recoveryHash(current.identity.binding) : null,
-      priorityAt: current.row.priorityAt ? current.row.priorityAt.toISOString() : null,
-      subjectDropReviews: serializeSubjectDropReviews(current.subjectDropReviews),
-      answers: studentSignupLocalAnswers(current.answers), participant: participant?.snapshot ?? null })), scope: participant?.scope ?? [] };
-  },
+  id: captureAdapters.STUDENT_WORKFLOW.id,
+  version: captureAdapters.STUDENT_WORKFLOW.version,
+  sourceEntity: captureAdapters.STUDENT_WORKFLOW.sourceEntity,
+  directRoles: captureAdapters.STUDENT_WORKFLOW.directRoles,
+  lock: captureAdapters.STUDENT_WORKFLOW.lock,
+  capture: captureAdapters.STUDENT_WORKFLOW.capture,
   async inspect(tx, id, raw, context) {
-    const saved = savedSchema.parse(raw);
-    const current = await state(tx, id);
+    const saved = studentWorkflowSavedSchema.parse(raw);
+    const current = await studentWorkflowState(tx, id);
     const hasSubjectDropSnapshot =
       saved.priorityAt !== undefined && saved.subjectDropReviews !== undefined;
     const blockers: string[] = [];
@@ -240,8 +139,8 @@ export const studentWorkflowCheckpointAdapter: StudentWorkflowCheckpointAdapter 
       compensatedEventIds: terminal ? [] : context.events.filter((event) => context.changes.some((change) => change.eventId === event.id && !preservedCheckpointChange(change))).map((event) => event.id) };
   },
   async apply(tx, id, raw, actor, _reason, context) {
-    const saved = savedSchema.parse(raw);
-    const current = await state(tx, id);
+    const saved = studentWorkflowSavedSchema.parse(raw);
+    const current = await studentWorkflowState(tx, id);
     if (current.row.state !== "OPEN" || !current.term.active || (!current.row.confirmedAt && current.row.verificationDueAt && current.row.verificationDueAt <= new Date())) {
       if (!saved.tuteeId) throw new Error("Reviewed owner draft has no exact participant");
       return createRecoveryWorkflowDraft(tx, { actionId: context.actionId, sourceSurveyId: id, sourceTuteeId: saved.tuteeId, answers: saved.answers });

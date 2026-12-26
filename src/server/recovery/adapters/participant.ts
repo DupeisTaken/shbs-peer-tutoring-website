@@ -1,26 +1,27 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import type { Prisma } from "../../../../generated/prisma";
-import { lockAccountProfiles } from "~/server/account-profile-lock";
 import { requireAcademicConfirmation } from "~/server/academics";
 import { preserveHistoricalAcademics } from "~/server/historical-academic-snapshot";
-import { executionParticipantId } from "~/server/participant-execution";
 import { requirePolicy } from "~/server/policy-acceptance";
-import { lockCatalogue } from "~/server/qualifications";
-import {
-  lockTuteeReviewsInOrder,
-  resolveActivePairingCoTuteeIds,
-} from "~/server/request-review";
-import { lockPlannedRoomSchedule } from "~/server/room-bookings";
 import { lockSessionPlanning } from "~/server/session-planning";
 import {
   requireSchoolParticipation,
   requireStudentSchoolParticipation,
-} from "~/server/school-departure";
+} from "~/server/school-departure-guards";
+import { participantOwnerIds } from "./participant-owners";
+export { participantOwnerIds };
 import { assertStudentRequestAssignable } from "~/server/student-request-state";
 import { assertPairingGroupsRemainEligible } from "~/server/tutor-scheduling";
-import { lockEntity, type TransactionDb } from "~/server/transactions";
+import type { TransactionDb } from "~/server/transactions";
 import { recoveryHash, recoveryJson } from "../capture";
+import {
+  captureAdapters,
+  lockParticipantDomain,
+  participantSnapshotSchema,
+  participantState,
+} from "../checkpoint-capture-adapters";
+export { lockParticipantDomain };
 import type {
   CheckpointAdapter,
   CheckpointJournalChange,
@@ -36,109 +37,7 @@ import {
   assertRecoveryAssignmentEligibility,
   inspectRecoveryAssignmentEligibility,
   inspectRecoveryParticipantEligibility,
-  recoveryAssignmentSnapshot,
 } from "./assignment-eligibility";
-
-const pairing = z.object({
-  id: z.string(),
-  tutorId: z.string(),
-  termId: z.string(),
-  subject: z.string(),
-  tuteeIds: z.array(z.string()),
-  schedule: z.string(),
-});
-const snapshot = z.object({
-  version: z.literal(1),
-  kind: z.enum(["TUTOR", "TUTEE"]),
-  id: z.string(),
-  status: z.string(),
-  termId: z.string().nullable(),
-  bindingHash: z.string(),
-  pairings: z.array(pairing).max(200),
-  children: z
-    .array(
-      z.object({
-        id: z.string(),
-        status: z.enum(["ACTIVE", "PENDING", "INACTIVE"]),
-      }),
-    )
-    .max(400),
-  memberships: z
-    .array(
-      z.object({
-        pairingId: z.string(),
-        tuteeId: z.string(),
-        scheduleHash: z.string(),
-        enrollmentHash: z.string(),
-      }),
-    )
-    .max(400),
-});
-
-async function state(tx: TransactionDb, kind: "TUTOR" | "TUTEE", id: string) {
-  const identity = await participantIdentity(tx, kind, id);
-  const term = await tx.term.findFirst({
-    where: { active: true },
-    select: { id: true },
-    orderBy: { id: "asc" },
-  });
-  const record =
-    kind === "TUTOR"
-      ? await tx.tutor.findUniqueOrThrow({
-          where: { id },
-          select: {
-            id: true,
-            status: true,
-            updatedAt: true,
-            preferredAssignedBlocks: true,
-            workloadPreferenceVersion: true,
-          },
-        })
-      : await tx.tutee.findUniqueOrThrow({
-          where: { id },
-          select: { id: true, status: true, updatedAt: true },
-        });
-  const pairings =
-    term && typeof tx.pairing?.findMany === "function"
-      ? await tx.pairing.findMany({
-        where: {
-          termId: term.id,
-          ...(kind === "TUTOR"
-            ? { tutorId: id }
-            : { tutees: { some: { tuteeId: id } } }),
-        },
-        include: {
-          tutees: { orderBy: { tuteeId: "asc" } },
-          tutor: { select: { status: true } },
-        },
-        orderBy: { id: "asc" },
-        take: 201,
-      })
-    : [];
-  return {
-    identity,
-    termId: term?.id ?? null,
-    record,
-    pairings: pairings.map((row) => ({
-      id: row.id,
-      tutorId: row.tutorId,
-      termId: row.termId,
-      subject: row.subject,
-      tuteeIds: row.tutees.map((link) => link.tuteeId),
-      tutorStatus: row.tutor.status,
-      schedule: recoveryHash({
-        dayOfWeek: row.dayOfWeek,
-        startMin: row.startMin,
-        endMin: row.endMin,
-        roomId: row.roomId,
-        roomMode: row.roomMode,
-        timeSlotId: row.timeSlotId,
-        groupId: row.groupId,
-        scheduleConfirmed: row.scheduleConfirmed,
-      }),
-    })),
-  };
-}
 async function eligible(
   tx: TransactionDb,
   kind: "TUTOR" | "TUTEE",
@@ -314,126 +213,6 @@ function supported(
     )
   );
 }
-export async function participantOwnerIds(
-  tx: TransactionDb,
-  kind: "TUTOR" | "TUTEE",
-  id: string,
-  raw?: unknown,
-): Promise<string[]> {
-  const term = await tx.term.findFirst({
-    where: { active: true },
-    select: { id: true },
-    orderBy: { id: "asc" },
-  });
-  const pairings =
-    term && typeof tx.pairing?.findMany === "function"
-      ? await tx.pairing.findMany({
-        where: {
-          termId: term.id,
-          ...(kind === "TUTOR"
-            ? { tutorId: id }
-            : { tutees: { some: { tuteeId: id } } }),
-        },
-        include: {
-          tutees: { orderBy: { tuteeId: "asc" } },
-        },
-        orderBy: { id: "asc" },
-        take: 201,
-      })
-    : [];
-  const parsed = raw !== undefined ? snapshot.safeParse(raw) : null;
-  const saved = parsed?.success ? parsed.data : null;
-  const tuteeIds = [
-    ...new Set([
-      ...(kind === "TUTEE" ? [id] : []),
-      ...pairings.flatMap((row) => row.tutees.map((link) => link.tuteeId)),
-      ...(saved?.pairings.flatMap((row) => row.tuteeIds) ?? []),
-    ]),
-  ].sort();
-  const tutorIds = [
-    ...new Set([
-      ...(kind === "TUTOR" ? [id] : []),
-      ...pairings.map((row) => row.tutorId),
-      ...(saved?.pairings.map((row) => row.tutorId) ?? []),
-    ]),
-  ].sort();
-  const ownerIds = new Set<string>();
-  for (const sourceId of tutorIds) {
-    const exists = await tx.tutor.findUnique({
-      where: { id: sourceId },
-      select: { id: true },
-    });
-    if (!exists) continue;
-    for (const ownerId of (await participantIdentity(tx, "TUTOR", sourceId))
-      .ownerIds)
-      ownerIds.add(ownerId);
-  }
-  for (const sourceId of tuteeIds) {
-    const exists = await tx.tutee.findUnique({
-      where: { id: sourceId },
-      select: { id: true },
-    });
-    if (!exists) continue;
-    for (const ownerId of (await participantIdentity(tx, "TUTEE", sourceId))
-      .ownerIds)
-      ownerIds.add(ownerId);
-  }
-  return [...ownerIds].sort();
-}
-
-/** Domain-tier locking for a participant checkpoint after account-profile:* and User
- * row locks have already been acquired in canonical order. */
-export async function lockParticipantDomain(
-  tx: TransactionDb,
-  kind: "TUTOR" | "TUTEE",
-  id: string,
-  raw?: unknown,
-) {
-  await lockCatalogue(tx);
-  await lockPlannedRoomSchedule(tx);
-  await lockEntity(tx, "session-planning");
-  const current = await state(tx, kind, id);
-  const saved = raw ? snapshot.parse(raw) : null;
-  const seedTuteeIds = new Set<string>([
-    ...(kind === "TUTEE" ? [id] : []),
-    ...current.pairings.flatMap((row) => row.tuteeIds),
-    ...(saved?.pairings.flatMap((row) => row.tuteeIds) ?? []),
-    ...(saved?.children.map((row) => row.id) ?? []),
-  ]);
-  const allTuteeIds = new Set<string>(seedTuteeIds);
-  if (
-    seedTuteeIds.size > 0 &&
-    typeof tx.participantConsolidation?.findUnique === "function"
-  ) {
-    for (const tuteeId of seedTuteeIds) {
-      allTuteeIds.add(await executionParticipantId(tx, "TUTEE", tuteeId));
-    }
-  }
-  if (kind === "TUTEE") {
-    const execId =
-      typeof tx.participantConsolidation?.findUnique === "function"
-        ? await executionParticipantId(tx, "TUTEE", id)
-        : id;
-    if (execId !== id) {
-      for (const coTuteeId of await resolveActivePairingCoTuteeIds(tx, [
-        id,
-        execId,
-      ])) {
-        allTuteeIds.add(coTuteeId);
-      }
-    }
-  }
-  // Canonical two-phase tutee locking: Phase 1 locks all student-survey:<email> /
-  // StudentSurvey FOR UPDATE in strictly ascending (email, surveyId, tuteeId) order;
-  // Phase 2 locks all tutee:<id> / Tutee FOR UPDATE in strictly ascending tuteeId
-  // order (including kind === "TUTEE"'s own Tutee row without a trailing lock).
-  await lockTuteeReviewsInOrder(tx, [...allTuteeIds]);
-  if (kind === "TUTOR") {
-    await lockEntity(tx, `membership:tutor:${id}`);
-    await tx.$queryRaw`SELECT id FROM "Tutor" WHERE id=${id} FOR UPDATE`;
-  }
-}
-
 export type ParticipantCheckpointAdapter = Omit<CheckpointAdapter, "lock"> & {
   lock(
     tx: TransactionDb,
@@ -444,103 +223,20 @@ export type ParticipantCheckpointAdapter = Omit<CheckpointAdapter, "lock"> & {
 };
 
 function create(kind: "TUTOR" | "TUTEE"): ParticipantCheckpointAdapter {
+  const base =
+    kind === "TUTOR"
+      ? captureAdapters.PARTICIPANT_TUTOR
+      : captureAdapters.PARTICIPANT_TUTEE;
   return {
-    id: kind === "TUTOR" ? "PARTICIPANT_TUTOR" : "PARTICIPANT_TUTEE",
-    version: 1,
-    sourceEntity: kind === "TUTOR" ? "Tutor" : "Tutee",
-    directRoles: ["ADMIN", "HEAD"],
-    async lock(tx, id, raw, options) {
-      if (!options?.prelockedProfiles) {
-        const ownerIds = await participantOwnerIds(tx, kind, id, raw);
-        await lockAccountProfiles(tx, ownerIds);
-      }
-      await lockParticipantDomain(tx, kind, id, raw);
-    },
-    async capture(tx, id) {
-      const current = await state(tx, kind, id);
-      const memberships = [];
-      const memberScope = [];
-      for (const row of current.pairings)
-        for (const tuteeId of row.tuteeIds.filter(
-          (sourceId) => kind === "TUTOR" || sourceId === id,
-        )) {
-          const captured = await recoveryAssignmentSnapshot(
-            tx,
-            row.id,
-            tuteeId,
-          );
-          memberships.push({
-            pairingId: row.id,
-            tuteeId,
-            scheduleHash: captured.scheduleHash,
-            enrollmentHash: captured.enrollmentHash,
-          });
-          for (const identity of [
-            captured.tutorIdentity,
-            captured.tuteeIdentity,
-          ]) {
-            memberScope.push(
-              ...identity.ownerIds.map((recordId) => ({
-                entity: "User",
-                recordId,
-              })),
-            );
-            if (identity.binding.source.personId)
-              memberScope.push({
-                entity: "Person",
-                recordId: identity.binding.source.personId,
-              });
-          }
-        }
-      const captured = snapshot.parse({
-        version: 1,
-        kind,
-        id,
-        status: current.record.status,
-        termId: current.termId,
-        bindingHash: recoveryHash(current.identity.binding),
-        pairings: current.pairings,
-        memberships,
-        children:
-          kind === "TUTOR"
-            ? await tx.tutee.findMany({
-                where: {
-                  id: { in: current.pairings.flatMap((row) => row.tuteeIds) },
-                },
-                select: { id: true, status: true },
-                orderBy: { id: "asc" },
-              })
-            : [],
-      });
-      return {
-        snapshot: recoveryJson(captured),
-        scope: [
-          ...memberScope,
-          ...current.identity.ownerIds.map((recordId) => ({
-            entity: "User",
-            recordId,
-          })),
-          ...(current.identity.binding.source.personId
-            ? [
-                {
-                  entity: "Person",
-                  recordId: current.identity.binding.source.personId,
-                },
-              ]
-            : []),
-          ...current.pairings.map((row) => ({
-            entity: "Pairing",
-            recordId: row.id,
-          })),
-          ...current.pairings.flatMap((row) =>
-            row.tuteeIds.map((recordId) => ({ entity: "Tutee", recordId })),
-          ),
-        ],
-      };
-    },
+    id: base.id,
+    version: base.version,
+    sourceEntity: base.sourceEntity,
+    directRoles: base.directRoles,
+    lock: base.lock,
+    capture: base.capture,
     async inspect(tx, id, raw, context) {
-      const saved = snapshot.parse(raw);
-      const current = await state(tx, kind, id);
+      const saved = participantSnapshotSchema.parse(raw);
+      const current = await participantState(tx, kind, id);
       const blockers: string[] = [];
       if (
         saved.kind !== kind ||
@@ -668,7 +364,7 @@ function create(kind: "TUTOR" | "TUTEE"): ParticipantCheckpointAdapter {
       };
     },
     async apply(tx, id, raw) {
-      const saved = snapshot.parse(raw);
+      const saved = participantSnapshotSchema.parse(raw);
       await lockSessionPlanning(tx);
       await eligible(tx, kind, id, saved.status);
       if (["ACTIVE", "PENDING"].includes(saved.status)) {

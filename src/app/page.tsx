@@ -5,7 +5,7 @@ import { auth } from "~/server/auth";
 import { getRequestUser } from "~/server/auth/request-user";
 import { db } from "~/server/db";
 import { getFeatures } from "~/server/program/features";
-import { APP_TITLE } from "~/lib/branding";
+import { APP_TITLE } from "~/server/branding";
 import { sessionIdentity } from "~/lib/session-identity";
 import {
   resolveSignedInLandingLinks,

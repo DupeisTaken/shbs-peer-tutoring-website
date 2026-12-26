@@ -283,6 +283,10 @@ import {
   queueProposal,
   TRANSLATION_DESTINATION_APPROVAL_OPERATIONS,
 } from "~/server/approvals";
+import {
+  registerAppRouterDispatch,
+  type RegisteredAppRouter,
+} from "~/server/api/dispatch";
 import { createTRPCRouter, protectedProcedure } from "~/server/api/trpc";
 import {
   approvalRouter,
@@ -350,8 +354,8 @@ const testRouter = createTRPCRouter({
   tutor: tutorRouter,
 });
 
-vi.mock("~/server/api/root", () => ({
-  appRouter: testRouter,
+registerAppRouterDispatch({
+  appRouter: testRouter as unknown as RegisteredAppRouter,
   createCaller: (ctx: { session: Session; db: PrismaClient }) => {
     const inner = testRouter.createCaller({
       db: ctx.db,
@@ -433,7 +437,7 @@ vi.mock("~/server/api/root", () => ({
       },
     };
   },
-}));
+});
 
 function recordLock(label: string) {
   state.events.push(label);

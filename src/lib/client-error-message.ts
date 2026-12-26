@@ -1,3 +1,8 @@
+import {
+  isAbortErrorMessage,
+  isTransportNetworkMessage,
+} from "./transport-error";
+
 /**
  * Maps tRPC and transport errors to concise, plain-language localized recovery copy so
  * everyday UI surfaces never expose raw server stack strings or implementation jargon.
@@ -32,9 +37,8 @@ export function errorRecoveryKey(error: ClientErrorLike): string {
   const msg = error?.message ?? "";
   if (
     error?.name === "AbortError" ||
-    /failed to fetch|networkerror|load failed|network request failed|signal is aborted|aborted without reason|the user aborted a request|operation was aborted|fetch is aborted|aborterror/i.test(
-      msg,
-    )
+    isTransportNetworkMessage(msg) ||
+    isAbortErrorMessage(msg)
   ) {
     return "errorRecovery.network";
   }

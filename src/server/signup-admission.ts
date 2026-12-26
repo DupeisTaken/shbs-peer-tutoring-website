@@ -227,7 +227,7 @@ async function acquireSignupLeaseSlot(
   // concurrent snapshots choose the same empty slot and reject despite spare capacity.
   const leases = await db.$transaction(
     async (tx) => {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`signup-lease:${lane}`}, 0))`;
+      await lockEntity(tx, `signup-lease:${lane}`);
       return tx.$queryRaw<
         { slot: string }[]
       >`INSERT INTO "SignupLease" ("slot", "owner", "expiresAt")

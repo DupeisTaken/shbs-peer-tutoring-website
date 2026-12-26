@@ -7,10 +7,10 @@ import { isLatinPrimaryName } from "~/lib/profile-policy";
 import { lockUsernameNamespace } from "~/server/auth/username";
 import { staleConflict } from "~/server/concurrency";
 import { approvalScope } from "~/server/db-scope";
-import { recordAudit } from "~/server/audit/log";
+import { recordAudit } from "~/server/audit/record";
 import { configuredProfileNames, getNameFieldPolicy } from "~/server/program/name-fields";
 import { parsePersonNames } from "~/server/program/profile-policy";
-import { lockApplicationReview } from "~/server/request-invalidity";
+import { lockApplicationReview } from "~/server/request-review";
 import { inTransaction, type DomainDb, type TransactionDb } from "~/server/transactions";
 
 /** A deliberately small transport: contact, qualifications, consent and status are never writable here. */

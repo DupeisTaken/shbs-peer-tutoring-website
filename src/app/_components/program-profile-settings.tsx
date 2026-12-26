@@ -16,6 +16,7 @@ import { Button } from "./ui/button";
 import { FieldError, useFormValidation } from "./ui/form-validation";
 import { InlineNotice, StatePanel } from "./ui/patterns";
 import { StatusToast } from "./ui/top-toast";
+import { ProgramSettingsCard } from "./program-settings-section";
 import { useProgramWriteAdmission } from "./program-write-admission";
 import { useSafeLocale } from "./use-safe-locale";
 
@@ -163,14 +164,12 @@ export function ProfilePolicyEditor({
   const gradesErrorId = `${baseId}-grades-error`;
   const gradesInvalid = attempted && offeredGrades.length === 0;
   return (
-    <section className="card space-y-4 p-5 sm:p-6">
-      <div>
-        <h2 className="section-title">{t("title")}</h2>
-        <p className="muted mt-1 text-sm">{t("help")}</p>
-      </div>
-      {canEdit && !canApply && (
-        <p className="muted text-sm">{approvals("sensitiveHelp")}</p>
-      )}
+    <ProgramSettingsCard
+      className="card space-y-4 p-5 sm:p-6"
+      title={t("title")}
+      description={t("help")}
+      showSensitiveHelp={canEdit && !canApply}
+    >
       {!canEdit && <p className="muted text-sm">{t("readOnly")}</p>}
       <form
         ref={formRef}
@@ -328,6 +327,6 @@ export function ProfilePolicyEditor({
           </StatusToast>
         )}
       </form>
-    </section>
+    </ProgramSettingsCard>
   );
 }

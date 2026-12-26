@@ -1,52 +1,23 @@
-import { z } from "zod";
 import {
-  attendanceCorrectionInput,
   attendanceCorrectionReview,
   correctAttendance,
   planAttendanceAutoCardReconciliation,
-  resolveActivePairingCoTuteeIds,
 } from "~/server/corrections/attendance";
-import { lockAttendanceSchedule } from "~/server/attendance-schedule-lock";
-import { executionParticipantId } from "~/server/participant-execution";
-import { getFeatures } from "~/server/program/features";
-import { getProgramTimingSettings } from "~/server/program/timing-settings-reader";
 import { countTuteeEffectiveExcusedAbsences } from "~/server/session-planning/tutee-excuse";
-import { lockEntity, type TransactionDb } from "~/server/transactions";
 import { recoveryHash, recoveryJson } from "../capture";
 import {
-  UnsupportedCheckpointSnapshot,
-  type CheckpointAdapter,
-  type CheckpointJournalChange,
+  attendanceCheckpointState,
+  attendanceSnapshotSchema,
+  captureAdapters,
+} from "../checkpoint-capture-adapters";
+import type {
+  CheckpointAdapter,
+  CheckpointJournalChange,
 } from "../checkpoint-contract";
-import {
-  fieldsOnly,
-  participantIdentity,
-  preservedCheckpointChange,
-} from "./shared";
-import {
-  correctionParticipant,
-  correctionParticipantState,
-  inspectCorrectionRestoration,
-  lockCorrectionAssignments,
-} from "./correction-state";
-import {
-  independentCard,
-  lockCorrectionTutees,
-  supportedCardConsequence,
-} from "./card";
+import { fieldsOnly, preservedCheckpointChange } from "./shared";
+import { inspectCorrectionRestoration } from "./correction-state";
+import { independentCard, supportedCardConsequence } from "./card";
 
-const inputSchema = z
-  .object(attendanceCorrectionInput.shape)
-  .omit({ id: true, expectedUpdatedAt: true, reason: true });
-const snapshot = z.object({
-  version: z.literal(1),
-  id: z.string(),
-  structureHash: z.string(),
-  tutorBindingHash: z.string(),
-  input: inputSchema,
-  participants: z.array(correctionParticipant),
-  flagIds: z.array(z.string()),
-});
 const sessionFields = [
   "date",
   "startMin",
@@ -69,310 +40,17 @@ const sessionFields = [
 ];
 const object = (value: CheckpointJournalChange["recordKey"]) =>
   value && typeof value === "object" && !Array.isArray(value) ? value : {};
-async function state(tx: TransactionDb, id: string) {
-  const requested = await tx.session.findUniqueOrThrow({ where: { id } });
-  const primaryId = requested.mergeGroupId ?? requested.id;
-  const sessions = await tx.session.findMany({
-    where: { OR: [{ id: primaryId }, { mergeGroupId: primaryId }] },
-    include: {
-      tutees: { orderBy: { tuteeId: "asc" } },
-      cards: { orderBy: { id: "asc" } },
-      flags: true,
-    },
-    orderBy: { id: "asc" },
-  });
-  const primary = sessions.find((row) => row.id === primaryId);
-  if (!primary) throw new Error("Attendance primary record is missing.");
-  const tutorIdentity = await participantIdentity(tx, "TUTOR", primary.tutorId);
-  const tuteeIds = [
-    ...new Set(
-      sessions.flatMap((row) => row.tutees.map((link) => link.tuteeId)),
-    ),
-  ].sort();
-  const participants = [];
-  for (const tuteeId of tuteeIds)
-    participants.push(await correctionParticipantState(tx, tuteeId));
-  const deductions = await tx.serviceHourAdjustment.findMany({
-    where: {
-      id: {
-        in: sessions.flatMap((row) =>
-          row.flags.map((flag) => `flag:${flag.id}`),
-        ),
-      },
-    },
-    orderBy: { id: "asc" },
-  });
-  const structure = sessions.map((row) => ({
-    id: row.id,
-    tutorId: row.tutorId,
-    pairingId: row.pairingId,
-    mergeGroupId: row.mergeGroupId,
-    timeSlotId: row.timeSlotId,
-    planningCohortId: row.planningCohortId,
-    schoolYear: row.schoolYear,
-    quarter: row.quarter,
-    roster: row.tutees.map((link) => link.tuteeId),
-  }));
-  const primaryCohortId =
-    primary.planningCohortId ??
-    sessions.find((row) => row.planningCohortId)?.planningCohortId ??
-    null;
-  const cohortExcuseByParticipantId: Record<string, string> = {};
-  let cohortExcuses: Array<{ id: string; tuteeId: string; status: string }> =
-    [];
-  if (
-    primaryCohortId &&
-    participants.length > 0 &&
-    typeof tx.sessionTuteeExcuse?.findMany === "function"
-  ) {
-    const pinnedBySource = new Map<string, string>();
-    const sourceByPinned = new Map<string, string>();
-    if (
-      typeof tx.sessionPlanParticipant?.findMany === "function" &&
-      typeof tx.sessionParticipantExecution?.findMany === "function"
-    ) {
-      const planParticipants = await tx.sessionPlanParticipant.findMany({
-        where: { cohortId: primaryCohortId },
-        select: { id: true, tuteeId: true },
-      });
-      if (planParticipants.length > 0) {
-        const pinnedRows = await tx.sessionParticipantExecution.findMany({
-          where: {
-            participantId: { in: planParticipants.map((row) => row.id) },
-          },
-          select: { participantId: true, tuteeId: true },
-        });
-        const pinnedByParticipant = new Map(
-          pinnedRows.map((row) => [row.participantId, row.tuteeId]),
-        );
-        for (const planParticipant of planParticipants) {
-          const pinnedId = pinnedByParticipant.get(planParticipant.id);
-          if (pinnedId) {
-            pinnedBySource.set(planParticipant.tuteeId, pinnedId);
-            sourceByPinned.set(pinnedId, planParticipant.tuteeId);
-          }
-        }
-      }
-    }
-    const lookupIds = new Set<string>();
-    for (const participant of participants) {
-      for (const sourceId of participant.execution.sourceIds) {
-        lookupIds.add(sourceId);
-        const pinned = pinnedBySource.get(sourceId);
-        if (pinned) lookupIds.add(pinned);
-        const rawSource = sourceByPinned.get(sourceId);
-        if (rawSource) lookupIds.add(rawSource);
-      }
-    }
-    cohortExcuses = await tx.sessionTuteeExcuse.findMany({
-      where: {
-        cohortId: primaryCohortId,
-        tuteeId: { in: [...lookupIds] },
-      },
-      select: { id: true, tuteeId: true, status: true },
-      orderBy: { id: "asc" },
-    });
-    for (const participant of participants) {
-      const ownIds = new Set<string>(participant.execution.sourceIds);
-      for (const sourceId of participant.execution.sourceIds) {
-        const pinned = pinnedBySource.get(sourceId);
-        if (pinned) ownIds.add(pinned);
-        const rawSource = sourceByPinned.get(sourceId);
-        if (rawSource) ownIds.add(rawSource);
-      }
-      const matched = cohortExcuses.find((row) => ownIds.has(row.tuteeId));
-      if (matched) cohortExcuseByParticipantId[participant.record.id] = matched.id;
-    }
-  }
-  const cohortExcuseIdSet = new Set(cohortExcuses.map((row) => row.id));
-  const seenCohortExcuseCardIds = new Set<string>();
-  const cohortExcuseCards = participants.flatMap((participant) =>
-    participant.cards.filter((card) => {
-      if (
-        card.source !== "AUTO" ||
-        typeof card.excuseId !== "string" ||
-        !cohortExcuseIdSet.has(card.excuseId) ||
-        seenCohortExcuseCardIds.has(card.id)
-      ) {
-        return false;
-      }
-      seenCohortExcuseCardIds.add(card.id);
-      return true;
-    }),
-  );
-  return {
-    primary,
-    primaryCohortId,
-    sessions,
-    tutorIdentity,
-    tuteeIds,
-    participants,
-    deductions,
-    structure,
-    cohortExcuses,
-    cohortExcuseByParticipantId,
-    cohortExcuseCards,
-    features: await getFeatures(tx),
-    timing: await getProgramTimingSettings(tx),
-  };
-}
-function correctionInput(current: Awaited<ReturnType<typeof state>>) {
-  const input = inputSchema.parse({
-    ...current.primary,
-    tutees: current.tuteeIds.map((id) => {
-      const row = current.sessions
-        .flatMap((session) => session.tutees)
-        .find((entry) => entry.tuteeId === id)!;
-      return {
-        tuteeId: id,
-        status: row.status,
-        absenceReason: row.absenceReason,
-      };
-    }),
-  });
-  // Capture must satisfy the writer's cross-field refinements as well as shape.
-  // Invalid legacy evidence is recorded as unsupported by automatic capture.
-  attendanceCorrectionInput.parse({
-    ...input,
-    id: current.primary.id,
-    expectedUpdatedAt: current.primary.updatedAt,
-    reason: "Validate captured attendance",
-  });
-  return input;
-}
+
 export const attendanceCheckpointAdapter: CheckpointAdapter = {
-  id: "ATTENDANCE",
-  version: 1,
-  sourceEntity: "Session",
-  directRoles: ["ADMIN", "HEAD"],
-  async lock(tx, id, raw) {
-    await lockAttendanceSchedule(tx);
-    await lockCorrectionAssignments(tx);
-    const requested = await tx.session.findUniqueOrThrow({ where: { id } });
-    const primaryId = requested.mergeGroupId ?? requested.id;
-    await lockEntity(tx, `attendance-correction:${primaryId}`);
-    const sessions = await tx.session.findMany({
-      where: { OR: [{ id: primaryId }, { mergeGroupId: primaryId }] },
-      select: {
-        id: true,
-        tutorId: true,
-        date: true,
-        tutees: { select: { tuteeId: true } },
-      },
-      orderBy: { id: "asc" },
-    });
-    const primary = sessions.find((row) => row.id === primaryId);
-    if (!primary) throw new Error("Attendance primary record is missing.");
-    const saved = raw ? snapshot.parse(raw) : null;
-    const dates = [
-      ...new Set(
-        [primary.date, ...(saved ? [saved.input.date] : [])].map((date) =>
-          date.toISOString().slice(0, 10),
-        ),
-      ),
-    ].sort();
-    for (const date of dates)
-      await lockEntity(tx, `attendance-day:${primary.tutorId}:${date}`);
-    const baseTuteeIds = [
-      ...new Set([
-        ...sessions.flatMap((row) => row.tutees.map((link) => link.tuteeId)),
-        ...(saved ? saved.input.tutees.map((entry) => entry.tuteeId) : []),
-        ...(saved ? saved.participants.map((participant) => participant.id) : []),
-      ]),
-    ];
-    const resolvedBaseTuteeIds = new Set<string>(baseTuteeIds);
-    if (typeof tx.participantConsolidation?.findUnique === "function") {
-      for (const tuteeId of baseTuteeIds) {
-        resolvedBaseTuteeIds.add(
-          await executionParticipantId(tx, "TUTEE", tuteeId),
-        );
-      }
-    }
-    const coTuteeIds = await resolveActivePairingCoTuteeIds(tx, [
-      ...resolvedBaseTuteeIds,
-    ]);
-    await lockCorrectionTutees(tx, [...baseTuteeIds, ...coTuteeIds]);
-    for (const sessionId of sessions.map((row) => row.id).sort()) {
-      await lockEntity(tx, `session-flag:${sessionId}`);
-    }
-  },
-  async capture(tx, id) {
-    const current = await state(tx, id);
-    const input = correctionInput(current);
-    for (const session of current.sessions) {
-      const common = inputSchema.parse({ ...session, tutees: input.tutees });
-      if (
-        session.tutorId !== current.primary.tutorId ||
-        recoveryHash(common) !== recoveryHash(input)
-      )
-        throw new UnsupportedCheckpointSnapshot(
-          "Merged attendance has differing shared evidence; its earlier rows cannot be flattened into one correction.",
-        );
-    }
-    // A merged block must have one coherent correction input before capture.
-    for (const session of current.sessions)
-      for (const row of session.tutees) {
-        const chosen = input.tutees.find(
-          (entry) => entry.tuteeId === row.tuteeId,
-        )!;
-        if (
-          chosen.status !== row.status ||
-          chosen.absenceReason !== row.absenceReason
-        )
-          throw new UnsupportedCheckpointSnapshot(
-            "Merged attendance has conflicting student evidence; its earlier state cannot be safely replayed.",
-          );
-      }
-    return {
-      snapshot: recoveryJson(
-        snapshot.parse({
-          version: 1,
-          id,
-          structureHash: recoveryHash(current.structure),
-          tutorBindingHash: recoveryHash(current.tutorIdentity.binding),
-          input,
-          participants: current.participants.map((row) => row.snapshot),
-          flagIds: current.sessions.flatMap((row) =>
-            row.flags.map((flag) => flag.id),
-          ),
-        }),
-      ),
-      scope: [
-        { entity: "Tutor", recordId: current.primary.tutorId },
-        ...current.sessions.map((row) => ({
-          entity: "Session",
-          recordId: row.id,
-        })),
-        ...current.tuteeIds.map((recordId) => ({ entity: "Tutee", recordId })),
-        ...current.participants.flatMap((row) =>
-          row.memberships.map((link) => ({
-            entity: "Pairing",
-            recordId: link.pairingId,
-          })),
-        ),
-        ...current.participants.flatMap((row) =>
-          row.groupPairings.map((pairing) => ({
-            entity: "Pairing",
-            recordId: pairing.id,
-          })),
-        ),
-        ...[
-          ...new Set([
-            ...current.sessions.flatMap((row) =>
-              row.cards.map((card) => card.id),
-            ),
-            ...current.cohortExcuseCards.map((card) => card.id),
-          ]),
-        ].map((recordId) => ({
-          entity: "DisciplinaryCard",
-          recordId,
-        })),
-      ],
-    };
-  },
+  id: captureAdapters.ATTENDANCE.id,
+  version: captureAdapters.ATTENDANCE.version,
+  sourceEntity: captureAdapters.ATTENDANCE.sourceEntity,
+  directRoles: captureAdapters.ATTENDANCE.directRoles,
+  lock: captureAdapters.ATTENDANCE.lock,
+  capture: captureAdapters.ATTENDANCE.capture,
   async inspect(tx, id, raw, context) {
-    const saved = snapshot.parse(raw);
-    const current = await state(tx, id);
+    const saved = attendanceSnapshotSchema.parse(raw);
+    const current = await attendanceCheckpointState(tx, id);
     const blockers: string[] = [];
     if (
       saved.id !== id ||
@@ -639,8 +317,8 @@ export const attendanceCheckpointAdapter: CheckpointAdapter = {
     };
   },
   async apply(tx, id, raw, actor, reason) {
-    const saved = snapshot.parse(raw);
-    const current = await state(tx, id);
+    const saved = attendanceSnapshotSchema.parse(raw);
+    const current = await attendanceCheckpointState(tx, id);
     await correctAttendance(
       tx,
       {

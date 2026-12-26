@@ -67,11 +67,6 @@ import {
   schoolHoursDueAt,
   shiftMonth as shiftSchoolMonth,
 } from "~/server/school-hours-time";
-import {
-  firstMonthlyHoursOccurrence,
-  monthlyHoursDueAt,
-  shiftMonth as shiftMonthlyMonth,
-} from "~/server/monthly-hours-time";
 import { schoolHoursExportName } from "~/lib/school-hours-name";
 import { schoolHoursPreviewChanged, schoolHoursVisibleRows } from "~/lib/school-hours-visibility";
 import {
@@ -85,9 +80,7 @@ import {
   type SchoolHoursPublicRow,
 } from "~/server/school-hours-email";
 import { publicSchoolHoursReport } from "~/server/school-hours-public";
-import { monthlyHoursEmailCopy } from "~/server/monthly-hours-email";
 import {
-  buildMonthlyHoursSnapshot,
   monthlyHoursCsv,
   monthlyHoursDeliveryCounts,
   type MonthlyHoursSnapshot,
@@ -169,12 +162,6 @@ const pastDateArb: fc.Arbitrary<Date> = fc.date({
   max: new Date("2025-12-31T23:59:59.000Z"),
   noInvalidDate: true,
 });
-const localTimeArb: fc.Arbitrary<string> = fc
-  .tuple(fc.integer({ min: 0, max: 23 }), fc.integer({ min: 0, max: 59 }))
-  .map(
-    ([hour, minute]) =>
-      `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`,
-  );
 const lowerAlphaArb = fc.constantFrom(..."abcdefghijklmnopqrstuvwxyz".split(""));
 const lowerAlphaNumArb = fc.constantFrom(
   ..."abcdefghijklmnopqrstuvwxyz0123456789".split(""),
@@ -1553,9 +1540,6 @@ describe("Cluster 6: School-hours & monthly-hours calendar, DST & UTC month-clos
           expect(shiftSchoolMonth(shiftSchoolMonth(month, d1), d2)).toBe(
             shiftSchoolMonth(month, d1 + d2),
           );
-          expect(shiftMonthlyMonth(month, d1)).toBe(
-            shiftSchoolMonth(month, d1),
-          );
         },
       ),
       { numRuns: PROP_RUNS.standard },
@@ -1626,71 +1610,6 @@ describe("Cluster 6: School-hours & monthly-hours calendar, DST & UTC month-clos
         const prevDueAt = schoolHoursDueAt(prevMonth, timeZone);
         expect(prevDueAt.getTime()).toBeLessThanOrEqual(now.getTime());
       }),
-      { numRuns: PROP_RUNS.standard },
-    );
-  });
-
-  it("monthlyHoursDueAt never fires before UTC month-end even in positive-offset zones on day 1, and firstMonthlyHoursOccurrence is strictly future", () => {
-    fc.assert(
-      fc.property(
-        yearMonthArb,
-        fc.integer({ min: 1, max: 28 }),
-        localTimeArb,
-        ianaTimeZoneArb,
-        (reportMonth, dayOfMonth, localTime, timeZone) => {
-          const dueAt = monthlyHoursDueAt(
-            reportMonth,
-            dayOfMonth,
-            localTime,
-            timeZone,
-          );
-          const utcMonthEnd = Date.parse(
-            `${shiftMonthlyMonth(reportMonth, 1)}-01T00:00:00Z`,
-          );
-          expect(dueAt.getTime()).toBeGreaterThanOrEqual(utcMonthEnd);
-        },
-      ),
-      { numRuns: PROP_RUNS.standard },
-    );
-
-    fc.assert(
-      fc.property(
-        yearMonthArb,
-        fc.constantFrom("Asia/Shanghai", "Asia/Kolkata", "Pacific/Chatham"),
-        (reportMonth, positiveZone) => {
-          const dueAt = monthlyHoursDueAt(reportMonth, 1, "00:00", positiveZone);
-          const utcMonthEnd = Date.parse(
-            `${shiftMonthlyMonth(reportMonth, 1)}-01T00:00:00Z`,
-          );
-          expect(dueAt.getTime()).toBe(utcMonthEnd);
-        },
-      ),
-      { numRuns: PROP_RUNS.fast },
-    );
-
-    fc.assert(
-      fc.property(
-        boundedDateArb,
-        fc.integer({ min: 1, max: 28 }),
-        localTimeArb,
-        ianaTimeZoneArb,
-        (now, dayOfMonth, localTime, timeZone) => {
-          const first = firstMonthlyHoursOccurrence(now, {
-            dayOfMonth,
-            localTime,
-            timeZone,
-          });
-          expect(first.dueAt.getTime()).toBeGreaterThan(now.getTime());
-
-          const prev = monthlyHoursDueAt(
-            shiftMonthlyMonth(first.month, -1),
-            dayOfMonth,
-            localTime,
-            timeZone,
-          );
-          expect(prev.getTime()).toBeLessThanOrEqual(now.getTime());
-        },
-      ),
       { numRuns: PROP_RUNS.standard },
     );
   });
@@ -2181,90 +2100,6 @@ describe("Cluster 7: School-hours names, visibility, prior editions, public proj
           expect(/href=/i.test(previewCopy.html)).toBe(false);
           expect(previewCopy.text).not.toContain(reportUrl);
           expect(previewCopy.html).not.toContain(reportUrl);
-        },
-      ),
-      { numRuns: PROP_RUNS.standard },
-    );
-  });
-
-  it("monthlyHoursEmailCopy keeps previews non-interactive, HTML-escapes XSS names, and never leaks reason", () => {
-    const xssPayloadArb = fc.constantFrom(
-      '<script>alert("xss")</script>',
-      "<img src=x onerror=alert(1)>",
-      '" onmouseover="steal()',
-      "O'Brien & <Admin>",
-    );
-
-    fc.assert(
-      fc.property(
-        yearMonthArb,
-        fc.integer({ min: 1, max: 6 }),
-        ianaTimeZoneArb,
-        xssPayloadArb,
-        safeIdArb(6, 14),
-        (month, revision, timeZone, xssName, secretToken) => {
-          const privateReason = `PRIVATE_REASON_${secretToken}`;
-          const reportUrl = `https://example.test/monthly/${secretToken}`;
-          const unsubscribeUrl = `https://example.test/unsub/${secretToken}`;
-          const snapshot: MonthlyHoursSnapshot = {
-            schemaVersion: 1,
-            month,
-            rows: [
-              {
-                tutorId: "t1",
-                englishName: xssName,
-                active: true,
-                sessions: 2,
-                adjustmentCount: 1,
-                earned: 2.5,
-                extras: 0.5,
-                punishments: 0.25,
-                total: 2.75,
-              },
-            ],
-            totals: {
-              tutors: 1,
-              sessions: 2,
-              earned: 2.5,
-              extras: 0.5,
-              punishments: 0.25,
-              total: 2.75,
-            },
-          };
-
-          const live = monthlyHoursEmailCopy({
-            snapshot,
-            revision,
-            generatedAt: new Date("2025-11-03T01:00:00Z"),
-            timeZone,
-            reason: privateReason,
-            reportUrl,
-            unsubscribeUrl,
-          });
-          expect(live.subject).not.toContain(privateReason);
-          expect(live.text).not.toContain(privateReason);
-          expect(live.html).not.toContain(privateReason);
-          expect(live.html).not.toContain("<script");
-          expect(live.html).not.toContain("<img");
-          expect(live.html).not.toContain('onmouseover="steal()');
-
-          const preview = monthlyHoursEmailCopy({
-            snapshot,
-            revision,
-            generatedAt: new Date("2025-11-03T01:00:00Z"),
-            timeZone,
-            reason: privateReason,
-            reportUrl,
-            unsubscribeUrl,
-            preview: true,
-          });
-          expect(/<a\b/i.test(preview.html)).toBe(false);
-          expect(/href=/i.test(preview.html)).toBe(false);
-          expect(preview.text).not.toContain(reportUrl);
-          expect(preview.html).not.toContain(reportUrl);
-          expect(preview.text).not.toContain(unsubscribeUrl);
-          expect(preview.html).not.toContain(unsubscribeUrl);
-          expect(preview.html).not.toContain(privateReason);
         },
       ),
       { numRuns: PROP_RUNS.standard },
@@ -4023,164 +3858,9 @@ describe("Cluster 12: Canonical opening.people replacement & legacy consumedOpen
 // ============================================================================
 // 13. Monthly-hours snapshot & CSV IEEE-754 drift cleaning (#1446)
 // ============================================================================
-describe("Cluster 13: Monthly-hours snapshot & CSV IEEE-754 drift cleaning (#1446)", () => {
+describe("Cluster 13: Monthly-hours CSV IEEE-754 drift cleaning (#1446)", () => {
   const tenthHourArb = fc.integer({ min: 0, max: 30 }).map((n) => n / 10);
   const minuteFractionArb = fc.integer({ min: 0, max: 180 }).map((m) => m / 60);
-
-  it("buildMonthlyHoursSnapshot cleans IEEE-754 summation drift on totals for decimal-tenth and minute-fraction inputs, is tutor-order invariant, and matches exact Decimal sums", async () => {
-    const tutorArb = fc.record({
-      id: safeIdArb(3, 10),
-      englishName: fc.constantFrom("Alice", "Bob", "Carol", "Dave", "Alice"),
-      status: fc.constantFrom<"ACTIVE" | "ARCHIVED">("ACTIVE", "ARCHIVED"),
-    });
-
-    await fc.assert(
-      fc.asyncProperty(
-        fc.uniqueArray(tutorArb, {
-          minLength: 1,
-          maxLength: 6,
-          selector: (t) => t.id,
-        }),
-        fc.array(
-          fc.record({
-            tutorIdx: fc.integer({ min: 0, max: 10 }),
-            earned: fc.oneof(tenthHourArb, fc.constantFrom(0.1, 0.2, 0.3)),
-            extra: fc.oneof(tenthHourArb, fc.constantFrom(0.1, 0.2, 0.3)),
-            punishment: fc.oneof(tenthHourArb, fc.constantFrom(0.1, 0.2, 0.3)),
-          }),
-          { minLength: 1, maxLength: 12 },
-        ),
-        fc.array(fc.integer({ min: -1000, max: 1000 }), {
-          minLength: 6,
-          maxLength: 6,
-        }),
-        async (tutors, entries, permKeys) => {
-          const sessionRows = entries.map((e, idx) => ({
-            id: `s_${idx}`,
-            tutorId: tutors[e.tutorIdx % tutors.length]!.id,
-            mergeGroupId: null as string | null,
-            shCount: e.earned,
-          }));
-          const adjustments = entries.flatMap((e) => {
-            const tutorId = tutors[e.tutorIdx % tutors.length]!.id;
-            return [
-              {
-                tutorId,
-                type: "EXTRA" as const,
-                _sum: { amount: e.extra },
-                _count: { _all: 1 },
-              },
-              {
-                tutorId,
-                type: "PUNISHMENT" as const,
-                _sum: { amount: e.punishment },
-                _count: { _all: 1 },
-              },
-            ];
-          });
-
-          const makeMockDb = (tutorList: typeof tutors) =>
-            ({
-              tutor: { findMany: vi.fn(async () => tutorList) },
-              session: { findMany: vi.fn(async () => sessionRows) },
-              serviceHourAdjustment: {
-                groupBy: vi.fn(async () => adjustments),
-              },
-              sessionTutee: { findMany: vi.fn(async () => []) },
-            }) as unknown as DomainDb;
-
-          const snapshot = await buildMonthlyHoursSnapshot(
-            makeMockDb(tutors),
-            "2025-10",
-          );
-          const permuted = await buildMonthlyHoursSnapshot(
-            makeMockDb(permuteWithKeys(tutors, permKeys)),
-            "2025-10",
-          );
-
-          // Permutation invariance of input tutor ordering
-          expect(permuted).toEqual(snapshot);
-
-          // Exact decimal sums match cleaned totals without IEEE-754 drift
-          const exactEarned = entries
-            .reduce((acc, e) => acc.plus(e.earned), new ExactDecimal(0))
-            .toNumber();
-          const exactExtras = entries
-            .reduce((acc, e) => acc.plus(e.extra), new ExactDecimal(0))
-            .toNumber();
-          const exactPunishments = entries
-            .reduce((acc, e) => acc.plus(e.punishment), new ExactDecimal(0))
-            .toNumber();
-          const exactTotal = new ExactDecimal(exactEarned)
-            .minus(exactPunishments)
-            .plus(exactExtras)
-            .toNumber();
-
-          expect(snapshot.totals.earned).toBe(exactEarned);
-          expect(snapshot.totals.extras).toBe(exactExtras);
-          expect(snapshot.totals.punishments).toBe(exactPunishments);
-          expect(snapshot.totals.total).toBe(exactTotal);
-          expect(Object.is(snapshot.totals.earned, -0)).toBe(false);
-          expect(Object.is(snapshot.totals.extras, -0)).toBe(false);
-          expect(Object.is(snapshot.totals.punishments, -0)).toBe(false);
-          expect(Object.is(snapshot.totals.total, -0)).toBe(false);
-        },
-      ),
-      { numRuns: PROP_RUNS.fast },
-    );
-  });
-
-  it("buildMonthlyHoursSnapshot cleans multi-tutor minute sums that resolve to exact quarter/tenth hours while preserving repeating fractions", async () => {
-    await fc.assert(
-      fc.asyncProperty(
-        fc.array(fc.integer({ min: 1, max: 180 }), {
-          minLength: 2,
-          maxLength: 8,
-        }),
-        async (minuteShares) => {
-          const tutors = minuteShares.map((_, idx) => ({
-            id: `t_${idx}`,
-            englishName: `Tutor ${String(idx).padStart(2, "0")}`,
-            status: "ACTIVE" as const,
-          }));
-          const adjustments = minuteShares.map((mins, idx) => ({
-            tutorId: `t_${idx}`,
-            type: "EXTRA" as const,
-            _sum: { amount: mins / 60 },
-            _count: { _all: 1 },
-          }));
-          const mockDb = {
-            tutor: { findMany: vi.fn(async () => tutors) },
-            session: { findMany: vi.fn(async () => []) },
-            serviceHourAdjustment: { groupBy: vi.fn(async () => adjustments) },
-            sessionTutee: { findMany: vi.fn(async () => []) },
-          } as unknown as DomainDb;
-
-          const snapshot = await buildMonthlyHoursSnapshot(mockDb, "2025-10");
-          const totalMinutes = minuteShares.reduce((s, m) => s + m, 0);
-          const rawRowSum = minuteShares.reduce(
-            (s, m) => s + cleanServiceHoursSum(m / 60),
-            0,
-          );
-          const expectedCleaned = cleanServiceHoursSum(rawRowSum);
-
-          expect(snapshot.totals.extras).toBe(expectedCleaned);
-          expect(snapshot.totals.total).toBe(expectedCleaned);
-          expect(
-            Math.abs(snapshot.totals.extras - totalMinutes / 60),
-          ).toBeLessThanOrEqual(1e-12 * Math.max(1, totalMinutes / 60));
-          // Whenever total minutes divide cleanly into finite decimals (divisible by 3 mins),
-          // exact finite decimal is preserved with zero floating-point drift.
-          if (totalMinutes % 3 === 0) {
-            const exact = new ExactDecimal(totalMinutes).div(60).toNumber();
-            expect(snapshot.totals.extras).toBe(exact);
-            expect(snapshot.totals.total).toBe(exact);
-          }
-        },
-      ),
-      { numRuns: PROP_RUNS.fast },
-    );
-  });
 
   it("monthlyHoursCsv emits clean totals even when reading a legacy snapshot persisted with IEEE-754 drift", async () => {
     await fc.assert(

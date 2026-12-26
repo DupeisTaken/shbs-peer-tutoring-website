@@ -8,7 +8,6 @@ import { ownedStudentIds } from "./student-ownership";
 import { recordAudit } from "./audit/record";
 import { preserveHistoricalAcademics } from "./historical-academic-snapshot";
 import { withRecoveryDeliverySource } from "./recovery/delivery-effects";
-import { requireParticipantSourceParticipation } from "./participant-source-restrictions";
 import { accountHistoryReaderId } from "./account-history";
 import {
   executionPairingId,
@@ -25,25 +24,10 @@ import {
   notifyUsers,
 } from "./notifications/core";
 import { requestStaffDestination } from "~/lib/request-notification-destination";
-
-/** Shared by intake, restoration and assignment paths, including approval replay. */
-export async function requireSchoolParticipation(db: DomainDb, userId: string) {
-  const departure = await db.schoolDeparture.findUnique({ where: { userId } });
-  if (departure?.reason)
-    throw new TRPCError({
-      code: "FORBIDDEN",
-      message:
-        "School departure is confirmed. Ask Head to review your return before participating.",
-    });
-}
-
-/** Historical ownership is explicit and may contain more than the current student pointer. */
-export async function requireStudentSchoolParticipation(
-  db: DomainDb,
-  tuteeId: string,
-) {
-  await requireParticipantSourceParticipation(db, "TUTEE", tuteeId);
-}
+export {
+  requireSchoolParticipation,
+  requireStudentSchoolParticipation,
+} from "./school-departure-guards";
 
 /** One transaction changes access, live enrollment, evidence and notifications.
  * Historical pairings/attendance are never deleted. Other account capabilities are independent. */

@@ -27,6 +27,7 @@ import {
   mergeLanguages,
 } from "~/server/i18n/languages";
 import { invalidateMessageOverridesCache } from "~/server/i18n/message-overrides-cache";
+import { isPlainRecord } from "~/lib/is-plain-record";
 import { POLICY_SLUGS, lockPolicy } from "~/server/policy-acceptance";
 import { translationAccess } from "~/lib/translation-access";
 import { lockEntity } from "~/server/transactions";
@@ -39,10 +40,6 @@ function schedulePostCommit(effect: () => void): void {
   ) {
     effect();
   }
-}
-
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
 function stripLocaleFromRecord(

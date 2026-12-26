@@ -1,155 +1,21 @@
 "use client";
-import { CodeInput } from "~/app/_components/ui/code-field";
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, useTransition } from "react";
-import { useFormatter, useLocale, useTranslations } from "next-intl";
+import { useTranslations } from "next-intl";
 import { api, type RouterOutputs } from "~/trpc/react";
-import {
-  localizedSnapshot,
-  policySnapshotDocuments,
-} from "~/lib/policy-evidence";
-import { formatWeekday, minToHm } from "~/lib/time";
-import {
-  ConfiguredPersonNameFields as PersonNameFields,
-  hasPersonNameErrors,
-  useNameFieldPresentation,
-} from "~/app/_components/person-name-fields";
 import { nameDraft } from "~/lib/person-name";
-import { participantNameLabel } from "~/app/_components/participant-name";
-import { FieldRequirement } from "~/app/_components/field-requirement";
 import { RegistrationProgress } from "~/app/_components/registration-progress";
 import { Button } from "~/app/_components/ui/button";
-import {
-  FieldError,
-  useFormValidation,
-} from "~/app/_components/ui/form-validation";
-import { isValidEmailAddress } from "~/lib/email-validation";
-import { FormActions, InlineNotice } from "~/app/_components/ui/patterns";
 import { SignupError } from "~/app/_components/signup-error";
-import { AcademicError } from "~/app/_components/academic-error";
-import {
-  OfferedGradeSelect,
-  ProfilePolicyLoadError,
-  useProfilePolicy,
-} from "~/app/_components/profile-policy";
+import { useProfilePolicy } from "~/app/_components/profile-policy";
 import { invitationSignIn, switchInvitationAccount } from "./actions";
 import { SignupProgress } from "../signup/signup-progress";
-import { SigninAccess } from "../signup/signin-access";
+import { InvitationCodeEntryPanel } from "./invitation-code-entry-panel";
+import { InvitationCompletionPanel } from "./invitation-completion-panel";
+import { InvitationReviewPanel } from "./invitation-review-panel";
 
-/** A proof-bound review shows the posted request separately from canonical account
- * identity. Consent uses the saved snapshot, never a newly edited policy document. */
-export function InvitationSignupReview({
-  request,
-}: {
-  request: NonNullable<
-    RouterOutputs["accountInvitation"]["review"]["signupRequest"]
-  >;
-}) {
-  const t = useTranslations("signupEditing");
-  const labels = useTranslations();
-  const locale = useLocale();
-  const format = useFormatter();
-  const answers = request.answers;
-  const document = localizedSnapshot(
-    policySnapshotDocuments(request.policySnapshot),
-    locale,
-  );
-  const subject = (id: string | undefined) =>
-    request.subjects.find((value) => value.id === id)?.name ??
-    id ??
-    t("notProvided");
-  const fields = [
-    [t("submittedName"), answers.englishName],
-    [t("submittedFirstName"), answers.firstName],
-    [t("submittedLastName"), answers.lastName],
-    [t("submittedPreferredName"), answers.preferredName],
-    [t("submittedAlternativeNames"), answers.alternativeNames],
-    [t("submittedLatinName"), answers.preferredLatinName],
-    [labels("survey.emailLabel"), answers.email],
-    [labels("public.signup.fields.gradeLevel"), answers.gradeLevel],
-    [labels("public.signup.fields.phone"), answers.phone],
-    [labels("signupFields.labels.preferredContact"), answers.preferredContact],
-    [
-      labels("public.signup.fields.firstChoice"),
-      subject(answers.firstChoiceId),
-    ],
-    [
-      labels("public.signup.fields.secondChoice"),
-      subject(answers.secondChoiceId),
-    ],
-  ];
-  return (
-    <section
-      aria-label={t("replacementReview")}
-      className="border-accent-200 bg-accent-50/40 space-y-4 rounded-lg border p-4"
-    >
-      <div>
-        <h2 className="font-semibold">{t("replacementReview")}</h2>
-        <p className="muted mt-1 text-sm">{t("replacementHelp")}</p>
-      </div>
-      <p className="text-sm">
-        {t("originalPriority", {
-          date: format.dateTime(new Date(request.originalPriority), {
-            dateStyle: "medium",
-            timeStyle: "short",
-          }),
-        })}
-      </p>
-      <dl className="grid gap-3 text-sm sm:grid-cols-2">
-        {fields.map(([label, value]) => (
-          <div key={label} className="min-w-0">
-            <dt className="font-medium">{label}</dt>
-            <dd className="break-words whitespace-pre-wrap">
-              {value?.trim().length ? value : t("notProvided")}
-            </dd>
-          </div>
-        ))}
-      </dl>
-      <div>
-        <h3 className="text-sm font-medium">
-          {labels("signupFields.labels.availability")}
-        </h3>
-        <ul className="mt-1 space-y-1 text-sm">
-          {answers.slotIds.map((id) => {
-            const slot = request.slots.find((value) => value.id === id);
-            return (
-              <li key={id}>
-                {slot
-                  ? `${formatWeekday(slot.dayOfWeek, locale)} ${minToHm(slot.startMin)}–${minToHm(slot.endMin)}${slot.label ? ` · ${slot.label}` : ""}`
-                  : id}
-              </li>
-            );
-          })}
-        </ul>
-        {!answers.slotIds.length && (
-          <p className="text-sm">{t("notProvided")}</p>
-        )}
-      </div>
-      <div className="border-accent-200 border-t pt-3">
-        <h3 className="text-sm font-medium">{t("submittedConsent")}</h3>
-        <p className="mt-1 text-sm break-words">
-          {answers.signatureName ? answers.signatureName : t("notProvided")}
-        </p>
-        <p className="muted mt-1 text-xs break-all">
-          {t("policyRevision")}: {answers.policyRevision}
-        </p>
-        {document ? (
-          <details className="mt-2">
-            <summary className="flex min-h-11 cursor-pointer items-center text-sm font-medium lg:min-h-8">
-              {document.title}
-            </summary>
-            <p className="mt-2 text-sm break-words whitespace-pre-wrap">
-              {document.body}
-            </p>
-          </details>
-        ) : (
-          <p className="muted mt-2 text-sm">{t("notProvided")}</p>
-        )}
-      </div>
-    </section>
-  );
-}
+export { InvitationSignupReview } from "./invitation-signup-review";
 
 /** One credential editor for every invited account. Proof/password drafts stay in memory;
  * a committed write remains locked while session synchronization is recovered separately. */
@@ -199,29 +65,12 @@ function InvitationRedemptionFlow({
 }: InvitationRedemptionProps) {
   const t = useTranslations("accountInvitation");
   const survey = useTranslations("survey");
-  const participantText = useTranslations("participantNames");
-  const validationText = useTranslations("formValidation");
   const utils = api.useUtils();
   const policy = useProfilePolicy();
-  const {
-    containerRef: reviewFormRef,
-    attempted: reviewAttempted,
-    markAttempted: markReviewAttempted,
-  } = useFormValidation<HTMLFormElement>();
-  const {
-    containerRef: verifyFormRef,
-    attempted: verifyAttempted,
-    markAttempted: markVerifyAttempted,
-  } = useFormValidation<HTMLFormElement>();
   const [email, setEmail] = useState(initialEmail);
   const [code, setCode] = useState("");
   const [proof, setProof] = useState(initialProof);
   const [names, setNames] = useState(() => nameDraft());
-  const {
-    ready: namePolicyReady,
-    states: nameFieldStates,
-    observe: observeNamePolicy,
-  } = useNameFieldPresentation();
   const [grade, setGrade] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
@@ -257,20 +106,20 @@ function InvitationRedemptionFlow({
         },
         (error: unknown) => {
           if (sequence === readSequence.current) {
-            const code =
+            const errorCode =
               typeof error === "object" && error !== null && "data" in error
                 ? (error.data as { code?: string } | null)?.code
                 : undefined;
             // An authoritative denial removes private preview data. Transport errors
             // retain the draft but block dependent writes until a successful read.
             if (
-              code &&
+              errorCode &&
               [
                 "BAD_REQUEST",
                 "UNAUTHORIZED",
                 "FORBIDDEN",
                 "NOT_FOUND",
-              ].includes(code)
+              ].includes(errorCode)
             )
               setReviewData(undefined);
             setReviewError(
@@ -382,32 +231,8 @@ function InvitationRedemptionFlow({
   const signInUrl = `/signin?callbackUrl=${encodeURIComponent(`/register?invitation=${invitationId}`)}`;
   const postSaveSignInUrl = `/signin?callbackUrl=${encodeURIComponent(nextHref)}`;
   const error = complete.error ?? verify.error ?? reviewError;
-  const editableIdentity = Boolean(
-    info &&
-    !info.acceptedIdentity &&
-    !info.existing &&
-    ["TUTOR", "CREW", "ADMIN", "COORDINATOR"].includes(info.kind),
-  );
   const previewFailed = Boolean(info && reviewError);
-  const reviewSystemBlocked =
-    busy ||
-    previewFailed ||
-    (editableIdentity && !namePolicyReady) ||
-    Boolean(editableIdentity && (policy.isLoading || policy.error));
-  const namesInvalid =
-    editableIdentity &&
-    hasPersonNameErrors(names, nameFieldStates, {
-      legacyName: info?.legacyName,
-    });
-  const passwordInvalid = Boolean(info?.needsPassword && password.length < 8);
-  const confirmInvalid = Boolean(
-    info?.needsPassword && (!confirm || password !== confirm),
-  );
-  const reviewedInvalid = !reviewed;
-  const reviewHasIssues =
-    namesInvalid || passwordInvalid || confirmInvalid || reviewedInvalid;
-  const verifyEmailInvalid = !isValidEmailAddress(email);
-  const verifyCodeInvalid = !code.trim();
+
   return (
     <div className="space-y-5">
       {!saved && info?.signupRequest ? (
@@ -427,54 +252,38 @@ function InvitationRedemptionFlow({
         />
       )}
       {saved ? (
-        <section className="space-y-4" aria-live="polite">
-          <p>{t("saved")}</p>
-          {(complete.data?.academicConfirmationRequired === true ||
-            info?.academicConfirmationRequired === true) && (
-            <InlineNotice tone="warning" announcement="status">
-              <AcademicError
-                message="ACADEMIC_CONFIRMATION_REQUIRED"
-                selfService
-              />
-            </InlineNotice>
-          )}
-          <p className="muted text-sm">
-            {t(completedKind === "HISTORY" ? "historyNext" : "nextHelp")}
-          </p>
-          {!sessionEstablishing && loginFailed && (
-            <InlineNotice tone="warning" announcement="alert">
-              <p>{t("savedLoginFailed")}</p>
-            </InlineNotice>
-          )}
-          {sessionEstablishing ? (
-            <Button type="button" variant="primary" className="w-full" disabled>
-              {t("continue")}
-            </Button>
-          ) : (
-            <Link
-              className="btn-primary w-full text-center"
-              prefetch={false}
-              href={loginFailed ? postSaveSignInUrl : nextHref}
-            >
-              {t(loginFailed ? "signIn" : "continue")}
-            </Link>
-          )}
-          {completedKind === "TUTEE" && (
-            <SigninAccess signedIn={!sessionEstablishing && !loginFailed} />
-          )}
-        </section>
+        <InvitationCompletionPanel
+          completedKind={completedKind}
+          academicConfirmationRequired={
+            complete.data?.academicConfirmationRequired === true ||
+            info?.academicConfirmationRequired === true
+          }
+          sessionEstablishing={sessionEstablishing}
+          loginFailed={loginFailed}
+          nextHref={nextHref}
+          postSaveSignInUrl={postSaveSignInUrl}
+        />
       ) : info ? (
-        <form
-          ref={reviewFormRef}
-          noValidate
-          className="space-y-5"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (reviewSystemBlocked || admitted.current) return;
-            if (reviewHasIssues) {
-              markReviewAttempted();
-              return;
-            }
+        <InvitationReviewPanel
+          info={info}
+          signedIn={signedIn}
+          busy={busy}
+          previewFailed={previewFailed}
+          signInUrl={signInUrl}
+          policy={policy}
+          names={names}
+          onNamesChange={setNames}
+          grade={grade}
+          onGradeChange={setGrade}
+          password={password}
+          onPasswordChange={setPassword}
+          confirm={confirm}
+          onConfirmChange={setConfirm}
+          reviewed={reviewed}
+          onReviewedChange={setReviewed}
+          loginFailed={loginFailed}
+          onSubmitComplete={(editableIdentity) => {
+            if (admitted.current) return;
             admitted.current = true;
             complete.mutate({
               invitationId,
@@ -496,348 +305,30 @@ function InvitationRedemptionFlow({
               ...(info.needsPassword ? { password } : {}),
             });
           }}
-        >
-          <fieldset
-            disabled={busy || previewFailed}
-            aria-busy={busy}
-            className="min-w-0 space-y-5"
-          >
-            <div className="rounded-xl border border-slate-200/90 bg-slate-50/80 p-4 break-words">
-              <span className="badge bg-accent-100 text-accent-800">
-                {t(`kind.${info.kind}`)}
-              </span>
-              <p className="mt-2.5 text-base font-semibold text-slate-900">
-                {participantNameLabel(
-                  info.name || `${info.firstName} ${info.lastName}`.trim(),
-                  null,
-                  participantText("unnamed"),
-                )}
-              </p>
-              <p className="mt-0.5 text-sm break-all text-slate-600">
-                {info.email}
-              </p>
-              <p className="mt-3 border-t border-slate-200/80 pt-2.5 text-xs leading-5 text-slate-600">
-                {t(info.existing ? "preserveIdentity" : "newAccount")}
-              </p>
-            </div>
-            {info.signupRequest && (
-              <InvitationSignupReview request={info.signupRequest} />
-            )}
-            {info.requiresSignIn && info.existing && !info.needsPassword ? (
-              <InlineNotice tone="warning">
-                <div className="space-y-3">
-                  <p>
-                    {t(info.mfaRequired ? "mfaRequired" : "signInRequired")}
-                  </p>
-                  <div className="flex flex-wrap gap-2">
-                    <Link className="btn-primary" href={signInUrl}>
-                      {t("signIn")}
-                    </Link>
-                    {signedIn && (
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        onClick={() =>
-                          startSession(() =>
-                            switchInvitationAccount(invitationId),
-                          )
-                        }
-                      >
-                        {t("switchAccount")}
-                      </Button>
-                    )}
-                  </div>
-                </div>
-              </InlineNotice>
-            ) : (
-              <>
-                {editableIdentity && (
-                  <>
-                    <ProfilePolicyLoadError
-                      error={policy.error}
-                      onRetry={() => void policy.refetch()}
-                    />
-                    <PersonNameFields
-                      onPolicyAvailabilityChange={observeNamePolicy}
-                      accountType={
-                        info.kind === "CREW"
-                          ? "CREW"
-                          : info.kind === "ADMIN"
-                            ? "ADMIN"
-                            : info.kind === "COORDINATOR"
-                              ? "COORDINATOR"
-                              : "TUTOR"
-                      }
-                      value={names}
-                      onChange={setNames}
-                      legacyName={info.legacyName}
-                      showValidation={reviewAttempted}
-                    />
-                    {!info.existing && (
-                      <label className="block">
-                        <span className="label">
-                          {t("grade")}
-                          <FieldRequirement state="optional" />
-                        </span>
-                        <OfferedGradeSelect
-                          value={grade}
-                          onChange={setGrade}
-                          offeredGrades={policy.offeredGrades}
-                        />
-                      </label>
-                    )}
-                  </>
-                )}
-                {info.needsPassword && (
-                  <div className="space-y-4">
-                    <div>
-                      <label className="block">
-                        <span className="label">
-                          {t("password")}
-                          <FieldRequirement state="required" />
-                        </span>
-                        <input
-                          className="input"
-                          type="password"
-                          autoComplete="new-password"
-                          required
-                          minLength={8}
-                          maxLength={200}
-                          aria-invalid={
-                            reviewAttempted && passwordInvalid
-                              ? true
-                              : undefined
-                          }
-                          aria-describedby={
-                            reviewAttempted && passwordInvalid
-                              ? "invitation-password-error"
-                              : undefined
-                          }
-                          value={password}
-                          onChange={(event) => setPassword(event.target.value)}
-                        />
-                      </label>
-                      <FieldError id="invitation-password-error">
-                        {reviewAttempted && passwordInvalid
-                          ? password.length === 0
-                            ? validationText("enterPassword")
-                            : validationText("passwordMinLength", { min: 8 })
-                          : null}
-                      </FieldError>
-                    </div>
-                    <div>
-                      <label className="block">
-                        <span className="label">
-                          {t("confirmPassword")}
-                          <FieldRequirement state="required" />
-                        </span>
-                        <input
-                          className="input"
-                          type="password"
-                          autoComplete="new-password"
-                          required
-                          minLength={8}
-                          maxLength={200}
-                          aria-invalid={
-                            (confirm && password !== confirm) ||
-                            (reviewAttempted && confirmInvalid)
-                              ? true
-                              : undefined
-                          }
-                          aria-describedby={
-                            (confirm && password !== confirm) ||
-                            (reviewAttempted && confirmInvalid)
-                              ? "invitation-confirm-error"
-                              : undefined
-                          }
-                          value={confirm}
-                          onChange={(event) => setConfirm(event.target.value)}
-                        />
-                      </label>
-                      {((confirm && password !== confirm) ||
-                        (reviewAttempted && confirmInvalid)) && (
-                        <FieldError id="invitation-confirm-error">
-                          {!confirm
-                            ? validationText("enterPassword")
-                            : t("mismatch")}
-                        </FieldError>
-                      )}
-                    </div>
-                  </div>
-                )}
-                {!(info.kind === "LOGIN" && !info.needsPassword) && (
-                  <>
-                    <div
-                      data-invalid={
-                        reviewAttempted && reviewedInvalid ? "true" : undefined
-                      }
-                      className={
-                        reviewAttempted && reviewedInvalid
-                          ? "field-group-invalid rounded-xl"
-                          : "rounded-xl border border-slate-200 bg-white px-3.5 py-2.5"
-                      }
-                    >
-                      <label className="flex min-h-11 cursor-pointer items-start gap-3 text-sm leading-6 text-slate-700">
-                        <input
-                          className="mt-1.5"
-                          type="checkbox"
-                          required
-                          aria-invalid={
-                            reviewAttempted && reviewedInvalid
-                              ? true
-                              : undefined
-                          }
-                          aria-describedby={
-                            reviewAttempted && reviewedInvalid
-                              ? "invitation-review-error"
-                              : undefined
-                          }
-                          checked={reviewed}
-                          onChange={(event) =>
-                            setReviewed(event.target.checked)
-                          }
-                        />
-                        {t(
-                          info.kind === "LOGIN"
-                            ? "reviewLogin"
-                            : "reviewAccess",
-                        )}
-                      </label>
-                      <FieldError id="invitation-review-error">
-                        {reviewAttempted && reviewedInvalid
-                          ? validationText("confirmReview")
-                          : null}
-                      </FieldError>
-                    </div>
-                    <Button
-                      type="submit"
-                      variant="primary"
-                      className="w-full"
-                      disabled={
-                        (editableIdentity && !namePolicyReady) ||
-                        Boolean(
-                          editableIdentity &&
-                          (policy.isLoading || policy.error),
-                        )
-                      }
-                    >
-                      {t("accept")}
-                    </Button>
-                  </>
-                )}
-                {info.kind === "LOGIN" &&
-                  !info.needsPassword &&
-                  loginFailed && (
-                    <div role="alert" className="space-y-3">
-                      <p>{t("signInRequired")}</p>
-                      <div className="flex flex-wrap items-center gap-3">
-                        <Link className="link" href={signInUrl}>
-                          {t("signIn")}
-                        </Link>
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          onClick={() => login(effectiveProof)}
-                        >
-                          {t("retry")}
-                        </Button>
-                      </div>
-                    </div>
-                  )}
-              </>
-            )}
-          </fieldset>
-        </form>
+          onSwitchAccount={() =>
+            startSession(() => switchInvitationAccount(invitationId))
+          }
+          onRetryLogin={() => login(effectiveProof)}
+        />
       ) : (
-        <form
-          ref={verifyFormRef}
-          noValidate
-          onSubmit={(event) => {
-            event.preventDefault();
+        <InvitationCodeEntryPanel
+          email={email}
+          onEmailChange={setEmail}
+          code={code}
+          onCodeChange={setCode}
+          busy={busy}
+          hasError={Boolean(error)}
+          onVerify={(trimmedEmail, enteredCode) => {
             if (busy || verifying.current) return;
-            if (verifyEmailInvalid || verifyCodeInvalid) {
-              markVerifyAttempted();
-              return;
-            }
             verifying.current = true;
-            verify.mutate({ invitationId, email: email.trim(), code });
+            verify.mutate({
+              invitationId,
+              email: trimmedEmail,
+              code: enteredCode,
+            });
           }}
-        >
-          <fieldset
-            disabled={busy}
-            aria-busy={busy}
-            className="min-w-0 space-y-4"
-          >
-            <p className="muted text-sm">{t("codeHelp")}</p>
-            <div>
-              <label className="block">
-                <span className="label">
-                  {t("email")}
-                  <FieldRequirement state="required" />
-                </span>
-                <input
-                  className="input"
-                  type="email"
-                  autoComplete="email"
-                  required
-                  maxLength={254}
-                  aria-invalid={
-                    verifyAttempted && verifyEmailInvalid ? true : undefined
-                  }
-                  aria-describedby={
-                    verifyAttempted && verifyEmailInvalid
-                      ? "invitation-verify-email-error"
-                      : undefined
-                  }
-                  value={email}
-                  onChange={(event) => setEmail(event.target.value)}
-                />
-              </label>
-              <FieldError id="invitation-verify-email-error">
-                {verifyAttempted && verifyEmailInvalid
-                  ? validationText("enterValidEmail")
-                  : null}
-              </FieldError>
-            </div>
-            <div>
-              <CodeInput
-                purpose="email"
-                value={code}
-                onValueChange={setCode}
-                aria-invalid={
-                  Boolean(error) || (verifyAttempted && verifyCodeInvalid)
-                }
-                aria-describedby={
-                  [
-                    error ? "invitation-redemption-error" : null,
-                    verifyAttempted && verifyCodeInvalid
-                      ? "invitation-verify-code-error"
-                      : null,
-                  ]
-                    .filter(Boolean)
-                    .join(" ") || undefined
-                }
-              />
-              <FieldError id="invitation-verify-code-error">
-                {verifyAttempted && verifyCodeInvalid
-                  ? validationText("enterCode")
-                  : null}
-              </FieldError>
-            </div>
-            <FormActions>
-              <Button type="submit">{t("verify")}</Button>
-              {onBack ? (
-                <Button variant="secondary" onClick={onBack}>
-                  {t("back")}
-                </Button>
-              ) : (
-                <Link className="link" href="/register">
-                  {t("back")}
-                </Link>
-              )}
-            </FormActions>
-          </fieldset>
-        </form>
+          onBack={onBack}
+        />
       )}
       {error && (
         <div

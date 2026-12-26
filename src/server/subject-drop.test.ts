@@ -28,6 +28,18 @@ vi.mock("./recovery/checkpoint", () => ({
   resolveCheckpointProfileLockIds: vi.fn(async () => []),
   lockCheckpointActorAndProfiles: vi.fn(async () => undefined),
 }));
+vi.mock("./recovery/checkpoint-context", () => ({
+  withAutomaticRecoveryCheckpoint: vi.fn(
+    async (
+      _tx: unknown,
+      _source: unknown,
+      _actor: unknown,
+      work: () => Promise<unknown>,
+    ) => work(),
+  ),
+  resolveCheckpointProfileLockIds: vi.fn(async () => []),
+  lockCheckpointActorAndProfiles: vi.fn(async () => undefined),
+}));
 vi.mock("./recovery/delivery-effects", () => ({
   withRecoveryDeliverySource: vi.fn(
     async (_tx: unknown, _source: unknown, work: () => Promise<unknown>) =>
@@ -50,6 +62,10 @@ vi.mock("./policy-acceptance", () => ({
   requirePolicy: mocks.requirePolicy,
 }));
 vi.mock("./school-departure", () => ({
+  requireSchoolParticipation: mocks.requireSchoolParticipation,
+  requireStudentSchoolParticipation: vi.fn(),
+}));
+vi.mock("./school-departure-guards", () => ({
   requireSchoolParticipation: mocks.requireSchoolParticipation,
   requireStudentSchoolParticipation: vi.fn(),
 }));
@@ -91,6 +107,13 @@ vi.mock("./request-invalidity", () => ({
   lockStudentRequestReview: vi.fn(),
   requestInvalidity: vi.fn(() => ({ isInvalid: false })),
 }));
+vi.mock("./request-invalidity-core", () => ({
+  assertRequestProcessable: vi.fn(),
+  requestInvalidity: vi.fn(() => ({ isInvalid: false })),
+}));
+vi.mock("./request-review", () => ({
+  lockStudentRequestReview: vi.fn(),
+}));
 vi.mock("./qualifications", () => ({
   lockCatalogue: vi.fn(),
 }));
@@ -98,7 +121,9 @@ vi.mock("./auth/username-namespace", () => ({
   lockUsernameNamespace: vi.fn(),
 }));
 vi.mock("./account-profile-lock", () => ({
+  applyAccountProfileLockPlan: vi.fn(),
   lockAccountProfile: vi.fn(),
+  planAccountProfileLocks: vi.fn(() => []),
 }));
 vi.mock("~/server/db", () => ({ db: {} }));
 vi.mock("~/env", () => ({ env: {} }));

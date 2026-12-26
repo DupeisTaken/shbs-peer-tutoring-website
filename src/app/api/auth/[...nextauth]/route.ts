@@ -1,4 +1,6 @@
 import { NextRequest } from "next/server";
+import { isAppRouterDispatchRegistered } from "~/server/api/dispatch";
+import { databaseScope } from "~/server/db-scope";
 import { handlers } from "~/server/auth";
 import { trustedClientIp } from "~/server/auth/client-ip";
 import { readBoundedRequestBody } from "~/server/bounded-request-body";
@@ -108,6 +110,10 @@ export function POST(request: NextRequest) {
         headers: request.headers,
         body: new Uint8Array(result.body),
       });
+    }
+
+    if (!isAppRouterDispatchRegistered(databaseScope)) {
+      await import("~/server/api/root");
     }
 
     return handlers.POST(guarded);

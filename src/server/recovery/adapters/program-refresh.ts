@@ -1,44 +1,31 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
-import { nextPeriod } from "~/lib/period";
-import { accountHistoryReaderId } from "~/server/account-history";
-import { lockAccountProfiles } from "~/server/account-profile-lock";
 import { requireAcademicConfirmation } from "~/server/academics";
 import { databaseScope, deferUntilCommit } from "~/server/db-scope";
 import { preserveHistoricalAcademics } from "~/server/historical-academic-snapshot";
 import { requirePolicy } from "~/server/policy-acceptance";
-import {
-  FEATURE_KEYS,
-  getFeatures,
-  invalidateFeaturesCache,
-} from "~/server/program/features";
+import { invalidateFeaturesCache } from "~/server/program/features";
 import { updateContinuationOpening } from "~/server/program/continuation-opening";
-import { lockCatalogue } from "~/server/qualifications";
-import { lockStudentRequestReview } from "~/server/request-review";
-import { lockPlannedRoomSchedule } from "~/server/room-bookings";
+import { changeSchoolDeparture } from "~/server/school-departure";
+import { requireSchoolParticipation } from "~/server/school-departure-guards";
+import { studentSignupAnswersInput } from "~/server/student-signup-answers";
 import {
-  changeSchoolDeparture,
-  requireSchoolParticipation,
-} from "~/server/school-departure";
-import {
-  currentStudentSignupPayload,
-  studentSignupLocalAnswers,
-} from "~/server/student-signup-answers";
-import { studentSignupAnswersInput } from "~/server/student-signup-state";
-import { lockEntity, type TransactionDb } from "~/server/transactions";
+  captureAdapters,
+  programRefreshOwnerIds,
+  programRefreshSavedSchema,
+} from "../checkpoint-capture-adapters";
+export { programRefreshOwnerIds };
 import { assertPairingGroupsRemainEligible } from "~/server/tutor-scheduling";
 import { recoveryHash, recoveryJson } from "../capture";
 import type {
   CheckpointAdapter,
   CheckpointJournalChange,
-  CheckpointScopeEntity,
 } from "../checkpoint-contract";
 import { createRecoveryWorkflowDraft } from "../workflow-draft";
 import {
   assertRecoveryAssignmentEligibility,
   inspectRecoveryAssignmentEligibility,
   inspectRecoveryParticipantEligibility,
-  recoveryAssignmentSnapshot,
 } from "./assignment-eligibility";
 import {
   fieldsOnly,
@@ -46,121 +33,9 @@ import {
   preservedCheckpointChange,
 } from "./shared";
 
-const member = z.object({
-  id: z.string(),
-  status: z.string(),
-  bindingHash: z.string(),
-});
-const term = z.object({
-  id: z.string(),
-  signupOpensAt: z.string().nullable(),
-  tutorSignupOpensAt: z.string().nullable(),
-});
-const savedSchema = z.object({
-  version: z.literal(1),
-  sourceId: z.string(),
-  source: term,
-  destination: z.object({
-    schoolYear: z.string(),
-    quarter: z.enum(["Q1", "Q2", "Q3", "Q4"]),
-  }),
-  destinationBefore: term.nullable(),
-  tutors: z.array(member).max(1000),
-  tutees: z.array(member).max(1000),
-  departures: z
-    .array(
-      z.object({
-        userId: z.string(),
-        reason: z.string().nullable(),
-        revision: z.number(),
-      }),
-    )
-    .max(1000),
-  features: z.array(
-    z.object({ key: z.enum(FEATURE_KEYS), enabled: z.boolean() }),
-  ),
-  scheduleId: z.string().nullable(),
-  memberships: z
-    .array(
-      z.object({
-        pairingId: z.string(),
-        tuteeId: z.string(),
-        scheduleHash: z.string(),
-        enrollmentHash: z.string(),
-      }),
-    )
-    .max(400),
-  surveys: z
-    .array(
-      z.object({
-        id: z.string(),
-        tuteeId: z.string().nullable(),
-        state: z.string(),
-        answers: z.json(),
-      }),
-    )
-    .max(400),
-});
-async function sourceState(tx: TransactionDb, sourceId: string) {
-  const source = await tx.term.findUniqueOrThrow({ where: { id: sourceId } });
-  const features = await getFeatures(tx);
-  const destination = nextPeriod(source, !features.QUARTER_SYSTEM);
-  const destinationBefore = await tx.term.findUnique({
-    where: { schoolYear_quarter: destination },
-  });
-  const tutors = await tx.tutor.findMany({
-    where: { status: { in: ["ACTIVE", "PENDING"] } },
-    select: { id: true, status: true },
-    orderBy: { id: "asc" },
-    take: 1001,
-  });
-  const links = await tx.pairingTutee.findMany({
-    where: { pairing: { termId: source.id } },
-    orderBy: [{ pairingId: "asc" }, { tuteeId: "asc" }],
-    take: 401,
-  });
-  const tutees = await tx.tutee.findMany({
-    where: {
-      OR: [
-        { status: { in: ["ACTIVE", "PENDING"] } },
-        { id: { in: links.map((link) => link.tuteeId) } },
-      ],
-    },
-    select: { id: true, status: true },
-    orderBy: { id: "asc" },
-    take: 1001,
-  });
-  const owners = await tx.user.findMany({
-    where: {
-      OR: [
-        { tutorId: { in: tutors.map((row) => row.id) } },
-        { studentId: { in: tutees.map((row) => row.id) } },
-      ],
-    },
-    select: { email: true },
-  });
-  const surveys = await tx.studentSurvey.findMany({
-    where: {
-      OR: [
-        { tuteeId: { in: tutees.map((row) => row.id) } },
-        { email: { in: owners.map((owner) => owner.email) } },
-      ],
-      state: "OPEN",
-    },
-    orderBy: { id: "asc" },
-    take: 401,
-  });
-  return {
-    source,
-    features,
-    destination,
-    destinationBefore,
-    tutors,
-    tutees,
-    links,
-    surveys,
-  };
-}
+type ProgramRefreshSnapshot = z.infer<
+  ReturnType<typeof programRefreshSavedSchema>
+>;
 const termFields = [
   "active",
   "signupOpensAt",
@@ -173,7 +48,7 @@ const termFields = [
 ];
 function forwardChange(
   change: CheckpointJournalChange,
-  saved: z.infer<typeof savedSchema>,
+  saved: ProgramRefreshSnapshot,
   destinationId: string | undefined,
 ) {
   const key =
@@ -291,7 +166,7 @@ function forwardChange(
 }
 function laterPreserved(
   change: CheckpointJournalChange,
-  saved: z.infer<typeof savedSchema>,
+  saved: ProgramRefreshSnapshot,
   destinationId: string | undefined,
 ) {
   const key =
@@ -350,225 +225,15 @@ function laterPreserved(
     ])
   );
 }
-const programRefreshOwnerSnapshotSchema = z.object({
-  tutors: z.array(z.object({ id: z.string() })).default([]),
-  tutees: z.array(z.object({ id: z.string() })).default([]),
-  departures: z.array(z.object({ userId: z.string() })).default([]),
-});
-
-/** Resolve all participant owner IDs and their history-reader account IDs for a
- * program refresh or checkpoint restore, safely skipping deleted participant rows. */
-export async function programRefreshOwnerIds(
-  tx: TransactionDb,
-  sourceId: string,
-  raw?: unknown,
-): Promise<string[]> {
-  const [tutors, links] = await Promise.all([
-    tx.tutor.findMany({
-      where: { status: { in: ["ACTIVE", "PENDING"] } },
-      select: { id: true },
-      orderBy: { id: "asc" },
-      take: 1001,
-    }),
-    tx.pairingTutee.findMany({
-      where: { pairing: { termId: sourceId } },
-      select: { tuteeId: true },
-      orderBy: [{ pairingId: "asc" }, { tuteeId: "asc" }],
-      take: 401,
-    }),
-  ]);
-  const tutees = await tx.tutee.findMany({
-    where: {
-      OR: [
-        { status: { in: ["ACTIVE", "PENDING"] } },
-        { id: { in: links.map((link) => link.tuteeId) } },
-      ],
-    },
-    select: { id: true },
-    orderBy: { id: "asc" },
-    take: 1001,
-  });
-  const parsed =
-    raw !== undefined ? programRefreshOwnerSnapshotSchema.safeParse(raw) : null;
-  const saved = parsed?.success ? parsed.data : null;
-  const tutorIds = [
-    ...new Set([
-      ...tutors.map((row) => row.id),
-      ...(saved?.tutors.map((row) => row.id) ?? []),
-    ]),
-  ].sort();
-  const tuteeIds = [
-    ...new Set([
-      ...tutees.map((row) => row.id),
-      ...(saved?.tutees.map((row) => row.id) ?? []),
-    ]),
-  ].sort();
-  const ownerIds = new Set<string>(
-    saved?.departures.map((row) => row.userId) ?? [],
-  );
-  for (const tutorId of tutorIds) {
-    const exists = await tx.tutor.findUnique({
-      where: { id: tutorId },
-      select: { id: true },
-    });
-    if (!exists) continue;
-    for (const ownerId of (await participantIdentity(tx, "TUTOR", tutorId))
-      .ownerIds)
-      ownerIds.add(ownerId);
-  }
-  for (const tuteeId of tuteeIds) {
-    const exists = await tx.tutee.findUnique({
-      where: { id: tuteeId },
-      select: { id: true },
-    });
-    if (!exists) continue;
-    for (const ownerId of (await participantIdentity(tx, "TUTEE", tuteeId))
-      .ownerIds)
-      ownerIds.add(ownerId);
-  }
-  for (const ownerId of [...ownerIds].sort()) {
-    const readerId = await accountHistoryReaderId(tx, ownerId);
-    if (readerId) ownerIds.add(readerId);
-  }
-  return [...ownerIds].sort();
-}
-
 export const programRefreshCheckpointAdapter: CheckpointAdapter = {
-  id: "PROGRAM_REFRESH",
-  version: 1,
-  sourceEntity: "Term",
-  directRoles: ["HEAD"],
-  async lock(tx, sourceId, raw) {
-    // Acquire sorted account-profile:* and User FOR UPDATE locks BEFORE
-    // catalogue / planned-room-schedule / session-planning to maintain canonical order.
-    const ownerIds = await programRefreshOwnerIds(tx, sourceId, raw);
-    await lockAccountProfiles(tx, ownerIds);
-    await lockCatalogue(tx);
-    await lockPlannedRoomSchedule(tx);
-    await lockEntity(tx, "session-planning");
-    const current = await sourceState(tx, sourceId);
-    const saved = raw ? savedSchema.parse(raw) : null;
-    const tutors = [
-      ...new Set([
-        ...current.tutors.map((row) => row.id),
-        ...(saved?.tutors.map((row) => row.id) ?? []),
-      ]),
-    ].sort();
-    const tutees = [
-      ...new Set([
-        ...current.tutees.map((row) => row.id),
-        ...(saved?.tutees.map((row) => row.id) ?? []),
-      ]),
-    ].sort();
-    for (const survey of current.surveys)
-      await lockStudentRequestReview(tx, survey);
-    for (const id of tutors) {
-      await lockEntity(tx, `membership:tutor:${id}`);
-      await tx.$queryRaw`SELECT id FROM "Tutor" WHERE id=${id} FOR UPDATE`;
-    }
-    for (const id of tutees) {
-      const survey = await tx.studentSurvey.findUnique({
-        where: { tuteeId: id },
-      });
-      if (survey) await lockStudentRequestReview(tx, survey);
-      await lockEntity(tx, `tutee:${id}`);
-      await tx.$queryRaw`SELECT id FROM "Tutee" WHERE id=${id} FOR UPDATE`;
-    }
-    await tx.$queryRaw`SELECT id FROM "Term" WHERE id=${sourceId} OR active=true ORDER BY id FOR UPDATE`;
-  },
-  async capture(tx, sourceId) {
-    const current = await sourceState(tx, sourceId);
-    const scope: CheckpointScopeEntity[] = [];
-    const tutors: z.infer<typeof member>[] = [],
-      tutees: z.infer<typeof member>[] = [];
-    const departures: z.infer<typeof savedSchema>["departures"] = [],
-      memberships: z.infer<typeof savedSchema>["memberships"] = [];
-    const ownerIds = new Set<string>();
-    for (const [kind, rows, target] of [
-      ["TUTOR", current.tutors, tutors],
-      ["TUTEE", current.tutees, tutees],
-    ] as const) {
-      for (const row of rows) {
-        const identity = await participantIdentity(tx, kind, row.id);
-        target.push({ ...row, bindingHash: recoveryHash(identity.binding) });
-        scope.push({
-          entity: kind === "TUTOR" ? "Tutor" : "Tutee",
-          recordId: row.id,
-        });
-        if (identity.binding.source.personId)
-          scope.push({
-            entity: "Person",
-            recordId: identity.binding.source.personId,
-          });
-        for (const ownerId of identity.ownerIds) ownerIds.add(ownerId);
-      }
-    }
-    for (const userId of [...ownerIds].sort()) {
-      const departure = await tx.schoolDeparture.findUnique({
-        where: { userId },
-      });
-      departures.push({
-        userId,
-        reason: departure?.reason ?? null,
-        revision: departure?.revision ?? 0,
-      });
-      scope.push({ entity: "User", recordId: userId });
-    }
-    for (const link of current.links) {
-      const captured = await recoveryAssignmentSnapshot(
-        tx,
-        link.pairingId,
-        link.tuteeId,
-      );
-      memberships.push({
-        ...link,
-        scheduleHash: captured.scheduleHash,
-        enrollmentHash: captured.enrollmentHash,
-      });
-      scope.push({ entity: "Pairing", recordId: link.pairingId });
-    }
-    for (const feature of FEATURE_KEYS)
-      scope.push({ entity: "ProgramFeature", recordId: feature });
-    if (current.destinationBefore)
-      scope.push({ entity: "Term", recordId: current.destinationBefore.id });
-    const schedule = await tx.scheduledProgramRefresh.findUnique({
-      where: { sourceTermId: sourceId },
-      select: { id: true },
-    });
-    if (schedule)
-      scope.push({ entity: "ScheduledProgramRefresh", recordId: schedule.id });
-    for (const survey of current.surveys)
-      scope.push({ entity: "StudentSurvey", recordId: survey.id });
-    const saved = savedSchema.parse(
-      recoveryJson({
-        version: 1,
-        sourceId,
-        source: current.source,
-        destination: current.destination,
-        destinationBefore: current.destinationBefore,
-        tutors,
-        tutees,
-        departures,
-        memberships,
-        scheduleId: schedule?.id ?? null,
-        features: FEATURE_KEYS.map((key) => ({
-          key,
-          enabled: current.features[key],
-        })),
-        surveys: current.surveys.map((survey) => ({
-          id: survey.id,
-          tuteeId: survey.tuteeId,
-          state: survey.state,
-          answers: studentSignupLocalAnswers(
-            currentStudentSignupPayload(survey),
-          ),
-        })),
-      }),
-    );
-    return { snapshot: recoveryJson(saved), scope };
-  },
+  id: captureAdapters.PROGRAM_REFRESH.id,
+  version: captureAdapters.PROGRAM_REFRESH.version,
+  sourceEntity: captureAdapters.PROGRAM_REFRESH.sourceEntity,
+  directRoles: captureAdapters.PROGRAM_REFRESH.directRoles,
+  lock: captureAdapters.PROGRAM_REFRESH.lock,
+  capture: captureAdapters.PROGRAM_REFRESH.capture,
   async inspect(tx, sourceId, raw, context) {
-    const saved = savedSchema.parse(raw);
+    const saved = programRefreshSavedSchema().parse(raw);
     const blockers: string[] = [];
     if (saved.sourceId !== sourceId)
       blockers.push("Refresh checkpoint source does not match.");
@@ -806,7 +471,7 @@ export const programRefreshCheckpointAdapter: CheckpointAdapter = {
     };
   },
   async apply(tx, sourceId, raw, actor, reason, context) {
-    const saved = savedSchema.parse(raw);
+    const saved = programRefreshSavedSchema().parse(raw);
     const destination = await tx.term.findUnique({
       where: { schoolYear_quarter: saved.destination },
     });

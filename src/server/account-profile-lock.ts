@@ -45,16 +45,14 @@ export function planAccountProfileLocks(
   };
 }
 
-/** Lock multiple accounts plus optional distinct actor rows in canonical two-phase order:
- * username-namespace -> sorted account-profile:* advisory locks -> sorted User row locks
- * (FOR UPDATE for updateUserIds, FOR SHARE for distinct shareUserIds). */
-export async function lockAccountProfilesWithActors(
+/** Execute a precomputed account-profile lock plan in canonical two-phase order
+ * (sorted `account-profile:*` advisory locks -> sorted `User` row locks) without
+ * re-acquiring `lockUsernameNamespace`. Callers MUST already hold the namespace
+ * fence (and any preceding setting/leadership barriers) before calling this. */
+export async function applyAccountProfileLockPlan(
   tx: TransactionDb,
-  updateUserIds: readonly string[],
-  shareUserIds: readonly string[] = [],
-) {
-  await lockUsernameNamespace(tx);
-  const plan = planAccountProfileLocks(updateUserIds, shareUserIds);
+  plan: AccountProfileLockPlan,
+): Promise<void> {
   for (const userId of plan.profileLockIds) {
     await lockEntity(tx, `account-profile:${userId}`);
   }
@@ -65,6 +63,19 @@ export async function lockAccountProfilesWithActors(
       await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${row.id} FOR SHARE`;
     }
   }
+}
+
+/** Lock multiple accounts plus optional distinct actor rows in canonical two-phase order:
+ * username-namespace -> sorted account-profile:* advisory locks -> sorted User row locks
+ * (FOR UPDATE for updateUserIds, FOR SHARE for distinct shareUserIds). */
+export async function lockAccountProfilesWithActors(
+  tx: TransactionDb,
+  updateUserIds: readonly string[],
+  shareUserIds: readonly string[] = [],
+) {
+  await lockUsernameNamespace(tx);
+  const plan = planAccountProfileLocks(updateUserIds, shareUserIds);
+  await applyAccountProfileLockPlan(tx, plan);
 }
 
 /** Lock multiple accounts in canonical two-phase order: username-namespace -> sorted

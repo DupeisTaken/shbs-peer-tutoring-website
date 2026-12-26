@@ -8,6 +8,7 @@ import {
   formatClientError,
   type ClientErrorLike,
 } from "~/lib/client-error-message";
+import { isTransportNetworkMessage } from "~/lib/transport-error";
 import { qualificationSnapshot } from "~/lib/qualification-applications";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
@@ -88,11 +89,7 @@ export function QualificationReview({
           ? clientError.message
           : undefined;
     const resolvedFallback =
-      clientError?.data?.code ||
-      (rawMessage &&
-        /failed to fetch|networkerror|load failed|network request failed/i.test(
-          rawMessage,
-        ))
+      clientError?.data?.code || isTransportNetworkMessage(rawMessage)
         ? formatClientError(clientError, all)
         : (fallback ?? formatClientError(clientError, all));
     return localizeAccountErrorOrFallback(

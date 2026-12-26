@@ -5,7 +5,7 @@ import { TUTOR_ACCESS_REVOKED_PROMOTION_MESSAGE } from "~/lib/tutor-promotion";
 import {
   assertRequestProcessable,
   lockApplicationReview,
-} from "~/server/request-invalidity";
+} from "~/server/request-review";
 import { applicationPromotionReadiness } from "./application-identity";
 import { ensureNameFallbackForRole } from "~/server/program/name-fields";
 import { initializeAccountAcademics } from "~/server/academics";

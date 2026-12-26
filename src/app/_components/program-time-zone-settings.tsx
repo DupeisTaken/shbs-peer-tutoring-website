@@ -5,16 +5,19 @@ import { QueryClientContext } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import { trpcProcedureKey, trpcQueryKey } from "~/lib/trpc-query-key";
-import { FormActions, InlineNotice, StatePanel } from "./ui/patterns";
+import { FormActions, InlineNotice } from "./ui/patterns";
 import { StatusToast } from "./ui/top-toast";
 import { QueuedApprovalNotice } from "./queued-approval-notice";
 import { Button } from "./ui/button";
 import { api } from "~/trpc/react";
 import { isProgramTimeZone, programDateTimeInput } from "~/lib/program-time";
 import { programTimeZoneLabel } from "~/lib/program-time-zone-label";
+import {
+  ProgramSettingsCard,
+  ProgramSettingsSection,
+} from "./program-settings-section";
 import { useProgramWriteAdmission } from "./program-write-admission";
 import { useSessionAccessDenied } from "./session-view-state";
-import { useSafeLocale } from "./use-safe-locale";
 import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
 import { formatClientError } from "~/lib/client-error-message";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
@@ -27,9 +30,6 @@ export function ProgramTimeZoneSettings() {
   });
   const queryClient = useContext(QueryClientContext);
   const t = useTranslations("programTimeZone");
-  const common = useTranslations("uiPatterns");
-  const errorRecovery = useTranslations("errorRecovery");
-  const locale = useSafeLocale();
   const [generation, setGeneration] = useState(0);
   const [saveRefreshFailed, setSaveRefreshFailed] = useState(false);
   const denied = useSessionAccessDenied({
@@ -51,66 +51,32 @@ export function ProgramTimeZoneSettings() {
       exact: false,
     });
   }, [denied, queryClient]);
-  const queryErrorMessage = settings.error
-    ? localizeAccountErrorOrFallback(
-        settings.error.message,
-        locale,
-        formatClientError(settings.error, (key) =>
-          errorRecovery(key.replace(/^errorRecovery\./, "")),
-        ),
-      )
-    : denied
-      ? errorRecovery("forbidden")
-      : common("loadFailed");
-  if (denied || ((settings.error || settings.isSuccess) && !settings.data))
-    return (
-      <StatePanel
-        kind={denied ? "denied" : "error"}
-        title={t("title")}
-        action={
-          <Button
-            disabled={settings.isFetching}
-            onClick={() => void settings.refetch()}
-          >
-            {common("retry")}
-          </Button>
-        }
-      >
-        {queryErrorMessage}
-      </StatePanel>
-    );
-  if (!settings.data) return <StatePanel kind="loading" title={t("loading")} />;
   return (
-    <div className="space-y-3">
-      {settings.error && !saveRefreshFailed && (
-        <InlineNotice
-          tone="error"
-          announcement="alert"
-          action={
-            <Button
-              size="compact"
-              disabled={settings.isFetching}
-              onClick={() => void settings.refetch()}
-            >
-              {common("retry")}
-            </Button>
-          }
-        >
-          {queryErrorMessage}
-        </InlineNotice>
+    <ProgramSettingsSection
+      title={t("title")}
+      loadingTitle={t("loading")}
+      data={settings.data}
+      error={settings.error}
+      isSuccess={settings.isSuccess}
+      isFetching={settings.isFetching}
+      denied={denied}
+      suppressInlineError={saveRefreshFailed}
+      onRetry={() => void settings.refetch()}
+    >
+      {(data) => (
+        /* Background recovery retains the draft; only an explicit successful reload adopts new evidence. */
+        <TimeZoneEditor
+          key={generation}
+          {...data}
+          readFailed={!!settings.error}
+          onRefreshFailedChange={setSaveRefreshFailed}
+          onReload={async () => {
+            const result = await settings.refetch();
+            if (result.isSuccess) setGeneration((value) => value + 1);
+          }}
+        />
       )}
-      {/* Background recovery retains the draft; only an explicit successful reload adopts new evidence. */}
-      <TimeZoneEditor
-        key={generation}
-        {...settings.data}
-        readFailed={!!settings.error}
-        onRefreshFailedChange={setSaveRefreshFailed}
-        onReload={async () => {
-          const result = await settings.refetch();
-          if (result.isSuccess) setGeneration((value) => value + 1);
-        }}
-      />
-    </div>
+    </ProgramSettingsSection>
   );
 }
 
@@ -145,6 +111,10 @@ export function TimeZoneEditor({
   const [reloading, setReloading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshFailed, setRefreshFailed] = useState(false);
+  useEffect(
+    () => () => onRefreshFailedChange?.(false),
+    [onRefreshFailedChange],
+  );
   const [confirmed, setConfirmed] = useState(false);
   const [saved, setSaved] = useState(false);
   const [example, setExample] = useState(
@@ -192,14 +162,12 @@ export function TimeZoneEditor({
     },
   });
   return (
-    <section className="card space-y-4 p-5">
-      <div>
-        <h2 className="section-title">{t("title")}</h2>
-        <p className="muted mt-1">{t("help")}</p>
-      </div>
-      {canEdit && !canApply && (
-        <p className="muted text-sm">{approvals("sensitiveHelp")}</p>
-      )}
+    <ProgramSettingsCard
+      title={t("title")}
+      description={t("help")}
+      descriptionClassName="muted mt-1"
+      showSensitiveHelp={canEdit && !canApply}
+    >
       <label className="block space-y-1">
         <span className="label">{t("referenceDate")}</span>
         <input
@@ -396,6 +364,6 @@ export function TimeZoneEditor({
           {recovery("refreshFailed", { section: t("title") })}
         </InlineNotice>
       )}
-    </section>
+    </ProgramSettingsCard>
   );
 }

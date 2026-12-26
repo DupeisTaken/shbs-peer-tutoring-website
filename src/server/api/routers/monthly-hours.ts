@@ -3,12 +3,8 @@ import { TRPCError } from "@trpc/server";
 import { adminProcedure, createTRPCRouter, protectedProcedure } from "../trpc";
 import {
   getMonthlyHoursSettings,
-  type saveMonthlyHoursSettings,
-  type previewMonthlyHours,
-  type generateMonthlyHours,
   getMonthlyHoursReport,
   monthlyHoursCsv,
-  type retryMonthlyHoursReport,
 } from "~/server/monthly-hours";
 import {
   monthlyHoursMonth,
@@ -43,13 +39,13 @@ export const monthlyHoursRouter = createTRPCRouter({
   ),
   save: retiredStaffProcedure
     .input(monthlyHoursSettingsInput)
-    .mutation(() => retired<ReturnType<typeof saveMonthlyHoursSettings>>()),
+    .mutation(() => retired<never>()),
   preview: adminProcedure
     .input(z.object({ month: monthlyHoursMonth }))
-    .query(() => retired<ReturnType<typeof previewMonthlyHours>>()),
+    .query(() => retired<never>()),
   generate: retiredStaffProcedure
     .input(monthlyHoursGenerateInput)
-    .mutation(() => retired<ReturnType<typeof generateMonthlyHours>>()),
+    .mutation(() => retired<never>()),
   report: adminProcedure
     .input(reportId)
     .query(({ ctx, input }) => getMonthlyHoursReport(ctx.db, input.id)),
@@ -58,5 +54,5 @@ export const monthlyHoursRouter = createTRPCRouter({
     .query(({ ctx, input }) => monthlyHoursCsv(ctx.db, input.id)),
   retry: retiredStaffProcedure
     .input(reportId)
-    .mutation(() => retired<ReturnType<typeof retryMonthlyHoursReport>>()),
+    .mutation(() => retired<never>()),
 });

@@ -9,6 +9,7 @@ import {
   formatClientError,
   type ClientErrorLike,
 } from "~/lib/client-error-message";
+import { isTransportNetworkMessage } from "~/lib/transport-error";
 import { parseProgramDateTime, programDateTimeInput } from "~/lib/program-time";
 import { useSafeLocale } from "./use-safe-locale";
 import { Button } from "./ui/button";
@@ -153,11 +154,7 @@ export function InterviewCompletionReview({
           ? clientError.message
           : undefined;
     const resolvedFallback =
-      clientError?.data?.code ||
-      (rawMessage &&
-        /failed to fetch|networkerror|load failed|network request failed/i.test(
-          rawMessage,
-        ))
+      clientError?.data?.code || isTransportNetworkMessage(rawMessage)
         ? formatClientError(clientError, all)
         : fallback;
     return localizeAccountErrorOrFallback(rawMessage, locale, resolvedFallback);

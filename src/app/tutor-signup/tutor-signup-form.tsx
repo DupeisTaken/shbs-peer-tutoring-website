@@ -1,4 +1,7 @@
 "use client";
+
+import { useCallback, useState } from "react";
+import { useLocale, useTranslations } from "next-intl";
 import { Button } from "~/app/_components/ui/button";
 import {
   FormSection,
@@ -17,22 +20,17 @@ import {
   useNameFieldPresentation,
 } from "~/app/_components/person-name-fields";
 import { nameDraft, fullPersonName } from "~/lib/person-name";
-
 import { FieldRequirement } from "~/app/_components/field-requirement";
-
-import { useCallback, useState } from "react";
 import {
   SignupTransitionNotice,
   useSignupClock,
 } from "~/app/signup/signup-transition-notice";
 import { publicSignupView } from "~/lib/public-signup-transition";
-import Link from "next/link";
+import { resolveRecruitmentNoticeWindow } from "~/lib/recruitment-notice-window";
 import {
   RecruitmentNotice,
   useRecruitmentStatus,
 } from "~/app/_components/recruitment-notice";
-import { useLocale, useTranslations } from "next-intl";
-
 import {
   signupSettings,
   fieldMissing,
@@ -50,30 +48,20 @@ import { api } from "~/trpc/react";
 import { useBranding } from "~/app/_components/branding-provider";
 import { PolicyAgreement } from "~/app/_components/policy-agreement";
 import {
-  OnboardingRequiredNotice,
   SignedInPrefilledNameFields,
   SignedInSignupNotice,
 } from "~/app/_components/signed-in-signup-notice";
-
-type CourseRow = {
-  subjectId: string;
-  taken: boolean | undefined;
-  grade: string;
-  hasApScore: boolean | undefined;
-  apScore: string;
-  selfStudied: boolean | undefined;
-  selfStudyNote: string;
-};
-
-const emptyRow: CourseRow = {
-  subjectId: "",
-  taken: undefined,
-  grade: "",
-  hasApScore: undefined,
-  apScore: "",
-  selfStudied: undefined,
-  selfStudyNote: "",
-};
+import { usePrefilledField } from "~/app/_components/use-prefilled-field";
+import {
+  clearRetiredTutorSubjectRows,
+  emptyRow,
+  TutorSubjectPicker,
+  type CourseRow,
+} from "./tutor-subject-picker";
+import {
+  TutorSignupGateView,
+  TutorSignupSuccessView,
+} from "./tutor-signup-status-panels";
 
 export function TutorSignupForm() {
   const { APP_TITLE } = useBranding();
@@ -123,17 +111,10 @@ export function TutorSignupForm() {
   const validationText = useTranslations("formValidation");
   const name = fullPersonName(names);
   const [email, setEmail] = useState("");
-  const [preferredContact, setPreferredContact] = useState("");
-  const [preferredContactTouched, setPreferredContactTouched] = useState(false);
-  if (
-    isSignedInReady &&
-    signedInAccount.preferredContact &&
-    !preferredContactTouched &&
-    !preferredContact
-  ) {
-    setPreferredContact(signedInAccount.preferredContact);
-    setPreferredContactTouched(true);
-  }
+  const [preferredContact, setPreferredContact] = usePrefilledField(
+    "",
+    isSignedInReady ? signedInAccount.preferredContact : undefined,
+  );
   const [rows, setRows] = useState<CourseRow[]>(
     Array.from({ length: 3 }, () => ({ ...emptyRow })),
   );
@@ -153,23 +134,14 @@ export function TutorSignupForm() {
   );
   if (optionsReady) {
     const activeCourseIds = new Set(courses.map((c) => c.id));
-    const retiredCount = rows.filter(
-      (row, idx) =>
-        fields[subjectFieldKey(idx)] !== "hidden" &&
-        Boolean(row.subjectId) &&
-        !activeCourseIds.has(row.subjectId),
-    ).length;
-    if (retiredCount > 0) {
-      setRows(
-        rows.map((row, idx) =>
-          fields[subjectFieldKey(idx)] !== "hidden" &&
-          row.subjectId &&
-          !activeCourseIds.has(row.subjectId)
-            ? changeTutorSubjectRow(row, "", emptyRow)
-            : row,
-        ),
-      );
-      setRemovedSubjectCount(removedSubjectCount + retiredCount);
+    const reconciled = clearRetiredTutorSubjectRows(
+      rows,
+      activeCourseIds,
+      fields,
+    );
+    if (reconciled.retiredCount > 0) {
+      setRows(reconciled.rows);
+      setRemovedSubjectCount(removedSubjectCount + reconciled.retiredCount);
     }
   }
 
@@ -200,7 +172,6 @@ export function TutorSignupForm() {
     ...(!hasEnoughDistinctSubjects(courses, "tutor", fields)
       ? ["subjects"]
       : []),
-
     ...(!policy.data?.body?.trim() || !policy.data?.revision ? ["policy"] : []),
   ];
   const submitting = submit.isPending || submitSignedIn.isPending;
@@ -238,113 +209,55 @@ export function TutorSignupForm() {
 
   if (submitSignedIn.isSuccess && isSignedInReady) {
     return (
-      <div className="card p-8 text-center">
-        <h2 className="text-xl font-semibold text-slate-900">
-          {t("public.tutorSignup.successTitle")}
-        </h2>
-        <p className="muted mt-2">
-          {t("public.signedInSignup.tutorSuccessBody", {
-            name: signedInAccount.name,
-            email: signedInAccount.email,
-          })}
-        </p>
-        <p className="muted mt-4">{t("public.applicationRetryNotice")}</p>
-      </div>
+      <TutorSignupSuccessView
+        signedIn
+        name={signedInAccount.name}
+        email={signedInAccount.email}
+      />
     );
   }
 
   if (submit.isSuccess) {
     return (
-      <div className="card p-8 text-center">
-        <h2 className="text-xl font-semibold text-slate-900">
-          {t("public.tutorSignup.successTitle")}
-        </h2>
-        <p className="muted mt-2">
-          {t("public.tutorSignup.successBody", {
-            name: name.trim(),
-            email: email.trim(),
-          })}
-        </p>
-        <p className="muted mt-4">{t("public.applicationRetryNotice")}</p>
-        <p className="muted mt-4">
-          {t("public.tutorSignup.journey.registerHelp")}
-        </p>
-        <Link
-          href="/register"
-          className="btn-secondary mt-4 min-h-11 lg:min-h-10"
-        >
-          {t("public.tutorSignup.haveCode")}
-        </Link>
-      </div>
+      <TutorSignupSuccessView
+        signedIn={false}
+        name={name.trim()}
+        email={email.trim()}
+      />
     );
   }
 
   // An empty picker or an unreadable policy is not an actionable application form.
   // Keep retry local to these reads; submitting again is never the recovery action.
-  if ((options.isError && !options.data) || (policy.isError && !policy.data))
+  if ((options.isError && !options.data) || (policy.isError && !policy.data)) {
     return (
-      <section className="card space-y-4 p-6">
-        <p role="alert">{t("public.tutorSignup.loadFailed")}</p>
-        <button
-          type="button"
-          className="btn-secondary"
-          onClick={() => {
-            void options.refetch();
-            void policy.refetch();
-          }}
-        >
-          {t("survey.retry")}
-        </button>
-      </section>
+      <TutorSignupGateView
+        kind="loadError"
+        onRetry={() => {
+          void options.refetch();
+          void policy.refetch();
+        }}
+      />
     );
+  }
   if (
     (options.isLoading && !options.data) ||
     (policy.isLoading && !policy.data)
-  )
-    return (
-      <p role="status" className="card p-6">
-        {t("workflows.loading")}
-      </p>
-    );
-  if (needsOnboarding) {
-    return <OnboardingRequiredNotice />;
+  ) {
+    return <TutorSignupGateView kind="loading" />;
   }
-  if (alreadyActiveTutor) {
-    return (
-      <InlineNotice
-        tone="info"
-        announcement="status"
-        action={
-          <Link href="/dashboard" className="btn-primary">
-            {t("public.signedInSignup.openTutorDashboard")}
-          </Link>
-        }
-      >
-        <p>{t("public.signedInSignup.tutorAlreadyActive")}</p>
-      </InlineNotice>
-    );
-  }
-  if (tutorRevoked) {
-    return (
-      <InlineNotice tone="warning" announcement="status">
-        <p>{t("public.signedInSignup.tutorRevoked")}</p>
-      </InlineNotice>
-    );
-  }
+  if (needsOnboarding) return <TutorSignupGateView kind="needsOnboarding" />;
+  if (alreadyActiveTutor) return <TutorSignupGateView kind="alreadyActive" />;
+  if (tutorRevoked) return <TutorSignupGateView kind="revoked" />;
   if (hasPendingApplication) {
     return (
-      <div className="space-y-4">
-        <SignedInSignupNotice
-          name={signedInAccount.name}
-          email={signedInAccount.email}
-          returnTo="/tutor-signup"
-        />
-        <InlineNotice tone="info" announcement="status">
-          <p>{t("public.signedInSignup.tutorPendingApplication")}</p>
-        </InlineNotice>
-      </div>
+      <TutorSignupGateView
+        kind="pendingApplication"
+        account={signedInAccount}
+      />
     );
   }
+
   return (
     <div className="space-y-5">
       {/* Cached prerequisites and controlled drafts stay mounted during recovery. */}
@@ -380,18 +293,11 @@ export function TutorSignupForm() {
           <RecruitmentNotice
             status={status}
             missing={missing}
-            window={
-              signupView?.next
-                ? undefined
-                : signupView?.state === "currentScheduled" &&
-                    options.data?.recruitment
-                  ? {
-                      ...options.data.recruitment,
-                      opensAt: null,
-                      previewUrl: null,
-                    }
-                  : options.data?.recruitment
-            }
+            window={resolveRecruitmentNoticeWindow({
+              signupView,
+              recruitment: options.data?.recruitment,
+              verified: !options.isError,
+            })}
             policy={policy.data}
           />
         </>
@@ -548,10 +454,7 @@ export function TutorSignupForm() {
                   <input
                     className="input min-h-11 lg:min-h-10"
                     value={preferredContact}
-                    onChange={(e) => {
-                      setPreferredContactTouched(true);
-                      setPreferredContact(e.target.value);
-                    }}
+                    onChange={(e) => setPreferredContact(e.target.value)}
                     placeholder={t(
                       "public.tutorSignup.placeholders.preferredContact",
                     )}
@@ -580,380 +483,27 @@ export function TutorSignupForm() {
               </div>
             )}
           </FormSection>
-          <FormSection
-            id="tutor-signup-subjects"
-            title={t("signupSections.subjectsTitle")}
-          >
-            <div>
-              {removedSubjectCount > 0 && (
-                <div className="mb-3">
-                  <InlineNotice tone="warning" announcement="status">
-                    {t("public.signup.help.removedUnavailableSubjects", {
-                      count: removedSubjectCount,
-                    })}
-                  </InlineNotice>
-                </div>
-              )}
-              <p className="muted mb-2">
-                {t("public.tutorSignup.coursesHelp")}
-              </p>
-              <div className="space-y-3">
-                {rows.map((row, i) => {
-                  if (fields[subjectFieldKey(i)] === "hidden") return null;
-                  const usedElsewhere = rows
-                    .filter(
-                      (_, idx) =>
-                        idx !== i && fields[subjectFieldKey(idx)] !== "hidden",
-                    )
-                    .map((r) => r.subjectId);
-                  const selected = courses.find((c) => c.id === row.subjectId);
-                  // Preview includes conditional AP questions without requiring a subject selection.
-                  const isAp = readOnly || (selected?.level?.apScored ?? false);
-                  const subjectMissing =
-                    fieldMissing(fields, subjectFieldKey(i), row.subjectId) ||
-                    (i === 0 && chosen.length === 0);
-                  const subjectDuplicated =
-                    Boolean(row.subjectId) &&
-                    usedElsewhere.includes(row.subjectId);
-                  const rowMissingFields = row.subjectId
-                    ? new Set(
-                        missingTutorSubject(
-                          normalizeTutorSubject(row, fields, isAp),
-                          fields,
-                          isAp,
-                        ),
-                      )
-                    : new Set<string>();
-                  const rowHasError =
-                    attempted &&
-                    (subjectMissing ||
-                      subjectDuplicated ||
-                      rowMissingFields.size > 0);
-                  return (
-                    <div
-                      key={i}
-                      className={`space-y-3 rounded-lg border p-3 transition-colors ${
-                        rowHasError
-                          ? "border-red-400 bg-red-50/30"
-                          : "border-slate-200"
-                      }`}
-                    >
-                      <div className="space-y-1">
-                        <div className="flex flex-wrap items-end gap-2">
-                          <label className="min-w-0 flex-1 space-y-1">
-                            <span className="label">
-                              {t(`signupFields.labels.${subjectFieldKey(i)}`)}
-                              <FieldRequirement
-                                state={fields[subjectFieldKey(i)]}
-                              />
-                            </span>
-                            <select
-                              className="select min-h-11 w-full max-w-full min-w-0 lg:min-h-10"
-                              aria-invalid={
-                                attempted &&
-                                (subjectMissing || subjectDuplicated)
-                                  ? true
-                                  : undefined
-                              }
-                              aria-describedby={
-                                [
-                                  selected ? `tutor-subject-${i}` : null,
-                                  attempted &&
-                                  (subjectMissing || subjectDuplicated)
-                                    ? `tutor-subject-${i}-error`
-                                    : null,
-                                ]
-                                  .filter(Boolean)
-                                  .join(" ") || undefined
-                              }
-                              required={
-                                fields[subjectFieldKey(i)] === "required"
-                              }
-                              value={row.subjectId}
-                              onChange={(e) =>
-                                // Clear all subject-specific qualification evidence whenever
-                                // the chosen subject changes so prior course details never carry over.
-                                setRows((rs) =>
-                                  rs.map((r, idx) =>
-                                    idx === i
-                                      ? changeTutorSubjectRow(
-                                          r,
-                                          e.target.value,
-                                          emptyRow,
-                                        )
-                                      : r,
-                                  ),
-                                )
-                              }
-                            >
-                              <option value="">
-                                {t(
-                                  "public.tutorSignup.placeholders.selectCourse",
-                                )}
-                              </option>
-                              {courses
-                                .filter(
-                                  (c) =>
-                                    c.id === row.subjectId ||
-                                    !usedElsewhere.includes(c.id),
-                                )
-                                .map((c) => (
-                                  <option key={c.id} value={c.id}>
-                                    {c.name}
-                                    {c.level ? ` (${c.level.name})` : ""}
-                                  </option>
-                                ))}
-                            </select>
-                          </label>
-                          {selected?.level && (
-                            <span className="badge-slate mb-2">
-                              {selected.level.name}
-                            </span>
-                          )}
-                        </div>
-                        <FieldError id={`tutor-subject-${i}-error`}>
-                          {attempted && subjectDuplicated
-                            ? validationText("duplicateSubject")
-                            : attempted && subjectMissing
-                              ? validationText("selectSubject")
-                              : null}
-                        </FieldError>
-                        {/* Native selects cannot wrap a long selected label; keep the complete name readable. */}
-                        {selected && (
-                          <p
-                            id={`tutor-subject-${i}`}
-                            className="muted w-full min-w-0 text-xs break-words"
-                          >
-                            {selected.name}
-                          </p>
-                        )}
-                      </div>
-
-                      {/* Required flags ask for an answer, never require a positive qualification. */}
-                      {(readOnly || row.subjectId) && (
-                        <div className="flex flex-wrap items-start gap-3">
-                          {(
-                            ["taken", "hasApScore", "selfStudied"] as const
-                          ).map((key) => {
-                            if (
-                              fields[key] === "hidden" ||
-                              (key === "hasApScore" && !isAp)
-                            )
-                              return null;
-                            const qualMissing =
-                              attempted && rowMissingFields.has(key);
-                            if (fields[key] === "required") {
-                              return (
-                                <div key={key} className="min-w-0">
-                                  <label className="flex min-h-11 flex-wrap items-center gap-2 text-sm">
-                                    <span>
-                                      {t(`public.tutorSignup.qual.${key}`)}
-                                      <FieldRequirement state={fields[key]} />
-                                    </span>
-                                    <select
-                                      className="select min-h-11 lg:min-h-10"
-                                      required
-                                      aria-label={t(
-                                        `public.tutorSignup.qual.${key}`,
-                                      )}
-                                      aria-invalid={
-                                        qualMissing ? true : undefined
-                                      }
-                                      aria-describedby={
-                                        qualMissing
-                                          ? `tutor-subject-${i}-${key}-error`
-                                          : undefined
-                                      }
-                                      value={
-                                        row[key] == null ? "" : String(row[key])
-                                      }
-                                      onChange={(e) =>
-                                        setRow(i, {
-                                          [key]:
-                                            e.target.value === ""
-                                              ? undefined
-                                              : e.target.value === "true",
-                                        })
-                                      }
-                                    >
-                                      <option value="">
-                                        {t("signupFields.answer")}
-                                      </option>
-                                      <option value="true">
-                                        {t("signupFields.yes")}
-                                      </option>
-                                      <option value="false">
-                                        {t("signupFields.no")}
-                                      </option>
-                                    </select>
-                                  </label>
-                                  <FieldError
-                                    id={`tutor-subject-${i}-${key}-error`}
-                                  >
-                                    {qualMissing
-                                      ? validationText("selectOption")
-                                      : null}
-                                  </FieldError>
-                                </div>
-                              );
-                            }
-                            return (
-                              <label
-                                key={key}
-                                className="flex min-h-11 flex-wrap items-center gap-2 text-sm"
-                              >
-                                <span>
-                                  {t(`public.tutorSignup.qual.${key}`)}
-                                  <FieldRequirement state={fields[key]} />
-                                </span>
-                                <input
-                                  type="checkbox"
-                                  checked={row[key] ?? false}
-                                  onChange={(e) =>
-                                    setRow(i, { [key]: e.target.checked })
-                                  }
-                                />
-                              </label>
-                            );
-                          })}
-                        </div>
-                      )}
-
-                      {/* Detail boxes — each appears only when its tick is set. */}
-                      {(readOnly || row.subjectId) &&
-                        fields.taken !== "hidden" &&
-                        fields.grade !== "hidden" &&
-                        (readOnly || row.taken) && (
-                          <div>
-                            <label className="block space-y-1">
-                              <span className="label">
-                                {t("public.tutorSignup.fields.grade")}
-                                <FieldRequirement state={fields.grade} />
-                              </span>
-                              <input
-                                className="input min-h-11 w-full lg:min-h-10"
-                                required={fields.grade === "required"}
-                                aria-invalid={
-                                  attempted && rowMissingFields.has("grade")
-                                    ? true
-                                    : undefined
-                                }
-                                aria-describedby={
-                                  attempted && rowMissingFields.has("grade")
-                                    ? `tutor-subject-${i}-grade-error`
-                                    : undefined
-                                }
-                                value={row.grade}
-                                onChange={(e) =>
-                                  setRow(i, { grade: e.target.value })
-                                }
-                                placeholder={t(
-                                  "public.tutorSignup.placeholders.grade",
-                                )}
-                              />
-                            </label>
-                            <FieldError id={`tutor-subject-${i}-grade-error`}>
-                              {attempted && rowMissingFields.has("grade")
-                                ? validationText("requiredField")
-                                : null}
-                            </FieldError>
-                          </div>
-                        )}
-
-                      {(readOnly || row.subjectId) &&
-                        isAp &&
-                        fields.hasApScore !== "hidden" &&
-                        fields.apScore !== "hidden" &&
-                        (readOnly || row.hasApScore) && (
-                          <div>
-                            <label className="block space-y-1">
-                              <span className="label">
-                                {t("public.tutorSignup.fields.apScore")}
-                                <FieldRequirement state={fields.apScore} />
-                              </span>
-                              <input
-                                className="input min-h-11 w-full lg:min-h-10"
-                                required={fields.apScore === "required"}
-                                aria-invalid={
-                                  attempted && rowMissingFields.has("apScore")
-                                    ? true
-                                    : undefined
-                                }
-                                aria-describedby={
-                                  attempted && rowMissingFields.has("apScore")
-                                    ? `tutor-subject-${i}-ap-error`
-                                    : undefined
-                                }
-                                value={row.apScore}
-                                onChange={(e) =>
-                                  setRow(i, { apScore: e.target.value })
-                                }
-                                placeholder={t(
-                                  "public.tutorSignup.placeholders.apScore",
-                                )}
-                              />
-                            </label>
-                            <FieldError id={`tutor-subject-${i}-ap-error`}>
-                              {attempted && rowMissingFields.has("apScore")
-                                ? validationText("requiredField")
-                                : null}
-                            </FieldError>
-                          </div>
-                        )}
-
-                      {(readOnly || row.subjectId) &&
-                        fields.selfStudied !== "hidden" &&
-                        fields.selfStudyNote !== "hidden" &&
-                        (readOnly || row.selfStudied) && (
-                          <div>
-                            <label className="block space-y-1">
-                              <span className="label">
-                                {t("public.tutorSignup.fields.selfStudyNote")}
-                                <FieldRequirement
-                                  state={fields.selfStudyNote}
-                                />
-                              </span>
-                              <textarea
-                                className="textarea w-full"
-                                rows={2}
-                                required={fields.selfStudyNote === "required"}
-                                aria-invalid={
-                                  attempted &&
-                                  rowMissingFields.has("selfStudyNote")
-                                    ? true
-                                    : undefined
-                                }
-                                aria-describedby={
-                                  attempted &&
-                                  rowMissingFields.has("selfStudyNote")
-                                    ? `tutor-subject-${i}-selfstudy-error`
-                                    : undefined
-                                }
-                                value={row.selfStudyNote}
-                                onChange={(e) =>
-                                  setRow(i, { selfStudyNote: e.target.value })
-                                }
-                                placeholder={t(
-                                  "public.tutorSignup.placeholders.selfStudyNote",
-                                )}
-                              />
-                            </label>
-                            <FieldError
-                              id={`tutor-subject-${i}-selfstudy-error`}
-                            >
-                              {attempted &&
-                              rowMissingFields.has("selfStudyNote")
-                                ? validationText("requiredField")
-                                : null}
-                            </FieldError>
-                          </div>
-                        )}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          </FormSection>
+          <TutorSubjectPicker
+            rows={rows}
+            courses={courses}
+            fields={fields}
+            chosen={chosen}
+            readOnly={readOnly}
+            attempted={attempted}
+            removedSubjectCount={removedSubjectCount}
+            onSelectSubject={(index, subjectId) =>
+              // Clear all subject-specific qualification evidence whenever
+              // the chosen subject changes so prior course details never carry over.
+              setRows((rs) =>
+                rs.map((r, idx) =>
+                  idx === index
+                    ? changeTutorSubjectRow(r, subjectId, emptyRow)
+                    : r,
+                ),
+              )
+            }
+            onPatchRow={setRow}
+          />
           <FormSection
             id="tutor-signup-agreement"
             title={t("signupSections.agreementTitle")}

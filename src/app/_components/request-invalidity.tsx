@@ -12,10 +12,10 @@ import { useFormatter, useTranslations } from "next-intl";
 import { queuedApprovalId } from "~/lib/approval-outcome";
 import { FieldRequirement } from "./field-requirement";
 import { useReadOnly } from "./read-only";
-import { Button, ChoiceButton } from "./ui/button";
+import { Button } from "./ui/button";
 import { FieldError, useFormValidation } from "./ui/form-validation";
 import { Modal, useDialogPending } from "./ui/modal";
-import { FilterToolbar, FormSection, InlineNotice } from "./ui/patterns";
+import { FormSection, InlineNotice } from "./ui/patterns";
 import {
   RequestEmailStatus,
   newRequestEmailSession,
@@ -45,34 +45,6 @@ export function InvalidityBadge() {
 export function InvalidityNotice() {
   const t = useTranslations("requestInvalidity");
   return <InlineNotice tone="warning">{t("processingPaused")}</InlineNotice>;
-}
-
-/** Validity is an independent filter; original workflow states remain visible. */
-export function InvalidityFilter({
-  value,
-  onChange,
-  validLabel,
-}: {
-  value: InvalidityFilterValue;
-  onChange: (value: InvalidityFilterValue) => void;
-  validLabel?: string;
-}) {
-  const t = useTranslations("requestInvalidity");
-  return (
-    <FilterToolbar label={t("filterLabel")}>
-      {(["valid", "invalid", "all"] as const).map((choice) => (
-        <ChoiceButton
-          key={choice}
-          selected={value === choice}
-          onClick={() => onChange(choice)}
-        >
-          {choice === "valid" && validLabel
-            ? validLabel
-            : t(`filter.${choice}`)}
-        </ChoiceButton>
-      ))}
-    </FilterToolbar>
-  );
 }
 
 export type ReviewProps = {

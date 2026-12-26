@@ -29,6 +29,14 @@ const mocks = vi.hoisted(() => ({
   invalidateWorkloads: vi.fn(),
   legacy: vi.fn(),
   adminRequestsData: [] as unknown[],
+  adminRequestsError: null as null | {
+    message: string;
+    data?: { code?: string };
+  },
+  tutorsError: null as null | {
+    message: string;
+    data?: { code?: string };
+  },
   ready: true,
   accountId: "head",
 }));
@@ -176,12 +184,13 @@ vi.mock("~/trpc/react", () => ({
         useQuery: () => ({
           data: mocks.ready ? mocks.adminRequestsData : undefined,
           isLoading: !mocks.ready,
+          error: mocks.adminRequestsError,
         }),
       },
       legacyReviews: { useQuery: mocks.legacy },
     },
     admin: {
-      tutors: { useQuery: () => ({ data: [] }) },
+      tutors: { useQuery: () => ({ data: [], error: mocks.tutorsError }) },
       subjects: { useQuery: () => ({ data: [] }) },
       subjectEligibility: { useQuery: () => ({ data: [] }) },
       assignmentWorkloads: {
@@ -211,6 +220,8 @@ beforeEach(() => {
   mocks.invalidateWorkloads.mockResolvedValue(undefined);
   mocks.ready = true;
   mocks.adminRequestsData = [];
+  mocks.adminRequestsError = null;
+  mocks.tutorsError = null;
   mocks.accountId = "head";
   mocks.legacy.mockReturnValue({ data: [] });
   window.sessionStorage.clear();
@@ -642,6 +653,8 @@ it("honors an early Assigned click through delayed queue reads and restores only
   expect(sessionStorage.getItem(key)).toBe(JSON.stringify("assigned"));
   mocks.ready = true;
   mocks.adminRequestsData = [];
+  mocks.adminRequestsError = null;
+  mocks.tutorsError = null;
   mocks.accountId = "head";
   mocks.legacy.mockReturnValue({ data: [] });
   view.rerender(page(true));
@@ -1364,4 +1377,65 @@ it("keeps a failed ReviewCard error visible in the open dialog, clears it on can
   );
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(mocks.resolveReset).toHaveBeenCalledTimes(5);
+});
+
+it.each([
+  {
+    source: "rows",
+    code: "FORBIDDEN",
+    expectedKey: "errorRecovery.forbidden",
+    raw: "PrismaClientKnownRequestError: role check failed on table tutee_signup",
+  },
+  {
+    source: "legacyReviews",
+    code: "UNAUTHORIZED",
+    expectedKey: "errorRecovery.unauthorized",
+    raw: "JWT signature mismatch at internal/session.ts:91",
+  },
+  {
+    source: "tutors",
+    code: "FORBIDDEN",
+    expectedKey: "errorRecovery.forbidden",
+    raw: "Internal tutor roster ACL violation",
+  },
+] as const)(
+  "conceals raw $source error messages in the denied panel",
+  ({ source, code, expectedKey, raw }) => {
+    const error = { message: raw, data: { code } };
+    if (source === "rows") mocks.adminRequestsError = error;
+    else if (source === "legacyReviews")
+      mocks.legacy.mockReturnValue({ data: undefined, error });
+    else mocks.tutorsError = error;
+
+    render(<StudentRequestBoard />);
+
+    expect(screen.queryByRole("tab")).toBeNull();
+    expect(screen.getByText("managementRecovery.denied")).toBeTruthy();
+    expect(screen.getByText(expectedKey)).toBeTruthy();
+    expect(document.body.textContent).not.toContain(raw);
+  },
+);
+
+it("maps background query errors to safe localized alerts without leaking raw error messages", () => {
+  const rawRowsError =
+    "SQLITE_ERROR: no such column: internal_debug_flag at line 42";
+  const rawLegacyError =
+    "Failed to fetch http://10.0.0.12:5432/internal-trpc-endpoint";
+  mocks.adminRequestsError = {
+    message: rawRowsError,
+    data: { code: "INTERNAL_SERVER_ERROR" },
+  };
+  mocks.legacy.mockReturnValue({
+    data: [],
+    error: { message: rawLegacyError },
+  });
+
+  render(<StudentRequestBoard />);
+
+  const alerts = screen.getAllByRole("alert");
+  expect(alerts).toHaveLength(2);
+  expect(screen.getByText("errorRecovery.internal")).toBeTruthy();
+  expect(screen.getByText("errorRecovery.network")).toBeTruthy();
+  expect(document.body.textContent).not.toContain(rawRowsError);
+  expect(document.body.textContent).not.toContain(rawLegacyError);
 });

@@ -4,7 +4,7 @@ import {
   PublicFormCard,
   PublicFormRoute,
 } from "~/app/_components/public-form-page";
-import { getSignedInWorkspaceHeader } from "~/app/_components/signed-in-workspace-header";
+import { getSignupPageHeader } from "~/app/_components/signup-page-header";
 import { getTranslations } from "next-intl/server";
 
 import { pageMetadata } from "~/server/branding-metadata";
@@ -37,22 +37,18 @@ export default async function RegisterPage({
     auth(),
   ]);
   const signedIn = Boolean(session?.user);
-  const headerTitle = t("components.workspaceTitles.signupForms");
-  const signedInHeader = signedIn
-    ? await getSignedInWorkspaceHeader({
-        href: "/",
-        title: headerTitle,
-        session,
-      })
-    : null;
+  const [{ headerTitle, header }, cookieStore] = await Promise.all([
+    getSignupPageHeader({ t, session }),
+    params?.invitation ? cookies() : Promise.resolve(null),
+  ]);
   const initialProof = params?.invitation
-    ? (await cookies()).get(`invitation-${params.invitation}`)?.value
+    ? cookieStore?.get(`invitation-${params.invitation}`)?.value
     : undefined;
   const hasVerifiedHandoff = Boolean(params?.invitation && initialProof);
   return (
     <PublicFormPage
       headerTitle={headerTitle}
-      header={signedInHeader ?? undefined}
+      header={header}
       title={t(
         hasVerifiedHandoff
           ? "accountInvitation.setupPageTitle"

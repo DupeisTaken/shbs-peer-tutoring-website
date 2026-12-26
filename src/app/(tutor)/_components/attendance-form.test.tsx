@@ -16,7 +16,6 @@ const mocks = vi.hoisted(() => ({
   scheduleConfirmed: true,
   locale: "en",
   mergeScheduleConfirmed: false,
-  mergeIds: [] as string[],
   pending: false,
   success: false,
   error: "",
@@ -25,7 +24,6 @@ const mocks = vi.hoisted(() => ({
   checkWarnings: vi.fn(async () => ({
     warnings: [] as { code: string; detail?: string }[],
   })),
-  setAttendanceLocked: vi.fn(),
   fetchMonthlyTotal: vi.fn(async () => undefined),
   invalidateSessions: vi.fn(async () => undefined),
   invalidateAgenda: vi.fn(async () => undefined),
@@ -67,14 +65,6 @@ vi.mock("next-intl", () => ({
 }));
 vi.mock("~/app/_components/confirm-dialog", () => ({
   useDialog: () => ({ confirm: vi.fn(), dialog: null }),
-}));
-vi.mock("~/app/(tutor)/_components/merge-context", () => ({
-  useMerge: () => ({
-    setPrimaryPairingId: vi.fn(),
-    mergeIds: mocks.mergeIds,
-    setMergeIds: vi.fn(),
-    setAttendanceLocked: mocks.setAttendanceLocked,
-  }),
 }));
 vi.mock("~/trpc/react", () => ({
   api: {
@@ -190,14 +180,12 @@ afterEach(() => {
   mocks.scheduleConfirmed = true;
   mocks.locale = "en";
   mocks.mergeScheduleConfirmed = false;
-  mocks.mergeIds = [];
   mocks.pending = false;
   mocks.success = false;
   mocks.error = "";
   mocks.reset.mockClear();
   mocks.mutate.mockReset();
   mocks.checkWarnings.mockReset().mockResolvedValue({ warnings: [] });
-  mocks.setAttendanceLocked.mockClear();
 });
 
 const tree = (open = true, occurrence: AgendaCohort = attendanceOccurrence) => (

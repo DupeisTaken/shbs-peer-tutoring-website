@@ -31,8 +31,10 @@ function state(changes: Record<string, unknown> = {}) {
 }
 function fixture(current = state(), eventIds: bigint[] = []) {
   const events = new Map(eventIds.map((id) => [id, true]));
-  const query = vi.fn(async (parts: TemplateStringsArray) => {
-    const sql = parts.join("?");
+  const query = vi.fn(
+    async (parts: TemplateStringsArray | { strings: readonly string[] }) => {
+      const sql =
+        "strings" in parts ? parts.strings.join("?") : parts.join("?");
     if (sql.includes("scheduling_verify_maintenance_triggers"))
       return [{
         ...current,

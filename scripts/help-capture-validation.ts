@@ -8,7 +8,7 @@ import {
 import {
   layoutHelpCallouts,
   validateHelpCallouts,
-} from "../src/app/help/screenshot-annotations";
+} from "../src/lib/help/screenshot-annotations";
 import { validatePublishedCaptureRoute } from "../src/lib/help/capture-route";
 
 type ReviewedCapture = HelpScreenshot & {

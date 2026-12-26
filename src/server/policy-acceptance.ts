@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { isLocale } from "~/i18n/config";
+import { POLICY_SLUGS, policySlugSchema } from "~/lib/domain-schemas";
 import {
   CURRENT_POLICY_ACCEPTANCE_REQUIRED_ERROR,
   type PolicySlug,
@@ -9,13 +10,7 @@ import {
 import { accountHistoryIds, accountRetirementChain } from "./account-history";
 import { lockEntity, type TransactionDb } from "~/server/transactions";
 
-/** Canonical policy slugs supported by consent and handbook publication. */
-export const POLICY_SLUGS = [
-  "tutee-policy",
-  "tutor-policy",
-] as const satisfies readonly PolicySlug[];
-
-export const policySlugSchema = z.enum(POLICY_SLUGS);
+export { POLICY_SLUGS, policySlugSchema };
 
 /** Bounded Markdown length: ~5x the bundled handbooks while rejecting unbounded payloads. */
 export const MAX_POLICY_BODY_LENGTH = 100_000;

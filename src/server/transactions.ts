@@ -1,10 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { TRPCError } from "@trpc/server";
 import type { Prisma, PrismaClient } from "../../generated/prisma";
-import {
-  isSerializationFailure,
-  UsernameSnapshotConflict,
-} from "./auth/username-snapshot";
+import { UsernameSnapshotConflict } from "./auth/username-snapshot";
 import {
   databaseScope,
   getPrismaSavepointContext,
@@ -20,6 +17,7 @@ import {
   withLockLedgerSavepoint,
   withTrackedAdvisoryLock,
 } from "./lock-dag";
+import { isSerializationError, walkErrorChain } from "./pg-errors";
 export type TransactionDb = Prisma.TransactionClient;
 export type DomainDb = PrismaClient | TransactionDb;
 
@@ -27,16 +25,16 @@ export const SERIALIZATION_CONFLICT_MESSAGE =
   "A concurrent change conflicted with this operation. Reload and try again.";
 
 function hasUsernameSnapshotConflict(error: unknown): boolean {
-  if (error instanceof UsernameSnapshotConflict) return true;
-  if (!error || typeof error !== "object") return false;
-  const record = error as { cause?: unknown };
-  return hasUsernameSnapshotConflict(record.cause);
+  return walkErrorChain(
+    error,
+    (node) => node instanceof UsernameSnapshotConflict,
+  );
 }
 
 /** Detect PostgreSQL SSI/serialization errors (P2034 / SQLSTATE 40001) and username-namespace
  * snapshot conflicts, including when nested inside error causes or Prisma adapter wrappers. */
 export function isSerializationOrSnapshotConflict(error: unknown): boolean {
-  return isSerializationFailure(error) || hasUsernameSnapshotConflict(error);
+  return isSerializationError(error) || hasUsernameSnapshotConflict(error);
 }
 
 /** Convert a serialization or snapshot conflict into an HTTP 409 tRPC CONFLICT error. */

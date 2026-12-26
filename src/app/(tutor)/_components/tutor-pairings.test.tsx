@@ -19,7 +19,6 @@ import deMessages from "../../../../messages/de.json";
 import frMessages from "../../../../messages/fr.json";
 import { type Locale } from "~/i18n/config";
 import { TutorPairings } from "./tutor-pairings";
-import { MergeProvider } from "./merge-context";
 const state = vi.hoisted(() => ({
   confirm: vi.fn(async (_options: { message: string }) => false),
   setSlot: vi.fn(),
@@ -316,9 +315,7 @@ const element = (active = true, locale: Locale = "en") => (
     timeZone="Asia/Shanghai"
     messages={catalogs[locale]}
   >
-    <MergeProvider>
-      <TutorPairings active={active} />
-    </MergeProvider>
+    <TutorPairings active={active} />
   </NextIntlClientProvider>
 );
 it("places the default slot before tutee availability and preserves a named participant", () => {

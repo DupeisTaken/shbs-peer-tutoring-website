@@ -1,0 +1,243 @@
+"use client";
+
+import { useId, useState } from "react";
+import { useTimeZone, useTranslations } from "next-intl";
+import { useMeetingPeriodBusy } from "~/app/_components/meeting-period-sections";
+import { QueuedApprovalNotice } from "~/app/_components/queued-approval-notice";
+import { Button } from "~/app/_components/ui/button";
+import {
+  FieldError,
+  useFormValidation,
+} from "~/app/_components/ui/form-validation";
+import { StatusToast } from "~/app/_components/ui/top-toast";
+import { queuedApprovalId } from "~/lib/approval-outcome";
+import {
+  resolveTermForMeetingDate,
+  type MeetingTermWindow,
+} from "~/lib/meeting-quarter";
+import { getPeriodDisplay } from "~/lib/period";
+import { parseProgramDateTime, programDateKey } from "~/lib/program-time";
+import { api } from "~/trpc/react";
+import { invalidateAfterMeetingCreate } from "./meeting-cache";
+
+const ACCENT_BADGE =
+  "badge bg-accent-50 text-accent-700 ring-1 ring-inset ring-accent-200/80";
+
+/** Top-level creation card: meetings are entered once by date and auto-sorted
+ *  into their matching program quarter on the server. */
+export function CreateMeetingCard({
+  terms,
+  quarters,
+  currentPeriodLabel,
+}: {
+  terms: readonly MeetingTermWindow[];
+  quarters: boolean;
+  currentPeriodLabel: string | null;
+}) {
+  const t = useTranslations();
+  const validationText = useTranslations("formValidation");
+  const timeZone = useTimeZone();
+  const utils = api.useUtils();
+  const fieldId = useId();
+  const { containerRef, attempted, markAttempted, resetValidation } =
+    useFormValidation<HTMLFormElement>();
+
+  const [title, setTitle] = useState("");
+  const [date, setDate] = useState(() => programDateKey(new Date(), timeZone));
+  const [time, setTime] = useState("12:00");
+  const [inputError, setInputError] = useState("");
+  const [createdBanner, setCreatedBanner] = useState<{
+    title: string;
+    periodLabel: string | null;
+  } | null>(null);
+
+  const invalidate = () => invalidateAfterMeetingCreate(utils);
+
+  const create = api.admin.createMeeting.useMutation({
+    onSuccess: async (created) => {
+      const createdTitle = created?.title ?? title.trim();
+      const term = (
+        created as
+          | {
+              term?: {
+                schoolYear: string;
+                quarter: "Q1" | "Q2" | "Q3" | "Q4";
+              } | null;
+            }
+          | undefined
+      )?.term;
+      const periodLabel = term
+        ? getPeriodDisplay(term, quarters).label
+        : (previewPeriod?.label ?? null);
+      setTitle("");
+      setCreatedBanner({ title: createdTitle, periodLabel });
+      await invalidate();
+    },
+    onError: (error) => {
+      if (queuedApprovalId(error)) setTitle("");
+    },
+  });
+  const createApprovalId = queuedApprovalId(create.error);
+
+  useMeetingPeriodBusy(create.isPending);
+
+  // Live preview of which quarter/semester the selected date will be sorted into.
+  const previewPeriod = (() => {
+    if (!date) return null;
+    try {
+      const parsed = parseProgramDateTime(`${date}T${time || "00:00"}`, timeZone);
+      const matched = resolveTermForMeetingDate(parsed, terms, { timeZone });
+      if (!matched) return null;
+      const label = getPeriodDisplay(matched, quarters).label;
+      return {
+        label,
+        isCurrent: matched.active || label === currentPeriodLabel,
+      };
+    } catch {
+      return null;
+    }
+  })();
+
+  return (
+    <section
+      aria-labelledby={`${fieldId}-heading`}
+      className="card min-w-0 space-y-3 p-4 sm:p-5"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0">
+          <h2 id={`${fieldId}-heading`} className="section-title">
+            {t("admin.meetings.addHeading")}
+          </h2>
+          <p className="muted mt-0.5 text-xs">
+            {t("admin.meetings.autoSortHint")}
+          </p>
+        </div>
+        {previewPeriod && (
+          <span
+            className={previewPeriod.isCurrent ? ACCENT_BADGE : "badge-slate"}
+          >
+            {t("admin.meetings.autoSortTarget", {
+              period: previewPeriod.label,
+            })}
+          </span>
+        )}
+      </div>
+
+      <form
+        ref={containerRef}
+        noValidate
+        className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_auto_auto_auto] lg:items-end"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (create.isPending) return;
+          if (!title.trim()) {
+            markAttempted();
+            return;
+          }
+          let parsedDate: Date;
+          try {
+            parsedDate = parseProgramDateTime(
+              `${date}T${time || "00:00"}`,
+              timeZone,
+            );
+          } catch (error) {
+            setInputError(
+              error instanceof Error
+                ? error.message
+                : t("workflows.invalidDate"),
+            );
+            return;
+          }
+          setInputError("");
+          setCreatedBanner(null);
+          resetValidation();
+          create.mutate({
+            title: title.trim(),
+            date: parsedDate,
+          });
+        }}
+      >
+        {/* Preferred widths shrink to the form width at enlarged text sizes;
+            fixed rem minimums would override the controls' max-width. */}
+        <div className="min-w-0 max-w-full sm:col-span-2 lg:col-span-1">
+          <label htmlFor={`${fieldId}-title`} className="block">
+            <span className="label">{t("admin.meetings.titlePlaceholder")}</span>
+            <input
+              id={`${fieldId}-title`}
+              value={title}
+              aria-invalid={attempted && !title.trim() ? true : undefined}
+              aria-describedby={
+                attempted && !title.trim() ? `${fieldId}-title-error` : undefined
+              }
+              onChange={(e) => {
+                setTitle(e.target.value);
+                if (createdBanner) setCreatedBanner(null);
+              }}
+              placeholder={t("admin.meetings.titlePlaceholder")}
+              aria-label={t("admin.meetings.titlePlaceholder")}
+              className="input field-auto-bounded [--field-min-width:12rem] !w-full"
+            />
+          </label>
+          <FieldError id={`${fieldId}-title-error`}>
+            {attempted && !title.trim() ? validationText("titleRequired") : null}
+          </FieldError>
+        </div>
+        <label htmlFor={`${fieldId}-date`} className="min-w-0 max-w-full">
+          <span className="label">{t("uiPatterns.meetingDate")}</span>
+          <input
+            id={`${fieldId}-date`}
+            aria-label={t("uiPatterns.meetingDate")}
+            type="date"
+            value={date}
+            onChange={(e) => setDate(e.target.value)}
+            className="input field-auto-bounded [--field-min-width:9rem] !w-full lg:!w-auto"
+          />
+        </label>
+        <label htmlFor={`${fieldId}-time`} className="min-w-0 max-w-full">
+          <span className="label">{t("admin.meetings.timeLabel")}</span>
+          <input
+            id={`${fieldId}-time`}
+            type="time"
+            value={time}
+            onChange={(e) => setTime(e.target.value)}
+            aria-label={t("admin.meetings.timeLabel")}
+            className="input field-auto-bounded [--field-min-width:7rem] !w-full lg:!w-auto"
+          />
+        </label>
+        <Button
+          type="submit"
+          variant="primary"
+          className="w-full sm:col-span-2 lg:col-span-1 lg:w-auto"
+          disabled={create.isPending}
+        >
+          {t("admin.meetings.create")}
+        </Button>
+      </form>
+
+      {inputError && (
+        <p role="alert" className="text-sm text-red-700">
+          {inputError}
+        </p>
+      )}
+      {createApprovalId ? (
+        <QueuedApprovalNotice approvalId={createApprovalId} />
+      ) : (
+        create.error && (
+          <StatusToast tone="error" announcement="alert">
+            {create.error.message}
+          </StatusToast>
+        )
+      )}
+      {createdBanner && (
+        <StatusToast tone="success" announcement="status">
+          {createdBanner.periodLabel
+            ? t("admin.meetings.createdInPeriod", {
+                title: createdBanner.title,
+                period: createdBanner.periodLabel,
+              })
+            : t("admin.meetings.createdNotice", { title: createdBanner.title })}
+        </StatusToast>
+      )}
+    </section>
+  );
+}

@@ -49,6 +49,14 @@ vi.mock("~/server/request-invalidity", async (importOriginal) => {
     assertRequestProcessable: vi.fn(),
   };
 });
+vi.mock("~/server/request-review", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return {
+    ...actual,
+    lockApplicationReview: mocks.lockApplicationReview,
+    assertRequestProcessable: vi.fn(),
+  };
+});
 vi.mock("~/server/tutors/application-status", () => ({
   reconcileApplication: mocks.reconcileApplication,
   reconcileApplicationPrelocked: mocks.reconcileApplicationPrelocked,

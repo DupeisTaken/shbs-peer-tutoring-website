@@ -1,10 +1,26 @@
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
-import type {
-  TuteeHistoryInvitation,
-  TuteeHistoryInvitationAttemptStatus,
-} from "../../generated/prisma";
+import type { TuteeHistoryInvitation } from "../../generated/prisma";
+import {
+  historyInvitationReceipt,
+  historyTokenDigest,
+  requireHistoryManager,
+  supersedeHistoryInvitationAttempts,
+  type HistoryInvitationReceipt,
+} from "./history-ownership-helpers";
+export {
+  historyInvitationReceipt,
+  historyTokenDigest,
+  requireHistoryManager,
+  supersedeHistoryInvitationAttempts,
+  type HistoryInvitationReceipt,
+};
+import {
+  claimExactHistory,
+  inspectExactHistoryClaim,
+  writeHistoricalClaimReceipt,
+} from "./exact-history-invitations";
 import { academicSummary } from "~/lib/academics";
 import { isHistoricalTutee } from "~/lib/tutee-history";
 import { legacyAcademicRecordId } from "~/lib/historical-academics";
@@ -52,8 +68,6 @@ export const historyInviteInput = z.object({
   expectedUpdatedAt: z.date(),
   reason: z.string().trim().min(10).max(1000),
 });
-export const historyTokenDigest = (value: string) =>
-  createHash("sha256").update(value).digest("hex");
 const digest = historyTokenDigest;
 export const historyAccountSelect = {
   id: true,
@@ -207,20 +221,6 @@ export async function previewHistoryLink(
   });
 }
 
-export async function requireHistoryManager(tx: DomainDb, actorId: string) {
-  const actor = await tx.user.findUniqueOrThrow({ where: { id: actorId } });
-  if (
-    actor.mergedIntoId ||
-    actor.suspendedAt ||
-    actor.recoveryVoidedAt ||
-    !["HEAD", "ADMIN"].includes(actor.role)
-  )
-    throw new TRPCError({
-      code: "FORBIDDEN",
-      message: "HISTORY_MANAGER_REQUIRED",
-    });
-  return actor;
-}
 const requireManager = requireHistoryManager;
 
 /** Namespace → account → tutee locks match signup/merge ordering. The transaction only
@@ -311,37 +311,6 @@ async function writeOwnership(
       action: "Linked historical tutee records",
       details: { targetUserId: userId, previousOwners, reason, source },
     },
-  });
-}
-
-export type HistoryInvitationReceipt = {
-  attemptId: string;
-  status: "PUBLISHED" | "DELIVERY_FAILED" | "SUPERSEDED" | "UNCERTAIN";
-  /** An admitted candidate's expiry must never imply that it is already usable. */
-  expiresAt: Date | null;
-};
-
-export function historyInvitationReceipt(attempt: {
-  id: string;
-  status: TuteeHistoryInvitationAttemptStatus;
-  expiresAt: Date;
-}): HistoryInvitationReceipt {
-  return {
-    attemptId: attempt.id,
-    status: attempt.status === "ADMITTED" ? "UNCERTAIN" : attempt.status,
-    expiresAt: attempt.status === "PUBLISHED" ? attempt.expiresAt : null,
-  };
-}
-
-/** Latest explicit staff intent wins, including when that newer delivery fails.
- * Cancelling/linking also fences a first invitation which has no predecessor yet. */
-export async function supersedeHistoryInvitationAttempts(
-  tx: TransactionDb,
-  tuteeId: string,
-) {
-  return tx.tuteeHistoryInvitationAttempt.updateMany({
-    where: { tuteeId, status: "ADMITTED" },
-    data: { status: "SUPERSEDED", settledAt: new Date() },
   });
 }
 
@@ -706,9 +675,6 @@ export async function inspectHistoryClaim(
   return inTransaction(
     db,
     async (tx) => {
-      const { inspectExactHistoryClaim } = await import(
-        "./exact-history-invitations"
-      );
       const exact = await inspectExactHistoryClaim(
         tx,
         userId,
@@ -745,7 +711,6 @@ export async function claimTuteeHistory(
   token: string,
   tokenIsDigest = false,
 ) {
-  const { claimExactHistory } = await import("./exact-history-invitations");
   const exact = await claimExactHistory(db, userId, tokenIsDigest ? token : digest(token));
   if (exact) return exact;
   return inTransaction(db, async (tx) => {
@@ -755,7 +720,6 @@ export async function claimTuteeHistory(
     await lockEntity(tx, `tutee:${invite.tuteeId}`);
     await tx.$queryRaw`SELECT id FROM "Tutee" WHERE id = ${invite.tuteeId} FOR UPDATE`;
     const current = await claimSnapshot(tx, userId, token, tokenIsDigest);
-    const { writeHistoricalClaimReceipt } = await import("./exact-history-invitations");
     await writeHistoricalClaimReceipt(tx, {
       tokenHash: current.invite.tokenHash,
       sources: [{ kind: "TUTEE", id: invite.tuteeId }],

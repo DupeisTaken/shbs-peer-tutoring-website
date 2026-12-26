@@ -72,13 +72,7 @@ import {
   optionalEmailCategory,
   unsubscribeFromEmail,
 } from "~/server/email/unsubscribe";
-import {
-  generateMonthlyHours,
-  getMonthlyHoursReport,
-  previewMonthlyHours,
-  retryMonthlyHoursReport,
-  saveMonthlyHoursSettings,
-} from "./monthly-hours";
+import { getMonthlyHoursReport, monthlyHoursCategory } from "./monthly-hours";
 
 assertIsolatedTestDatabase(process.env.DATABASE_URL);
 let savedSchedule: MonthlyHoursSchedule | null;
@@ -134,25 +128,6 @@ beforeAll(async () => {
       emailInfo: true,
     })),
   });
-  await db.tutor.create({
-    data: {
-      id: `${fixture.prefix}tutor`,
-      englishName: "Synthetic <Tutor>",
-      status: "ARCHIVED",
-    },
-  });
-  await db.serviceHourAdjustment.create({
-    data: {
-      id: `${fixture.prefix}adjustment`,
-      tutorId: `${fixture.prefix}tutor`,
-      month: fixture.month,
-      schoolYear: "13-14",
-      quarter: "Q1",
-      type: "EXTRA",
-      amount: 0.75,
-      reason: "Synthetic private adjustment reason must stay out of email",
-    },
-  });
 });
 
 beforeEach(async () => {
@@ -172,43 +147,34 @@ beforeEach(async () => {
     where: { id: { in: [fixture.actorId, fixture.recipientId] } },
     data: { emailInfo: true },
   });
-  await db.serviceHourAdjustment.update({
-    where: { id: `${fixture.prefix}adjustment` },
-    data: { amount: 0.75 },
-  });
   await db.monthlyHoursSchedule.upsert({
     where: { id: "program" },
-    create: { id: "program" },
+    create: {
+      id: "program",
+      enabled: true,
+      recipientUserIds: [fixture.actorId, fixture.recipientId],
+      dayOfMonth: 3,
+      localTime: "09:00",
+      timeZone: "Asia/Shanghai",
+      version: 1,
+    },
     update: {
-      enabled: false,
-      recipientUserIds: [],
-      version: 0,
+      enabled: true,
+      recipientUserIds: [fixture.actorId, fixture.recipientId],
+      dayOfMonth: 3,
+      localTime: "09:00",
+      timeZone: "Asia/Shanghai",
+      version: 1,
       firstReportMonth: null,
       nextReportMonth: null,
       nextDueAt: null,
       lastGenerationError: null,
     },
   });
-  await saveMonthlyHoursSettings(
-    db,
-    {
-      enabled: true,
-      recipientUserIds: [fixture.actorId, fixture.recipientId],
-      dayOfMonth: 3,
-      localTime: "09:00",
-      timeZone: "Asia/Shanghai",
-      expectedVersion: 0,
-    },
-    fixture.actorId,
-  );
 });
 
 afterAll(async () => {
   await removeOwnedReports();
-  await db.serviceHourAdjustment.deleteMany({
-    where: { id: `${fixture.prefix}adjustment` },
-  });
-  await db.tutor.deleteMany({ where: { id: `${fixture.prefix}tutor` } });
   await db.user.deleteMany({
     where: { id: { in: [fixture.actorId, fixture.recipientId] } },
   });
@@ -235,23 +201,72 @@ afterAll(async () => {
   vi.unstubAllEnvs();
 });
 
-async function generate() {
-  const preview = await previewMonthlyHours(db, fixture.month);
-  return generateMonthlyHours(
-    db,
-    {
+async function seedLegacyReport() {
+  const reportId = `${fixture.prefix}report-${randomUUID()}`;
+  const recipients = [fixture.actorId, fixture.recipientId].map((userId) => ({
+    userId,
+    name: "Synthetic report staff",
+    role: "ADMIN",
+    email: mailbox(userId),
+    status: "QUEUED" as const,
+    reason: null,
+  }));
+  await db.monthlyHoursReport.create({
+    data: {
+      id: reportId,
+      scheduleId: "program",
       month: fixture.month,
-      expectedVersion: preview.configVersion,
-      expectedContentHash: preview.contentHash,
-      expectedLatestRevision: preview.latestRevision,
-      requestId: randomUUID(),
+      revision: 1,
+      configVersion: 1,
+      timeZone: "Asia/Shanghai",
+      contentHash: "a".repeat(64),
+      generationKey: `${fixture.prefix}gen-${randomUUID()}`,
+      generationHash: "b".repeat(64),
+      generatedById: fixture.actorId,
+      intendedRecipients: recipients,
+      snapshot: {
+        schemaVersion: 1,
+        month: fixture.month,
+        rows: [
+          {
+            tutorId: `${fixture.prefix}tutor`,
+            englishName: "Synthetic <Tutor>",
+            active: false,
+            sessions: 0,
+            adjustmentCount: 1,
+            earned: 0,
+            extras: 0.75,
+            punishments: 0,
+            total: 0.75,
+          },
+        ],
+        totals: {
+          tutors: 1,
+          sessions: 0,
+          earned: 0,
+          extras: 0.75,
+          punishments: 0,
+          total: 0.75,
+        },
+      },
     },
-    fixture.actorId,
-  );
+  });
+  await db.emailDelivery.createMany({
+    data: recipients.map((recipient) => ({
+      monthlyHoursReportId: reportId,
+      userId: recipient.userId,
+      category: monthlyHoursCategory,
+      event: "monthly_hours_report",
+      recipient: recipient.email,
+      status: "PENDING",
+      destination: `/admin/service-hours/reports/${reportId}`,
+    })),
+  });
+  return { reportId };
 }
 
 it("retires queued overview mail without SMTP even when the old schedule is enabled", async () => {
-  const generated = await generate();
+  const generated = await seedLegacyReport();
   const before = await getMonthlyHoursReport(db, generated.reportId);
   expect(fixture.send).not.toHaveBeenCalled();
   await deliverNotifications();
@@ -283,8 +298,8 @@ it("retires queued overview mail without SMTP even when the old schedule is enab
   ).toEqual(receipts);
 });
 
-it("retires a stale retry without replacing sent evidence or saved report content", async () => {
-  const generated = await generate();
+it("retires a stale queued retry without replacing sent evidence or saved report content", async () => {
+  const generated = await seedLegacyReport();
   const saved = await getMonthlyHoursReport(db, generated.reportId);
   const historical = await db.emailDelivery.findFirstOrThrow({
     where: {
@@ -305,15 +320,8 @@ it("retires a stale retry without replacing sent evidence or saved report conten
       monthlyHoursReportId: generated.reportId,
       userId: fixture.recipientId,
     },
-    data: { status: "FAILED", attempts: 5 },
+    data: { status: "PENDING", attempts: 1, availableAt: new Date(0) },
   });
-  await db.serviceHourAdjustment.update({
-    where: { id: `${fixture.prefix}adjustment` },
-    data: { amount: 99 },
-  });
-  expect(
-    await retryMonthlyHoursReport(db, generated.reportId, fixture.actorId),
-  ).toEqual({ queued: 1 });
   await deliverNotifications();
   expect(fixture.send).not.toHaveBeenCalled();
   expect(
@@ -324,13 +332,10 @@ it("retires a stale retry without replacing sent evidence or saved report conten
   expect(complete.deliveryCounts.skipped).toBe(1);
   expect(complete.totals.extras).toBe(0.75);
   expect(complete.rows).toEqual(saved.rows);
-  expect(
-    await retryMonthlyHoursReport(db, generated.reportId, fixture.actorId),
-  ).toEqual({ queued: 0 });
 });
 
 it("the existing unsubscribe capability cancels monthly information mail before dispatcher admission", async () => {
-  const generated = await generate();
+  const generated = await seedLegacyReport();
   const row = await db.emailDelivery.findFirstOrThrow({
     where: {
       monthlyHoursReportId: generated.reportId,

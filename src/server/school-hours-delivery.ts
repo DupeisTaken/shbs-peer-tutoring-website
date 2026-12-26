@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { APP_TITLE } from "~/lib/branding";
+import { APP_TITLE } from "~/server/branding";
 import { DEFAULT_EMAIL_LOCALE, type EmailLocale } from "~/lib/email-locale";
 import { z } from "zod";
 import { lockUsernameNamespace } from "~/server/auth/username-namespace";

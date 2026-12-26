@@ -19,5 +19,3 @@ export const SYMBOLS = {
   /** Inline separator between bits of metadata. */
   dot: "·",
 } as const;
-
-export type SymbolKey = keyof typeof SYMBOLS;

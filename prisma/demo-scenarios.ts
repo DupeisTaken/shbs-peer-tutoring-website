@@ -4,6 +4,12 @@ import { surveyInput } from "../src/lib/student-signup";
 import { hashPassword } from "../src/server/auth/password";
 import { currentPolicy } from "../src/server/policy-acceptance";
 import { lockEntity } from "../src/server/transactions";
+import {
+  DEMO_ADMIN_USER_ID,
+  DEMO_PASSWORD,
+  DEMO_SCHOOL_YEAR,
+  DEMO_TERM_ID,
+} from "./demo-constants";
 import { DEMO_SCENARIO_TUTEES } from "./demo-scenario-manifest";
 import { assertDemoDatabase, seedId } from "./demo-support";
 
@@ -106,15 +112,15 @@ export async function seedDemoScenarios(db: PrismaClient) {
     redundantCardsRemoved: 0,
     deviations: [] as string[],
   };
-  const termId = seedId("term-2026-q1");
+  const termId = DEMO_TERM_ID;
   const term = await db.term.findFirst({ where: { active: true } });
-  if (term?.id !== termId || term.schoolYear !== "26-27") {
+  if (term?.id !== termId || term.schoolYear !== DEMO_SCHOOL_YEAR) {
     result.deviations.push(
       "The demo term changed; no scenario enrichment applied.",
     );
     return result;
   }
-  const passwordHash = hashPassword("Password123!");
+  const passwordHash = hashPassword(DEMO_PASSWORD);
   for (const fixture of DEMO_SCENARIO_TUTEES) {
     if (fixture.source === "UNKNOWN") {
       const unknown = await db.tutee.findUnique({
@@ -133,7 +139,7 @@ export async function seedDemoScenarios(db: PrismaClient) {
     await db.$transaction(async (tx) => {
       await lockEntity(tx, "program:period");
       const currentTerm = await tx.term.findUnique({ where: { id: termId } });
-      if (!currentTerm?.active || currentTerm.schoolYear !== "26-27") return;
+      if (!currentTerm?.active || currentTerm.schoolYear !== DEMO_SCHOOL_YEAR) return;
       const id = seedId(`tutee-${fixture.key}`);
       await tx.$queryRaw`SELECT id FROM "Tutee" WHERE id=${id} FOR UPDATE`;
       const row = await tx.tutee.findUnique({
@@ -387,7 +393,7 @@ export async function seedDemoScenarios(db: PrismaClient) {
     await db.$transaction(async (tx) => {
       await lockEntity(tx, "program:period");
       const currentTerm = await tx.term.findUnique({ where: { id: termId } });
-      if (!currentTerm?.active || currentTerm.schoolYear !== "26-27") return;
+      if (!currentTerm?.active || currentTerm.schoolYear !== DEMO_SCHOOL_YEAR) return;
       const id = seedId(key);
       await tx.$queryRaw`SELECT id FROM "DisciplinaryCard" WHERE id=${id} FOR UPDATE`;
       const card = await tx.disciplinaryCard.findUnique({ where: { id } });
@@ -401,7 +407,7 @@ export async function seedDemoScenarios(db: PrismaClient) {
         card.reviewStatus === status &&
         card.reviewNote === null &&
         card.sessionId === null &&
-        card.reviewedById === seedId("user-admin") &&
+        card.reviewedById === DEMO_ADMIN_USER_ID &&
         card.reviewedAt &&
         Math.abs(
           card.updatedAt.getTime() - card.reviewedAt.getTime() - 2 * 86_400_000,

@@ -10,9 +10,13 @@ import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
 import { Button } from "./ui/button";
 import { FieldError, useFormValidation } from "./ui/form-validation";
-import { FormActions, InlineNotice, StatePanel } from "./ui/patterns";
+import { FormActions, InlineNotice } from "./ui/patterns";
 import { StatusToast } from "./ui/top-toast";
 import { QueuedApprovalNotice } from "./queued-approval-notice";
+import {
+  ProgramSettingsCard,
+  ProgramSettingsSection,
+} from "./program-settings-section";
 import { useProgramWriteAdmission } from "./program-write-admission";
 import { useSessionAccessDenied } from "./session-view-state";
 import { useSafeLocale } from "./use-safe-locale";
@@ -28,9 +32,6 @@ export function ProgramTermEndDateSettings() {
   });
   const queryClient = useContext(QueryClientContext);
   const t = useTranslations("programEndDate");
-  const common = useTranslations("uiPatterns");
-  const errorRecovery = useTranslations("errorRecovery");
-  const locale = useSafeLocale();
   const [generation, setGeneration] = useState(0);
   const [saveRefreshFailed, setSaveRefreshFailed] = useState(false);
   const denied = useSessionAccessDenied({
@@ -53,68 +54,31 @@ export function ProgramTermEndDateSettings() {
     });
   }, [denied, queryClient]);
 
-  const queryErrorMessage = settings.error
-    ? localizeAccountErrorOrFallback(
-        settings.error.message,
-        locale,
-        formatClientError(settings.error, (key) =>
-          errorRecovery(key.replace(/^errorRecovery\./, "")),
-        ),
-      )
-    : denied
-      ? errorRecovery("forbidden")
-      : common("loadFailed");
-
-  if (denied || ((settings.error || settings.isSuccess) && !settings.data)) {
-    return (
-      <StatePanel
-        kind={denied ? "denied" : "error"}
-        title={t("title")}
-        action={
-          <Button
-            disabled={settings.isFetching}
-            onClick={() => void settings.refetch()}
-          >
-            {common("retry")}
-          </Button>
-        }
-      >
-        {queryErrorMessage}
-      </StatePanel>
-    );
-  }
-  if (!settings.data) return <StatePanel kind="loading" title={t("loading")} />;
-
   return (
-    <div className="space-y-3">
-      {settings.error && !saveRefreshFailed && (
-        <InlineNotice
-          tone="error"
-          announcement="alert"
-          action={
-            <Button
-              size="compact"
-              disabled={settings.isFetching}
-              onClick={() => void settings.refetch()}
-            >
-              {common("retry")}
-            </Button>
-          }
-        >
-          {queryErrorMessage}
-        </InlineNotice>
+    <ProgramSettingsSection
+      title={t("title")}
+      loadingTitle={t("loading")}
+      data={settings.data}
+      error={settings.error}
+      isSuccess={settings.isSuccess}
+      isFetching={settings.isFetching}
+      denied={denied}
+      suppressInlineError={saveRefreshFailed}
+      onRetry={() => void settings.refetch()}
+    >
+      {(data) => (
+        <TermEndDateEditor
+          key={`${generation}:${data.termId}`}
+          initial={data}
+          readFailed={!!settings.error}
+          onRefreshFailedChange={setSaveRefreshFailed}
+          onReload={async () => {
+            const result = await settings.refetch();
+            if (result.isSuccess) setGeneration((value) => value + 1);
+          }}
+        />
       )}
-      <TermEndDateEditor
-        key={`${generation}:${settings.data.termId}`}
-        initial={settings.data}
-        readFailed={!!settings.error}
-        onRefreshFailedChange={setSaveRefreshFailed}
-        onReload={async () => {
-          const result = await settings.refetch();
-          if (result.isSuccess) setGeneration((value) => value + 1);
-        }}
-      />
-    </div>
+    </ProgramSettingsSection>
   );
 }
 
@@ -146,6 +110,10 @@ function TermEndDateEditor({
   const [reloading, setReloading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshFailed, setRefreshFailed] = useState(false);
+  useEffect(
+    () => () => onRefreshFailedChange(false),
+    [onRefreshFailedChange],
+  );
   const [savedToast, setSavedToast] = useState<{
     endDate: string | null;
     staleRequestsClosed: number;
@@ -260,19 +228,13 @@ function TermEndDateEditor({
   };
 
   return (
-    <section
-      className="card space-y-4 p-5"
-      aria-labelledby={`${inputId}-heading`}
-    >
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 flex-1">
-          <h2 id={`${inputId}-heading`} className="section-title">
-            {sectionTitle}
-          </h2>
-          <p className="muted mt-1 max-w-[65ch] text-sm">
-            {t("help", { period: initial.periodName })}
-          </p>
-        </div>
+    <ProgramSettingsCard
+      headingId={`${inputId}-heading`}
+      title={sectionTitle}
+      description={t("help", { period: initial.periodName })}
+      descriptionClassName="muted mt-1 max-w-[65ch] text-sm"
+      showSensitiveHelp={initial.canEdit && !initial.canApply}
+      badge={
         <span
           className={
             savedEndDate
@@ -284,11 +246,8 @@ function TermEndDateEditor({
             ? t("currentBadge", { date: savedEndDate })
             : t("unsetBadge")}
         </span>
-      </div>
-
-      {initial.canEdit && !initial.canApply && (
-        <p className="muted text-sm">{approvals("sensitiveHelp")}</p>
-      )}
+      }
+    >
 
       {initial.scheduledRefreshExecuteAt && (
         <InlineNotice tone="info">
@@ -439,6 +398,6 @@ function TermEndDateEditor({
           </FormActions>
         )}
       </form>
-    </section>
+    </ProgramSettingsCard>
   );
 }

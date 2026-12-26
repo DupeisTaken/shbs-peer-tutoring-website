@@ -94,9 +94,28 @@ function sourceSet(label, commit) {
 
   // Extract the actual fingerprint argument from each version, rather than a
   // hand-copied replacement. The surrounding database service is never loaded.
+  const readOptional = (name) => {
+    try {
+      return commit
+        ? git(["show", `${commit}:${name}`])
+        : readFileSync(path.join(root, name), "utf8");
+    } catch {
+      return null;
+    }
+  };
+  const reconciliationSource =
+    readOptional("src/server/session-planning/reconciliation.ts") ??
+    sources.get("src/server/session-planning/index.ts");
+  if (reconciliationSource !== sources.get("src/server/session-planning/index.ts")) {
+    hashes["src/server/session-planning/reconciliation.ts"] =
+      hash(reconciliationSource);
+  }
   const server = ts.createSourceFile(
-    "session-planning.ts", sources.get("src/server/session-planning/index.ts"),
-    ts.ScriptTarget.Latest, true, ts.ScriptKind.TS,
+    "session-planning.ts",
+    reconciliationSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS,
   );
   const reconcile = server.statements.find((node) =>
     ts.isFunctionDeclaration(node) && node.name?.text === "reconcileOrdinaryPlans",

@@ -59,6 +59,21 @@ vi.mock("./request-invalidity", () => ({
   lockStudentRequestReview: mocks.lockStudentRequestReview,
   requestInvalidity: vi.fn(() => ({ isInvalid: false })),
 }));
+vi.mock("./request-invalidity-core", () => ({
+  assertRequestProcessable: vi.fn((row: { invalidatedAt: Date | null }) => {
+    if (row.invalidatedAt) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message:
+          "This request is flagged as invalid. Clear its flag before processing it.",
+      });
+    }
+  }),
+  requestInvalidity: vi.fn(() => ({ isInvalid: false })),
+}));
+vi.mock("./request-review", () => ({
+  lockStudentRequestReview: mocks.lockStudentRequestReview,
+}));
 
 vi.mock("./qualifications", () => ({
   lockCatalogue: mocks.lockCatalogue,

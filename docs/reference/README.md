@@ -8,6 +8,7 @@ user tasks and operational procedures belong in [guides](../guides/README.md).
 | Subject                                                            | Reference                                                                                                              |
 | ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
 | Architecture, authorization, transactions and feature contracts    | [Technical report](technical-report.md#architecture)                                                                   |
+| Prisma schema models grouped by domain (167 models)                | [Schema domain map](schema-domain-map.md)                                                                              |
 | Shared UI responsibilities and extension boundaries                | [Shared patterns](technical-report.md#shared-ui-patterns) and [ownership](technical-report.md#ui-extension-boundaries) |
 | Name-policy fields, display, legacy data and identity boundaries   | [Name fields](name-fields.md)                                                                                          |
 | Identity sources, reader/writer authority, reconciliation and cutover | [Identity lifecycle](identity-lifecycle.md)                                                                         |

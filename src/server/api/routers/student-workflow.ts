@@ -1,74 +1,72 @@
+import { TRPCError } from "@trpc/server";
+import { z } from "zod";
 import { applyLegacyStudentWithdrawal } from "~/server/legacy-student-withdrawal";
-import { readCurrentStudentSignupRestriction } from "~/server/student-intake-restriction";
 import {
-  continuationInput,
-  continuationStatus,
-  joinContinuation,
-  continuationReceipt,
-} from "~/server/student-continuation";
-import {
-  assertRequestProcessable,
   requestInvalidityInput,
   setStudentRequestInvalidity,
 } from "~/server/request-invalidity";
-import { ownedStudentIds } from "~/server/student-ownership";
-import { z } from "zod";
 import {
-  createTRPCRouter,
-  publicProcedure,
-  protectedProcedure,
-  adminProcedure,
-  activeTutorProcedure,
-  tutorProcedure,
-} from "../trpc";
-import {
-  actionNames,
-  prepareStudentAction,
-  cancelStudentAction,
-  consumeStudentAction,
-  acceptStudentPolicy,
-  studentPolicyStatus,
-  assignStudentRequest,
-  editStudentAvailability,
-  recallStudentRequest,
-  applyStudentAbort,
-  studentAbortReceipt,
-  applySubjectDrop,
-  reopenDroppedSubject,
-  applyScheduleRejection,
-  resolveStudentReview,
-  studentRequestRows,
-  studentScheduleRequestSources,
-  batchStudentScheduleRequestSources,
-} from "~/server/student-workflow";
-import { resendSurveyResult, surveyLimit } from "~/server/student-survey";
-import { inTransaction, lockEntity } from "~/server/transactions";
-import { lockUsernameNamespace } from "~/server/auth/username-namespace";
+  continuationInput,
+  continuationReceipt,
+  continuationStatus,
+  joinContinuation,
+} from "~/server/student-continuation";
+import { readCurrentStudentSignupRestriction } from "~/server/student-intake-restriction";
 import { expireStudentRequests } from "~/server/student-request-state";
-import { getSignupSettingsBundle } from "~/server/program/signup-fields";
-import { missingPhoneForStoredContact } from "~/lib/signup-contact-config";
-import { TRPCError } from "@trpc/server";
-import { supersededPairingIds } from "~/server/participant-execution";
 import {
-  inspectOwnedStudentSignup,
+  appealStudentSignup,
+  inspectSignupAppeal,
+  ownedSignupAppealInput,
+  resolveSignupAppealInput,
+  resolveStudentSignupAppeal,
+  retrySignupNotices,
+  signupAppealInput,
+  signupAppealTokenInput,
+} from "~/server/student-signup-appeals";
+import {
   editOwnedStudentSignup,
+  inspectOwnedStudentSignup,
   studentSignupEditInput,
 } from "~/server/student-signup-editor";
-import { editStudentSignupAnswers } from "~/server/student-signup-state";
 import {
   headSignupUnassignInput,
   unassignStudentSignup,
 } from "~/server/student-signup-management";
+import { editStudentSignupAnswers } from "~/server/student-signup-state";
+import { surveyLimit } from "~/server/student-survey";
 import {
-  signupAppealTokenInput,
-  signupAppealInput,
-  ownedSignupAppealInput,
-  resolveSignupAppealInput,
-  inspectSignupAppeal,
-  appealStudentSignup,
-  resolveStudentSignupAppeal,
-  retrySignupNotices,
-} from "~/server/student-signup-appeals";
+  acceptStudentPolicy,
+  actionNames,
+  applyScheduleRejection,
+  applyStudentAbort,
+  applySubjectDrop,
+  assignStudentRequest,
+  cancelStudentAction,
+  consumeStudentAction,
+  editStudentAvailability,
+  prepareStudentAction,
+  recallStudentRequest,
+  reopenDroppedSubject,
+  resolveStudentReview,
+  studentAbortReceipt,
+  studentPolicyStatus,
+  studentRequestRows,
+  studentScheduleRequestSources,
+} from "~/server/student-workflow";
+import {
+  readLegacyStudentParticipation,
+  readLegacyStudentReviews,
+  readTutorStudentRoster,
+  resendStudentSurveyLink,
+} from "~/server/students/workflow-reads";
+import {
+  activeTutorProcedure,
+  adminProcedure,
+  createTRPCRouter,
+  protectedProcedure,
+  publicProcedure,
+  tutorProcedure,
+} from "../trpc";
 
 const id = z.string().min(1).max(128);
 const ticket = z.string().min(1).max(128);
@@ -226,77 +224,9 @@ export const studentWorkflowRouter = createTRPCRouter({
     // materialized requests. A matching email never adds a row here.
     return rows;
   }),
-  legacyParticipation: protectedProcedure.query(async ({ ctx }) => {
-    const [ids, account, term] = await Promise.all([
-      ownedStudentIds(ctx.db, ctx.session.user.id),
-      ctx.db.user.findUnique({
-        where: { id: ctx.session.user.id },
-        select: { studentId: true },
-      }),
-      ctx.db.term.findFirst({
-        where: { active: true },
-        orderBy: { createdAt: "desc" },
-      }),
-    ]);
-    if (!term || !ids.length) return [];
-    const reviews = await ctx.db.studentRequestReview.findMany({
-      where: {
-        legacyTuteeId: { in: ids },
-        legacyIntakeTermId: term.id,
-        kind: "STUDENT_ABORT",
-      },
-      orderBy: { createdAt: "desc" },
-    });
-    const withdrawalTuteeIds = [
-      ...new Set(
-        reviews.flatMap((r) => (r.legacyTuteeId ? [r.legacyTuteeId] : [])),
-      ),
-    ];
-    const [students, surveys] = await Promise.all([
-      ctx.db.tutee.findMany({
-        where: {
-          id: { in: ids },
-          OR: [
-            ...(withdrawalTuteeIds.length
-              ? [{ id: { in: withdrawalTuteeIds } }]
-              : []),
-            { intakeTermId: term.id },
-            ...(account?.studentId
-              ? [
-                  {
-                    id: account.studentId,
-                    intakeTermId: null,
-                    status: { not: "INACTIVE" as const },
-                  },
-                ]
-              : []),
-            { pairings: { some: { pairing: { termId: term.id } } } },
-          ],
-        },
-        select: { id: true, englishName: true, status: true },
-      }),
-      ctx.db.studentSurvey.findMany({
-        where: { tuteeId: { in: ids } },
-        select: { tuteeId: true },
-      }),
-    ]);
-    const surveyTuteeIds = new Set(
-      surveys.flatMap((survey) => (survey.tuteeId ? [survey.tuteeId] : [])),
-    );
-    return students
-      .filter((student) => !surveyTuteeIds.has(student.id))
-      .map((student) => ({
-        ...student,
-        reviews: reviews
-          .filter((review) => review.legacyTuteeId === student.id)
-          .map((review) => ({
-            id: review.id,
-            state: review.state,
-            createdAt: review.createdAt,
-            resolvedAt: review.resolvedAt,
-          })),
-      }));
-  }),
+  legacyParticipation: protectedProcedure.query(({ ctx }) =>
+    readLegacyStudentParticipation(ctx.db, ctx.session.user.id),
+  ),
   applyLegacyWithdrawal: protectedProcedure
     .input(z.object({ tuteeId: id, reason, ticket }).strict())
     .mutation(({ ctx, input }) =>
@@ -390,43 +320,9 @@ export const studentWorkflowRouter = createTRPCRouter({
     .mutation(({ ctx, input }) =>
       setStudentRequestInvalidity(ctx.db, input, ctx.session.user),
     ),
-  legacyReviews: adminProcedure.query(async ({ ctx }) => {
-    const term = await ctx.db.term.findFirst({
-      where: { active: true },
-      orderBy: { createdAt: "desc" },
-    });
-    if (!term) return [];
-    const reviews = await ctx.db.studentRequestReview.findMany({
-      where: { surveyId: null, legacyIntakeTermId: term.id },
-      orderBy: { createdAt: "asc" },
-    });
-    const tutees = await ctx.db.tutee.findMany({
-      where: { id: { in: reviews.map((r) => r.legacyTuteeId!) } },
-      select: { id: true, englishName: true },
-    });
-    const pairings = await ctx.db.pairing.findMany({
-      where: {
-        id: { in: reviews.flatMap((r) => (r.pairingId ? [r.pairingId] : [])) },
-      },
-      select: {
-        id: true,
-        subject: true,
-        tutor: { select: { englishName: true } },
-      },
-    });
-    return reviews.map((r) => ({
-      id: r.id,
-      legacyTuteeId: r.legacyTuteeId,
-      name: tutees.find((t) => t.id === r.legacyTuteeId)?.englishName ?? "—",
-      kind: r.kind,
-      reason: r.reason,
-      state: r.state,
-      createdAt: r.createdAt,
-      resolvedAt: r.resolvedAt,
-      pairingId: r.pairingId,
-      assignment: pairings.find((p) => p.id === r.pairingId) ?? null,
-    }));
-  }),
+  legacyReviews: adminProcedure.query(({ ctx }) =>
+    readLegacyStudentReviews(ctx.db),
+  ),
   assign: adminProcedure
     .input(
       z.object({
@@ -450,52 +346,9 @@ export const studentWorkflowRouter = createTRPCRouter({
     ),
   resend: adminProcedure
     .input(z.object({ id }))
-    .mutation(async ({ ctx, input }) => {
-      // Canonical lock order: program:period -> username-namespace -> User FOR SHARE
-      // -> live staff verification before querying StudentSurvey; deliver post-commit.
-      const { email } = await inTransaction(ctx.db, async (tx) => {
-        await lockEntity(tx, "program:period");
-        await lockUsernameNamespace(tx);
-        await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${ctx.session.user.id} FOR SHARE`;
-        const actor = await tx.user.findUnique({
-          where: { id: ctx.session.user.id },
-          select: {
-            role: true,
-            suspendedAt: true,
-            mergedIntoId: true,
-            recoveryVoidedAt: true,
-          },
-        });
-        if (
-          !actor ||
-          !["HEAD", "ADMIN", "COORDINATOR"].includes(actor.role) ||
-          actor.suspendedAt ||
-          actor.mergedIntoId ||
-          actor.recoveryVoidedAt
-        )
-          throw new TRPCError({ code: "FORBIDDEN" });
-        const row = await tx.studentSurvey.findUniqueOrThrow({
-          where: { id: input.id },
-        });
-        assertRequestProcessable(row);
-        const term = await tx.term.findUnique({
-          where: { id: row.intakeTermId },
-        });
-        if (
-          row.state !== "OPEN" ||
-          row.confirmedAt ||
-          !term?.active ||
-          (row.verificationDueAt && row.verificationDueAt <= new Date())
-        )
-          throw new TRPCError({
-            code: "PRECONDITION_FAILED",
-            message:
-              "Only current unverified requests can receive a signup link.",
-          });
-        return { email: row.email };
-      });
-      return resendSurveyResult(ctx.db, email);
-    }),
+    .mutation(({ ctx, input }) =>
+      resendStudentSurveyLink(ctx.db, ctx.session.user.id, input.id),
+    ),
   resolveReview: adminProcedure
     .input(z.object({ id, approve: z.boolean(), ticket }))
     .mutation(({ ctx, input }) =>
@@ -507,118 +360,13 @@ export const studentWorkflowRouter = createTRPCRouter({
         input.ticket,
       ),
     ),
-  tutorRoster: tutorProcedure.query(async ({ ctx }) => {
-    await expireStudentRequests(ctx.db);
-    const assigned = await ctx.db.pairingTutee.findMany({
-      where: {
-        pairingId: { notIn: await supersededPairingIds(ctx.db) },
-        pairing: { tutorId: ctx.session.tutorId, term: { active: true } },
-      },
-      include: {
-        pairing: { select: { termId: true } },
-        tutee: {
-          include: {
-            user: { select: { email: true } },
-            availabilities: { include: { slot: true } },
-          },
-        },
-      },
-    });
-    const activeMembers = assigned
-      .filter((member) => member.tutee.status !== "INACTIVE")
-      .map((member) => ({
-        pairingId: member.pairingId,
-        tuteeId: member.tuteeId,
-        termId: member.pairing.termId,
-      }));
-    const [
-      requestSourcesByKey,
-      legacyReviews,
-      signupSettingsBundle,
-      callerTutor,
-    ] = await Promise.all([
-      batchStudentScheduleRequestSources(
-        ctx.db,
-        ctx.session.tutorId,
-        activeMembers,
-      ),
-      assigned.length
-        ? ctx.db.studentRequestReview.findMany({
-            where: {
-              legacyTuteeId: { in: assigned.map((a) => a.tuteeId) },
-              state: "PENDING",
-            },
-          })
-        : Promise.resolve([]),
-      getSignupSettingsBundle(ctx.db),
-      ctx.db.tutor.findUnique({
-        where: { id: ctx.session.tutorId },
-        select: { status: true },
-      }),
-    ]);
-    const activeTutor =
-      callerTutor?.status === "ACTIVE" && ctx.portalAccess.canParticipate;
-    return assigned.map((a) => {
-      const activeMember = a.tutee.status !== "INACTIVE";
-      const canViewContact = activeTutor && activeMember;
-      const sources = activeMember
-        ? (requestSourcesByKey.get(`${a.pairingId}:${a.tuteeId}`)?.sources ??
-          [])
-        : [];
-      const unverified = sources.filter((source) => !source.verified);
-      const deadlines = unverified
-        .flatMap((source) =>
-          source.verificationDueAt ? [source.verificationDueAt] : [],
-        )
-        .sort((left, right) => +left - +right);
-      const edits = sources
-        .flatMap((source) => (source.editedAt ? [source.editedAt] : []))
-        .sort((left, right) => +right - +left);
-      const trimmedUserEmail = a.tutee.user?.email?.trim();
-      const trimmedTuteeEmail = a.tutee.email?.trim();
-      const resolvedEmail =
-        trimmedUserEmail && trimmedUserEmail.length > 0
-          ? trimmedUserEmail
-          : trimmedTuteeEmail && trimmedTuteeEmail.length > 0
-            ? trimmedTuteeEmail
-            : null;
-      const email = canViewContact ? resolvedEmail : null;
-      const phone =
-        canViewContact && a.tutee.phone?.trim() ? a.tutee.phone.trim() : null;
-      const contact =
-        canViewContact && a.tutee.preferredContact?.trim()
-          ? a.tutee.preferredContact.trim()
-          : null;
-      const contactMissingPhone = canViewContact
-        ? missingPhoneForStoredContact(
-            contact,
-            phone,
-            signupSettingsBundle.contactConfig,
-          )
-        : false;
-      return {
-        tuteeId: a.tuteeId,
-        pairingId: a.pairingId,
-        managed: sources.length > 0,
-        editedAt: edits[0] ?? null,
-        verified: !unverified.length,
-        verificationDueAt: deadlines[0] ?? null,
-        email,
-        phone,
-        contact,
-        contactMissingPhone,
-        slots: canViewContact ? a.tutee.availabilities.map((x) => x.slot) : [],
-        // A pending review for one request cannot block selecting another source.
-        pending: sources.length
-          ? sources.every((source) => source.pending)
-          : legacyReviews.some(
-              (review) =>
-                review.legacyTuteeId === a.tuteeId &&
-                review.pairingId === a.pairingId,
-            ),
-      };
-    });
-  }),
+  tutorRoster: tutorProcedure.query(({ ctx }) =>
+    readTutorStudentRoster(
+      ctx.db,
+      ctx.session.tutorId,
+      ctx.portalAccess.canParticipate,
+    ),
+  ),
   rejectSchedule: activeTutorProcedure
     .input(
       z

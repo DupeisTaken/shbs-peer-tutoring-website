@@ -8,14 +8,16 @@
  *
  * Protected by `assertDemoDatabase()` so it can never touch real program data.
  */
-import { PrismaPg } from "@prisma/adapter-pg";
-import { PrismaClient } from "../generated/prisma";
-import { assertDemoDatabase, seedId } from "../prisma/demo-support";
+import { createDemoPrismaClient } from "../prisma/demo-client";
+import {
+  DEMO_ADMIN_USER_ID,
+  DEMO_REPORT_GENERATION_KEY,
+  DEMO_TERM_ID,
+} from "../prisma/demo-constants";
+import { seedId } from "../prisma/demo-support";
 import { programDateKey } from "../src/lib/program-time";
 import { issueSchoolHoursToken } from "../src/server/school-hours-link";
 import { requestAppealToken } from "../src/server/email/request-appeal-token";
-
-const DEMO_REPORT_GENERATION_KEY = `manual:${seedId("user-admin")}:3728c704-7d4e-47a4-af73-9e41f39348e1`;
 
 export type HelpCaptureDynamicTokens = {
   schoolReportToken?: string;
@@ -26,10 +28,7 @@ export async function prepareHelpCaptureFixtures(): Promise<HelpCaptureDynamicTo
   const connectionString = process.env.DATABASE_URL;
   if (!connectionString) return {};
 
-  assertDemoDatabase(connectionString, process.env);
-
-  const adapter = new PrismaPg({ connectionString });
-  const db: PrismaClient = new PrismaClient({ adapter });
+  const db = createDemoPrismaClient(connectionString, process.env);
 
   try {
     const tokens: HelpCaptureDynamicTokens = {};
@@ -42,7 +41,7 @@ export async function prepareHelpCaptureFixtures(): Promise<HelpCaptureDynamicTo
     // 1. Grant explicit Translator permission to admin@example.edu so /admin/landing
     //    renders the real Landing Page Editor instead of an access-denied panel.
     await db.user.updateMany({
-      where: { id: seedId("user-admin") },
+      where: { id: DEMO_ADMIN_USER_ID },
       data: { canTranslate: true },
     });
 
@@ -141,7 +140,7 @@ export async function prepareHelpCaptureFixtures(): Promise<HelpCaptureDynamicTo
         status: "PENDING",
         invalidReason: "Missing grade verification on initial request.",
         invalidatedAt: now,
-        invalidatedById: seedId("user-admin"),
+        invalidatedById: DEMO_ADMIN_USER_ID,
         invalidatedByName: "Admin User",
         invalidityVersion: 1,
       },
@@ -180,7 +179,7 @@ export async function prepareHelpCaptureFixtures(): Promise<HelpCaptureDynamicTo
     //    SessionPlanCohort for tutor-alice so `/dashboard#sessions` shows:
     //    - A real `Record Attendance` primary button & opens the real attendance dialog
     //    - A real Extra Session card for `cancel-extra-session-step-1`
-    const termId = seedId("term-2026-q1");
+    const termId = DEMO_TERM_ID;
     const aliceId = seedId("tutor-alice");
     const alicePairingId = seedId("pairing-alice-math");
     const emmaId = seedId("tutee-emma");

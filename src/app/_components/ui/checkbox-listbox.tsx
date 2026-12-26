@@ -1,26 +1,8 @@
 "use client";
 
 import { useId, useMemo, useState } from "react";
-import * as nextIntl from "next-intl";
+import { useSafeLocale } from "../use-safe-locale";
 import { ScrollCueContainer } from "./scroll-cue-container";
-
-const readLocale: () => string = (() => {
-  try {
-    return typeof nextIntl.useLocale === "function"
-      ? nextIntl.useLocale
-      : () => "en";
-  } catch {
-    return () => "en";
-  }
-})();
-
-function useSafeLocale(): string {
-  try {
-    return readLocale();
-  } catch {
-    return "en";
-  }
-}
 
 export type CheckboxListboxOption = {
   value: string;

@@ -9,7 +9,7 @@ import {
   getCustomAboutRender,
 } from "~/server/home/about";
 import { authorizeHomeEditor } from "~/server/home/images";
-import { APP_TITLE, ORG_NAME, SUPPORT_EMAIL } from "~/lib/branding";
+import { APP_TITLE, ORG_NAME, SUPPORT_EMAIL } from "~/server/branding";
 import { getAboutContent } from "~/lib/about-content";
 import { getPrivacyPolicy } from "~/lib/privacy-policy";
 import { ArrowRightIcon } from "~/app/_components/icons";

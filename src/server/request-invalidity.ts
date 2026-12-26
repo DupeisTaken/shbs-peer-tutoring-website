@@ -1,14 +1,9 @@
 import { TRPCError } from "@trpc/server";
 import type { z } from "zod";
-import { recordAudit } from "~/server/audit/log";
+import { recordAudit } from "~/server/audit/record";
 import { staleConflict } from "~/server/concurrency";
 import { lockUsernameNamespace } from "~/server/auth/username-namespace";
 import { lockCatalogue } from "~/server/qualifications";
-import { queueRequestNotice } from "~/server/email/request-notice";
-import {
-  enqueueSignupNotice,
-  deliverSignupNotice,
-} from "./student-signup-appeals";
 import { databaseScope } from "./db-scope";
 import {
   inTransaction,
@@ -17,8 +12,28 @@ import {
   type TransactionDb,
 } from "~/server/transactions";
 
-import { emptyRequestInvalidity, type requestInvalidityInput, lockApplicationReview, lockStudentRequestReview, lockLegacySignupReview, type Invalidity } from "./request-review";
-export { requestInvalidityInput, emptyRequestInvalidity, requestInvalidity, assertRequestProcessable, lockApplicationReview, lockStudentRequestReview, lockLegacySignupReview, assertTuteeInvalidityCleared } from "./request-review";
+import {
+  emptyRequestInvalidity,
+  type Invalidity,
+  type requestInvalidityInput,
+} from "./request-invalidity-core";
+import {
+  lockApplicationReview,
+  lockLegacySignupReview,
+  lockStudentRequestReview,
+} from "./request-review";
+export {
+  assertRequestProcessable,
+  emptyRequestInvalidity,
+  requestInvalidity,
+  requestInvalidityInput,
+} from "./request-invalidity-core";
+export {
+  assertTuteeInvalidityCleared,
+  lockApplicationReview,
+  lockLegacySignupReview,
+  lockStudentRequestReview,
+} from "./request-review";
 
 type Input = z.infer<typeof requestInvalidityInput>;
 type Actor = { id: string; name?: string | null };
@@ -128,6 +143,7 @@ export async function setApplicationInvalidity(
       row,
       after,
     );
+    const { queueRequestNotice } = await import("~/server/email/request-notice");
     await queueRequestNotice(tx, {
       kind: "application",
       id: row.id,
@@ -189,9 +205,12 @@ export async function setStudentRequestInvalidity(
       where: { id: row.id },
     });
     const noticeId = input.invalid
-      ? await enqueueSignupNotice(tx, saved, "INVALID_FLAGGED")
+      ? await (
+          await import("./student-signup-appeals")
+        ).enqueueSignupNotice(tx, saved, "INVALID_FLAGGED")
       : null;
 
+    const { queueRequestNotice } = await import("~/server/email/request-notice");
     await queueRequestNotice(tx, {
       kind: "survey",
       id: row.id,
@@ -205,8 +224,10 @@ export async function setStudentRequestInvalidity(
 
     return { ok: true, invalidityVersion: after.invalidityVersion, noticeId };
   });
-  if (result.noticeId && !databaseScope.getStore())
+  if (result.noticeId && !databaseScope.getStore()) {
+    const { deliverSignupNotice } = await import("./student-signup-appeals");
     await deliverSignupNotice(db, result.noticeId);
+  }
   return { ok: true, invalidityVersion: result.invalidityVersion };
 }
 
@@ -268,6 +289,7 @@ export async function setSignupInvalidity(
       before,
       after,
     );
+    const { queueRequestNotice } = await import("~/server/email/request-notice");
     await queueRequestNotice(tx, {
       kind: "signup",
       id: row.id,

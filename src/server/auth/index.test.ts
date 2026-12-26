@@ -51,7 +51,7 @@ vi.mock("~/server/account-profile", () => ({
 vi.mock("~/server/program/name-fields", () => ({
   ensureNameFallbackForRole: mocks.ensureNameFallbackForRole,
 }));
-vi.mock("~/server/notifications/create", () => ({
+vi.mock("~/server/notifications/management-reconcile", () => ({
   reconcileManagementReviewNotifications:
     mocks.reconcileManagementReviewNotifications,
 }));

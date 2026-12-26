@@ -3,6 +3,12 @@ import type { PrismaClient } from "../generated/prisma";
 import { currentPolicy } from "../src/server/policy-acceptance";
 import { monthKey } from "../src/lib/service-hours";
 import { seedId } from "./demo-support";
+import {
+  DEMO_ADMIN_USER_ID,
+  DEMO_QUARTER,
+  DEMO_SCHOOL_YEAR,
+  DEMO_TERM_ID,
+} from "./demo-constants";
 import { demoAssignmentId } from "./demo-pairings";
 import { allocateRoom, allocationData } from "../src/server/room-allocation";
 
@@ -14,8 +20,8 @@ export async function seedModernWorkflows(
 ) {
   const now = new Date();
   const ago = (days: number) => new Date(now.getTime() - days * 86_400_000);
-  const termId = seedId("term-2026-q1");
-  const headId = seedId("user-admin");
+  const termId = DEMO_TERM_ID;
+  const headId = DEMO_ADMIN_USER_ID;
   const studentPolicy = await currentPolicy(db, "tutee-policy");
   const tutorPolicy = await currentPolicy(db, "tutor-policy");
   const accept = async (
@@ -388,8 +394,8 @@ export async function seedModernWorkflows(
     },
   });
 
-  // Existing two-person, tutor-chaired examples predate current panel rules. Rebuild each
-  // panel with an Admin chair, explicit qualifications, and complete voting evidence.
+  // Populate (and idempotently rebuild) each interviewed applicant's panel with an
+  // Admin chair, explicit qualifications, and complete voting evidence.
   for (const key of ["fiona", "george", "hana"] as const) {
     const applicationId = seedId(`app-${key}`);
     const members =
@@ -418,8 +424,8 @@ export async function seedModernWorkflows(
       const credit = {
         tutorId,
         month: monthKey(ago(4)),
-        schoolYear: "26-27",
-        quarter: "Q1" as const,
+        schoolYear: DEMO_SCHOOL_YEAR,
+        quarter: DEMO_QUARTER,
         type: "EXTRA" as const,
         amount: 35 / 60,
         reason: "Completed interview service",
@@ -449,8 +455,8 @@ export async function seedModernWorkflows(
         interviewAt: ago(4),
         interviewCompletedAt: ago(4),
         interviewDurationMin: 35,
-        interviewSchoolYear: "26-27",
-        interviewQuarter: "Q1",
+        interviewSchoolYear: DEMO_SCHOOL_YEAR,
+        interviewQuarter: DEMO_QUARTER,
         ...(key === "fiona"
           ? {}
           : { decidedByTutorId: seedId("tutor-chair"), decidedAt: ago(3) }),

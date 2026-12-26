@@ -5,7 +5,7 @@ import {
   quarterWithdrawalEvidenceSchema,
   readQuarterWithdrawalEvidence,
   type QuarterWithdrawalEvidence,
-} from "~/server/student-quarter-withdrawal";
+} from "~/server/student-quarter-withdrawal-evidence";
 import { recoveryJson } from "../capture";
 import {
   UnsupportedCheckpointSnapshot,

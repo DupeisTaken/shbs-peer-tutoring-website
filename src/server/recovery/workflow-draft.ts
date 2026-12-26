@@ -1,9 +1,14 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { lockAccountProfile } from "~/server/account-profile-lock";
+import { isActiveAccountState } from "~/server/auth/active-account";
 import { lockUsernameNamespace } from "~/server/auth/username-namespace";
-import { studentSignupAnswersInput } from "~/server/student-signup-state";
-import { studentSignupLocalAnswers } from "~/server/student-signup-answers";
+import { PROGRAM_PERIOD_LOCK } from "~/server/lock-keys";
+import { isUniqueConstraintError } from "~/server/pg-errors";
+import {
+  studentSignupAnswersInput,
+  studentSignupLocalAnswers,
+} from "~/server/student-signup-answers";
 import {
   inTransaction,
   lockEntity,
@@ -29,7 +34,7 @@ async function owner(tx: TransactionDb, userId: string) {
       recoveryVoidedAt: true,
     },
   });
-  if (!user || user.suspendedAt || user.mergedIntoId || user.recoveryVoidedAt)
+  if (!isActiveAccountState(user))
     throw new TRPCError({
       code: "FORBIDDEN",
       message: "A current active account must review this draft.",
@@ -231,25 +236,6 @@ export async function readRecoveryWorkflowDraft(
   );
 }
 
-function isUniqueConstraintError(error: unknown): boolean {
-  if (!error || typeof error !== "object") return false;
-  const value = error as {
-    code?: unknown;
-    originalCode?: unknown;
-    cause?: unknown;
-    meta?: unknown;
-  };
-  return (
-    value.code === "P2002" ||
-    value.code === "23505" ||
-    value.originalCode === "23505" ||
-    isUniqueConstraintError(value.cause) ||
-    isUniqueConstraintError(value.meta) ||
-    ("driverAdapterError" in error &&
-      isUniqueConstraintError(error.driverAdapterError))
-  );
-}
-
 /** This receipt consumes only the draft. It does not verify a mailbox, accept a
  * policy, activate participation or change the ordinary signup's proof/deadline. */
 export async function consumeRecoveryWorkflowDraft(
@@ -274,7 +260,7 @@ export async function consumeRecoveryWorkflowDraft(
     db,
     async (tx) => {
       if (!options?.prelockedProfile) {
-        await lockEntity(tx, "program:period");
+        await lockEntity(tx, PROGRAM_PERIOD_LOCK);
         await lockUsernameNamespace(tx);
         await lockAccountProfile(tx, actor.id);
       }

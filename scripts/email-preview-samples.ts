@@ -1,7 +1,9 @@
 /** Offline fixtures for the production copy builders. Never load DB or transport. */
+import { accountRequirementsEmailCopy } from "../src/server/email/account-requirements-copy";
 import {
   codeEmailCopy,
   historyInvitationEmailCopy,
+  interviewScheduledEmailCopy,
   invitationEmailCopy,
   invitationVerificationEmailCopy,
   signupAppealEmailCopy,
@@ -526,6 +528,34 @@ export function emailPreviewSamples(
       createdAt: new Date("2026-12-20T08:00:00Z"),
       timeZone: "Asia/Shanghai",
       unsubscribeUrl,
+    }),
+  });
+  samples.push({
+    name: "account-requirements",
+    ...accountRequirementsEmailCopy({
+      locale,
+      missingFields: ["username", "availability"],
+      missingPolicies: ["tutor-policy"],
+      link: `${previewOrigin}/signin?callbackUrl=%2Fdashboard`,
+      createdAt: new Date("2026-12-14T04:00:00Z"),
+      timeZone: "Asia/Shanghai",
+    }),
+  });
+  samples.push({
+    name: "interview-scheduled",
+    ...interviewScheduledEmailCopy({
+      locale,
+      startsAt: new Date("2026-11-12T08:00:00.000Z"),
+      timeZone: "Asia/Shanghai",
+    }),
+  });
+  samples.push({
+    name: "interview-rescheduled",
+    ...interviewScheduledEmailCopy({
+      locale,
+      startsAt: new Date("2026-11-13T08:30:00.000Z"),
+      timeZone: "Asia/Shanghai",
+      rescheduled: true,
     }),
   });
   samples.push({

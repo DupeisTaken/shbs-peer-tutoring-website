@@ -3,7 +3,7 @@ import "dotenv/config";
 import {
   SUPPORTED_ACCOUNT_ERROR_LOCALES,
   getAccountErrorsForLocale,
-} from "~/lib/account-error-catalog";
+} from "~/server/i18n/account-error-catalog";
 import { getAccountErrorRegistry } from "~/lib/account-error-message";
 import {
   assertIsolatedTestDatabase,

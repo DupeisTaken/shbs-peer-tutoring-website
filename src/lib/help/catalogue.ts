@@ -2,34 +2,23 @@ import { participantArticles } from "./participant-content";
 import { managementArticles } from "./management-content";
 import { HELP_ACCOUNT_SETUP_HANDBOOK } from "./account-setup-content";
 import { getHelpScreenshot, helpScreenshots } from "./screenshots";
-import { helpText as t, type HelpAudience } from "./types";
+import { HELP_AUDIENCES, helpText as t, type HelpAudience } from "./types";
 
-export { HELP_ACCOUNT_SETUP_HANDBOOK };
+export { HELP_ACCOUNT_SETUP_HANDBOOK, HELP_AUDIENCES };
 export type HelpHandbookId = HelpAudience | typeof HELP_ACCOUNT_SETUP_HANDBOOK;
 
-export const helpAudiences: HelpAudience[] = [
-  "public",
-  "account",
-  "student",
-  "tutor",
-  "crew",
-  "observer",
-  "staff",
-  "admin",
-  "head",
-  "translator",
-];
+export const helpAudiences: readonly HelpAudience[] = HELP_AUDIENCES;
 
 /** All downloadable PDF handbook identifiers (the cross-role account setup guide plus every audience edition). */
 export const helpHandbookIds: readonly HelpHandbookId[] = [
   HELP_ACCOUNT_SETUP_HANDBOOK,
-  ...helpAudiences,
+  ...HELP_AUDIENCES,
 ];
 
 export function isHelpHandbookId(value: string): value is HelpHandbookId {
   return (
     value === HELP_ACCOUNT_SETUP_HANDBOOK ||
-    helpAudiences.includes(value as HelpAudience)
+    HELP_AUDIENCES.includes(value as HelpAudience)
   );
 }
 export const helpAudienceTitles = {

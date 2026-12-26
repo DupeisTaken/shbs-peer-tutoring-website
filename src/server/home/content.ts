@@ -1,5 +1,5 @@
 import { type db as DbClient } from "~/server/db";
-import { APP_TITLE } from "~/lib/branding";
+import { APP_TITLE } from "~/server/branding";
 import { readCachedHomeData } from "./cache";
 
 /**

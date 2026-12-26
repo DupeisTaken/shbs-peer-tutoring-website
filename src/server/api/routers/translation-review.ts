@@ -24,13 +24,30 @@ import {
   visibleTranslationPayload,
   withTranslationWrite,
 } from "~/server/translation-destination";
-import { homeRouter } from "./home";
-import { localizationRouter } from "./localization";
-import type { PrismaClient } from "../../../../generated/prisma";
+import { translationBusinessInputs } from "~/lib/translation-intent";
+import {
+  applyHomeContentTranslation,
+  applyHomeNewsTranslation,
+  applyHomePageTitleTranslation,
+  applyHomeSectionTranslation,
+} from "~/server/home/translation-apply";
+import { applyLocalizationStringWrite } from "~/server/i18n/localization-apply";
 import {
   pageTitleReference,
   type TranslationReviewPageTarget,
 } from "~/lib/page-title-reference";
+
+function parseDraftPayload<T>(schema: z.ZodType<T>, payload: unknown): T {
+  const parsed = schema.safeParse(payload);
+  if (!parsed.success) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: parsed.error.message,
+      cause: parsed.error,
+    });
+  }
+  return parsed.data;
+}
 
 /** Approval runs the original validated staff mutation and the decision in the same transaction.
  * The called text-only mutations use transaction-compatible delegates, never nested $transaction. */
@@ -121,18 +138,14 @@ export const translationReviewRouter = createTRPCRouter({
             homeInvalidated: false,
           };
           if (input.approve) {
-            const context = {
-              ...ctx,
-              db: tx as PrismaClient,
-              session: { ...ctx.session, role: reviewer.role },
+            const publicationSession = {
+              ...ctx.session,
+              role: reviewer.role,
+              user: {
+                ...ctx.session.user,
+                name: reviewer.name ?? ctx.session.user.name,
+              },
             };
-            const home = homeRouter.createCaller(context);
-            const localization = localizationRouter.createCaller(context);
-            const value = z.object({
-              locale: z.string(),
-              key: z.string(),
-              value: z.string(),
-            });
             published = await translationPublicationScope.run(
               { reviewerId: ctx.session.user.id, operation: draft.operation },
               async (): Promise<{
@@ -141,50 +154,59 @@ export const translationReviewRouter = createTRPCRouter({
               }> => {
                 switch (draft.operation) {
                   case "localization.setString": {
-                    const parsed = value.parse(draft.payload);
-                    await localization.setString(parsed);
+                    const parsed = parseDraftPayload(
+                      translationBusinessInputs["localization.setString"],
+                      draft.payload,
+                    );
+                    await applyLocalizationStringWrite({
+                      db: tx,
+                      session: publicationSession,
+                      input: parsed,
+                    });
                     return {
                       messageLocale: parsed.locale,
                       homeInvalidated: false,
                     };
                   }
                   case "home.setContent":
-                    await home.setContent(value.parse(draft.payload));
+                    await applyHomeContentTranslation({
+                      db: tx,
+                      session: publicationSession,
+                      input: parseDraftPayload(
+                        translationBusinessInputs["home.setContent"],
+                        draft.payload,
+                      ),
+                    });
                     return { messageLocale: null, homeInvalidated: true };
                   case "home.setNewsTranslation":
-                    await home.setNewsTranslation(
-                      z
-                        .object({
-                          postId: z.string(),
-                          locale: z.string(),
-                          title: z.string(),
-                          body: z.string(),
-                        })
-                        .parse(draft.payload),
-                    );
+                    await applyHomeNewsTranslation({
+                      db: tx,
+                      session: publicationSession,
+                      input: parseDraftPayload(
+                        translationBusinessInputs["home.setNewsTranslation"],
+                        draft.payload,
+                      ),
+                    });
                     return { messageLocale: null, homeInvalidated: true };
                   case "home.setSectionTranslation":
-                    await home.setSectionTranslation(
-                      z
-                        .object({
-                          sectionId: z.string(),
-                          locale: z.string(),
-                          title: z.string(),
-                          body: z.string(),
-                        })
-                        .parse(draft.payload),
-                    );
+                    await applyHomeSectionTranslation({
+                      db: tx,
+                      session: publicationSession,
+                      input: parseDraftPayload(
+                        translationBusinessInputs["home.setSectionTranslation"],
+                        draft.payload,
+                      ),
+                    });
                     return { messageLocale: null, homeInvalidated: true };
                   case "home.setPageTitle":
-                    await home.setPageTitle(
-                      z
-                        .object({
-                          id: z.string(),
-                          locale: z.string(),
-                          value: z.string(),
-                        })
-                        .parse(draft.payload),
-                    );
+                    await applyHomePageTitleTranslation({
+                      db: tx,
+                      session: publicationSession,
+                      input: parseDraftPayload(
+                        translationBusinessInputs["home.setPageTitle"],
+                        draft.payload,
+                      ),
+                    });
                     return { messageLocale: null, homeInvalidated: true };
                   default:
                     throw new TRPCError({

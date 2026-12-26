@@ -45,6 +45,7 @@ export const PROVENANCE_RECORD_TABLES = [
   "StudentSignupAppeal",
   "StudentRequestReview",
   "StudentQuarterBlock",
+  // Historical memberships restore before the exact-source terminal decision.
   "LegacySignupDecline",
   "StudentProfileOwnership",
   "PolicyAcceptance",
@@ -58,6 +59,13 @@ export const PROVENANCE_RECORD_TABLES = [
   "Announcement",
   "AnnouncementAck",
 ] as const;
+
+/** Explicit domain allowlist for record transfer, in dependency order. Never
+ * expand this to every database table: executable approvals, account
+ * privileges, credentials and private messages are not archives. */
+export const RECORD_TABLES = ["User", ...PROVENANCE_RECORD_TABLES] as const;
+
+export type RecordTable = (typeof RECORD_TABLES)[number];
 
 export type ProvenanceRecordTable = (typeof PROVENANCE_RECORD_TABLES)[number];
 

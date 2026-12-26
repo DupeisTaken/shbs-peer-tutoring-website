@@ -49,9 +49,6 @@ import {
 /** Service hours credited per completed patrol (policy). */
 export { PATROL_HOURS } from "~/server/crew/patrol-credit";
 
-/** Default recall window (days) before a crew opt-out becomes admin-approvable (configurable in ProgramSettings). */
-export const CREW_OPT_OUT_COOLDOWN_DAYS = 7;
-
 const HEADCOUNTS = ["ZERO", "ONE", "TWO", "THREE", "FOUR_PLUS"] as const;
 
 async function crewMail<T>(work: () => Promise<T>) {

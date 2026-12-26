@@ -9,8 +9,6 @@ import { assertStudentRequestAssignable } from "~/server/student-request-state";
 import {
   assertRequestProcessable,
   lockApplicationReview,
-} from "~/server/request-invalidity";
-import {
   lockTuteeReviewsInOrder,
   resolveActivePairingCoTuteeIds,
 } from "~/server/request-review";
@@ -23,7 +21,10 @@ import {
   supersededPairingIds,
 } from "~/server/participant-execution";
 import { requireParticipantSourceParticipation } from "~/server/participant-source-restrictions";
-import { planAccountProfileLocks } from "~/server/account-profile-lock";
+import {
+  applyAccountProfileLockPlan,
+  planAccountProfileLocks,
+} from "~/server/account-profile-lock";
 import { lockUsernameNamespace } from "~/server/auth/username";
 import { lockCatalogue } from "~/server/qualifications";
 import { staleConflict } from "~/server/concurrency";
@@ -196,16 +197,7 @@ async function ensureUndoProfilesLocked(
     sortedOwnerIds,
     options?.actorId ? [options.actorId] : [],
   );
-  for (const ownerId of plan.profileLockIds) {
-    await lockEntity(tx, `account-profile:${ownerId}`);
-  }
-  for (const row of plan.userRowLocks) {
-    if (row.mode === "UPDATE") {
-      await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${row.id} FOR UPDATE`;
-    } else {
-      await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${row.id} FOR SHARE`;
-    }
-  }
+  await applyAccountProfileLockPlan(tx, plan);
   if (options?.actorId) {
     const liveActor = await assertUndoActiveManagementActor(
       tx,

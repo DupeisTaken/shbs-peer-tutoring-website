@@ -64,10 +64,12 @@ vi.mock("~/server/notifications/create", async (importOriginal) => {
   const actual = await importOriginal<typeof NotificationsCreateModule>();
   return {
     ...actual,
-    reconcileManagementReviewNotifications:
-      mocks.reconcileManagementReviewNotifications,
   };
 });
+vi.mock("~/server/notifications/management-reconcile", () => ({
+  reconcileManagementReviewNotifications:
+    mocks.reconcileManagementReviewNotifications,
+}));
 vi.mock("~/server/account-profile", () => ({
   lockAccountProfile: mocks.lockAccountProfile,
   updateAccountProfile: vi.fn(),

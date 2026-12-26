@@ -17,7 +17,7 @@ import { databaseScope, deferUntilCommit } from "./db-scope";
 import { db as sharedDb } from "./db";
 import { lockUsernameNamespace } from "./auth/username";
 import { lockCatalogue } from "./qualifications";
-import { lockStudentRequestReview } from "./request-invalidity";
+import { lockStudentRequestReview } from "./request-review";
 import { assertSignupEditPeriod } from "./student-signup-editor";
 import { ownedStudentIds } from "./student-ownership";
 import { requirePolicy } from "./policy-acceptance";

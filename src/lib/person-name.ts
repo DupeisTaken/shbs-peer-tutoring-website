@@ -31,7 +31,6 @@ export const optionalPersonNameFields = {
   preferredName: z.string().trim().max(100).nullable().optional(),
   alternativeNames: personNameFields.alternativeNames,
 };
-export type PersonNameInput = z.infer<typeof personNameSchema>;
 export type PersonNameDraft = {
   firstName: string;
   lastName: string;

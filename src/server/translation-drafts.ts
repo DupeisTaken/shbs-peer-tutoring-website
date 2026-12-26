@@ -13,7 +13,7 @@ import {
   withTranslationWrite,
 } from "./translation-destination";
 import { z } from "zod";
-import { approvalNotificationDetail } from "~/lib/approval-notification-detail";
+import { approvalNotificationDetail } from "~/server/approvals/notification-detail";
 import { notificationLabel } from "~/lib/notification-facts";
 /** Translators, including Coordinators, submit immutable drafts. Only Admin/Head publish. */
 export async function proposeTranslation(

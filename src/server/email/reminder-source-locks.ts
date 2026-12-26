@@ -2,6 +2,19 @@ import type { EmailDelivery } from "../../../generated/prisma";
 import type { TransactionDb } from "~/server/transactions";
 import { lockUsernameNamespace } from "~/server/auth/username-namespace";
 import {
+  EMAIL_NOTIFICATIONS_SETTING_LOCK,
+  PLANNED_ROOM_SCHEDULE_LOCK,
+  PROGRAM_PERIOD_LOCK,
+  SESSION_PLANNING_LOCK,
+  USERNAME_NAMESPACE_LOCK,
+} from "~/server/lock-keys";
+import {
+  isDeadlockError,
+  isLockNotAvailableError,
+  isSerializationError,
+  walkErrorChain,
+} from "~/server/pg-errors";
+import {
   lockActivePlanningUsers,
   lockPlanningSources,
 } from "~/server/session-planning/source-locks";
@@ -23,6 +36,67 @@ async function tryProtocol(tx: TransactionDb, key: string) {
   if (!result?.locked) throw new ReminderSourceBusy();
 }
 
+/**
+ * Acquire a shared non-blocking transaction advisory lock on a protocol key.
+ * All domain writers acquire exclusive locks on these keys, so a shared try-lock
+ * still fails fast (and defers 30s) on any active writer while allowing parallel
+ * PROGRAM-lane workers to admit reminders for distinct users concurrently.
+ */
+export async function trySharedProtocol(tx: TransactionDb, key: string) {
+  const [result] = await tx.$queryRaw<Array<{ locked: boolean }>>`
+    SELECT pg_try_advisory_xact_lock_shared(hashtextextended(${key}, 0)) AS locked`;
+  if (!result?.locked) throw new ReminderSourceBusy();
+}
+
+export type ReminderProgramFeatureLockGroup = "CREW" | "MEETINGS_INTERVIEWS";
+
+/**
+ * Lock static `ProgramFeatureKey` enum rows in deterministic order without
+ * dynamic `ANY(...::text[])` casts so PostgreSQL enum typing stays exact.
+ */
+export async function lockProgramFeaturesForReminder(
+  tx: TransactionDb,
+  group: ReminderProgramFeatureLockGroup,
+): Promise<void> {
+  if (group === "CREW") {
+    await tx.$queryRaw`SELECT key FROM "ProgramFeature" WHERE key = 'CREW' FOR SHARE NOWAIT`;
+    return;
+  }
+  await tx.$queryRaw`SELECT key FROM "ProgramFeature" WHERE key IN ('MEETINGS','INTERVIEWS') ORDER BY key FOR SHARE NOWAIT`;
+}
+
+/**
+ * Canonical shared lock prefix for periodic reminders (`account_requirements`
+ * and `weekly_schedule`):
+ *   program:period -> identity:username-namespace -> email-notifications-setting
+ *   -> ProgramSettings -> ProgramFeature -> User (FOR SHARE NOWAIT)
+ *   -> AccountEmail -> SchoolDeparture -> Tutor.
+ *
+ * Kept strictly distinct from `lockEventReminderSource`, which uses exclusive
+ * `tryProtocol` and `User FOR UPDATE NOWAIT`.
+ */
+export async function lockSharedReminderAccountPrefix(
+  tx: TransactionDb,
+  userId: string,
+  featureGroup: ReminderProgramFeatureLockGroup,
+): Promise<void> {
+  await trySharedProtocol(tx, PROGRAM_PERIOD_LOCK);
+  await trySharedProtocol(tx, USERNAME_NAMESPACE_LOCK);
+  await trySharedProtocol(tx, EMAIL_NOTIFICATIONS_SETTING_LOCK);
+  await tx.$queryRaw`SELECT id FROM "ProgramSettings" WHERE id='program' FOR SHARE NOWAIT`;
+  await lockProgramFeaturesForReminder(tx, featureGroup);
+  await tx.$queryRaw`SELECT id FROM "User" WHERE id=${userId} FOR SHARE NOWAIT`;
+  await tx.$queryRaw`SELECT email FROM "AccountEmail" WHERE "userId"=${userId} ORDER BY email FOR SHARE NOWAIT`;
+  await tx.$queryRaw`SELECT "userId" FROM "SchoolDeparture" WHERE "userId"=${userId} FOR SHARE NOWAIT`;
+  const account = await tx.user.findUnique({
+    where: { id: userId },
+    select: { tutorId: true },
+  });
+  if (account?.tutorId) {
+    await tx.$queryRaw`SELECT id FROM "Tutor" WHERE id=${account.tutorId} FOR SHARE NOWAIT`;
+  }
+}
+
 export type LockedReminderSourceContext = {
   cohort?: Awaited<ReturnType<typeof readCurrentSessionReminderCohort>>;
 };
@@ -40,14 +114,14 @@ export async function lockEventReminderSource(
 ): Promise<boolean> {
   const source = eventReminderSource(row.context);
   if (!source || !row.userId) return false;
-  await tryProtocol(tx, "program:period");
+  await tryProtocol(tx, PROGRAM_PERIOD_LOCK);
   // Acquire the username namespace via non-blocking try-lock before locking
   // User rows so readCurrentSessionReminderCohort never inverts User -> namespace.
-  await tryProtocol(tx, "identity:username-namespace");
+  await tryProtocol(tx, USERNAME_NAMESPACE_LOCK);
   await lockUsernameNamespace(tx);
-  await tryProtocol(tx, "email-notifications-setting");
+  await tryProtocol(tx, EMAIL_NOTIFICATIONS_SETTING_LOCK);
   await tx.$queryRaw`SELECT id FROM "ProgramSettings" WHERE id='program' FOR SHARE NOWAIT`;
-  await tx.$queryRaw`SELECT key FROM "ProgramFeature" WHERE key IN ('MEETINGS','INTERVIEWS') ORDER BY key FOR SHARE NOWAIT`;
+  await lockProgramFeaturesForReminder(tx, "MEETINGS_INTERVIEWS");
   await tx.$queryRaw`SELECT id FROM "User" WHERE id=${row.userId} FOR UPDATE NOWAIT`;
   await tx.$queryRaw`SELECT email FROM "AccountEmail" WHERE "userId"=${row.userId} ORDER BY email FOR SHARE NOWAIT`;
   await tx.$queryRaw`SELECT "userId" FROM "SchoolDeparture" WHERE "userId"=${row.userId} FOR SHARE NOWAIT`;
@@ -79,8 +153,8 @@ export async function lockEventReminderSource(
   // Acquire active planning User SHARE NOWAIT locks BEFORE planned-room-schedule
   // and session-planning to preserve canonical User -> room -> session-planning order.
   await lockActivePlanningUsers(tx, [], { nowait: true });
-  await tryProtocol(tx, "planned-room-schedule");
-  await tryProtocol(tx, "session-planning");
+  await tryProtocol(tx, PLANNED_ROOM_SCHEDULE_LOCK);
+  await tryProtocol(tx, SESSION_PLANNING_LOCK);
 
   if (source.kind === "tutoring_cohort") {
     const parents = await tx.$queryRaw<Array<{ id: string; planId: string }>>`
@@ -155,20 +229,10 @@ export async function lockEventReminderSource(
  * pre-transport contention can defer a receipt; all other database errors escape.
  */
 export function isReminderSourceBusy(error: unknown): boolean {
-  if (error instanceof ReminderSourceBusy) return true;
-  if (!error || typeof error !== "object") return false;
-  const value = error as {
-    code?: unknown;
-    originalCode?: unknown;
-    cause?: unknown;
-    meta?: unknown;
-    driverAdapterError?: unknown;
-  };
   return (
-    ["55P03", "40P01", "40001", "P2034"].includes(String(value.code)) ||
-    ["55P03", "40P01", "40001"].includes(String(value.originalCode)) ||
-    isReminderSourceBusy(value.cause) ||
-    isReminderSourceBusy(value.meta) ||
-    isReminderSourceBusy(value.driverAdapterError)
+    walkErrorChain(error, (node) => node instanceof ReminderSourceBusy) ||
+    isSerializationError(error) ||
+    isDeadlockError(error) ||
+    isLockNotAvailableError(error)
   );
 }

@@ -129,11 +129,19 @@ function ApplicationCard({
   tutors,
   onChanged,
   onInterviewApprovalActive,
+  onAccept,
+  onReject,
+  onDelete,
+  isReviewBlocked,
 }: {
   app: Application;
   tutors: PanelTutor[];
   onChanged: (reportErrors?: boolean) => Promise<unknown> | void;
   onInterviewApprovalActive: (id: string, active: boolean) => void;
+  onAccept: (app: Application, displayName: string) => void;
+  onReject: (app: Application, displayName: string) => void;
+  onDelete: (app: Application, displayName: string) => void;
+  isReviewBlocked: (key: string) => boolean;
 }) {
   const programFormat = useFormatter();
   const t = useTranslations();
@@ -160,7 +168,6 @@ function ApplicationCard({
         ["ADMIN", "HEAD"].includes(account.role) &&
         account.tutorId !== app.requestedTutorId &&
         ["PENDING", "INTERVIEW"].includes(app.status)));
-  const review = useActionReview();
   // Mount details lazily, then retain the editor while collapsed so panel drafts
   // survive reopening without fetching qualifications for every unopened card.
   const [disclosure, setDisclosure] = useState<"new" | "open" | "closed">(
@@ -180,8 +187,6 @@ function ApplicationCard({
     return () => window.removeEventListener("hashchange", reveal);
   }, [app.id]);
   const features = api.program.features.useQuery().data;
-  const setStatus = api.admin.setApplicationStatus.useMutation();
-  const del = api.admin.deleteApplication.useMutation();
 
   const accepts = app.votes.filter((v) => v.accept).length;
   // Counts describe recorded decisions independently of the assigned panel size.
@@ -292,35 +297,8 @@ function ApplicationCard({
           {canDirectAccept && (
             <Button
               size="compact"
-              disabled={review.blocked(`status:${app.id}:ACCEPTED`)}
-              onClick={() =>
-                review.open({
-                  key: `status:${app.id}:ACCEPTED`,
-                  title: t("admin.interventions.confirmAcceptAppTitle"),
-                  description: t("admin.interventions.confirmAcceptApp"),
-                  confirmLabel: t("admin.applications.accept"),
-                  confirmVariant: "primary",
-                  tone: "warning",
-                  confirmDelayMs: INTERVENTION_REVIEW_DELAY_MS,
-                  reason: {
-                    label: t("actionReview.reasonLabel"),
-                    placeholder: t("actionReview.reasonPlaceholder"),
-                    required: true,
-                  },
-                  details: <p>{displayName}</p>,
-                  approvalId: queuedApprovalId,
-                  commit: (reason) =>
-                    setStatus.mutateAsync({
-                      id: app.id,
-                      status: "ACCEPTED",
-                      expectedUpdatedAt: app.updatedAt,
-                      reason,
-                    }),
-                  refresh: async () => {
-                    await onChanged(true);
-                  },
-                })
-              }
+              disabled={isReviewBlocked(`status:${app.id}:ACCEPTED`)}
+              onClick={() => onAccept(app, displayName)}
             >
               {t("admin.applications.accept")}
             </Button>
@@ -329,35 +307,8 @@ function ApplicationCard({
             <Button
               size="compact"
               variant="danger"
-              disabled={review.blocked(`status:${app.id}:REJECTED`)}
-              onClick={() =>
-                review.open({
-                  key: `status:${app.id}:REJECTED`,
-                  title: t("admin.interventions.confirmRejectAppTitle"),
-                  description: t("admin.interventions.confirmRejectApp"),
-                  confirmLabel: t("admin.applications.reject"),
-                  confirmVariant: "danger",
-                  tone: "warning",
-                  confirmDelayMs: INTERVENTION_REVIEW_DELAY_MS,
-                  reason: {
-                    label: t("actionReview.reasonLabel"),
-                    placeholder: t("actionReview.reasonPlaceholder"),
-                    required: true,
-                  },
-                  details: <p>{displayName}</p>,
-                  approvalId: queuedApprovalId,
-                  commit: (reason) =>
-                    setStatus.mutateAsync({
-                      id: app.id,
-                      status: "REJECTED",
-                      expectedUpdatedAt: app.updatedAt,
-                      reason,
-                    }),
-                  refresh: async () => {
-                    await onChanged(true);
-                  },
-                })
-              }
+              disabled={isReviewBlocked(`status:${app.id}:REJECTED`)}
+              onClick={() => onReject(app, displayName)}
             >
               {t("admin.applications.reject")}
             </Button>
@@ -371,36 +322,15 @@ function ApplicationCard({
             !app.interviewCompletedAt &&
             !app.decidedByTutor &&
             app.canDelete !== false && (
-            <Button
-              size="compact"
-              variant="danger"
-              disabled={review.blocked(`delete:${app.id}`)}
-              onClick={() =>
-                review.open({
-                  key: `delete:${app.id}`,
-                  title: t("admin.applications.delete"),
-                  description: t("admin.applications.confirmDelete", {
-                    name: displayName,
-                  }),
-                  confirmLabel: t("common.delete"),
-                  confirmVariant: "danger",
-                  confirmDelayMs: INTERVENTION_REVIEW_DELAY_MS,
-                  reason: {
-                    label: t("actionReview.reasonLabel"),
-                    placeholder: t("actionReview.reasonPlaceholder"),
-                    required: true,
-                  },
-                  approvalId: queuedApprovalId,
-                  commit: (reason) => del.mutateAsync({ id: app.id, reason }),
-                  refresh: async () => {
-                    await onChanged(true);
-                  },
-                })
-              }
-            >
-              {t("admin.applications.delete")}
-            </Button>
-          )}
+              <Button
+                size="compact"
+                variant="danger"
+                disabled={isReviewBlocked(`delete:${app.id}`)}
+                onClick={() => onDelete(app, displayName)}
+              >
+                {t("admin.applications.delete")}
+              </Button>
+            )}
         </div>
       </div>
       {app.isInvalid && (
@@ -745,7 +675,6 @@ function ApplicationCard({
           )}
         </div>
       )}
-      {review.dialog}
     </div>
   );
 }
@@ -775,6 +704,10 @@ export default function ApplicationsPage() {
   const tutors = api.admin.tutors.useQuery();
   const features = api.program.features.useQuery();
   const readOnly = useReadOnly();
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const review = useActionReview();
+  const setStatus = api.admin.setApplicationStatus.useMutation();
+  const del = api.admin.deleteApplication.useMutation();
   const [interviewScene, setInterviewScene] = useState({
     ready: false,
     scope: "",
@@ -792,19 +725,121 @@ export default function ApplicationsPage() {
   );
   // Qualification decisions distinguish a committed write from failed cache
   // synchronization. Other callers retain their existing refresh behavior.
-  const invalidate = (reportErrors = false) =>
-    settleRefreshes(
-      [
-        utils.admin.tutorApplications,
-        utils.interviewManagement.options,
-        utils.tutor.myInterviews,
-      ].map(
-        (view) => () =>
-          reportErrors ? invalidateAndReport(view) : view.invalidate(),
+  const invalidate = useCallback(
+    (reportErrors = false) =>
+      settleRefreshes(
+        [
+          utils.admin?.tutorApplications,
+          utils.interviewManagement?.options,
+          utils.tutor?.myInterviews,
+        ]
+          .filter((view): view is NonNullable<typeof view> => Boolean(view))
+          .map(
+            (view) => () =>
+              reportErrors ? invalidateAndReport(view) : view.invalidate(),
+          ),
       ),
-    );
+    [utils],
+  );
 
   const denied = useSessionAccessDenied(apps, tutors, features);
+  const { revoke: revokeReview } = review;
+  useEffect(() => {
+    if (denied || readOnly) revokeReview();
+  }, [denied, readOnly, revokeReview]);
+  const returnFocusFallback = useCallback(() => headingRef.current, []);
+  const openStatusReview = useCallback(
+    (
+      app: Application,
+      displayName: string,
+      status: "ACCEPTED" | "REJECTED",
+    ) => {
+      if (denied || readOnly) return;
+      const isAccept = status === "ACCEPTED";
+      const appId = app.id;
+      const expectedUpdatedAt = app.updatedAt;
+      review.open({
+        key: `status:${appId}:${status}`,
+        title: t(
+          isAccept
+            ? "admin.interventions.confirmAcceptAppTitle"
+            : "admin.interventions.confirmRejectAppTitle",
+        ),
+        description: t(
+          isAccept
+            ? "admin.interventions.confirmAcceptApp"
+            : "admin.interventions.confirmRejectApp",
+        ),
+        confirmLabel: t(
+          isAccept ? "admin.applications.accept" : "admin.applications.reject",
+        ),
+        confirmVariant: isAccept ? "primary" : "danger",
+        tone: "warning",
+        confirmDelayMs: INTERVENTION_REVIEW_DELAY_MS,
+        reason: {
+          label: t("actionReview.reasonLabel"),
+          placeholder: t("actionReview.reasonPlaceholder"),
+          required: true,
+        },
+        details: <p>{displayName}</p>,
+        returnFocusFallback,
+        approvalId: queuedApprovalId,
+        commit: (reason) =>
+          setStatus.mutateAsync({
+            id: appId,
+            status,
+            expectedUpdatedAt,
+            reason,
+          }),
+        refresh: async () => {
+          await invalidate(true);
+        },
+      });
+    },
+    [denied, invalidate, readOnly, returnFocusFallback, review, setStatus, t],
+  );
+  const handleAcceptApplication = useCallback(
+    (app: Application, displayName: string) =>
+      openStatusReview(app, displayName, "ACCEPTED"),
+    [openStatusReview],
+  );
+  const handleRejectApplication = useCallback(
+    (app: Application, displayName: string) =>
+      openStatusReview(app, displayName, "REJECTED"),
+    [openStatusReview],
+  );
+  const handleDeleteApplication = useCallback(
+    (app: Application, displayName: string) => {
+      if (denied || readOnly) return;
+      const appId = app.id;
+      review.open({
+        key: `delete:${appId}`,
+        title: t("admin.applications.delete"),
+        description: t("admin.applications.confirmDelete", {
+          name: displayName,
+        }),
+        confirmLabel: t("common.delete"),
+        confirmVariant: "danger",
+        confirmDelayMs: INTERVENTION_REVIEW_DELAY_MS,
+        reason: {
+          label: t("actionReview.reasonLabel"),
+          placeholder: t("actionReview.reasonPlaceholder"),
+          required: true,
+        },
+        returnFocusFallback,
+        approvalId: queuedApprovalId,
+        commit: (reason) => del.mutateAsync({ id: appId, reason }),
+        refresh: async () => {
+          await invalidate(true);
+        },
+      });
+    },
+    [del, denied, invalidate, readOnly, returnFocusFallback, review, t],
+  );
+  const isReviewBlocked = useCallback(
+    (key: string) => review.blocked(key),
+    [review],
+  );
   const verified = useSessionViewVerified();
   const [filters, setFilters, reconcileFilters] = useSessionViewState({
     id: "applications.filters.v1",
@@ -964,7 +999,9 @@ export default function ApplicationsPage() {
       )}
       <div className="space-y-6 max-lg:[&_button]:min-h-11 max-lg:[&_select]:min-h-11">
         <div>
-          <h1 className="page-title">{t("admin.applications.title")}</h1>
+          <h1 ref={headingRef} tabIndex={-1} className="page-title">
+            {t("admin.applications.title")}
+          </h1>
           <p className="muted mt-1">
             {t("admin.applications.panelRangeIntro", {
               min: MIN_PANEL_SIZE,
@@ -1013,6 +1050,7 @@ export default function ApplicationsPage() {
                 void tutors.refetch();
             }}
           />
+          {!denied && !readOnly && review.dialog}
           {visible.map((app) => (
             <ApplicationCard
               key={app.id}
@@ -1020,6 +1058,10 @@ export default function ApplicationsPage() {
               tutors={tutors.data ?? []}
               onChanged={invalidate}
               onInterviewApprovalActive={retainInterviewApproval}
+              onAccept={handleAcceptApplication}
+              onReject={handleRejectApplication}
+              onDelete={handleDeleteApplication}
+              isReviewBlocked={isReviewBlocked}
             />
           ))}
           {!apps.isLoading &&

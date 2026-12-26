@@ -59,6 +59,14 @@ vi.mock("~/server/request-invalidity", async (importOriginal) => {
     assertRequestProcessable: vi.fn(),
   };
 });
+vi.mock("~/server/request-review", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return {
+    ...actual,
+    lockApplicationReview: mocks.lockApplicationReview,
+    assertRequestProcessable: vi.fn(),
+  };
+});
 vi.mock("~/server/tutors/promote", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return {
@@ -91,6 +99,8 @@ vi.mock("~/server/notifications/create", () => ({
   notifyUsers: mocks.notifyUsers,
   notifyTutors: mocks.notifyTutors,
   notifyAdmins: vi.fn(),
+}));
+vi.mock("~/server/notifications/management-reconcile", () => ({
   reconcileManagementReviewNotifications:
     mocks.reconcileManagementReviewNotifications,
 }));

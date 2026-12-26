@@ -1,54 +1,16 @@
 /** Database-injected review state and fences; no notice dispatch or web startup. */
-import { TRPCError } from "@trpc/server";
-import { z } from "zod";
 import { staleConflict } from "~/server/concurrency";
 import { isSerializationFailure } from "~/server/auth/username-snapshot";
 import { executionParticipantId } from "~/server/participant-execution";
 import { lockEntity, type TransactionDb } from "~/server/transactions";
-
-/** Reasons are required even when clearing a flag, so both directions remain explainable. */
-export const requestInvalidityInput = z.object({
-  id: z.string().min(1).max(128),
-  invalid: z.boolean(),
-  reason: z.string().trim().min(1).max(1000),
-  expectedInvalidityVersion: z.number().int().nonnegative(),
-});
-export const emptyRequestInvalidity = {
-  isInvalid: false,
-  invalidReason: null,
-  invalidatedAt: null,
-  invalidatedById: null,
-  invalidatedByName: null,
-  invalidityVersion: 0,
-};
-export type Invalidity = {
-  invalidReason: string | null;
-  invalidatedAt: Date | null;
-  invalidatedById: string | null;
-  invalidatedByName: string | null;
-  invalidityVersion: number;
-};
-
-/** Return review text only to authorized staff; a badge alone is safe for read-only lists. */
-export function requestInvalidity(row: Invalidity, privateDetails = true) {
-  return {
-    isInvalid: !!row.invalidatedAt,
-    invalidReason: privateDetails ? row.invalidReason : null,
-    invalidatedAt: privateDetails ? row.invalidatedAt : null,
-    invalidatedById: privateDetails ? row.invalidatedById : null,
-    invalidatedByName: privateDetails ? row.invalidatedByName : null,
-    invalidityVersion: privateDetails ? row.invalidityVersion : 0,
-  };
-}
-
-export function assertRequestProcessable(row: { invalidatedAt: Date | null }) {
-  if (row.invalidatedAt)
-    throw new TRPCError({
-      code: "PRECONDITION_FAILED",
-      message:
-        "This request is flagged as invalid. Clear its flag before processing it.",
-    });
-}
+import { assertRequestProcessable } from "./request-invalidity-core";
+export {
+  assertRequestProcessable,
+  emptyRequestInvalidity,
+  requestInvalidity,
+  requestInvalidityInput,
+  type Invalidity,
+} from "./request-invalidity-core";
 
 /** Advisory locks order requests, but cannot refresh an existing Serializable snapshot.
  * Locking the source row afterwards makes PostgreSQL reject stale approval/processing

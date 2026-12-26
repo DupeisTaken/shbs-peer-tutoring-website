@@ -15,6 +15,9 @@ vi.mock("~/server/academics", () => ({ requireAcademicConfirmation: vi.fn() }));
 vi.mock("~/server/school-departure", () => ({
   requireSchoolParticipation: vi.fn(),
 }));
+vi.mock("~/server/school-departure-guards", () => ({
+  requireSchoolParticipation: vi.fn(),
+}));
 vi.mock("~/server/policy-acceptance", () => ({
   requirePolicy: vi.fn(),
   publishedPolicy: vi.fn(async () => null),

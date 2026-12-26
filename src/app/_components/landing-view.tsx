@@ -9,7 +9,7 @@ import { getLandingNews } from "~/server/home/news";
 import { getLandingSections } from "~/server/home/sections";
 import { getLandingLayout, type Block } from "~/server/home/blocks";
 import { getNavPages } from "~/server/home/pages";
-import { APP_TITLE, SUPPORT_EMAIL } from "~/lib/branding";
+import { APP_TITLE, SUPPORT_EMAIL } from "~/server/branding";
 import { getAboutContent } from "~/lib/about-content";
 import { getPrivacyPolicy } from "~/lib/privacy-policy";
 import {

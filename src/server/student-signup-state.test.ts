@@ -11,7 +11,7 @@ import {
   lockCheckpointActorAndProfiles,
   resolveCheckpointProfileLockIds,
   withAutomaticRecoveryCheckpoint,
-} from "./recovery/checkpoint";
+} from "./recovery/checkpoint-context";
 
 const lockMocks = vi.hoisted(() => ({
   lockAccountProfile: vi.fn(),
@@ -19,7 +19,7 @@ const lockMocks = vi.hoisted(() => ({
   lockCatalogue: vi.fn(),
   lockPolicy: vi.fn(),
 }));
-vi.mock("./recovery/checkpoint", () => ({
+vi.mock("./recovery/checkpoint-context", () => ({
   withAutomaticRecoveryCheckpoint: vi.fn(
     async (_tx: unknown, _source: unknown, _actor: unknown, work: () => Promise<unknown>) => work(),
   ),

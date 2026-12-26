@@ -5,7 +5,7 @@ import { getTranslations } from "next-intl/server";
 import { pageMetadata } from "~/server/branding-metadata";
 import { CrewSignupForm } from "./crew-signup-form";
 import { PublicFormPage } from "~/app/_components/public-form-page";
-import { getSignedInWorkspaceHeader } from "~/app/_components/signed-in-workspace-header";
+import { getSignupPageHeader } from "~/app/_components/signup-page-header";
 import { auth } from "~/server/auth";
 import { db } from "~/server/db";
 import { getFeatures } from "~/server/program/features";
@@ -21,19 +21,12 @@ export default async function CrewSignupPage() {
 
   const [t, session] = await Promise.all([getTranslations(), auth()]);
   const signedIn = Boolean(session?.user);
-  const headerTitle = t("components.workspaceTitles.signupForms");
-  const signedInHeader = signedIn
-    ? await getSignedInWorkspaceHeader({
-        href: "/",
-        title: headerTitle,
-        session,
-      })
-    : null;
+  const { headerTitle, header } = await getSignupPageHeader({ t, session });
   return (
     <PublicFormPage
       wide
       headerTitle={headerTitle}
-      header={signedInHeader ?? undefined}
+      header={header}
       title={t("public.crewSignup.title")}
       description={
         signedIn

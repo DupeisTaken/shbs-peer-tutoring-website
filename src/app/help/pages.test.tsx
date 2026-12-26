@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
-import { APP_TITLE } from "~/lib/branding";
+import { APP_TITLE } from "~/server/branding";
 import type * as ScreenshotsModule from "~/lib/help/screenshots";
 import type { HelpArticle, HelpAudience } from "~/lib/help/types";
 import HelpPage, { generateMetadata as generateHelpIndexMetadata } from "./page";

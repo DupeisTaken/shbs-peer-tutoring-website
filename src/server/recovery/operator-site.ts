@@ -72,7 +72,6 @@ export const siteStageReceiptSchema = z.object({
   currentEvidence: z.object({path: z.string(), bytes: z.number().int().positive(), sha256: z.string().regex(/^[a-f0-9]{64}$/)}).strict(),
   evidenceDirectory: z.string(),
 }).strict();
-export type SiteStageReceipt = z.infer<typeof siteStageReceiptSchema>;
 export interface OperatorSql {
   query(
     sql: string,

@@ -1,18 +1,10 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
-import { usePathname } from "next/navigation";
+import { useOptionalPathname } from "./use-optional-pathname";
 
 const focusGap = 8;
 const SCROLL_PROGRESS_MIN_OVERFLOW = 2;
-
-function useOptionalPathname(): string | null {
-  try {
-    return usePathname();
-  } catch {
-    return null;
-  }
-}
 
 function resolveActiveScrollOwner(): {
   scrollTop: number;

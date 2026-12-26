@@ -124,6 +124,16 @@ export async function invalidateAndReport(
   }
 }
 
+/** Invalidate and report errors on a tRPC query target when present,
+ * safely skipping optional or unmounted/unmocked branches. */
+export async function invalidateIfPresent(
+  target: Partial<InvalidationTarget> | null | undefined,
+  options?: { excludeKey?: QueryKey },
+): Promise<void> {
+  if (!target || typeof target.invalidate !== "function") return;
+  await invalidateAndReport(target as InvalidationTarget, options);
+}
+
 async function runFreshFetch<TData, TInput>(
   target: FetchRefreshTarget<TInput, TData>,
   input: TInput,

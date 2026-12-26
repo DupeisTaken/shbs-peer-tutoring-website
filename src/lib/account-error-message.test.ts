@@ -4,8 +4,9 @@ import { LOCALES } from "~/i18n/config";
 import {
   ACCOUNT_ERROR_CATALOG,
   SUPPORTED_ACCOUNT_ERROR_LOCALES,
-} from "./account-error-catalog";
+} from "~/server/i18n/account-error-catalog";
 import {
+  EN_ACCOUNT_ERRORS,
   isEnglishErrorLocale,
   isKnownLocalizedAccountError,
   localizeAccountError,
@@ -2445,246 +2446,247 @@ describe("localizeAccountError", () => {
 
   it("localizes every public-signup, participant/account, interview, and CMS/i18n CAS server error across all 8 locales (#1436)", () => {
     const routerBackedEntries: ReadonlyArray<{
-      router: string;
+      source: string;
       english: string;
       zh: string;
     }> = [
-      // viewer.ts
+      // api/routers/viewer.ts
       {
-        router: "viewer.ts",
+        source: "api/routers/viewer.ts",
         english: "Viewer registration is currently closed.",
         zh: "观察员注册当前已关闭。",
       },
       {
-        router: "viewer.ts",
+        source: "api/routers/viewer.ts",
         english:
           "Email verification is temporarily unavailable. Contact the program team.",
         zh: "邮箱验证服务暂不可用，请联系项目团队。",
       },
       {
-        router: "viewer.ts",
+        source: "api/routers/viewer.ts",
         english: "That verification code is invalid or has expired.",
         zh: "该验证码无效或已过期。",
       },
-      // application.ts
+      // tutors/application-submission.ts (via application.ts)
       {
-        router: "application.ts",
+        source: "tutors/application-submission.ts",
         english:
           "Tutor recruitment is currently closed. You can still preview the form.",
         zh: "辅导伙伴招募当前已关闭，你仍可预览表单。",
       },
       {
-        router: "application.ts",
+        source: "tutors/application-submission.ts",
         english: "The team must publish the tutor policy before signup opens.",
         zh: "团队必须先发布辅导伙伴协议，才能开放报名。",
       },
       {
-        router: "application.ts",
+        source: "tutors/application-submission.ts",
         english: "The policy changed. Reload and accept the current policy.",
         zh: "协议已变更，请重新加载并同意当前协议。",
       },
       {
-        router: "application.ts",
+        source: "tutors/application-submission.ts",
         english:
           "Tell us how to reach you. Reload the form if settings changed.",
         zh: "请填写你的联系方式。如果表单设置已变更，请重新加载表单。",
       },
       {
-        router: "application.ts",
+        source: "tutors/application-submission.ts",
         english:
           "Complete required subject selections. Reload the form if settings changed.",
         zh: "请完成必填的科目选择。如果表单设置已变更，请重新加载表单。",
       },
       {
-        router: "application.ts",
+        source: "tutors/application-submission.ts",
         english: "Duplicate subject selected.",
         zh: "选择了重复的科目。",
       },
       {
-        router: "application.ts",
+        source: "tutors/application-submission.ts",
         english: "Invalid subject selection.",
         zh: "所选科目无效。",
       },
       {
-        router: "application.ts",
+        source: "tutors/application-submission.ts",
         english:
           "Complete required qualification answers. Reload the form if settings changed.",
         zh: "请完成必填的辅导资格说明。如果表单设置已变更，请重新加载表单。",
       },
       {
-        router: "application.ts",
+        source: "tutors/application-submission.ts",
         english:
           "Tutoring access is currently restricted. Ask Head to review your account.",
         zh: "你的辅导伙伴权限当前受限，请联系负责人审核你的账号。",
       },
       {
-        router: "application.ts",
+        source: "tutors/application-submission.ts",
         english:
           "You are already an active tutor. Request additional subjects from your dashboard.",
         zh: "你已经是活跃的辅导伙伴，请前往仪表板申请新增辅导科目。",
       },
-      // registration.ts
+      // api/routers/registration.ts
       {
-        router: "registration.ts",
+        source: "api/routers/registration.ts",
         english:
           "Email verification is temporarily unavailable. Contact the program team.",
         zh: "邮箱验证服务暂不可用，请联系项目团队。",
       },
       {
-        router: "registration.ts",
+        source: "api/routers/registration.ts",
         english: "This registration code changed. Please try again.",
         zh: "此注册码已变更，请重试。",
       },
       {
-        router: "registration.ts",
+        source: "api/routers/registration.ts",
         english: "Verify your email before finishing.",
         zh: "完成前请先验证你的邮箱。",
       },
       {
-        router: "registration.ts",
+        source: "api/routers/registration.ts",
         english: "This code is tied to a different email address.",
         zh: "此注册码已绑定其他邮箱地址。",
       },
       {
-        router: "registration.ts",
+        source: "api/routers/registration.ts",
         english: "That code expired. Request a new one.",
         zh: "验证码已过期，请重新获取。",
       },
       {
-        router: "registration.ts",
+        source: "api/routers/registration.ts",
         english: "Send yourself a verification code first.",
         zh: "请先向自己发送验证码。",
       },
-      // account.ts
+      // account/profile.ts (via account.ts)
       {
-        router: "account.ts",
+        source: "account/profile.ts",
         english:
           "Too many membership requests. Please wait before trying again.",
         zh: "成员身份申请次数过多，请稍候再试。",
       },
-      // departure.ts
+      // api/routers/departure.ts
       {
-        router: "departure.ts",
+        source: "api/routers/departure.ts",
         english: "Viewer accounts cannot submit school departure requests.",
         zh: "观察员账号无法提交离校申请。",
       },
       {
-        router: "departure.ts",
+        source: "api/routers/departure.ts",
         english: "Too many departure requests. Try again later.",
         zh: "离校申请次数过多，请稍后再试。",
       },
-      // tutor.ts
+      // tutors/interview-actions.ts (via tutor.ts)
       {
-        router: "tutor.ts",
+        source: "tutors/interview-actions.ts",
         english:
           "This interview changed since you loaded it. Reload and try again.",
         zh: "此面试信息自加载以来已变更，请重新加载后重试。",
       },
       {
-        router: "tutor.ts",
+        source: "tutors/interview-actions.ts",
         english:
           "Only subjects requested on this application can be confirmed during interview approval.",
         zh: "面试批准时仅可确认此申请中所申请的科目。",
       },
-      // qualification-application.ts
+      // api/routers/qualification-application.ts
       {
-        router: "qualification-application.ts",
+        source: "api/routers/qualification-application.ts",
         english: "Select at least one actual interview attendee.",
         zh: "请至少选择一位实际参加面试的成员。",
       },
       {
-        router: "qualification-application.ts",
+        source: "api/routers/qualification-application.ts",
         english:
           "Retained service requires approval and the recorded completion evidence.",
         zh: "保留已记录的服务时数需要批准申请并附带已记录的完成证明。",
       },
-      // home.ts
+      // home/manage-content.ts, home/manage-pages-sections.ts, api/routers/home.ts
       {
-        router: "home.ts",
+        source: "home/manage-content.ts",
         english: "This news post changed. Reload before saving.",
         zh: "此项目动态已变更，保存前请先重新加载。",
       },
       {
-        router: "home.ts",
+        source: "home/manage-pages-sections.ts",
         english: "This landing section changed. Reload before saving.",
         zh: "此首页板块已变更，保存前请先重新加载。",
       },
       {
-        router: "home.ts",
+        source: "home/manage-pages-sections.ts",
         english: "Landing sections changed. Reload before reordering.",
         zh: "首页板块已变更，重新排序前请先重新加载。",
       },
       {
-        router: "home.ts",
+        source: "home/manage-pages-sections.ts",
         english: "The page layout changed. Reload before saving.",
         zh: "页面布局已变更，保存前请先重新加载。",
       },
       {
-        router: "home.ts",
+        source: "home/manage-pages-sections.ts",
         english: "This custom page changed. Reload before saving.",
         zh: "此自定义页面已变更，保存前请先重新加载。",
       },
       {
-        router: "home.ts",
+        source: "home/manage-pages-sections.ts",
         english: "Custom pages changed. Reload before reordering.",
         zh: "自定义页面已变更，重新排序前请先重新加载。",
       },
       {
-        router: "home.ts",
+        source: "api/routers/home.ts",
         english: "Use lowercase letters, numbers and hyphens.",
         zh: "请仅使用小写字母、数字和连字符。",
       },
-      // i18n.ts
+      // api/routers/i18n.ts
       {
-        router: "i18n.ts",
+        source: "api/routers/i18n.ts",
         english: "Language visibility changed. Reload and try again.",
         zh: "语言可见性已变更，请重新加载后重试。",
       },
       {
-        router: "i18n.ts",
+        source: "api/routers/i18n.ts",
         english: "Languages changed. Reload before reordering.",
         zh: "语言列表已变更，重新排序前请先重新加载。",
       },
       {
-        router: "i18n.ts",
+        source: "api/routers/i18n.ts",
         english: "Duplicate language code.",
         zh: "语言代码重复。",
       },
-      // interview-management.ts
+      // interviews/management.ts (via interview-management.ts)
       {
-        router: "interview-management.ts",
+        source: "interviews/management.ts",
         english:
           "Your current management authority changed. Reload before correcting interview service.",
         zh: "你当前的管理权限已变更，更正面试服务时数前请先重新加载。",
       },
       {
-        router: "interview-management.ts",
+        source: "interviews/management.ts",
         english:
           "A recalled request cannot receive interview completion or credit.",
         zh: "已撤回的申请无法记录面试完成信息或服务时数。",
       },
     ];
 
-    const routerSourceCache = new Map<string, string>();
-    const readRouter = (filename: string): string => {
-      const cached = routerSourceCache.get(filename);
+    const serverSourceCache = new Map<string, string>();
+    const readServerSource = (relativePath: string): string => {
+      const cached = serverSourceCache.get(relativePath);
       if (cached !== undefined) return cached;
       const source = readFileSync(
-        new URL(`../server/api/routers/${filename}`, import.meta.url),
+        new URL(`../server/${relativePath}`, import.meta.url),
         "utf8",
       );
-      routerSourceCache.set(filename, source);
+      serverSourceCache.set(relativePath, source);
       return source;
     };
 
     const zhGlossaryForbidden =
       /您|账户|载入|服务时长|巡视|结对|导师|辅导员|学员|授课|在职|\bHEAD\b/;
 
-    for (const { router, english, zh: expectedZh } of routerBackedEntries) {
-      // Every entry must match the exact literal present in its owning router.
-      expect(readRouter(router), `${router} contains "${english}"`).toContain(
-        JSON.stringify(english),
-      );
+    for (const { source, english, zh: expectedZh } of routerBackedEntries) {
+      // Every entry must match the exact literal present in its owning server source.
+      expect(
+        readServerSource(source),
+        `${source} contains "${english}"`,
+      ).toContain(JSON.stringify(english));
       expect(Object.hasOwn(ACCOUNT_ERROR_CATALOG, english), english).toBe(true);
       expect(expectedZh, `zh glossary: ${english}`).not.toMatch(
         zhGlossaryForbidden,
@@ -2756,6 +2758,17 @@ describe("localizeAccountError", () => {
           localizeAccountErrorOrFallback(localized, locale, "fallback"),
         ).toBe(localized);
       }
+    }
+  });
+
+  it("keeps every EN_ACCOUNT_ERRORS key backed by ACCOUNT_ERROR_CATALOG", () => {
+    const enKeys = Object.keys(EN_ACCOUNT_ERRORS);
+    expect(enKeys.length).toBeGreaterThan(0);
+    for (const key of enKeys) {
+      expect(
+        Object.hasOwn(ACCOUNT_ERROR_CATALOG, key),
+        `Missing ACCOUNT_ERROR_CATALOG entry for EN_ACCOUNT_ERRORS key: ${key}`,
+      ).toBe(true);
     }
   });
 });

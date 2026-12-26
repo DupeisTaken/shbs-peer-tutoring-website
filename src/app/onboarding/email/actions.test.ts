@@ -23,7 +23,6 @@ vi.mock("next/navigation", () => ({ redirect: (path: string) => { throw new Erro
 vi.mock("next-intl/server", () => ({ getTranslations: async () => (key: string) => key }));
 vi.mock("~/server/branding-metadata", () => ({ brandingMetadata: vi.fn() }));
 vi.mock("./onboarding-form", () => ({ OnboardingForm: () => null }));
-vi.mock("~/app/_components/floating-language-switcher", () => ({ FloatingLanguageSwitcher: () => null }));
 import { db } from "~/server/db";
 import { verifyPassword } from "~/server/auth/password";
 import { hashPasswordForTest } from "~/test/password-fixture";

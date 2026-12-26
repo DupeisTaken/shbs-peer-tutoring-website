@@ -1,4 +1,4 @@
-import { tuteeViews } from "~/app/student/views";
+import { tuteeViews } from "~/lib/student-views";
 
 const accountPages = new Set([
   "/my-account",

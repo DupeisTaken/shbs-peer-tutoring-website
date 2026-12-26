@@ -44,6 +44,16 @@ vi.mock("~/server/discipline/removal", () => ({
     testMocks.notifyPunishmentRemovalReinstatementReview,
 }));
 
+vi.mock("~/server/discipline/reinstatement-notice", () => ({
+  notifyPunishmentRemovalReinstatementReview:
+    testMocks.notifyPunishmentRemovalReinstatementReview,
+}));
+
+vi.mock("./source-currency", () => ({
+  filterCurrentSessionPlanIds: testMocks.filterCurrentSessionPlanIds,
+  isSessionPlanSourceCurrent: testMocks.isSessionPlanSourceCurrent,
+}));
+
 vi.mock("./index", () => ({
   filterCurrentSessionPlanIds: testMocks.filterCurrentSessionPlanIds,
   isSessionPlanSourceCurrent: testMocks.isSessionPlanSourceCurrent,

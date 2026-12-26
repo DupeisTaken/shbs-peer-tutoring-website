@@ -21,6 +21,11 @@ vi.mock("~/server/request-invalidity", () => ({
     events.push("lockStudentRequestReview");
   }),
 }));
+vi.mock("~/server/request-review", () => ({
+  lockStudentRequestReview: vi.fn(async () => {
+    events.push("lockStudentRequestReview");
+  }),
+}));
 
 vi.mock("~/server/policy-acceptance", () => ({
   requirePolicy: vi.fn(async () => {
