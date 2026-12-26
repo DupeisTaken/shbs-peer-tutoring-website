@@ -865,29 +865,29 @@ describe("admin mutations", () => {
   });
 
   it("createTimeSlot validates range ordering and creates active slots", async () => {
-    await expect(
-      callerFor(adminSession).admin.createTimeSlot({
+    const equalError = await callerFor(adminSession)
+      .admin.createTimeSlot({
         label: "Invalid Equal",
         dayOfWeek: 1,
         startMin: 900,
         endMin: 900,
-      }),
-    ).rejects.toMatchObject({
-      code: "BAD_REQUEST",
-      message: "End must be after start.",
-    });
+      })
+      .catch((error: unknown) => error);
+    expect(equalError).toMatchObject({ code: "BAD_REQUEST" });
+    expect((equalError as Error).message).toContain("End must be after start.");
 
-    await expect(
-      callerFor(adminSession).admin.createTimeSlot({
+    const reversedError = await callerFor(adminSession)
+      .admin.createTimeSlot({
         label: "Invalid Reversed",
         dayOfWeek: 1,
         startMin: 960,
         endMin: 900,
-      }),
-    ).rejects.toMatchObject({
-      code: "BAD_REQUEST",
-      message: "End must be after start.",
-    });
+      })
+      .catch((error: unknown) => error);
+    expect(reversedError).toMatchObject({ code: "BAD_REQUEST" });
+    expect((reversedError as Error).message).toContain(
+      "End must be after start.",
+    );
 
     const slot = await callerFor(adminSession).admin.createTimeSlot({
       label: "Mon Afternoon",

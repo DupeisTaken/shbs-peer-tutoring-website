@@ -108,6 +108,10 @@ it("evaluateScheduleEventsAccess enforces live account eligibility while isSessi
     mustChangePassword: false,
     emailVerifiedAt: new Date("2026-01-01T00:00:00Z"),
     role: "STUDENT",
+    tutorId: null as string | null,
+    tutorAccessRevoked: false,
+    tutor: null as { status: string } | null,
+    tuteeMember: true,
     schoolDeparture: null,
   };
   const baseToken = {
@@ -116,6 +120,69 @@ it("evaluateScheduleEventsAccess enforces live account eligibility while isSessi
     historyAccessRevision: 2,
   };
   expect(evaluateScheduleEventsAccess(baseAccount, baseToken)).toBe("ok");
+  expect(
+    evaluateScheduleEventsAccess(
+      {
+        ...baseAccount,
+        role: "TUTOR",
+        tutorId: "tutor-1",
+        tutorAccessRevoked: false,
+        tutor: { status: "ACTIVE" },
+        tuteeMember: false,
+      },
+      baseToken,
+    ),
+  ).toBe("ok");
+  expect(
+    evaluateScheduleEventsAccess(
+      {
+        ...baseAccount,
+        role: "TUTOR",
+        tutorId: "tutor-1",
+        tutorAccessRevoked: true,
+        tutor: { status: "ACTIVE" },
+        tuteeMember: false,
+      },
+      baseToken,
+    ),
+  ).toBe("forbidden");
+  expect(
+    evaluateScheduleEventsAccess(
+      {
+        ...baseAccount,
+        role: "TUTOR",
+        tutorId: "tutor-1",
+        tutorAccessRevoked: false,
+        tutor: { status: "ARCHIVED" },
+        tuteeMember: false,
+      },
+      baseToken,
+    ),
+  ).toBe("forbidden");
+  expect(
+    evaluateScheduleEventsAccess(
+      {
+        ...baseAccount,
+        role: "CREW",
+        tutorId: null,
+        tutor: null,
+        tuteeMember: false,
+      },
+      baseToken,
+    ),
+  ).toBe("forbidden");
+  expect(
+    evaluateScheduleEventsAccess(
+      {
+        ...baseAccount,
+        role: "STUDENT",
+        tutorId: null,
+        tutor: null,
+        tuteeMember: false,
+      },
+      baseToken,
+    ),
+  ).toBe("forbidden");
   expect(
     evaluateScheduleEventsAccess(
       { ...baseAccount, suspendedAt: new Date("2026-01-02T00:00:00Z") },

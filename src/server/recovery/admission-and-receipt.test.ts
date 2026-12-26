@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { UsernameSnapshotConflict } from "~/server/auth/username-snapshot";
 import type { DomainDb, TransactionDb } from "~/server/transactions";
 import { databaseScope } from "~/server/db-scope";
 
@@ -704,5 +705,53 @@ describe("recoveryRouter.receipt (#1141)", () => {
     );
     expect(found).toEqual(fakeReceipt);
     expect(executedSql).toEqual([]);
+  });
+
+  it("applyAdmissionRecovery retries UsernameSnapshotConflict at the outer boundary and exempts ApprovalRequest in coverage SQL (Bugs 2A & 4)", async () => {
+    let attempts = 0;
+    let coverageExemptParam: unknown = null;
+    const { tx, rawTx } = makeAdmissionTx();
+    (rawTx as Record<string, unknown>).$executeRawUnsafe = vi.fn(async () => 0);
+    const baseQueryRaw = rawTx.$queryRaw;
+    rawTx.$queryRaw = vi.fn(
+      async (strings: TemplateStringsArray, ...values: unknown[]) => {
+        const sql = strings.join("?");
+        if (sql.includes("FROM pg_tables")) {
+          coverageExemptParam = values[0] ?? null;
+          return [];
+        }
+        return baseQueryRaw(strings, ...values);
+      },
+    );
+    mockLockUsernameNamespace.mockImplementationOnce(async () => {
+      attempts += 1;
+      throw new UsernameSnapshotConflict(new Error("40001"));
+    });
+    const txSpy = vi.fn(
+      async (work: (client: TransactionDb) => Promise<unknown>) => work(tx),
+    );
+    const rootDb = {
+      $transaction: txSpy,
+    } as unknown as DomainDb;
+
+    const plan = await inspectAdmissionRecovery(rootDb, {
+      actionId: "action-1",
+    });
+    expect(coverageExemptParam).toContain("ApprovalRequest");
+
+    const result = await applyAdmissionRecovery(
+      rootDb,
+      {
+        actionId: "action-1",
+        expectedFingerprint: plan.fingerprint,
+        clientKey: "22222222-2222-4222-8222-222222222222",
+        reason: "Retry namespace snapshot conflict during admission recovery",
+      },
+      { id: "admin-1" },
+    );
+    expect(attempts).toBe(1);
+    expect(result.receiptId).toBe("receipt-1");
+    // 1 for inspect + 2 for apply (1 failed snapshot + 1 retry)
+    expect(txSpy).toHaveBeenCalledTimes(3);
   });
 });

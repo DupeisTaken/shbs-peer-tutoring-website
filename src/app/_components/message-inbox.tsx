@@ -1263,7 +1263,7 @@ export function MessageInbox({
         <p className="font-semibold">{m("privacyTitle")}</p>
         <p className="mt-1">{m("disclosure")}</p>
         <details className="mt-2 text-xs">
-          <summary className="inline-flex min-h-11 cursor-pointer items-center font-medium hover:underline lg:min-h-8">
+          <summary className="min-h-11 cursor-pointer py-3.5 font-medium hover:underline lg:min-h-0 lg:py-0">
             {m("privacyDetails")}
           </summary>
           <p className="mt-1">{m("legacyHelp")}</p>

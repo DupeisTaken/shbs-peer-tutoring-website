@@ -450,9 +450,9 @@ describe("#1331 concurrent staff revocation and SERVICE_HOURS disablement under 
     },
     {
       name: "admin.deleteMeeting",
-      // dynamicAuthorityOperations wraps deleteMeeting in Serializable isolation, so
-      // lockUsernameNamespace rejects the stale pre-wait snapshot with CONFLICT.
-      expectedCode: "CONFLICT" as const,
+      // dynamicAuthorityOperations wraps deleteMeeting in Serializable isolation with
+      // retryUsernameSnapshot, so the fresh retry sees the committed revocation and returns FORBIDDEN.
+      expectedCode: "FORBIDDEN" as const,
       run: () =>
         callerFor(ADMIN_ID, "ADMIN").admin.deleteMeeting({ id: MEETING_ID }),
       assertUnchanged: async () => {
@@ -463,9 +463,9 @@ describe("#1331 concurrent staff revocation and SERVICE_HOURS disablement under 
     },
     {
       name: "admin.recordMeetingAttendance",
-      // dynamicAuthorityOperations wraps recordMeetingAttendance in Serializable isolation,
-      // so lockUsernameNamespace rejects the stale pre-wait snapshot with CONFLICT.
-      expectedCode: "CONFLICT" as const,
+      // dynamicAuthorityOperations wraps recordMeetingAttendance in Serializable isolation with
+      // retryUsernameSnapshot, so the fresh retry sees the committed revocation and returns FORBIDDEN.
+      expectedCode: "FORBIDDEN" as const,
       run: () =>
         callerFor(ADMIN_ID, "ADMIN").admin.recordMeetingAttendance({
           meetingId: MEETING_ID,

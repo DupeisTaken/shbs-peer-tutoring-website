@@ -157,6 +157,9 @@ function createInstrumentedTx(config: {
         if (sql.includes('"RecoveryTrackedEntity"')) {
           return [];
         }
+        if (sql.includes('FROM "Room"') && Array.isArray(values[0])) {
+          return (values[0] as string[]).map((id) => ({ id }));
+        }
         const tableMatch = /FROM\s+"([^"]+)"/.exec(sql);
         const mode = sql.includes("FOR UPDATE")
           ? "row:UPDATE"
@@ -360,9 +363,14 @@ function createInstrumentedTx(config: {
       updateMany: vi.fn(async () => ({ count: 1 })),
     },
     disciplinaryCard: {
-      findUnique: vi.fn(async ({ where }: { where: { id: string } }) =>
-        card?.id === where.id ? { tuteeId: card.tuteeId } : null,
-      ),
+      findUnique: vi.fn(async ({ where }: { where: { id: string } }) => {
+        if (card?.id !== where.id) return null;
+        const tutee = tuteeById.get(card.tuteeId);
+        return {
+          ...card,
+          ...(tutee ? { tutee: { englishName: tutee.englishName } } : {}),
+        };
+      }),
       findUniqueOrThrow: vi.fn(async ({ where }: { where: { id: string } }) => {
         if (card?.id !== where.id) {
           throw new Error(`Missing card ${where.id}`);

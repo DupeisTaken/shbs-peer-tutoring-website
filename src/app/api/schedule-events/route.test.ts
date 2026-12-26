@@ -45,8 +45,9 @@ function eligibleUser(overrides: Record<string, unknown> = {}) {
     mustChangePassword: false,
     emailVerifiedAt: new Date("2026-01-01T00:00:00Z"),
     role: "TUTOR",
-    tutorId: "tutor-1",
+    tutorId: "tutor-sse-1",
     tutorAccessRevoked: false,
+    tutor: { status: "ACTIVE" },
     tuteeMember: false,
     schoolDeparture: null,
     ...overrides,
@@ -110,14 +111,20 @@ describe("GET /api/schedule-events (SSE push)", () => {
     const heartbeat = await reader.read();
     expect(decoder.decode(heartbeat.value)).toBe("event: heartbeat\ndata: 1\n\n");
 
-    // Burst of 2 schedule mutations coalesces into 1 SSE change frame.
+    // Burst of schedule mutations (including internal staff/governance models) coalesces
+    // into 1 opaque SSE change frame without leaking raw Prisma model names across roles.
     dispatchLocalNotify("shbs_schedule", "sessionPlanCohort");
-    dispatchLocalNotify("shbs_schedule", "sessionNotice");
+    dispatchLocalNotify("shbs_schedule", "approvalRequest");
+    dispatchLocalNotify("shbs_schedule", "interviewVote");
+    dispatchLocalNotify("shbs_schedule", "schoolDeparture");
     await vi.advanceTimersByTimeAsync(200);
     const change = await reader.read();
-    expect(decoder.decode(change.value)).toBe(
-      "event: change\ndata: sessionPlanCohort,sessionNotice\n\n",
-    );
+    const decodedChange = decoder.decode(change.value);
+    expect(decodedChange).toBe("event: change\ndata: schedule,interviews\n\n");
+    expect(decodedChange).not.toContain("approvalRequest");
+    expect(decodedChange).not.toContain("interviewVote");
+    expect(decodedChange).not.toContain("schoolDeparture");
+    expect(decodedChange).not.toContain("sessionPlanCohort");
 
     // Instant auth revocation for this exact user closes the stream immediately.
     dispatchLocalNotify("shbs_auth_revoke", "user-sse-1");
@@ -169,6 +176,11 @@ describe("GET /api/schedule-events (SSE push)", () => {
     ["unverified email", { emailVerifiedAt: null }, 403],
     ["VIEWER role", { role: "VIEWER" }, 403],
     ["confirmed school departure", { schoolDeparture: { reason: "GRADUATED" } }, 403],
+    ["revoked tutor without tuteeMember", { tutorAccessRevoked: true, tuteeMember: false }, 403],
+    ["archived tutor without tuteeMember", { tutor: { status: "ARCHIVED" }, tuteeMember: false }, 403],
+    ["opted-out tutor without tuteeMember", { tutor: { status: "OPTED_OUT" }, tuteeMember: false }, 403],
+    ["CREW-only account", { role: "CREW", tutorId: null, tutor: null, tuteeMember: false }, 403],
+    ["TRANSLATOR-only account", { role: "STUDENT", tutorId: null, tutor: null, tuteeMember: false }, 403],
   ] as const)(
     "rejects %s on cookie connect with %i and private, no-store",
     async (_label, overrides, expectedStatus) => {
@@ -187,7 +199,7 @@ describe("GET /api/schedule-events (SSE push)", () => {
     },
   );
 
-  it("allows a returned schoolDeparture (reason: null) on connect", async () => {
+  it("allows an active tuteeMember (without tutor link) and a returned schoolDeparture (reason: null) on connect", async () => {
     mocks.hasSessionCookie.mockReturnValueOnce(true);
     mocks.readRequestSessionToken.mockResolvedValueOnce({
       sub: "user-sse-1",
@@ -200,6 +212,26 @@ describe("GET /api/schedule-events (SSE push)", () => {
     const res = await GET(new Request("http://localhost/api/schedule-events"));
     expect(res.status).toBe(200);
     expect(getActiveSseStreamCount()).toBe(1);
+
+    mocks.hasSessionCookie.mockReturnValueOnce(true);
+    mocks.readRequestSessionToken.mockResolvedValueOnce({
+      sub: "user-sse-tutee",
+      sessionVersion: 3,
+      historyAccessRevision: 0,
+    });
+    mocks.findUniqueUser.mockResolvedValueOnce(
+      eligibleUser({
+        role: "STUDENT",
+        tutorId: null,
+        tutor: null,
+        tuteeMember: true,
+      }),
+    );
+    const tuteeRes = await GET(
+      new Request("http://localhost/api/schedule-events"),
+    );
+    expect(tuteeRes.status).toBe(200);
+    expect(getActiveSseStreamCount()).toBe(2);
   });
 
   it.each([
@@ -208,6 +240,8 @@ describe("GET /api/schedule-events (SSE push)", () => {
     ["emailVerifiedAt cleared mid-connection", { emailVerifiedAt: null }],
     ["demoted to VIEWER mid-connection", { role: "VIEWER" }],
     ["departed mid-connection", { schoolDeparture: { reason: "TRANSFERRED" } }],
+    ["tutorAccessRevoked mid-connection", { tutorAccessRevoked: true, tuteeMember: false }],
+    ["tutor archived mid-connection", { tutor: { status: "ARCHIVED" }, tuteeMember: false }],
     ["historyAccessRevision bumped mid-connection", { historyAccessRevision: 1 }],
   ] as const)(
     "closes open stream with auth-revoked on periodic recheck when %s",
@@ -377,27 +411,27 @@ describe("GET /api/schedule-events (SSE push)", () => {
     const staffReader = staffRes.body!.getReader();
     await staffReader.read(); // ready
 
-    // Staff-only burst: staff receives it, non-staff receives nothing.
+    // Staff-only burst: staff receives the coarse staff bucket (no raw model names), non-staff receives nothing.
     dispatchLocalNotify("shbs_schedule", "approvalRequest");
     dispatchLocalNotify("shbs_schedule", "tutorApplication");
     dispatchLocalNotify("shbs_schedule", "schoolDeparture");
     await vi.advanceTimersByTimeAsync(200);
     const staffOnlyFrame = await staffReader.read();
     expect(decoder.decode(staffOnlyFrame.value)).toBe(
-      "event: change\ndata: approvalRequest,tutorApplication,schoolDeparture\n\n",
+      "event: change\ndata: staff\n\n",
     );
 
-    // Mixed burst: non-staff receives only the non-staff model name.
+    // Mixed burst: non-staff receives only the non-staff coarse bucket.
     dispatchLocalNotify("shbs_schedule", "approvalRequest");
     dispatchLocalNotify("shbs_schedule", "sessionPlanCohort");
     await vi.advanceTimersByTimeAsync(200);
     const tutorMixedFrame = await tutorReader.read();
     expect(decoder.decode(tutorMixedFrame.value)).toBe(
-      "event: change\ndata: sessionPlanCohort\n\n",
+      "event: change\ndata: schedule\n\n",
     );
     const staffMixedFrame = await staffReader.read();
     expect(decoder.decode(staffMixedFrame.value)).toBe(
-      "event: change\ndata: approvalRequest,sessionPlanCohort\n\n",
+      "event: change\ndata: staff,schedule\n\n",
     );
   });
 
@@ -454,14 +488,14 @@ describe("GET /api/schedule-events (SSE push)", () => {
     await tab1Reader.read(); // ready
     await tab2Reader.read(); // ready
 
-    // Before role change: both tabs receive staff-only model names.
+    // Before role change: both tabs receive the staff coarse bucket.
     dispatchLocalNotify("shbs_schedule", "approvalRequest");
     await vi.advanceTimersByTimeAsync(200);
     expect(decoder.decode((await tab1Reader.read()).value)).toBe(
-      "event: change\ndata: approvalRequest\n\n",
+      "event: change\ndata: staff\n\n",
     );
     expect(decoder.decode((await tab2Reader.read()).value)).toBe(
-      "event: change\ndata: approvalRequest\n\n",
+      "event: change\ndata: staff\n\n",
     );
 
     // Demote to TUTOR (isStaff: false) and trigger the 30-minute shared recheck.
@@ -486,18 +520,18 @@ describe("GET /api/schedule-events (SSE push)", () => {
       throw new Error("Expected change frame");
     };
 
-    // Mixed burst: BOTH Tab 1 and Tab 2 must now strip staff-only models.
+    // Mixed burst: BOTH Tab 1 and Tab 2 must now strip the staff bucket.
     dispatchLocalNotify("shbs_schedule", "approvalRequest");
     dispatchLocalNotify("shbs_schedule", "sessionPlanCohort");
     await vi.advanceTimersByTimeAsync(200);
     expect(await drainUntilChange(tab1Reader)).toBe(
-      "event: change\ndata: sessionPlanCohort\n\n",
+      "event: change\ndata: schedule\n\n",
     );
     expect(await drainUntilChange(tab2Reader)).toBe(
-      "event: change\ndata: sessionPlanCohort\n\n",
+      "event: change\ndata: schedule\n\n",
     );
 
-    // Promote back to ADMIN on the next 30-minute recheck: BOTH tabs receive staff-only models again.
+    // Promote back to ADMIN on the next 30-minute recheck: BOTH tabs receive the staff bucket again.
     mocks.findUniqueUser.mockClear();
     mocks.findUniqueUser.mockResolvedValueOnce(
       eligibleUser({ role: "ADMIN", tutorId: "tutor-1", tuteeMember: false }),
@@ -508,10 +542,10 @@ describe("GET /api/schedule-events (SSE push)", () => {
     dispatchLocalNotify("shbs_schedule", "approvalRequest");
     await vi.advanceTimersByTimeAsync(200);
     expect(await drainUntilChange(tab1Reader)).toBe(
-      "event: change\ndata: approvalRequest\n\n",
+      "event: change\ndata: staff\n\n",
     );
     expect(await drainUntilChange(tab2Reader)).toBe(
-      "event: change\ndata: approvalRequest\n\n",
+      "event: change\ndata: staff\n\n",
     );
   });
 });

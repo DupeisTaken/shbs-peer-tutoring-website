@@ -63,6 +63,10 @@ export function SignInForm({ callbackUrl = "/" }: { callbackUrl?: string }) {
     return () => clearInterval(timer);
   }, [cooldownActive]);
 
+  const errorMessage = state.errorKey ? t(state.errorKey) : undefined;
+  const noticeMessage =
+    state.step === "code" && state.noticeKey ? t(state.noticeKey) : undefined;
+
   if (state.step === "code") {
     const resendsExhausted = state.resendsRemaining === 0;
     const showCodeValidation = codeAttempted && !codeValid;
@@ -102,10 +106,10 @@ export function SignInForm({ callbackUrl = "/" }: { callbackUrl?: string }) {
               name="code"
               value={code}
               disabled={pending}
-              aria-invalid={Boolean(state.error) || showCodeValidation}
+              aria-invalid={Boolean(errorMessage) || showCodeValidation}
               aria-describedby={
                 [
-                  state.error ? "signin-code-error" : null,
+                  errorMessage ? "signin-code-error" : null,
                   showCodeValidation ? "signin-code-validation-error" : null,
                 ]
                   .filter(Boolean)
@@ -118,19 +122,19 @@ export function SignInForm({ callbackUrl = "/" }: { callbackUrl?: string }) {
             </FieldError>
           </div>
 
-          {state.notice && (
+          {noticeMessage && (
             <StatusToast tone="success" announcement="status">
-              {state.notice}
+              {noticeMessage}
             </StatusToast>
           )}
 
-          {state.error && (
+          {errorMessage && (
             <StatusToast
               id="signin-code-error"
               tone="error"
               announcement="alert"
             >
-              {state.error}
+              {errorMessage}
             </StatusToast>
           )}
 
@@ -269,9 +273,9 @@ export function SignInForm({ callbackUrl = "/" }: { callbackUrl?: string }) {
         </FieldError>
       </div>
 
-      {state.error && (
+      {errorMessage && (
         <p role="alert" className="text-sm text-red-700">
-          {state.error}
+          {errorMessage}
         </p>
       )}
 

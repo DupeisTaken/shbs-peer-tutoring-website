@@ -84,7 +84,7 @@ async function state(tx: TransactionDb, kind: "TUTOR" | "TUTEE", id: string) {
   });
   const record =
     kind === "TUTOR"
-      ? await tx.tutor.findUniqueOrThrow({
+      ? await tx.tutor.findUnique({
           where: { id },
           select: {
             id: true,
@@ -94,10 +94,16 @@ async function state(tx: TransactionDb, kind: "TUTOR" | "TUTEE", id: string) {
             workloadPreferenceVersion: true,
           },
         })
-      : await tx.tutee.findUniqueOrThrow({
+      : await tx.tutee.findUnique({
           where: { id },
           select: { id: true, status: true, updatedAt: true },
         });
+  if (!record) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: kind === "TUTOR" ? "Tutor not found." : "Tutee not found.",
+    });
+  }
   const pairings =
     term && typeof tx.pairing?.findMany === "function"
       ? await tx.pairing.findMany({
@@ -769,17 +775,29 @@ function create(kind: "TUTOR" | "TUTEE"): ParticipantCheckpointAdapter {
               now.pairingId === link.pairingId && now.tuteeId === link.tuteeId,
           )
         ) {
-          const target = await tx.pairing.findUniqueOrThrow({
+          const target = await tx.pairing.findUnique({
             where: { id: link.pairingId },
             include: { tutor: true, term: true },
           });
+          if (!target) {
+            throw new TRPCError({
+              code: "NOT_FOUND",
+              message: "Pairing not found.",
+            });
+          }
           await assertStudentRequestAssignable(tx, link.tuteeId, {
             subject: target.subject,
           });
-          const learner = await tx.tutee.findUniqueOrThrow({
+          const learner = await tx.tutee.findUnique({
             where: { id: link.tuteeId },
             select: { status: true },
           });
+          if (!learner) {
+            throw new TRPCError({
+              code: "NOT_FOUND",
+              message: "Tutee not found.",
+            });
+          }
           if (
             !target.term.active ||
             target.tutor.status !== "ACTIVE" ||

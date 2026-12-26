@@ -233,12 +233,21 @@ function createHarness(config: {
         const tableMatch = /FROM\s+"([^"]+)"/.exec(sql);
         const mode = sql.includes("FOR UPDATE")
           ? "row:UPDATE"
-          : sql.includes("FOR SHARE")
+          : sql.includes("FOR KEY SHARE") || sql.includes("FOR SHARE")
             ? "row:SHARE"
             : null;
         if (tableMatch && mode && typeof values[0] === "string") {
           recordLock(mode, `${tableMatch[1]}:${values[0]}`);
           return [{ id: values[0] }];
+        }
+        if (tableMatch && mode && Array.isArray(values[0])) {
+          const ids = values[0].filter(
+            (item): item is string => typeof item === "string",
+          );
+          for (const id of ids) {
+            recordLock(mode, `${tableMatch[1]}:${id}`);
+          }
+          return ids.map((id) => ({ id }));
         }
         return [];
       },
@@ -563,9 +572,14 @@ function createHarness(config: {
       updateMany: vi.fn(async () => ({ count: 1 })),
     },
     disciplinaryCard: {
-      findUnique: vi.fn(async ({ where }: { where: { id: string } }) =>
-        card?.id === where.id ? { tuteeId: card.tuteeId } : null,
-      ),
+      findUnique: vi.fn(async ({ where }: { where: { id: string } }) => {
+        if (card?.id !== where.id) return null;
+        const tutee = tuteeById.get(card.tuteeId);
+        return {
+          ...card,
+          ...(tutee ? { tutee: { englishName: tutee.englishName } } : {}),
+        };
+      }),
       findUniqueOrThrow: vi.fn(async ({ where }: { where: { id: string } }) => {
         if (card?.id !== where.id) throw new Error(`Missing card ${where.id}`);
         const tutee = tuteeById.get(card.tuteeId)!;

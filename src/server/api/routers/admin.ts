@@ -550,10 +550,17 @@ async function requeueTutorActiveTermTutees(
   });
 }
 
-const monthInput = z.string().regex(/^\d{4}-\d{2}$/);
+const monthInput = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/);
 const cuid = z.string().min(1);
 const boundedTrimmed = (max: number) => z.string().max(max + 64).trim().max(max);
 const optionalReason = z.string().trim().min(1).max(1000).optional();
+
+function prismaErrorCode(error: unknown): string | null {
+  if (!error || typeof error !== "object") return null;
+  const record = error as { code?: unknown; cause?: unknown };
+  if (typeof record.code === "string") return record.code;
+  return prismaErrorCode(record.cause);
+}
 
 /** Default policy language — always present, shown as the fallback when a translation is missing. */
 const DEFAULT_POLICY_LOCALE = "en";
@@ -567,12 +574,14 @@ function blankToNull(value?: string | null): string | null {
 
 /**
  * Look up a time slot and return its day/start/end. Pairings are scheduled by slot, so the
- * slot is the source of truth for the schedule — fail loudly if it's missing.
+ * slot is the source of truth for the schedule — fail loudly if it's missing or retired
+ * (unless an edit is explicitly preserving the pairing's already-assigned retired slot).
  */
 async function resolveSlot(
   db: {
     timeSlot: {
       findUnique: (args: { where: { id: string } }) => Promise<{
+        active: boolean;
         dayOfWeek: number;
         startMin: number;
         endMin: number;
@@ -580,12 +589,19 @@ async function resolveSlot(
     };
   },
   timeSlotId: string,
+  options?: { allowRetiredSlotId?: string | null },
 ) {
   const slot = await db.timeSlot.findUnique({ where: { id: timeSlotId } });
   if (!slot) {
     throw new TRPCError({
       code: "BAD_REQUEST",
       message: "Pick a valid time slot.",
+    });
+  }
+  if (!slot.active && options?.allowRetiredSlotId !== timeSlotId) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "That time slot is no longer active.",
     });
   }
   return slot;
@@ -1605,13 +1621,13 @@ export const adminRouter = createTRPCRouter({
         // (which calls allocateAndPersistRoomUnit -> allocateRoom -> lockSessionPlanning
         // after roster updates) never acquires session-planning after student-survey:* / tutee:*.
         await lockSessionPlanning(tx);
-        const [slot, current] = await Promise.all([
-          resolveSlot(tx, input.timeSlotId),
-          tx.pairing.findUniqueOrThrow({
-            where: { id },
-            include: roomUnitInclude,
-          }),
-        ]);
+        const current = await tx.pairing.findUniqueOrThrow({
+          where: { id },
+          include: roomUnitInclude,
+        });
+        const slot = await resolveSlot(tx, input.timeSlotId, {
+          allowRetiredSlotId: current.timeSlotId,
+        });
 
         assertRoomVersion(current, input.expectedRoomVersion);
         // Retained roster/subject edits preserve an explicit group. Independent
@@ -2966,18 +2982,28 @@ export const adminRouter = createTRPCRouter({
 
   createTutor: adminProcedure
     .input(
-      z.object({
-        ...optionalPersonNameFields,
-        firstName: optionalPersonNameFields.firstName.unwrap(),
-        lastName: optionalPersonNameFields.lastName.unwrap(),
-        // Optional name in another language; Unicode is preserved.
-        alternativeNames: z.string().trim().max(200).optional(),
-        email: z.string().email().optional(),
-        gradeLevel: z.number().int().min(1).max(12).nullable().optional(),
-        academicallyGraduated: z.boolean().optional(),
-        status: z.enum(TUTOR_STATUS).default("ACTIVE"),
-        reason: optionalReason,
-      }),
+      z
+        .object({
+          ...optionalPersonNameFields,
+          firstName: optionalPersonNameFields.firstName.unwrap(),
+          lastName: optionalPersonNameFields.lastName.unwrap(),
+          // Optional name in another language; Unicode is preserved.
+          alternativeNames: z.string().trim().max(200).optional(),
+          email: z.string().email().optional(),
+          gradeLevel: z.number().int().min(1).max(12).nullable().optional(),
+          academicallyGraduated: z.boolean().optional(),
+          status: z.enum(TUTOR_STATUS).default("ACTIVE"),
+          reason: optionalReason,
+        })
+        .superRefine((v, ctx) => {
+          if (v.academicallyGraduated && v.gradeLevel != null) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: ["gradeLevel"],
+              message: "Graduated cannot have a current grade.",
+            });
+          }
+        }),
     )
     .mutation(async ({ ctx, input }) => {
       if (input.academicallyGraduated && input.gradeLevel != null)
@@ -3506,6 +3532,15 @@ export const adminRouter = createTRPCRouter({
         firstChoiceId: cuid.nullable().optional(),
         secondChoiceId: cuid.nullable().optional(),
         reason: optionalReason,
+      })
+      .superRefine((value, ctx) => {
+        if (value.academicallyGraduated && value.gradeLevel != null) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["gradeLevel"],
+            message: "Graduated cannot have a current grade.",
+          });
+        }
       }),
     )
     .mutation(({ ctx, input }) =>
@@ -4704,12 +4739,22 @@ export const adminRouter = createTRPCRouter({
   // --------------------------------------------------------------------------
   createTimeSlot: adminProcedure
     .input(
-      z.object({
-        label: z.string().trim().min(1),
-        dayOfWeek: z.number().int().min(1).max(7),
-        startMin: z.number().int().min(0).max(1439),
-        endMin: z.number().int().min(1).max(1440),
-      }),
+      z
+        .object({
+          label: z.string().trim().min(1),
+          dayOfWeek: z.number().int().min(1).max(7),
+          startMin: z.number().int().min(0).max(1439),
+          endMin: z.number().int().min(1).max(1440),
+        })
+        .superRefine((v, ctx) => {
+          if (v.endMin <= v.startMin) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: ["endMin"],
+              message: "End must be after start.",
+            });
+          }
+        }),
     )
     .mutation(({ ctx, input }) => {
       if (input.endMin <= input.startMin) {
@@ -4728,24 +4773,34 @@ export const adminRouter = createTRPCRouter({
 
   updateTimeSlot: adminProcedure
     .input(
-      z.object({
-        id: cuid,
-        label: z.string().trim().min(1),
-        dayOfWeek: z.number().int().min(1).max(7),
-        startMin: z.number().int().min(0).max(1439),
-        endMin: z.number().int().min(1).max(1440),
-        active: z.boolean(),
-        preserveHistory: z.boolean().optional(),
-        expectedSlot: z
-          .object({
-            label: z.string(),
-            dayOfWeek: z.number().int().min(1).max(7),
-            startMin: z.number().int().min(0).max(1439),
-            endMin: z.number().int().min(1).max(1440),
-            active: z.boolean(),
-          })
-          .optional(),
-      }),
+      z
+        .object({
+          id: cuid,
+          label: z.string().trim().min(1),
+          dayOfWeek: z.number().int().min(1).max(7),
+          startMin: z.number().int().min(0).max(1439),
+          endMin: z.number().int().min(1).max(1440),
+          active: z.boolean(),
+          preserveHistory: z.boolean().optional(),
+          expectedSlot: z
+            .object({
+              label: z.string(),
+              dayOfWeek: z.number().int().min(1).max(7),
+              startMin: z.number().int().min(0).max(1439),
+              endMin: z.number().int().min(1).max(1440),
+              active: z.boolean(),
+            })
+            .optional(),
+        })
+        .superRefine((v, ctx) => {
+          if (v.endMin <= v.startMin) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: ["endMin"],
+              message: "End must be after start.",
+            });
+          }
+        }),
     )
     .mutation(async ({ ctx, input }) => {
       if (input.endMin <= input.startMin) {
@@ -4991,9 +5046,22 @@ export const adminRouter = createTRPCRouter({
         // using the same catalog-before-schedule order as room deletion.
         await lockPlannedRoomSchedule(tx);
         const last = await tx.room.aggregate({ _max: { programOrder: true } });
-        return tx.room.create({
-          data: { ...input, programOrder: (last._max.programOrder ?? -1) + 1 },
-        });
+        try {
+          return await tx.room.create({
+            data: {
+              ...input,
+              programOrder: (last._max.programOrder ?? -1) + 1,
+            },
+          });
+        } catch (error) {
+          if (prismaErrorCode(error) === "P2002") {
+            throw new TRPCError({
+              code: "CONFLICT",
+              message: "A room with that name already exists.",
+            });
+          }
+          throw error;
+        }
       }),
     ),
 
@@ -5020,17 +5088,43 @@ export const adminRouter = createTRPCRouter({
         await lockUsernameNamespace(tx);
         await activeManagementActor(tx, ctx.session.user.id);
         await lockProgramRooms(tx);
-        if (input.expectedName !== undefined) {
-          const room = await tx.room.findUnique({
-            where: { id: input.id },
-            select: { name: true },
-          });
-          if (room?.name !== input.expectedName) staleConflict();
-        }
-        return tx.room.update({
+        const existing = await tx.room.findUnique({
           where: { id: input.id },
-          data: { name: input.name },
+          select: { name: true },
         });
+        if (!existing) {
+          if (input.expectedName !== undefined) staleConflict();
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Room not found.",
+          });
+        }
+        if (
+          input.expectedName !== undefined &&
+          existing.name !== input.expectedName
+        ) {
+          staleConflict();
+        }
+        try {
+          return await tx.room.update({
+            where: { id: input.id },
+            data: { name: input.name },
+          });
+        } catch (error) {
+          if (prismaErrorCode(error) === "P2002") {
+            throw new TRPCError({
+              code: "CONFLICT",
+              message: "A room with that name already exists.",
+            });
+          }
+          if (prismaErrorCode(error) === "P2025") {
+            throw new TRPCError({
+              code: "NOT_FOUND",
+              message: "Room not found.",
+            });
+          }
+          throw error;
+        }
       }),
     ),
 
@@ -5048,7 +5142,15 @@ export const adminRouter = createTRPCRouter({
         // planned-room advisory lock. Wait for them before counting references;
         // otherwise ON DELETE SET NULL could erase a concurrently committed room
         // or a patrol observation FK constraint could fail with P2003.
-        await tx.$queryRaw`SELECT id FROM "Room" WHERE id = ${input.id} FOR UPDATE`;
+        const lockedRooms = await tx.$queryRaw<{ id: string }[]>`
+          SELECT id FROM "Room" WHERE id = ${input.id} FOR UPDATE
+        `;
+        if (lockedRooms.length === 0) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Room not found.",
+          });
+        }
         const [
           used,
           actual,
@@ -5078,7 +5180,17 @@ export const adminRouter = createTRPCRouter({
               "Room is in use by a pairing, dated session plan, patrol observation, or retained attendance record.",
           });
         }
-        return tx.room.delete({ where: { id: input.id } });
+        try {
+          return await tx.room.delete({ where: { id: input.id } });
+        } catch (error) {
+          if (prismaErrorCode(error) === "P2025") {
+            throw new TRPCError({
+              code: "NOT_FOUND",
+              message: "Room not found.",
+            });
+          }
+          throw error;
+        }
       }),
     ),
 
@@ -5591,6 +5703,16 @@ export const adminRouter = createTRPCRouter({
         await lockUsernameNamespace(tx);
         await activeManagementActor(tx, ctx.session.user.id);
         await assertFeatureEnabled(tx, "SERVICE_HOURS");
+        const tutor = await tx.tutor.findUnique({
+          where: { id: input.tutorId },
+          select: { id: true },
+        });
+        if (!tutor) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Tutor not found.",
+          });
+        }
         // Stamp the active program period so the adjustment counts toward the right semester.
         const period = await getActivePeriod(tx);
         const trimmedReason =

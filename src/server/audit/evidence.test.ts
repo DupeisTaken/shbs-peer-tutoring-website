@@ -1,5 +1,7 @@
+import { TRPCError } from "@trpc/server";
 import { describe, expect, it, vi } from "vitest";
 import type { PrismaClient } from "../../../generated/prisma";
+import { UsernameSnapshotConflict } from "~/server/auth/username-snapshot";
 import {
   afterCommitDatabase,
   databaseScope,
@@ -1217,5 +1219,132 @@ describe("transactional mutation evidence", () => {
         },
       },
     ]);
+  });
+
+  it("retries UsernameSnapshotConflict returned inside tRPC resolver results and resets per-attempt state (Bug 4)", async () => {
+    const audits: unknown[] = [];
+    let attempts = 0;
+    const tx = {
+      auditLog: {
+        create: async ({ data }: { data: unknown }) => {
+          audits.push(data);
+          return {};
+        },
+      },
+    };
+    const txSpy = vi.fn(async (work: (t: object) => Promise<unknown>) =>
+      work(tx),
+    );
+    const client = {
+      ...tx,
+      $transaction: txSpy,
+    } as unknown as PrismaClient;
+
+    const result = await runAuditedMutation(
+      client,
+      actor,
+      "admin.updateRoom",
+      async () => {
+        attempts += 1;
+        if (attempts === 1) {
+          return {
+            ok: false as const,
+            error: new TRPCError({
+              code: "INTERNAL_SERVER_ERROR",
+              cause: new UsernameSnapshotConflict(new Error("40001")),
+            }),
+          };
+        }
+        return { ok: true as const };
+      },
+    );
+
+    expect(result).toEqual({ ok: true });
+    expect(attempts).toBe(2);
+    expect(txSpy).toHaveBeenCalledTimes(2);
+    expect(audits).toHaveLength(1);
+  });
+
+  it("normalizes exhausted UsernameSnapshotConflict retries to CONFLICT and records errorCode CONFLICT (Bug 4)", async () => {
+    const audits: Array<{ details?: { errorCode?: string } }> = [];
+    const tx = {
+      auditLog: {
+        create: async ({
+          data,
+        }: {
+          data: { details?: { errorCode?: string } };
+        }) => {
+          audits.push(data);
+          return {};
+        },
+      },
+    };
+    const txSpy = vi.fn(async (work: (t: object) => Promise<unknown>) =>
+      work(tx),
+    );
+    const client = {
+      ...tx,
+      $transaction: txSpy,
+    } as unknown as PrismaClient;
+
+    const result = await runAuditedMutation(
+      client,
+      actor,
+      "admin.updateRoom",
+      async () => ({
+        ok: false as const,
+        error: new TRPCError({
+          code: "INTERNAL_SERVER_ERROR",
+          cause: new UsernameSnapshotConflict(new Error("40001")),
+        }),
+      }),
+    );
+
+    expect(txSpy).toHaveBeenCalledTimes(3);
+    expect(result.ok).toBe(false);
+    expect((result as { error: TRPCError }).error.code).toBe("CONFLICT");
+    expect(audits[0]?.details?.errorCode).toBe("CONFLICT");
+  });
+
+  it("does NOT retry deliberate domain TRPCError CONFLICT even when its cause is UsernameSnapshotConflict", async () => {
+    const audits: Array<{ details?: { errorCode?: string } }> = [];
+    const tx = {
+      auditLog: {
+        create: async ({
+          data,
+        }: {
+          data: { details?: { errorCode?: string } };
+        }) => {
+          audits.push(data);
+          return {};
+        },
+      },
+    };
+    const txSpy = vi.fn(async (work: (t: object) => Promise<unknown>) =>
+      work(tx),
+    );
+    const client = {
+      ...tx,
+      $transaction: txSpy,
+    } as unknown as PrismaClient;
+
+    const result = await runAuditedMutation(
+      client,
+      actor,
+      "interviewManagement.complete",
+      async () => ({
+        ok: false as const,
+        error: new TRPCError({
+          code: "CONFLICT",
+          message: "Interview review changed concurrently.",
+          cause: new UsernameSnapshotConflict(new Error("40001")),
+        }),
+      }),
+    );
+
+    expect(txSpy).toHaveBeenCalledTimes(1);
+    expect(result.ok).toBe(false);
+    expect((result as { error: TRPCError }).error.code).toBe("CONFLICT");
+    expect(audits[0]?.details?.errorCode).toBe("CONFLICT");
   });
 });

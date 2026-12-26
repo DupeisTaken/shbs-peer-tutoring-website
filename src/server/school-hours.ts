@@ -1747,7 +1747,7 @@ async function preview(db: DomainDb, month: string) {
     blockers,
     email: schoolHoursEmailCopy({
       brand: APP_TITLE,
-      iconUrl: `${emailOrigin()}/icon.png`,
+      iconUrl: previewSchoolHoursIconUrl(),
       report: snapshot,
       reportUrl: "#school-report-preview",
       preview: true,
@@ -1755,6 +1755,16 @@ async function preview(db: DomainDb, month: string) {
     state,
     snapshot,
   };
+}
+
+/** Resolve an email icon URL for preview mode without failing when production
+ * lacks an HTTPS AUTH_URL (actual email delivery still enforces `emailOrigin()`). */
+export function previewSchoolHoursIconUrl(): string | undefined {
+  try {
+    return `${emailOrigin()}/icon.png`;
+  } catch {
+    return undefined;
+  }
 }
 export async function previewSchoolHours(db: DomainDb, month: string) {
   return snapshotTransaction(db, async (tx) => {

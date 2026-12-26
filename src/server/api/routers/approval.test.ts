@@ -1113,10 +1113,11 @@ it("detects changed target records and a program rollover", async () => {
 });
 
 it("rolls back a failed domain mutation and leaves the request pending", async () => {
-  await db.room.create({ data: { name: "Already exists" } });
   const request = await queued(() =>
     trainee().admin.createRoom({ name: "Already exists" }),
   );
+  // Competing creation happens after queueing, so replay fails uniqueness and rolls back cleanly.
+  await db.room.create({ data: { name: "Already exists" } });
   await expect(
     admin().approval.decide({
       id: request.id,

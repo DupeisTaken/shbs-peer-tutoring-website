@@ -6,6 +6,7 @@ import { useLocale, useTranslations } from "next-intl";
 import { QueryClientContext } from "@tanstack/react-query";
 import { signOutAction } from "~/app/_actions/auth";
 import { FieldRequirement } from "~/app/_components/field-requirement";
+import { LanguageSwitcher } from "~/app/_components/language-switcher";
 import { PersonNameFields } from "~/app/_components/person-name-fields";
 import {
   OfferedGradeSelect,
@@ -864,9 +865,14 @@ export function ProfileCompletionDialog({
       {(effectiveBusy) => (
         <>
           <div className="max-h-[38dvh] shrink-0 overflow-y-auto overscroll-contain border-b border-slate-200 bg-white px-5 pt-4 pb-3 sm:pt-5 sm:pb-4">
-            <h2 id={titleId} className="section-title">
-              {t("title")}
-            </h2>
+            <div className="flex items-start justify-between gap-3">
+              <h2 id={titleId} className="section-title min-w-0">
+                {t("title")}
+              </h2>
+              <div className="shrink-0">
+                <LanguageSwitcher compactAtDesktop />
+              </div>
+            </div>
             <p id={descriptionId} className="muted mt-1.5 text-sm">
               {t("description")}
             </p>

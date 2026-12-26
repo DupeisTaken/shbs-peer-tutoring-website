@@ -13,13 +13,15 @@ export const SSE_MAX_GLOBAL_STREAMS = 1_000;
 export const SSE_HEARTBEAT_INTERVAL_MS = 50_000;
 export const SSE_SAFETY_AUTH_RECHECK_MS = 30 * 60_000;
 const CHANGE_COALESCE_MS = 150;
-const MAX_PENDING_MODELS = 8;
 const AUTH_RECHECK_CONCURRENCY = 8;
 
 const sharedEncoder = new TextEncoder();
 
 /** Pre-encoded static SSE frames shared across all streams (zero per-client encoding). */
 export const SSE_READY_FRAME = sharedEncoder.encode("event: ready\ndata: 1\n\n");
+export const SSE_CHANGE_FRAME = sharedEncoder.encode(
+  "event: change\ndata: 1\n\n",
+);
 export const SSE_HEARTBEAT_FRAME = sharedEncoder.encode(
   "event: heartbeat\ndata: 1\n\n",
 );
@@ -63,6 +65,38 @@ export interface SseHubStats {
   };
 }
 
+const STAFF_ONLY_SSE_MODELS = new Set([
+  "approvalRequest",
+  "tutorApplication",
+  "schoolDeparture",
+]);
+const MEETING_SSE_MODELS = new Set(["tutorMeeting", "meetingAttendance"]);
+const INTERVIEW_SSE_MODELS = new Set([
+  "interviewAssignment",
+  "interviewVote",
+]);
+const RECURRING_SSE_MODELS = new Set([
+  "pairing",
+  "pairingGroup",
+  "pairingTutee",
+]);
+
+/**
+ * Map internal Prisma model names onto coarse public bucket tokens so clients can
+ * still skip irrelevant fingerprint polls (PR #1537) and non-staff streams strip
+ * staff-only buckets (`staff`) without ever leaking internal Prisma model names
+ * (such as `approvalRequest`, `interviewVote`, `schoolDeparture`, or
+ * `studentProfileOwnership`) across role boundaries.
+ */
+function sseChangeBucket(model: string): string {
+  if (!model || model === "*") return "*";
+  if (STAFF_ONLY_SSE_MODELS.has(model)) return "staff";
+  if (MEETING_SSE_MODELS.has(model)) return "meetings";
+  if (INTERVIEW_SSE_MODELS.has(model)) return "interviews";
+  if (RECURRING_SSE_MODELS.has(model)) return "recurring";
+  return "schedule";
+}
+
 type SseHubState = typeof globalThis & {
   shbsSseWired?: boolean;
   shbsSseStreamsByUser?: Map<string, Set<SseClientHandle>>;
@@ -73,8 +107,7 @@ type SseHubState = typeof globalThis & {
   shbsSseHeartbeatTimer?: ReturnType<typeof setInterval>;
   shbsSseAuthRecheckTimer?: ReturnType<typeof setInterval>;
   shbsSseAuthRecheckRunning?: boolean;
-  shbsSsePendingModels?: Set<string>;
-  shbsSsePendingOverflow?: boolean;
+  shbsSsePendingBuckets?: Set<string>;
 };
 
 function getHubState(): SseHubState {
@@ -103,12 +136,10 @@ function broadcastAll(frame: Uint8Array): void {
 function flushCoalescedChanges(): void {
   const s = getHubState();
   s.shbsSseChangeTimer = undefined;
-  const overflow = Boolean(s.shbsSsePendingOverflow);
-  s.shbsSsePendingOverflow = false;
-  const models = s.shbsSsePendingModels;
-  if (!overflow && !models?.size) return;
-  const payload = overflow ? "*" : [...models!].join(",");
-  models?.clear();
+  const buckets = s.shbsSsePendingBuckets;
+  if (!buckets?.size) return;
+  const payload = buckets.has("*") ? "*" : [...buckets].join(",");
+  buckets.clear();
   broadcastAll(sharedEncoder.encode(`event: change\ndata: ${payload}\n\n`));
 }
 
@@ -231,19 +262,8 @@ function ensureHubWired(): void {
 
   subscribeNotifyChannel("shbs_schedule", (model) => {
     if ((s.shbsSseTotalStreams ?? 0) <= 0) return;
-    s.shbsSsePendingModels ??= new Set();
-    const normalized = model || "schedule";
-    if (normalized === "*" || s.shbsSsePendingOverflow) {
-      s.shbsSsePendingOverflow = true;
-    } else if (!s.shbsSsePendingModels.has(normalized)) {
-      if (s.shbsSsePendingModels.size < MAX_PENDING_MODELS) {
-        s.shbsSsePendingModels.add(normalized);
-      } else {
-        // More than MAX_PENDING_MODELS distinct models changed in one coalesce window:
-        // emit explicit `*` overflow token instead of silently dropping models 9+.
-        s.shbsSsePendingOverflow = true;
-      }
-    }
+    s.shbsSsePendingBuckets ??= new Set();
+    s.shbsSsePendingBuckets.add(sseChangeBucket(model));
     if (!s.shbsSseChangeTimer) {
       s.shbsSseChangeTimer = setTimeout(flushCoalescedChanges, CHANGE_COALESCE_MS);
       s.shbsSseChangeTimer.unref?.();
@@ -358,8 +378,7 @@ export function resetSseHubForTest(): void {
   }
   stopSharedTimers();
   s.shbsSseAuthRecheckRunning = false;
-  s.shbsSsePendingModels?.clear();
-  s.shbsSsePendingOverflow = false;
+  s.shbsSsePendingBuckets?.clear();
   s.shbsSseStreamsByUser?.clear();
   s.shbsSseTotalStreams = 0;
   s.shbsSseGlobalCapRejections = 0;

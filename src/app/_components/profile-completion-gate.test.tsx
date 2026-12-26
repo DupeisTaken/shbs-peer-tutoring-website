@@ -6,6 +6,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
@@ -18,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   path: "/dashboard",
   search: "",
   refresh: vi.fn(),
+  setLocale: vi.fn(async (_locale: string) => undefined),
   signOut: vi.fn<() => Promise<void>>(async () => undefined),
   queryData: null as Record<string, unknown> | null,
   queryError: null as { message: string; data?: { code?: string } } | null,
@@ -44,6 +46,10 @@ vi.mock("~/app/_actions/auth", () => ({
   signOutAction: async () => {
     await mocks.signOut();
   },
+}));
+
+vi.mock("~/app/_actions/locale", () => ({
+  setLocale: (locale: string) => mocks.setLocale(locale),
 }));
 
 vi.mock("~/trpc/react", () => ({
@@ -292,6 +298,25 @@ it("keeps Sign Out accessible as an escape hatch while idle", () => {
   renderGate();
   fireEvent.click(screen.getByRole("button", { name: en.workflow.signOut }));
   expect(mocks.signOut).toHaveBeenCalledOnce();
+});
+
+it("renders an interactive LanguageSwitcher inside the non-dismissible dialog header", async () => {
+  renderGate();
+  const dialog = screen.getByRole("dialog");
+  expect(dialog.getAttribute("closedby")).toBe("none");
+
+  const switcher = within(dialog).getByRole<HTMLSelectElement>("combobox", {
+    name: en.common.language,
+  });
+  expect(switcher.value).toBe("en");
+  expect(switcher.className).toContain("h-11");
+  expect(switcher.className).toContain("lg:h-8");
+
+  fireEvent.change(switcher, { target: { value: "zh" } });
+  await waitFor(() => {
+    expect(mocks.setLocale).toHaveBeenCalledWith("zh");
+    expect(mocks.refresh).toHaveBeenCalledTimes(1);
+  });
 });
 
 it("renders only missing fields when only tutor availability and preferred sessions are incomplete", () => {

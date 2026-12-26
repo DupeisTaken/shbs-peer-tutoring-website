@@ -512,11 +512,11 @@ describe("realtime notify bus", () => {
     vi.stubEnv("VITEST", "");
     vi.stubEnv("NODE_ENV", "production");
     let resolveListen!: () => void;
+    const listenGate = new Promise<void>((resolve) => {
+      resolveListen = resolve;
+    });
     pgMock.nextBehavior = {
-      queryImpl: () =>
-        new Promise<void>((resolve) => {
-          resolveListen = resolve;
-        }),
+      queryImpl: () => listenGate,
     };
     const reconnectSpy = vi.fn();
     const unsubReconnect = subscribePgReconnect(reconnectSpy);
@@ -600,11 +600,11 @@ describe("realtime notify bus", () => {
     await stopPgListener();
 
     let resolveListenB!: () => void;
+    const listenGateB = new Promise<void>((resolve) => {
+      resolveListenB = resolve;
+    });
     pgMock.nextBehavior = {
-      queryImpl: () =>
-        new Promise<void>((resolve) => {
-          resolveListenB = resolve;
-        }),
+      queryImpl: () => listenGateB,
     };
     startPgListener("postgresql://postgres:password@127.0.0.1:5432/test");
     await vi.waitFor(() => expect(pgMock.clients.length).toBe(2));
@@ -643,11 +643,11 @@ describe("realtime notify bus", () => {
     await stopPgListener();
 
     let resolveListenD!: () => void;
+    const listenGateD = new Promise<void>((resolve) => {
+      resolveListenD = resolve;
+    });
     pgMock.nextBehavior = {
-      queryImpl: () =>
-        new Promise<void>((resolve) => {
-          resolveListenD = resolve;
-        }),
+      queryImpl: () => listenGateD,
     };
     startPgListener("postgresql://postgres:password@127.0.0.1:5432/test");
     await vi.waitFor(() => expect(pgMock.clients.length).toBe(2));
@@ -680,11 +680,11 @@ describe("realtime notify bus", () => {
     // 1. waitForPgListenerReady(50) times out before first LISTEN finishes ->
     //    late first connect logs "connected" and fires catch-up callback once.
     let resolveLateListen!: () => void;
+    const lateListenGate = new Promise<void>((resolve) => {
+      resolveLateListen = resolve;
+    });
     pgMock.nextBehavior = {
-      queryImpl: () =>
-        new Promise<void>((resolve) => {
-          resolveLateListen = resolve;
-        }),
+      queryImpl: () => lateListenGate,
     };
     const reconnectSpy = vi.fn();
     const unsub = subscribePgReconnect(reconnectSpy);
@@ -699,8 +699,9 @@ describe("realtime notify bus", () => {
       expect(reconnectSpy).not.toHaveBeenCalled();
 
       resolveLateListen();
-      await Promise.resolve();
-      await Promise.resolve();
+      for (let i = 0; i < 6; i += 1) {
+        await Promise.resolve();
+      }
 
       expect(isPgListenerConnected()).toBe(true);
       expect(reconnectSpy).toHaveBeenCalledTimes(1);
@@ -744,5 +745,33 @@ describe("realtime notify bus", () => {
       await stopPgListener();
       vi.useRealTimers();
     }
+  });
+
+  it("executes LISTEN queries strictly sequentially on connectListener without overlapping client.query() calls", async () => {
+    vi.spyOn(console, "info").mockImplementation(() => undefined);
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    vi.stubEnv("VITEST", "");
+    vi.stubEnv("NODE_ENV", "production");
+
+    let inFlight = 0;
+    let maxConcurrent = 0;
+    const executedSql: string[] = [];
+    pgMock.nextBehavior = {
+      queryImpl: async (sql: string) => {
+        inFlight += 1;
+        maxConcurrent = Math.max(maxConcurrent, inFlight);
+        executedSql.push(sql);
+        await Promise.resolve();
+        inFlight -= 1;
+      },
+    };
+
+    startPgListener("postgresql://postgres:password@127.0.0.1:5432/test");
+    await vi.waitFor(() => expect(isPgListenerConnected()).toBe(true));
+
+    expect(maxConcurrent).toBe(1);
+    expect(executedSql).toEqual([
+      "LISTEN shbs_schedule; LISTEN shbs_workers; LISTEN shbs_auth_revoke; LISTEN shbs_i18n",
+    ]);
   });
 });

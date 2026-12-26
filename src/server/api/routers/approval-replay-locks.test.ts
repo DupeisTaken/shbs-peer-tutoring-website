@@ -138,6 +138,8 @@ const state = vi.hoisted(() => ({
       vi.fn<(input: unknown, session: Session) => Promise<unknown>>(),
     assignInterviewers:
       vi.fn<(input: unknown, session: Session) => Promise<unknown>>(),
+    setMemberships:
+      vi.fn<(input: unknown, session: Session) => Promise<unknown>>(),
     setCaptcha:
       vi.fn<(input: unknown, session: Session) => Promise<unknown>>(),
     setSignupField:
@@ -179,6 +181,8 @@ vi.mock("../root", () => ({
         state.replayHandlers.setApplicationStatus(input, ctx.session),
       assignInterviewers: (input: unknown) =>
         state.replayHandlers.assignInterviewers(input, ctx.session),
+      setMemberships: (input: unknown) =>
+        state.replayHandlers.setMemberships(input, ctx.session),
     },
     recovery: {
       restoreCheckpoint: (input: unknown) =>
@@ -601,6 +605,10 @@ function makeSyntheticDb(): PrismaClient {
       ),
     },
     approvalRequest: {
+      findUnique: vi.fn(async ({ where }: { where: { id: string } }) => {
+        const req = state.requests.get(where.id);
+        return req ? { ...req } : null;
+      }),
       findUniqueOrThrow: vi.fn(async ({ where }: { where: { id: string } }) => {
         const req = state.requests.get(where.id);
         if (!req) throw new Error(`Missing approvalRequest ${where.id}`);
@@ -1884,5 +1892,87 @@ describe("#1403 & #1372: approval.decide & proposalTargets canonical lock order 
     expect(catIdx).toBeGreaterThan(-1);
     expect(surveyIdx).toBeGreaterThan(catIdx);
     expect(tuteeIdx).toBeGreaterThan(surveyIdx);
+  });
+
+  it("requires confirmPassword when approving admin.setMemberships and forwards it on replay (Bug 3)", async () => {
+    const db = makeSyntheticDb();
+    const head = addUser({ id: "user-head", role: "HEAD" });
+    const admin = addUser({ id: "user-admin", role: "ADMIN" });
+    const target = addUser({ id: "user-target", role: "TUTOR" });
+    const setMembershipsSpy = vi.fn(async () => ({ ok: true }));
+    (state.replayHandlers as Record<string, unknown>).setMemberships =
+      setMembershipsSpy;
+    state.proposalTargetsSpy.mockResolvedValue({ syntheticTarget: true });
+
+    const payload = superjson.serialize({
+      userId: target.id,
+      role: "ADMIN",
+    });
+    const req: SyntheticApprovalRequest = {
+      id: "req-set-memberships",
+      operation: "admin.setMemberships",
+      requesterId: admin.id,
+      requesterName: admin.name,
+      payload,
+      targets: { syntheticTarget: true },
+      fingerprint: fingerprint({ syntheticTarget: true }),
+      state: "PENDING",
+      createdAt: new Date("2026-04-01T12:00:00Z"),
+    };
+    state.requests.set(req.id, req);
+
+    await expect(
+      createCallerFor(db, head).approval.decide({
+        id: req.id,
+        approve: true,
+        note: "Attempt without password",
+      }),
+    ).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: "Enter your current password to confirm this change.",
+    });
+    expect(setMembershipsSpy).not.toHaveBeenCalled();
+
+    await createCallerFor(db, head).approval.decide({
+      id: req.id,
+      approve: true,
+      note: "Verified with reviewer password",
+      confirmPassword: "head-current-password",
+    });
+    expect(setMembershipsSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: target.id,
+        role: "ADMIN",
+        confirmPassword: "head-current-password",
+      }),
+      expect.anything(),
+    );
+  });
+
+  it("throws TRPCError NOT_FOUND instead of P2025 when approvalRequest ID is missing (Bug 5)", async () => {
+    const db = makeSyntheticDb();
+    const head = addUser({ id: "user-head", role: "HEAD" });
+
+    await expect(
+      createCallerFor(db, head).approval.decide({
+        id: "non-existent-approval",
+        approve: true,
+        note: "Try approving missing request",
+      }),
+    ).rejects.toMatchObject({
+      code: "NOT_FOUND",
+      message: "Approval request not found.",
+    });
+
+    await expect(
+      createCallerFor(db, head).approval.decide({
+        id: "non-existent-approval",
+        approve: false,
+        note: "Try rejecting missing request",
+      }),
+    ).rejects.toMatchObject({
+      code: "NOT_FOUND",
+      message: "Approval request not found.",
+    });
   });
 });

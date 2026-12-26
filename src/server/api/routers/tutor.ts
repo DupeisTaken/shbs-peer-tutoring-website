@@ -230,8 +230,29 @@ const RATING_KEYS = [
 ] as const;
 const monthInput = z
   .string()
-  .regex(/^\d{4}-\d{2}$/)
+  .regex(/^\d{4}-(0[1-9]|1[0-2])$/)
   .optional();
+
+/**
+ * Determine whether attendance submission warnings must hold service-hour credit,
+ * defer auto-issued absence cards, and raise a PENDING SessionFlag for admin review.
+ * Overlapping submissions ALWAYS trigger review and hold auto-issued absence cards —
+ * even for held sessions shorter than 5 minutes — so a short overlapping entry cannot
+ * bypass review and auto-card or expel a tutee.
+ */
+export function shouldTriggerAttendanceReview(params: {
+  warnings: ReadonlySet<AttendanceSubmissionWarning>;
+  noActualSession: boolean;
+  durationMin: number;
+}): { triggerReview: boolean; overlappingReviewHold: boolean } {
+  const overlappingReviewHold = params.warnings.has("overlapping_attendance");
+  const triggerReview =
+    params.warnings.size > 0 &&
+    (params.noActualSession ||
+      params.durationMin >= 5 ||
+      overlappingReviewHold);
+  return { triggerReview, overlappingReviewHold };
+}
 
 /**
  * Project one `tutor.myInterviews` row with least-privilege privacy masking:
@@ -1877,11 +1898,16 @@ export const tutorRouter = createTRPCRouter({
               }
             }
           }
-          // For sessions >= 5 minutes (or non-held 00:00–00:00 records with non-time
-          // warnings such as missing room or schedule drift), auto-null service hours and
-          // pend admin review; held sessions < 5 minutes do not warn admins (and already earn 0 hours).
-          const triggerReview =
-            warnings.size > 0 && (noActualSession || computed.durationMin >= 5);
+          // For sessions >= 5 minutes, non-held 00:00–00:00 records with non-time
+          // warnings, or ANY overlapping attendance submission (regardless of duration),
+          // auto-null service hours and pend admin review; non-overlapping held sessions
+          // < 5 minutes do not warn admins (and already earn 0 hours).
+          const { triggerReview, overlappingReviewHold } =
+            shouldTriggerAttendanceReview({
+              warnings,
+              noActualSession,
+              durationMin: computed.durationMin,
+            });
           const sessionIds: string[] = [];
           let primaryId = "";
           for (const [i, p] of activeOrdered.entries()) {
@@ -1966,8 +1992,7 @@ export const tutorRouter = createTRPCRouter({
           const autoRed = autoAbsenceCardTuteeIds({
             tutorStatus: input.tutorStatus,
             tutees: tuteeRows,
-            overlappingReviewHold:
-              triggerReview && warnings.has("overlapping_attendance"),
+            overlappingReviewHold,
           }).sort();
           const cardRows: {
             tuteeId: string;
@@ -2055,9 +2080,9 @@ export const tutorRouter = createTRPCRouter({
             }
           }
 
-          // When review warnings triggered (>= 5 min), create a PENDING SessionFlag
-          // (expected: -1, observed: -1) with hours held at 0 and notify both admins
-          // and the submitting tutor.
+          // When review warnings triggered (>= 5 min, non-held warnings, or any overlap),
+          // create a PENDING SessionFlag (expected: -1, observed: -1) with hours held at 0
+          // and notify both admins and the submitting tutor.
           if (triggerReview) {
             const codes = [...warnings];
             const formatReason = (
@@ -2289,6 +2314,13 @@ export const tutorRouter = createTRPCRouter({
       }),
     )
     .mutation(async ({ ctx, input }) => {
+      if (ctx.portalAccess.departed) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            "School departure is confirmed. Ask Head to review your return before participating.",
+        });
+      }
       if (input.email) {
         const email = input.email.trim().toLowerCase();
         // Never query other users' emails here: email changes belong to the verified account
@@ -2333,6 +2365,18 @@ export const tutorRouter = createTRPCRouter({
         await inTransaction(ctx.db, async (tx) => {
           await lockUsernameNamespace(tx);
           await lockAccountProfile(tx, ctx.session.user.id);
+          // Re-verify confirmed SchoolDeparture under lock to prevent concurrent TOCTOU writes.
+          const departure = await tx.schoolDeparture.findUnique({
+            where: { userId: ctx.session.user.id },
+            select: { reason: true },
+          });
+          if (departure?.reason) {
+            throw new TRPCError({
+              code: "FORBIDDEN",
+              message:
+                "School departure is confirmed. Ask Head to review your return before participating.",
+            });
+          }
           await tx.tutor.update({
             where: { id: ctx.session.tutorId },
             data: tutorData,

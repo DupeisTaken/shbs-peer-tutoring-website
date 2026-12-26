@@ -2186,3 +2186,11 @@ it("displays restored messages after a fresh authorized fetch while still blocki
     client.clear();
   }
 });
+
+it("gives the privacy details disclosure summary a 44px mobile touch target while keeping desktop compact", () => {
+  show("en");
+  const summary = screen.getByText(en.messaging.privacyDetails);
+  expect(summary.tagName).toBe("SUMMARY");
+  expect(summary.className).toContain("min-h-11");
+  expect(summary.className).toContain("lg:min-h-0");
+});

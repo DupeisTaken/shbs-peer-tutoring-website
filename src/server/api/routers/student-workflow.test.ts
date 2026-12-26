@@ -461,3 +461,225 @@ describe("studentWorkflowRouter middleware guards & pre-transaction expiry (#128
     expect(reopenFixture.events.indexOf("$transaction")).toBeGreaterThan(0);
   });
 });
+
+describe("studentWorkflowRouter.prepareAction & cancelAction access gates", () => {
+  const mountedRouter = createTRPCRouter({
+    studentWorkflow: studentWorkflowRouter,
+  });
+
+  function makeActionCaller(
+    overrides: Partial<{
+      id: string;
+      role: "STUDENT" | "TUTOR" | "CREW" | "VIEWER" | "COORDINATOR" | "ADMIN" | "HEAD";
+      tutorId: string | null;
+      tutorAccessRevoked: boolean;
+      tutorStatus: string | null;
+      tuteeMember: boolean;
+      schoolDeparture: { reason: string | null; observerRevoked: boolean; tutorDerived: boolean } | null;
+    }> = {},
+  ) {
+    const userId = overrides.id ?? "actor-1";
+    const role = overrides.role ?? "STUDENT";
+    const tutorId = overrides.tutorId ?? null;
+    const tutorAccessRevoked = overrides.tutorAccessRevoked ?? false;
+    const tutorStatus = overrides.tutorStatus ?? (tutorId ? "ACTIVE" : null);
+    const tuteeMember = overrides.tuteeMember ?? false;
+    const schoolDeparture = overrides.schoolDeparture ?? null;
+
+    const userRow = {
+      id: userId,
+      role,
+      name: "Action User",
+      username: "actionuser",
+      tutorId,
+      tutorAccessRevoked,
+      crewStatus: role === "CREW" ? "ACTIVE" : null,
+      canTranslate: false,
+      sessionVersion: 0,
+      suspendedAt: null,
+      mergedIntoId: null,
+      recoveryVoidedAt: null,
+      historyAccessRevision: 0,
+      mustChangePassword: false,
+      emailVerifiedAt: new Date("2026-09-01T00:00:00Z"),
+      tuteeMember,
+      schoolDeparture,
+    };
+
+    const deleteMany = vi.fn(async () => ({ count: 1 }));
+    const create = vi.fn(async () => ({
+      id: "ticket-created-1",
+      readyAt: new Date("2026-09-01T00:00:10Z"),
+      expiresAt: new Date("2026-09-01T00:30:00Z"),
+    }));
+
+    const db = {
+      user: {
+        findUnique: vi.fn(async () => userRow),
+      },
+      tutor: {
+        findUnique: vi.fn(async () =>
+          tutorStatus ? { status: tutorStatus } : null,
+        ),
+      },
+      studentActionConfirmation: {
+        deleteMany,
+        create,
+      },
+      auditLog: {
+        create: vi.fn(async () => ({ id: "audit-1" })),
+      },
+      $queryRaw: vi.fn(async () => []),
+      $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) =>
+        fn(db),
+      ),
+    };
+
+    const caller = createCallerFactory(mountedRouter)({
+      db: db as never,
+      headers: new Headers(),
+      session: {
+        user: { id: userId },
+        role,
+        tutorId: role === "VIEWER" || tutorAccessRevoked ? null : tutorId,
+        expires: "2099-01-01",
+      },
+    });
+
+    return { caller, db, create, deleteMany };
+  }
+
+  it.each([
+    {
+      label: "confirmed SchoolDeparture student",
+      overrides: {
+        id: "departed-student",
+        role: "STUDENT" as const,
+        tuteeMember: true,
+        schoolDeparture: {
+          reason: "GRADUATED",
+          observerRevoked: false,
+          tutorDerived: false,
+        },
+      },
+      actions: ["RECALL", "ABORT", "POLICY", "SCHEDULE", "ASSIGN"] as const,
+    },
+    {
+      label: "VIEWER",
+      overrides: {
+        id: "viewer-actor",
+        role: "VIEWER" as const,
+        tuteeMember: false,
+      },
+      actions: ["RECALL", "ABORT", "POLICY", "SCHEDULE", "ASSIGN"] as const,
+    },
+  ])(
+    "blocks $label from prepareAction and cancelAction without creating or deleting tickets",
+    async ({ overrides, actions }) => {
+      const { caller, create, deleteMany } = makeActionCaller(overrides);
+      for (const action of actions) {
+        await expect(
+          caller.studentWorkflow.prepareAction({ action, target: "target-1" }),
+        ).rejects.toMatchObject({ code: "FORBIDDEN" });
+      }
+      await expect(
+        caller.studentWorkflow.cancelAction({ ticket: "ticket-1" }),
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+      expect(create).not.toHaveBeenCalled();
+      expect(deleteMany).not.toHaveBeenCalled();
+    },
+  );
+
+  it("blocks REVOKED_TUTOR (without tuteeMember) from tutor, tutee, staff, and tutor-policy prepareAction calls", async () => {
+    const { caller, create } = makeActionCaller({
+      id: "revoked-tutor",
+      role: "TUTOR",
+      tutorId: "tutor-revoked",
+      tutorAccessRevoked: true,
+      tutorStatus: "ACTIVE",
+      tuteeMember: false,
+    });
+
+    for (const [action, target] of [
+      ["SCHEDULE", "pairing-1"],
+      ["RECALL", "survey-1"],
+      ["ABORT", "survey-1"],
+      ["SURVEY_ABORT", "survey-1"],
+      ["SUBJECT_DROP", "survey-1"],
+      ["SUBJECT_REOPEN", "survey-1"],
+      ["ASSIGN", "survey-1"],
+      ["APPROVE", "review-1"],
+      ["DENY", "review-1"],
+      ["SIGNUP_EDIT", "survey-1"],
+      ["SIGNUP_UNASSIGN", "survey-1"],
+      ["SIGNUP_APPEAL", "appeal-1"],
+      ["POLICY", "tutor-policy:rev-1"],
+    ] as const) {
+      await expect(
+        caller.studentWorkflow.prepareAction({ action, target }),
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    }
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("blocks non-staff from staff actions and allows legitimate staff, active tutor, and tutee callers", async () => {
+    const student = makeActionCaller({
+      id: "active-tutee",
+      role: "STUDENT",
+      tuteeMember: true,
+    });
+    await expect(
+      student.caller.studentWorkflow.prepareAction({
+        action: "ASSIGN",
+        target: "survey-1",
+      }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(
+      student.caller.studentWorkflow.prepareAction({
+        action: "SCHEDULE",
+        target: "pairing-1",
+      }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(
+      student.caller.studentWorkflow.prepareAction({
+        action: "RECALL",
+        target: "survey-1",
+      }),
+    ).resolves.toMatchObject({ id: "ticket-created-1" });
+    await expect(
+      student.caller.studentWorkflow.cancelAction({ ticket: "ticket-created-1" }),
+    ).resolves.toEqual({ count: 1 });
+
+    const activeTutor = makeActionCaller({
+      id: "active-tutor",
+      role: "TUTOR",
+      tutorId: "tutor-active",
+      tutorStatus: "ACTIVE",
+      tuteeMember: false,
+    });
+    await expect(
+      activeTutor.caller.studentWorkflow.prepareAction({
+        action: "SCHEDULE",
+        target: "pairing-1",
+      }),
+    ).resolves.toMatchObject({ id: "ticket-created-1" });
+    await expect(
+      activeTutor.caller.studentWorkflow.prepareAction({
+        action: "POLICY",
+        target: "tutor-policy:rev-1",
+      }),
+    ).resolves.toMatchObject({ id: "ticket-created-1" });
+
+    const admin = makeActionCaller({
+      id: "active-admin",
+      role: "ADMIN",
+      tuteeMember: false,
+    });
+    await expect(
+      admin.caller.studentWorkflow.prepareAction({
+        action: "ASSIGN",
+        target: "survey-1",
+      }),
+    ).resolves.toMatchObject({ id: "ticket-created-1" });
+  });
+});

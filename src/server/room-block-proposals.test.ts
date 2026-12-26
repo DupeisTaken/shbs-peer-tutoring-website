@@ -318,6 +318,31 @@ describe("validateRoomBlockProposal", () => {
       ),
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
 
+    // Retired (inactive) time slot -> BAD_REQUEST
+    const slotRetired: SlotMock = {
+      id: "slot-retired",
+      active: false,
+      dayOfWeek: 3,
+      startMin: 900,
+      endMin: 960,
+    };
+    for (const restrictToAllowedSlots of [true, false]) {
+      await expect(
+        validateRoomBlockProposal(
+          makeTx({ slots: [slotMon, slotRetired] }).db,
+          "admin.updateRoomAvailability",
+          {
+            roomId: "room-1",
+            restrictToAllowedSlots,
+            allowedSlotIds: ["slot-mon", "slot-retired"],
+          },
+        ),
+      ).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+        message: "One or more selected time slots are no longer active.",
+      });
+    }
+
     // Active pairing outside allowed slot -> CONFLICT
     await expect(
       validateRoomBlockProposal(

@@ -106,7 +106,7 @@ function expiredFixture(failAudit = false) {
       count: async () => Number(current.linked),
       deleteMany: async () => { order.push("release-roster"); current.linked = false; return { count: 1 }; } },
     sessionPlan: { findMany: async () => [] },
-    term: { findFirst: async () => ({ id: "term" }), findMany: async () => [{ id: "term" }], findUniqueOrThrow: async () => ({ id: "term", active: true }) },
+    term: { findFirst: async () => ({ id: "term" }), findMany: async () => [{ id: "term" }], findUnique: async () => ({ id: "term", active: true }), findUniqueOrThrow: async () => ({ id: "term", active: true }) },
     studentProfileOwnership: { findUnique: async () => null },
     historyRowOwnership: { findUnique: async () => null }, personCombineReceipt: { findMany: async () => [] },
     user: { findMany: async () => [], findUnique: async () => null }, notification: { createMany: async () => { order.push("notice-before-detach"); return { count: 0 }; } },

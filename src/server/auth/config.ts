@@ -61,6 +61,15 @@ declare module "next-auth" {
     /** Server-owned generations; client input never updates these values. */
     sessionVersion?: number;
     historyAccessRevision?: number;
+    /** Live access-boundary state projected from PostgreSQL on every request. */
+    suspended?: boolean;
+    departed?: boolean;
+    observerRevoked?: boolean;
+    crewStatus?: string | null;
+    canTranslate?: boolean;
+    tuteeMember?: boolean;
+    mustChangePassword?: boolean;
+    emailVerified?: boolean;
   }
 }
 
@@ -73,6 +82,14 @@ declare module "next-auth/jwt" {
     authTime?: number;
     role: Role;
     tutorId: string | null;
+    suspended?: boolean;
+    departed?: boolean;
+    observerRevoked?: boolean;
+    crewStatus?: string | null;
+    canTranslate?: boolean;
+    tuteeMember?: boolean;
+    mustChangePassword?: boolean;
+    emailVerified?: boolean;
   }
 }
 
@@ -143,7 +160,7 @@ export const authConfig = {
         return true;
       return !!auth?.user;
     },
-    /** Expose role + tutorId (decoded from the JWT) on the session. Pure — no DB access. */
+    /** Expose role + tutorId + live access-boundary state (decoded from the JWT) on the session. Pure — no DB access. */
     session({ session, token }) {
       session.user.id = token.sub ?? session.user.id;
       if (typeof token.email === "string") session.user.email = token.email;
@@ -151,6 +168,35 @@ export const authConfig = {
       session.tutorId = token.tutorId;
       session.sessionVersion = token.sessionVersion;
       session.historyAccessRevision = token.historyAccessRevision ?? 0;
+      const hasAccessBoundary =
+        token.suspended !== undefined ||
+        token.departed !== undefined ||
+        token.observerRevoked !== undefined ||
+        token.crewStatus !== undefined ||
+        token.canTranslate !== undefined ||
+        token.tuteeMember !== undefined ||
+        token.mustChangePassword !== undefined ||
+        token.emailVerified !== undefined;
+      if (hasAccessBoundary) {
+        session.suspended = Boolean(token.suspended);
+        session.departed = Boolean(token.departed);
+        session.observerRevoked = Boolean(token.observerRevoked);
+        session.crewStatus =
+          typeof token.crewStatus === "string" ? token.crewStatus : null;
+        session.canTranslate = Boolean(token.canTranslate);
+        session.tuteeMember = Boolean(token.tuteeMember);
+        session.mustChangePassword = Boolean(token.mustChangePassword);
+        session.emailVerified = Boolean(token.emailVerified);
+      } else {
+        delete session.suspended;
+        delete session.departed;
+        delete session.observerRevoked;
+        delete session.crewStatus;
+        delete session.canTranslate;
+        delete session.tuteeMember;
+        delete session.mustChangePassword;
+        delete session.emailVerified;
+      }
       return session;
     },
   },

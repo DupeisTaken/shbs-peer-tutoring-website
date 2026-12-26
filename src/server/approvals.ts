@@ -50,6 +50,7 @@ import {
 } from "./transactions";
 import { announcementCandidates } from "./announcement-recipients";
 import { lockUsernameNamespace } from "./auth/username-namespace";
+import { retryUsernameSnapshot } from "./auth/username-snapshot";
 import { DEFAULT_FEATURES } from "./program/features";
 import {
   PERIOD_END_DATE_BEFORE_START_MESSAGE,
@@ -106,6 +107,15 @@ import {
 export class ApprovalQueued extends Error {
   constructor(public readonly approvalId: string) {
     super("Submitted for admin approval. No live changes have been applied.");
+  }
+}
+
+/** Wrapper that shields deliberate domain TRPCErrors (e.g., CONFLICT from
+ * interviewManagement.complete) from retryUsernameSnapshot's cause walk. */
+class NonRetryableProposalError extends Error {
+  constructor(readonly error: TRPCError) {
+    super(error.message);
+    this.name = "NonRetryableProposalError";
   }
 }
 
@@ -2884,18 +2894,196 @@ export async function proposalTargets(
       orderBy: [{ programOrder: "asc" }, { name: "asc" }, { id: "asc" }],
       select: { id: true, name: true, programOrder: true },
     });
-  if (
-    operation === "admin.updateRoom" &&
-    typeof fields.id === "string" &&
-    typeof fields.expectedName === "string"
-  ) {
+  if (operation === "admin.createTutor") {
+    const graduated = fields.academicallyGraduated === true;
+    const gradeLevel =
+      typeof fields.gradeLevel === "number" ? fields.gradeLevel : null;
+    if (graduated && gradeLevel != null) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: "Graduated cannot have a current grade.",
+      });
+    }
+    const { configuredNewNames } = await import("./program/name-fields");
+    const { assertPrimaryName, assertOfferedGrade } =
+      await import("./program/profile-policy");
+    const configured = await configuredNewNames(
+      client,
+      {
+        firstName:
+          typeof fields.firstName === "string" ? fields.firstName : undefined,
+        lastName:
+          typeof fields.lastName === "string" ? fields.lastName : undefined,
+        preferredName:
+          typeof fields.preferredName === "string"
+            ? fields.preferredName
+            : null,
+        alternativeNames:
+          typeof fields.alternativeNames === "string"
+            ? fields.alternativeNames
+            : null,
+      },
+      "TUTOR",
+      true,
+    );
+    await assertPrimaryName(
+      client,
+      `${configured.firstName ?? (typeof fields.firstName === "string" ? fields.firstName : "")} ${configured.lastName ?? (typeof fields.lastName === "string" ? fields.lastName : "")}`,
+    );
+    await assertOfferedGrade(client, gradeLevel);
+  }
+  if (operation === "admin.createTutee") {
+    const graduated = fields.academicallyGraduated === true;
+    const rawGrade =
+      typeof fields.gradeLevel === "string" ? fields.gradeLevel : null;
+    if (graduated && rawGrade != null) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: "Graduated cannot have a current grade.",
+      });
+    }
+    const { configuredNewNames, configuredLegacyIntakeName } =
+      await import("./program/name-fields");
+    const { assertPrimaryName, assertOfferedGrade } =
+      await import("./program/profile-policy");
+    const { fullPersonName } = await import("~/lib/person-name");
+    const { normalizeGrade } = await import("~/lib/academics");
+    let englishName =
+      typeof fields.englishName === "string" ? fields.englishName : "";
+    if (
+      fields.firstName !== undefined ||
+      fields.lastName !== undefined ||
+      fields.preferredName !== undefined
+    ) {
+      const names = await configuredNewNames(
+        client,
+        {
+          firstName:
+            typeof fields.firstName === "string"
+              ? fields.firstName
+              : undefined,
+          lastName:
+            typeof fields.lastName === "string" ? fields.lastName : undefined,
+          preferredName:
+            typeof fields.preferredName === "string"
+              ? fields.preferredName
+              : null,
+          alternativeNames:
+            typeof fields.alternativeNames === "string"
+              ? fields.alternativeNames
+              : null,
+        },
+        "STUDENT",
+        true,
+      );
+      englishName = fullPersonName(names);
+    } else {
+      englishName = await configuredLegacyIntakeName(
+        client,
+        englishName,
+        "STUDENT",
+      );
+    }
+    await assertPrimaryName(client, englishName);
+    await assertOfferedGrade(client, normalizeGrade(rawGrade).gradeLevel);
+  }
+  if (operation === "admin.createRoom" && typeof fields.name === "string") {
+    const { lockProgramRooms } = await import("./room-order");
+    await lockProgramRooms(client);
+    const existing = await client.room.findUnique({
+      where: { name: fields.name },
+      select: { id: true },
+    });
+    if (existing) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: "A room with this name already exists.",
+      });
+    }
+  }
+  if (operation === "admin.updateRoom" && typeof fields.id === "string") {
     const { lockProgramRooms } = await import("./room-order");
     await lockProgramRooms(client);
     const room = await client.room.findUnique({
       where: { id: fields.id },
-      select: { name: true },
+      select: { id: true, name: true },
     });
-    if (room?.name !== fields.expectedName) staleConflict();
+    if (typeof fields.expectedName === "string") {
+      if (room?.name !== fields.expectedName) {
+        staleConflict();
+      }
+    } else if (!room) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: "Room not found.",
+      });
+    }
+    if (typeof fields.name === "string" && fields.name !== room.name) {
+      const duplicate = await client.room.findUnique({
+        where: { name: fields.name },
+        select: { id: true },
+      });
+      if (duplicate && duplicate.id !== room.id) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: "A room with this name already exists.",
+        });
+      }
+    }
+  }
+  if (operation === "admin.deleteRoom" && typeof fields.id === "string") {
+    const { lockProgramRooms } = await import("./room-order");
+    await lockProgramRooms(client);
+    const room = await client.room.findUnique({
+      where: { id: fields.id },
+      select: { id: true },
+    });
+    if (!room) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: "Room not found.",
+      });
+    }
+    if (
+      typeof client.pairing?.count === "function" &&
+      typeof client.session?.count === "function" &&
+      typeof client.patrolObservation?.count === "function" &&
+      typeof client.sessionPlanCohort?.count === "function" &&
+      typeof client.sessionPlanningOffer?.count === "function" &&
+      typeof client.sessionPlanningSuggestion?.count === "function"
+    ) {
+      const { lockSessionPlanning } = await import("./session-planning");
+      await lockSessionPlanning(client);
+      const [
+        used,
+        actual,
+        patrolObservations,
+        plannedCohorts,
+        planningOffers,
+        planningSuggestions,
+      ] = await Promise.all([
+        client.pairing.count({ where: { roomId: fields.id } }),
+        client.session.count({ where: { actualRoomId: fields.id } }),
+        client.patrolObservation.count({ where: { roomId: fields.id } }),
+        client.sessionPlanCohort.count({ where: { roomId: fields.id } }),
+        client.sessionPlanningOffer.count({ where: { roomId: fields.id } }),
+        client.sessionPlanningSuggestion.count({ where: { roomId: fields.id } }),
+      ]);
+      if (
+        used > 0 ||
+        actual > 0 ||
+        patrolObservations > 0 ||
+        plannedCohorts > 0 ||
+        planningOffers > 0 ||
+        planningSuggestions > 0
+      ) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            "Room is in use by a pairing, dated session plan, patrol observation, or retained attendance record.",
+        });
+      }
+    }
   }
   if (
     operation === "admin.updateRoomUnavailability" &&
@@ -3771,9 +3959,11 @@ export async function queueProposal(
   const requiresRepeatableRead =
     operation === "recovery.restoreCheckpoint" ||
     operation === "recovery.voidAdmission";
-  return inTransaction(
-    db,
-    async (tx) => {
+  const run = async () => {
+    try {
+      return await inTransaction(
+        db,
+        async (tx) => {
       // Enforce canonical lock ordering before reading actor or acquiring domain/proposal locks:
       // [attendance-schedule] -> [program:period / next-recruitment] -> username-namespace ->
       // [setting / leadership / account-profile:* barriers] -> sorted User row locks -> domain/proposal locks.
@@ -4335,9 +4525,26 @@ export async function queueProposal(
         })),
       });
       return request;
-    },
-    requiresRepeatableRead ? { isolationLevel: "RepeatableRead" } : undefined,
-  );
+        },
+        requiresRepeatableRead
+          ? { isolationLevel: "RepeatableRead" }
+          : undefined,
+      );
+    } catch (error) {
+      if (error instanceof TRPCError && error.code !== "INTERNAL_SERVER_ERROR") {
+        throw new NonRetryableProposalError(error);
+      }
+      throw error;
+    }
+  };
+  try {
+    return await (databaseScope.getStore()
+      ? run()
+      : retryUsernameSnapshot(run));
+  } catch (error) {
+    if (error instanceof NonRetryableProposalError) throw error.error;
+    throw error;
+  }
 }
 
 /** Queue a pre-locked review proposal (`admin.decideAppeal` or `translationReview.decide`)

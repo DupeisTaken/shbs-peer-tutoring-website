@@ -67,6 +67,7 @@ describe("notificationsForModelMutation auth-revoke filtering", () => {
       { role: "ADMIN" },
       { tutorId: "tutor-1" },
       { tutorAccessRevoked: true },
+      { tuteeMember: false },
       { crewStatus: "INACTIVE" },
       { canTranslate: true },
       { sessionVersion: { increment: 1 } },
@@ -75,7 +76,6 @@ describe("notificationsForModelMutation auth-revoke filtering", () => {
       { sessionRevokedAt: new Date("2026-10-26T08:00:00Z") },
       { suspendedAt: new Date("2026-10-26T08:00:00Z") },
       { suspendedAt: null },
-      { mergedIntoId: "user-2" },
       { recoveryVoidedAt: new Date("2026-10-26T08:00:00Z") },
       { historyAccessRevision: { increment: 1 } },
       { passwordHash: "$2b$10$newhash" },
@@ -95,6 +95,20 @@ describe("notificationsForModelMutation auth-revoke filtering", () => {
         { channel: "shbs_auth_revoke", payload: "user-7" },
       ]);
     }
+
+    // Retiring a user into mergedIntoId also revokes the surviving account whose
+    // sessionVersion & historyAccessRevision are bumped by PostgreSQL triggers.
+    expect(
+      notificationsForModelMutation("user", "update", [
+        { where: { id: "user-7" }, data: { mergedIntoId: "user-2" } },
+      ]),
+    ).toEqual([
+      { channel: "shbs_workers", payload: "session_planning" },
+      { channel: "shbs_workers", payload: "scheduled_refresh" },
+      { channel: "shbs_workers", payload: "notifications" },
+      { channel: "shbs_auth_revoke", payload: "user-7" },
+      { channel: "shbs_auth_revoke", payload: "user-2" },
+    ]);
   });
 
   it("checks upsert.update, fails safe on missing/non-plain data, and keeps delete + other revoke models", () => {

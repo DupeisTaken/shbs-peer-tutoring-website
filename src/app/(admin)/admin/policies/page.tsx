@@ -14,7 +14,7 @@ import {
   useFormValidation,
 } from "~/app/_components/ui/form-validation";
 import { StatusToast } from "~/app/_components/ui/top-toast";
-import { useFormatter, useTranslations } from "next-intl";
+import { useFormatter, useLocale, useTranslations } from "next-intl";
 import {
   useCallback,
   useEffect,
@@ -477,7 +477,7 @@ function VersionHistory({ archives }: { archives: ArchiveDoc[] }) {
                   </span>
                   <button
                     type="button"
-                    className="link text-xs"
+                    className="link inline-flex min-h-11 shrink-0 items-center text-xs lg:min-h-8"
                     onClick={() => setViewing(a)}
                   >
                     {t("admin.policies.viewArchived")}
@@ -530,6 +530,7 @@ function PolicyCard({
   onRememberLocale: (locale: string) => void;
 }) {
   const t = useTranslations();
+  const uiLocale = useLocale();
   const editableSlug = isPolicySlug(slug) ? slug : null;
   const review = useActionReview();
   const [deleteRefreshFailed, setDeleteRefreshFailed] = useState(false);
@@ -637,25 +638,21 @@ function PolicyCard({
   ];
   const notAdded = codes.filter((c) => !available.includes(c));
 
-  const [active, setActive] = useState<string>(
-    () =>
-      rememberedLocale ??
-      (byLocale.has(DEFAULT_LOCALE)
+  const preferredLocale =
+    rememberedLocale ??
+    (byLocale.has(uiLocale)
+      ? uiLocale
+      : byLocale.has(DEFAULT_LOCALE)
         ? DEFAULT_LOCALE
-        : (existing.find((locale) => byLocale.has(locale)) ?? DEFAULT_LOCALE)),
-  );
+        : (existing.find((locale) => byLocale.has(locale)) ?? DEFAULT_LOCALE));
+
+  const [active, setActive] = useState<string>(() => preferredLocale);
   const [previousRememberedLocale, setPreviousRememberedLocale] =
     useState(rememberedLocale);
   if (previousRememberedLocale !== rememberedLocale) {
     setPreviousRememberedLocale(rememberedLocale);
     // A changed/restored navigation scope selects only its own remembered locale.
-    setActive(
-      rememberedLocale ??
-        (byLocale.has(DEFAULT_LOCALE)
-          ? DEFAULT_LOCALE
-          : (existing.find((locale) => byLocale.has(locale)) ??
-            DEFAULT_LOCALE)),
-    );
+    setActive(preferredLocale);
   }
   const [visited, setVisited] = useState<string[]>([]);
   const [busyLocales, setBusyLocales] = useState<ReadonlySet<string>>(
@@ -681,8 +678,10 @@ function PolicyCard({
     // A newly added language owns an unsaved form; do not reopen it on return.
     if (existing.includes(locale)) onRememberLocale(locale);
   };
-  // English title is the friendliest label for the group header.
+  const effectiveActive = available.includes(active) ? active : DEFAULT_LOCALE;
   const heading =
+    byLocale.get(effectiveActive)?.title ??
+    byLocale.get(uiLocale)?.title ??
     byLocale.get(DEFAULT_LOCALE)?.title ??
     byLocale.values().next().value?.title ??
     (slug === "tutee-policy"
@@ -690,8 +689,6 @@ function PolicyCard({
       : slug === "tutor-policy"
         ? t("admin.policies.tutorTitle")
         : slug);
-
-  const effectiveActive = available.includes(active) ? active : DEFAULT_LOCALE;
   const isDraft = !byLocale.has(effectiveActive);
   const deleteConflict =
     deleteConflictLocale === effectiveActive &&
@@ -777,7 +774,7 @@ function PolicyCard({
         <div>
           {isDraft ? (
             <button
-              className="link text-xs"
+              className="link inline-flex min-h-11 items-center text-xs lg:min-h-8"
               disabled={busyLocales.has(effectiveActive)}
               onClick={() => {
                 setDrafts((d) => d.filter((x) => x !== effectiveActive));
@@ -791,7 +788,7 @@ function PolicyCard({
             </button>
           ) : (
             <button
-              className="link-danger text-xs"
+              className="link-danger inline-flex min-h-11 items-center text-xs lg:min-h-8"
               disabled={
                 del.isPending ||
                 review.busy ||

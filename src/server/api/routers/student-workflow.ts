@@ -23,6 +23,7 @@ import {
 } from "../trpc";
 import {
   actionNames,
+  type StudentAction,
   prepareStudentAction,
   cancelStudentAction,
   consumeStudentAction,
@@ -74,6 +75,25 @@ import {
 const id = z.string().min(1).max(128);
 const ticket = z.string().min(1).max(128);
 const reason = z.string().trim().min(1).max(2000);
+
+const STAFF_WORKFLOW_ACTIONS = new Set<StudentAction>([
+  "ASSIGN",
+  "APPROVE",
+  "DENY",
+  "SIGNUP_EDIT",
+  "SIGNUP_UNASSIGN",
+  "SIGNUP_APPEAL",
+]);
+
+const TUTEE_WORKFLOW_ACTIONS = new Set<StudentAction>([
+  "RECALL",
+  "ABORT",
+  "SURVEY_ABORT",
+  "SUBJECT_DROP",
+  "SUBJECT_REOPEN",
+]);
+
+const STAFF_WORKFLOW_ROLES = new Set(["HEAD", "ADMIN", "COORDINATOR"]);
 
 export const studentWorkflowRouter = createTRPCRouter({
   signupRestriction: protectedProcedure
@@ -180,7 +200,63 @@ export const studentWorkflowRouter = createTRPCRouter({
         target: z.string().min(1).max(300),
       }),
     )
-    .mutation(({ ctx, input }) => {
+    .mutation(async ({ ctx, input }) => {
+      if (ctx.portalAccess.departed) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            "School departure is confirmed. Ask Admin or Head to review your return.",
+        });
+      }
+      if (!ctx.portalAccess.canParticipate || ctx.session.role === "VIEWER") {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "This account cannot perform this action.",
+        });
+      }
+      if (STAFF_WORKFLOW_ACTIONS.has(input.action)) {
+        if (!STAFF_WORKFLOW_ROLES.has(ctx.session.role)) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: "Admin access required.",
+          });
+        }
+      } else if (input.action === "SCHEDULE") {
+        if (!ctx.session.tutorId) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: "This action requires an active tutor account.",
+          });
+        }
+        const tutor = await ctx.db.tutor.findUnique({
+          where: { id: ctx.session.tutorId },
+          select: { status: true },
+        });
+        if (tutor?.status !== "ACTIVE") {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: "This action requires an active tutor account.",
+          });
+        }
+      } else if (input.action === "POLICY") {
+        if (input.target.startsWith("tutor-policy:") && !ctx.session.tutorId) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: "This action requires a tutor account.",
+          });
+        }
+      } else if (TUTEE_WORKFLOW_ACTIONS.has(input.action)) {
+        const actor = await ctx.db.user.findUnique({
+          where: { id: ctx.session.user.id },
+          select: { tuteeMember: true },
+        });
+        if (!actor?.tuteeMember) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: "Accept the tutee policy before entering the tutee area.",
+          });
+        }
+      }
       surveyLimit(`actions:${ctx.session.user.id}`, 100);
       return prepareStudentAction(
         ctx.db,
@@ -191,9 +267,22 @@ export const studentWorkflowRouter = createTRPCRouter({
     }),
   cancelAction: protectedProcedure
     .input(z.object({ ticket }))
-    .mutation(({ ctx, input }) =>
-      cancelStudentAction(ctx.db, ctx.session.user.id, input.ticket),
-    ),
+    .mutation(({ ctx, input }) => {
+      if (ctx.portalAccess.departed) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            "School departure is confirmed. Ask Admin or Head to review your return.",
+        });
+      }
+      if (!ctx.portalAccess.canParticipate || ctx.session.role === "VIEWER") {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "This account cannot perform this action.",
+        });
+      }
+      return cancelStudentAction(ctx.db, ctx.session.user.id, input.ticket);
+    }),
   policyStatus: publicProcedure
     .input(z.object({ tuteeEntry: z.boolean().default(false) }).optional())
     .query(({ ctx, input }) =>

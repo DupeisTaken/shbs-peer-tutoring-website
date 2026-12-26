@@ -22,6 +22,7 @@ export const RECOVERY_JOURNAL_EXEMPT_TABLES = [
   "RecoveryDeliveryCoverage",
   "RecoveryWorkflowDraft",
   "TranslationIntentReceipt",
+  "ApprovalRequest",
   "_prisma_migrations",
   "AuditLog",
   "Notification",

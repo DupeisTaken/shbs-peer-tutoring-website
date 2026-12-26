@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import type { PrismaClient } from "../../../generated/prisma";
+import { UsernameSnapshotConflict } from "~/server/auth/username-snapshot";
 import { inTransaction } from "~/server/transactions";
 import {
   applyRecoveryCheckpoint,
   captureRecoveryCheckpoint,
+  inspectRecoveryCheckpoint,
   lockCheckpointActorAndProfiles,
   resolveCheckpointProfileLockIds,
   withAutomaticRecoveryCheckpoint,
@@ -40,7 +42,12 @@ function createCheckpointTx() {
     }),
     studentSurvey: {
       findUnique: vi.fn(async () => ({
+        id: "survey-1",
+        email: "student@example.test",
         tuteeId: null,
+        intakeTermId: "term-1",
+        payload: {},
+        currentPayload: null,
       })),
       findUniqueOrThrow: vi.fn(async () => ({
         id: "survey-1",
@@ -52,6 +59,10 @@ function createCheckpointTx() {
       })),
     },
     term: {
+      findUnique: vi.fn(async () => ({
+        id: "term-1",
+        active: true,
+      })),
       findUniqueOrThrow: vi.fn(async () => ({
         id: "term-1",
         active: true,
@@ -618,5 +629,128 @@ describe("checkpoint profile lock resolution and under-lock anti-oracle", () => 
         ),
       ).toEqual([]);
     }
+  });
+
+  it("inspectRecoveryCheckpoint throws TRPCError NOT_FOUND on missing checkpoint ID (Bug 5)", async () => {
+    const tx = {
+      $executeRawUnsafe: vi.fn(async () => 0),
+      recoveryCheckpoint: {
+        findUnique: vi.fn(async () => null),
+      },
+    } as unknown as TransactionDb;
+    const rootDb = {
+      $transaction: vi.fn(
+        async (work: (client: TransactionDb) => Promise<unknown>) => work(tx),
+      ),
+    } as unknown as PrismaClient;
+
+    await expect(
+      inspectRecoveryCheckpoint(rootDb, { checkpointId: "missing-cp" }),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  it("inspectRecoveryCheckpoint exempts ApprovalRequest from journal coverage SQL (Bug 2A)", async () => {
+    let coverageExemptParam: unknown = null;
+    const tx = {
+      $executeRawUnsafe: vi.fn(async () => 0),
+      $queryRaw: vi.fn(async (parts: TemplateStringsArray, ...values: unknown[]) => {
+        const sql = parts.join("?");
+        if (sql.includes("FROM pg_tables")) {
+          coverageExemptParam = values[0] ?? null;
+          return [];
+        }
+        if (sql.includes("session_replication_role")) {
+          return [{ mode: "origin" }];
+        }
+        if (sql.includes("pg_trigger")) {
+          return [{ complete: true }];
+        }
+        return [];
+      }),
+      recoveryCheckpoint: {
+        findUnique: vi.fn(async () => ({
+          id: "cp-1",
+          actionId: "act-1",
+          schemaVersion: 0,
+          adapter: "CARD",
+          adapterVersion: 1,
+          sourceEntity: "DisciplinaryCard",
+          sourceId: "card-1",
+          capturedById: "admin-1",
+          captureTransactionId: "tx-1",
+          scope: [],
+          createdAt: new Date("2026-10-01T00:00:00Z"),
+          action: {
+            id: "act-1",
+            kind: "DOMAIN_CHECKPOINT",
+            before: { unsupportedSnapshot: true },
+          },
+        })),
+      },
+      recoveryEvent: { findMany: vi.fn(async () => []) },
+      recoveryChange: { findMany: vi.fn(async () => []) },
+      recoveryTrackedEntity: { findMany: vi.fn(async () => []) },
+      recoveryReceipt: { findUnique: vi.fn(async () => null) },
+      recoveryDeliveryCoverage: { findMany: vi.fn(async () => []) },
+    } as unknown as TransactionDb;
+    const rootDb = {
+      $transaction: vi.fn(
+        async (work: (client: TransactionDb) => Promise<unknown>) => work(tx),
+      ),
+    } as unknown as PrismaClient;
+
+    await inspectRecoveryCheckpoint(rootDb, { checkpointId: "cp-1" });
+    expect(coverageExemptParam).toContain("ApprovalRequest");
+  });
+
+  it("applyRecoveryCheckpoint retries UsernameSnapshotConflict before surfacing NOT_FOUND/success (Bug 4)", async () => {
+    let attempts = 0;
+    const tx = {
+      $executeRaw: vi.fn(async (parts: TemplateStringsArray) => {
+        const sql = parts.join("?");
+        if (sql.includes('"UsernameNamespaceGuard"')) {
+          attempts += 1;
+          if (attempts === 1) {
+            throw new UsernameSnapshotConflict(new Error("40001"));
+          }
+        }
+        return 1;
+      }),
+      $queryRaw: vi.fn(async () => []),
+      recoveryCheckpoint: {
+        findUnique: vi.fn(async () => null),
+      },
+      user: {
+        findUnique: vi.fn(async () => ({
+          id: "admin-1",
+          name: "Admin",
+          username: "admin",
+          role: "HEAD",
+          suspendedAt: null,
+          mergedIntoId: null,
+          recoveryVoidedAt: null,
+        })),
+      },
+    } as unknown as TransactionDb;
+    const txSpy = vi.fn(
+      async (work: (client: TransactionDb) => Promise<unknown>) => work(tx),
+    );
+    const rootDb = {
+      $transaction: txSpy,
+    } as unknown as PrismaClient;
+
+    await expect(
+      applyRecoveryCheckpoint(
+        rootDb,
+        {
+          checkpointId: "missing-cp",
+          expectedFingerprint: "a".repeat(64),
+          clientKey: "11111111-1111-4111-8111-111111111111",
+          reason: "Retry username snapshot conflict",
+        },
+        { id: "admin-1" },
+      ),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(txSpy).toHaveBeenCalledTimes(2);
   });
 });

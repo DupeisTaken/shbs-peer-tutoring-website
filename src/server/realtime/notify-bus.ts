@@ -417,6 +417,7 @@ async function connectListener(connectionString: string): Promise<void> {
       await client.end().catch(() => undefined);
       return;
     }
+    // Issue one batched LISTEN statement (zero concurrent client.query() overlap, 1 RTT).
     await client.query(
       ALL_CHANNELS.map((channel) => `LISTEN ${channel}`).join("; "),
     );

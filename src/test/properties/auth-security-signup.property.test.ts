@@ -1275,6 +1275,10 @@ describe("Cluster 3: Password contract, timing-safe equality, scrypt & confirmat
             "STUDENT",
             "VIEWER",
           ),
+          hasTutor: fc.boolean(),
+          tutorAccessRevoked: fc.boolean(),
+          tutorStatus: fc.constantFrom("ACTIVE", "OPTED_OUT", "ARCHIVED", null),
+          tuteeMember: fc.boolean(),
           departureReason: fc.constantFrom(
             null,
             "GRADUATED",
@@ -1294,6 +1298,10 @@ describe("Cluster 3: Password contract, timing-safe equality, scrypt & confirmat
                   ? new Date("2026-01-01T00:00:00Z")
                   : null,
                 role: s.role,
+                tutorId: s.hasTutor ? "tutor-1" : null,
+                tutorAccessRevoked: s.tutorAccessRevoked,
+                tutor: s.tutorStatus ? { status: s.tutorStatus } : null,
+                tuteeMember: s.tuteeMember,
                 schoolDeparture:
                   s.departureReason === null
                     ? null
@@ -1326,12 +1334,16 @@ describe("Cluster 3: Password contract, timing-safe equality, scrypt & confirmat
             (s.tokenSessionVersion === undefined ||
               s.sessionVersion === s.tokenSessionVersion) &&
             s.historyAccessRevision === expectedHist;
+          const schedulingParticipant =
+            (s.hasTutor && !s.tutorAccessRevoked && s.tutorStatus === "ACTIVE") ||
+            s.tuteeMember;
           const eligible =
             !s.suspended &&
             !s.mustChangePassword &&
             s.emailVerified &&
             s.role !== "VIEWER" &&
-            s.departureReason === null;
+            s.departureReason === null &&
+            schedulingParticipant;
 
           const expected = !alive ? "unauthorized" : eligible ? "ok" : "forbidden";
           expect(actual).toBe(expected);

@@ -2,7 +2,6 @@
 
 import { AuthError, CredentialsSignin } from "next-auth";
 import { cookies, headers } from "next/headers";
-import { getTranslations } from "next-intl/server";
 
 import { db } from "~/server/db";
 import { signIn } from "~/server/auth";
@@ -92,13 +91,24 @@ function recordTwoFactorSendSuccess(userId: string): void {
   });
 }
 
+export type SignInAuthErrorKey =
+  | "invalidCredentials"
+  | "tooManyAttempts"
+  | "twoFactor.expired"
+  | "twoFactor.invalid"
+  | "twoFactor.unavailable"
+  | "twoFactor.resendLimitReached"
+  | "twoFactor.resendCooldownError";
+
+export type SignInAuthNoticeKey = "twoFactor.resent";
+
 export type SignInState =
-  | { step: "password"; error?: string }
+  | { step: "password"; errorKey?: SignInAuthErrorKey }
   | {
       step: "code";
       email: string;
-      error?: string;
-      notice?: string;
+      errorKey?: SignInAuthErrorKey;
+      noticeKey?: SignInAuthNoticeKey;
       resendsRemaining?: number;
       resendCooldownSeconds?: number;
       resendToken?: number;
@@ -139,14 +149,6 @@ async function runSignInAction(
   prevState: SignInState,
   formData: FormData,
 ): Promise<SignInState> {
-  // Load auth translations lazily so successful logins skip i18n message resolution on POST.
-  let cachedT: Awaited<ReturnType<typeof getTranslations<"auth">>> | undefined;
-  const authError = async (
-    key: Parameters<Awaited<ReturnType<typeof getTranslations<"auth">>>>[0],
-  ) => {
-    cachedT ??= await getTranslations("auth");
-    return cachedT(key);
-  };
   const step = formData.get("step");
   // Hidden fields are untrusted: validate again at the server-action boundary.
   const redirectTo = returnDestination(formData.get("callbackUrl"));
@@ -160,7 +162,7 @@ async function runSignInAction(
       await clearPendingTwoFactorCookie();
       return {
         step: "password",
-        error: await authError("twoFactor.expired"),
+        errorKey: "twoFactor.expired",
       };
     }
 
@@ -173,7 +175,7 @@ async function runSignInAction(
       return {
         step: "code",
         email: prevEmail,
-        error: await authError("twoFactor.resendLimitReached"),
+        errorKey: "twoFactor.resendLimitReached",
         resendsRemaining: 0,
       };
     }
@@ -184,14 +186,14 @@ async function runSignInAction(
       await clearPendingTwoFactorCookie();
       return {
         step: "password",
-        error: await authError("twoFactor.unavailable"),
+        errorKey: "twoFactor.unavailable",
       };
     }
     if (!isEmailDeliveryAvailable("SECURITY")) {
       return {
         step: "code",
         email: prevEmail,
-        error: await authError("twoFactor.unavailable"),
+        errorKey: "twoFactor.unavailable",
         resendsRemaining,
       };
     }
@@ -202,7 +204,7 @@ async function runSignInAction(
         return {
           step: "code",
           email: prevEmail,
-          error: await authError("twoFactor.resendCooldownError"),
+          errorKey: "twoFactor.resendCooldownError",
           resendsRemaining,
           resendCooldownSeconds: Math.max(
             1,
@@ -214,7 +216,7 @@ async function runSignInAction(
       return {
         step: "code",
         email: prevEmail,
-        error: await authError("tooManyAttempts"),
+        errorKey: "tooManyAttempts",
         resendsRemaining,
       };
     }
@@ -252,7 +254,7 @@ async function runSignInAction(
       return {
         step: "code",
         email: maskEmail(email),
-        notice: await authError("twoFactor.resent"),
+        noticeKey: "twoFactor.resent",
         resendsRemaining: Math.max(
           0,
           PENDING_2FA_MAX_RESENDS - nextResendCount,
@@ -265,12 +267,12 @@ async function runSignInAction(
       if (error instanceof LoginTwoFactorExpiredError) {
         return {
           step: "password",
-          error: await authError("twoFactor.expired"),
+          errorKey: "twoFactor.expired",
         };
       }
       return {
         step: "password",
-        error: await authError("twoFactor.unavailable"),
+        errorKey: "twoFactor.unavailable",
       };
     }
   }
@@ -284,7 +286,7 @@ async function runSignInAction(
       await clearPendingTwoFactorCookie();
       return {
         step: "password",
-        error: await authError("twoFactor.expired"),
+        errorKey: "twoFactor.expired",
       };
     }
 
@@ -305,7 +307,7 @@ async function runSignInAction(
         return {
           step: "code",
           email,
-          error: await authError("tooManyAttempts"),
+          errorKey: "tooManyAttempts",
           resendsRemaining,
         };
       }
@@ -313,7 +315,7 @@ async function runSignInAction(
         return {
           step: "code",
           email,
-          error: await authError("twoFactor.invalid"),
+          errorKey: "twoFactor.invalid",
           resendsRemaining,
         };
       }
@@ -329,7 +331,7 @@ async function runSignInAction(
   const identifier = typeof identifierRaw === "string" ? identifierRaw : "";
   const password = typeof passwordRaw === "string" ? passwordRaw : "";
   if (identifier.length > SIGNIN_IDENTIFIER_MAX_LENGTH) {
-    return { step: "password", error: await authError("invalidCredentials") };
+    return { step: "password", errorKey: "invalidCredentials" };
   }
   const normalizedIdentifier = identifier.trim().toLowerCase();
   const ip = await clientIp();
@@ -354,7 +356,7 @@ async function runSignInAction(
       windowMs: SIGNIN_WINDOW_MS,
     }).ok;
   if (preThrottleBlocked) {
-    return { step: "password", error: await authError("tooManyAttempts") };
+    return { step: "password", errorKey: "tooManyAttempts" };
   }
 
   const features = await getFeatures(db);
@@ -369,28 +371,26 @@ async function runSignInAction(
       if (!verified.ok) {
         return {
           step: "password",
-          error: await authError(
+          errorKey:
             verified.reason === "rate_limited"
               ? "tooManyAttempts"
               : "invalidCredentials",
-          ),
         };
       }
       if (!isEmailDeliveryAvailable("SECURITY")) {
         return {
           step: "password",
-          error: await authError("twoFactor.unavailable"),
+          errorKey: "twoFactor.unavailable",
         };
       }
       const allowance = checkTwoFactorSendAllowance(verified.user.id, ip);
       if (!allowance.ok) {
         return {
           step: "password",
-          error: await authError(
+          errorKey:
             allowance.reason === "cooldown"
               ? "twoFactor.resendCooldownError"
               : "tooManyAttempts",
-          ),
         };
       }
       try {
@@ -427,7 +427,7 @@ async function runSignInAction(
       } catch {
         return {
           step: "password",
-          error: await authError("twoFactor.unavailable"),
+          errorKey: "twoFactor.unavailable",
         };
       }
     }
@@ -441,12 +441,12 @@ async function runSignInAction(
     });
   } catch (error) {
     if (error instanceof CredentialsSignin && error.code === "rate_limited") {
-      return { step: "password", error: await authError("tooManyAttempts") };
+      return { step: "password", errorKey: "tooManyAttempts" };
     }
     if (error instanceof AuthError) {
       return {
         step: "password",
-        error: await authError("invalidCredentials"),
+        errorKey: "invalidCredentials",
       };
     }
     throw error; // re-throw the success redirect (NEXT_REDIRECT)

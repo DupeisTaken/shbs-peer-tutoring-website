@@ -188,6 +188,7 @@ const USER_AUTH_REVOKE_FIELDS = new Set([
   "role",
   "tutorId",
   "tutorAccessRevoked",
+  "tuteeMember",
   "crewStatus",
   "canTranslate",
   "sessionVersion",
@@ -316,6 +317,30 @@ function extractTargetUserId(modelName: string, args: unknown[]): string {
   return "*";
 }
 
+function extractMergedIntoUserId(
+  modelName: string,
+  method: string,
+  args: unknown[],
+): string | null {
+  if (modelName !== "user") return null;
+  if (
+    method !== "update" &&
+    method !== "updateMany" &&
+    method !== "updateManyAndReturn" &&
+    method !== "upsert"
+  ) {
+    return null;
+  }
+  const first = args[0];
+  if (!isPlainObject(first)) return null;
+  const payload = method === "upsert" ? first.update : first.data;
+  if (!isPlainObject(payload)) return null;
+  return typeof payload.mergedIntoId === "string" &&
+    payload.mergedIntoId.length > 0
+    ? payload.mergedIntoId
+    : null;
+}
+
 /** True if mutations on this Prisma model delegate map to any PG NOTIFY channel. */
 export function isNotifyTrackedModel(modelName: string): boolean {
   return (
@@ -364,10 +389,26 @@ export function notificationsForModelMutation(
   }
 
   if (shouldEmitAuthRevoke(modelName, method, args)) {
+    const targetUserId = extractTargetUserId(modelName, args);
     entries.push({
       channel: "shbs_auth_revoke",
-      payload: extractTargetUserId(modelName, args),
+      payload: targetUserId,
     });
+    // Retiring a user into `mergedIntoId` triggers `initialize_retired_history`
+    // -> `revoke_changed_history_sessions` in PostgreSQL, bumping the surviving
+    // user's `historyAccessRevision` and `sessionVersion` without a separate
+    // Prisma User write for the survivor.
+    const survivorUserId = extractMergedIntoUserId(modelName, method, args);
+    if (
+      survivorUserId &&
+      targetUserId !== "*" &&
+      survivorUserId !== targetUserId
+    ) {
+      entries.push({
+        channel: "shbs_auth_revoke",
+        payload: survivorUserId,
+      });
+    }
   }
 
   const i18nTag = I18N_MODEL_TAGS[modelName];

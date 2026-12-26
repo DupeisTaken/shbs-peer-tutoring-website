@@ -1265,6 +1265,35 @@ describe("4. Session view state persistence, quota safety, identity isolation & 
           expect(
             sessionIdentity({ ...base, historyAccessRevision: historyRev + 1 }),
           ).not.toBe(sessionIdentity(base));
+
+          const fullBase = {
+            ...base,
+            suspended: false,
+            departed: false,
+            observerRevoked: false,
+            crewStatus: null as string | null,
+            canTranslate: false,
+            tuteeMember: false,
+            mustChangePassword: false,
+            emailVerified: true,
+          };
+          expect(
+            sessionIdentity({ ...fullBase, user: { id: userId, name: nameB } }),
+          ).toBe(sessionIdentity(fullBase));
+          for (const patch of [
+            { suspended: true },
+            { departed: true },
+            { observerRevoked: true },
+            { crewStatus: "ACTIVE" },
+            { canTranslate: true },
+            { tuteeMember: true },
+            { mustChangePassword: true },
+            { emailVerified: false },
+          ]) {
+            expect(sessionIdentity({ ...fullBase, ...patch })).not.toBe(
+              sessionIdentity(fullBase),
+            );
+          }
         },
       ),
       { numRuns: PROP_RUNS.standard },
@@ -3649,6 +3678,7 @@ describe("11. Realtime auth-revoke filtering & school calendar accepted-version 
     "role",
     "tutorId",
     "tutorAccessRevoked",
+    "tuteeMember",
     "crewStatus",
     "canTranslate",
     "sessionVersion",
