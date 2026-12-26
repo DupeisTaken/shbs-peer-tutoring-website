@@ -6,6 +6,8 @@ export interface TestDbPoolAssignment {
   readonly workers: number;
   readonly workerUrls: Readonly<Record<string, string>>;
   readonly workerNames: Readonly<Record<string, string>>;
+  readonly leasePort?: number;
+  readonly leaseToken?: string;
 }
 
 export type TestDbPoolContext =

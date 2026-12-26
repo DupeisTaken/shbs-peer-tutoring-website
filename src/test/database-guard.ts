@@ -97,6 +97,38 @@ export interface ShippingGuardOptions {
   noDbProject?: boolean;
 }
 
+interface ActiveLeasedSlot {
+  readonly runId: string;
+  readonly slotId: number;
+}
+
+let activeLeasedSlot: ActiveLeasedSlot | null = null;
+
+/**
+ * Records the exclusively leased database clone slot for this isolated worker
+ * process (write-once per worker process so test code cannot switch slots).
+ */
+export function bindWorkerLeasedSlot(
+  pool: TestDbPoolAssignment,
+  slotId: number,
+): { workerName: string; workerUrl: string; expected: URL } {
+  const target = resolveAssignedWorkerTarget(pool, String(slotId));
+  if (
+    activeLeasedSlot !== null &&
+    (activeLeasedSlot.runId !== pool.runId || activeLeasedSlot.slotId !== slotId)
+  ) {
+    throw new Error(
+      `Worker already holds exclusive DB slot ${activeLeasedSlot.slotId} for run ${activeLeasedSlot.runId}; refusing rebind to slot ${slotId}.`,
+    );
+  }
+  activeLeasedSlot = { runId: pool.runId, slotId };
+  return target;
+}
+
+export function getBoundWorkerLeasedSlot(): ActiveLeasedSlot | null {
+  return activeLeasedSlot;
+}
+
 /**
  * Enforces `assertIsolatedTestDatabase` AND explicit ownership:
  * - Inside Vitest `integration-db` workers, fails closed if `globalSetup` did
@@ -130,10 +162,19 @@ export function assertIsolatedShippingTestDatabase(
       throw new Error(MISSING_POOL_CONTEXT_ERROR);
     }
   } else if (context !== "outside-vitest" && context.mode === "pooled") {
-    const rawPoolId =
-      options && "poolId" in options
-        ? options.poolId
-        : process.env.VITEST_POOL_ID;
+    let rawPoolId: string | undefined;
+    if (options && "poolId" in options) {
+      rawPoolId = options.poolId;
+    } else if (context.leasePort !== undefined) {
+      if (activeLeasedSlot?.runId !== context.runId) {
+        throw new Error(
+          "Pooled integration-db worker is missing an active exclusive DB slot lease.",
+        );
+      }
+      rawPoolId = String(activeLeasedSlot.slotId);
+    } else {
+      rawPoolId = process.env.VITEST_POOL_ID;
+    }
     const { expected } = resolveAssignedWorkerTarget(context, rawPoolId);
     if (
       url.protocol === expected.protocol &&

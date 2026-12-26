@@ -1007,6 +1007,122 @@ test("failed globalSetup rerun fails closed, failed teardown sets non-zero CLI e
       /simulated drop failure/,
       `expected teardown error diagnostic in output; output:\n${teardownOutput}`,
     );
+
+    // 4. Verify exclusive TCP slot leasing stays collision-free across a real
+    // Vitest 4 groupOrder 0 (threads) -> groupOrder 1 (forks) transition where
+    // Vitest's own VITEST_POOL_ID can duplicate across concurrent workers.
+    const leaseLogPath = path.join(tempDir, "lease-events.jsonl");
+    const leaseModuleUrl = new URL("../src/test/db-pool-lease.ts", import.meta.url).href;
+    const leaseGlobalSetupPath = path.join(tempDir, "lease-global-setup.ts");
+    writeFileSync(
+      leaseGlobalSetupPath,
+      `import { startDbSlotLeaseServer } from ${JSON.stringify(leaseModuleUrl)};
+export default async function(project) {
+  const server = await startDbSlotLeaseServer(2);
+  project.provide("testLeaseInfo", { port: server.port, token: server.token });
+  return async () => { await server.close(); };
+}
+`,
+    );
+    const leaseSetupPath = path.join(tempDir, "lease-setup.ts");
+    writeFileSync(
+      leaseSetupPath,
+      `import { inject } from "vitest";
+import { acquireDbSlotLease } from ${JSON.stringify(leaseModuleUrl)};
+const info = inject("testLeaseInfo");
+const lease = await acquireDbSlotLease(info.port, info.token, 10_000);
+process.env.TEST_LEASED_SLOT = String(lease.slotId);
+`,
+    );
+    const g0Files = [];
+    for (let i = 1; i <= 2; i++) {
+      const f = path.join(tempDir, `g0-${i}.test.ts`);
+      writeFileSync(
+        f,
+        `import { it, expect } from "vitest";
+it("g0-${i}", async () => { await new Promise((r) => setTimeout(r, 80)); expect(true).toBe(true); });
+`,
+      );
+      g0Files.push(path.basename(f));
+    }
+    const g1Files = [];
+    for (let i = 1; i <= 6; i++) {
+      const f = path.join(tempDir, `g1-${i}.test.ts`);
+      writeFileSync(
+        f,
+        `import { appendFileSync } from "node:fs";
+import { it, expect } from "vitest";
+it("g1-${i}", async () => {
+  const slot = Number(process.env.TEST_LEASED_SLOT);
+  const start = Date.now();
+  await new Promise((r) => setTimeout(r, ${i === 1 ? 260 : 90}));
+  const end = Date.now();
+  appendFileSync(${JSON.stringify(leaseLogPath)}, JSON.stringify({ file: "g1-${i}", slot, start, end, pid: process.pid }) + "\\n");
+  expect([1, 2]).toContain(slot);
+});
+`,
+      );
+      g1Files.push(path.basename(f));
+    }
+    const leaseCtx = await createVitest("test", {
+      root: tempDir,
+      config: false,
+      watch: false,
+      reporters: [{}],
+      projects: [
+        {
+          test: {
+            name: "g0",
+            pool: "threads",
+            maxWorkers: 2,
+            include: g0Files,
+            sequence: { groupOrder: 0 },
+          },
+        },
+        {
+          test: {
+            name: "g1",
+            pool: "forks",
+            isolate: true,
+            maxWorkers: 2,
+            include: g1Files,
+            globalSetup: [leaseGlobalSetupPath],
+            setupFiles: [leaseSetupPath],
+            sequence: { groupOrder: 1 },
+          },
+        },
+      ],
+    });
+    const prevLeaseExit = process.exitCode;
+    try {
+      await leaseCtx.start();
+    } finally {
+      await leaseCtx.close();
+      process.exitCode = prevLeaseExit;
+    }
+    const events = readFileSync(leaseLogPath, "utf8")
+      .trim()
+      .split(/\r?\n/)
+      .map((line) => JSON.parse(line));
+    assert.equal(events.length, 6, "all 6 g1 files must complete");
+    assert.deepEqual(
+      [...new Set(events.map((e) => e.slot))].sort(),
+      [1, 2],
+      "both leased DB slots must be exercised in parallel",
+    );
+    for (let i = 0; i < events.length; i++) {
+      for (let j = i + 1; j < events.length; j++) {
+        const a = events[i];
+        const b = events[j];
+        if (a.slot !== b.slot) continue;
+        const overlaps = a.start < b.end && b.start < a.end;
+        assert.equal(
+          overlaps,
+          false,
+          `overlapping workers shared slot ${a.slot}: ${JSON.stringify([a, b])}`,
+        );
+      }
+    }
   } finally {
     rmSync(tempDir, { recursive: true, force: true });
   }

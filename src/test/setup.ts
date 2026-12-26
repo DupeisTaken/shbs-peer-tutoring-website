@@ -7,6 +7,7 @@ import {
 import { getAccountErrorRegistry } from "~/lib/account-error-message";
 import {
   assertIsolatedTestDatabase,
+  bindWorkerLeasedSlot,
   isRunScopedWorkerDatabasePathname,
   MISSING_POOL_CONTEXT_ERROR,
   parsePoolId,
@@ -14,6 +15,7 @@ import {
   type ProvidedTestDbPoolResult,
 } from "./database-guard";
 import { readProvidedTestDbPool } from "./db-pool-context";
+import { acquireDbSlotLease } from "./db-pool-lease";
 
 // Register all bundled locale error tables for synchronous unit/property tests.
 // In production, only the active visitor locale is served via `/api/i18n/bundle/...`.
@@ -78,11 +80,28 @@ if (process.env.SHBS_VITEST_NO_DB === "1") {
   // Non-DB projects must fail closed even when CI exports a valid *_test DATABASE_URL.
   process.env.DATABASE_URL = REJECTED_NON_TEST_DATABASE_URL;
 } else {
-  process.env.DATABASE_URL = resolveIntegrationDbUrl(
-    readProvidedTestDbPool(),
-    process.env.VITEST_POOL_ID,
-    process.env.DATABASE_URL,
-  );
+  const poolContext = readProvidedTestDbPool();
+  if (
+    poolContext !== "missing" &&
+    poolContext !== "outside-vitest" &&
+    poolContext.mode === "pooled" &&
+    poolContext.leasePort !== undefined &&
+    poolContext.leaseToken
+  ) {
+    const lease = await acquireDbSlotLease(
+      poolContext.leasePort,
+      poolContext.leaseToken,
+    );
+    const { workerUrl } = bindWorkerLeasedSlot(poolContext, lease.slotId);
+    assertIsolatedTestDatabase(workerUrl);
+    process.env.DATABASE_URL = workerUrl;
+  } else {
+    process.env.DATABASE_URL = resolveIntegrationDbUrl(
+      poolContext,
+      process.env.VITEST_POOL_ID,
+      process.env.DATABASE_URL,
+    );
+  }
 }
 
 // Next enforces this boundary during builds; unit tests execute server modules outside RSC.

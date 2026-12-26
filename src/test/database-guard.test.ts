@@ -14,6 +14,10 @@ import {
   buildSanitizedAdminUrl,
   createAdminClient,
 } from "./db-pool-setup";
+import {
+  acquireDbSlotLease,
+  startDbSlotLeaseServer,
+} from "./db-pool-lease";
 import { resolveIntegrationDbUrl } from "./setup";
 
 const SAMPLE_RUN_ID = "a1b2c3d4";
@@ -282,4 +286,40 @@ it("sanitizes admin client query overrides so pg.Client keeps bounded timeouts w
   expect(resolved.connectionParameters.application_name).toBe(
     "shbs-test-pool-unit-check",
   );
+});
+
+it("enforces exclusive DB slot leases over loopback TCP, queues waiters, and rejects invalid tokens", async () => {
+  const server = await startDbSlotLeaseServer(2);
+  try {
+    // Bad token is rejected before receiving any slot.
+    await expect(
+      acquireDbSlotLease(server.port, "0".repeat(32), 2_000),
+    ).rejects.toThrow();
+
+    const lease1 = await acquireDbSlotLease(server.port, server.token, 2_000);
+    const lease2 = await acquireDbSlotLease(server.port, server.token, 2_000);
+    expect([lease1.slotId, lease2.slotId].sort()).toEqual([1, 2]);
+
+    // A 3rd acquisition queues until one of the active leases is released.
+    let thirdGranted = false;
+    const thirdPromise = acquireDbSlotLease(
+      server.port,
+      server.token,
+      5_000,
+    ).then((lease) => {
+      thirdGranted = true;
+      return lease;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(thirdGranted).toBe(false);
+
+    lease1.release();
+    const lease3 = await thirdPromise;
+    expect(lease3.slotId).toBe(lease1.slotId);
+
+    lease2.release();
+    lease3.release();
+  } finally {
+    await server.close();
+  }
 });

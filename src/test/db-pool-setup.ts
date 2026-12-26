@@ -10,6 +10,10 @@ import {
   workerDatabaseName,
   type TestDbPoolAssignment,
 } from "./database-guard";
+import {
+  startDbSlotLeaseServer,
+  type DbSlotLeaseServer,
+} from "./db-pool-lease";
 
 export const ADMIN_CLIENT_TIMEOUTS = {
   connectionTimeoutMillis: 10_000,
@@ -213,6 +217,7 @@ export default async function setupDbWorkerPool(
   process.once("SIGINT", onSignal);
   process.once("SIGTERM", onSignal);
 
+  let leaseServer: DbSlotLeaseServer | null = null;
   let admin: pg.Client | null = null;
   try {
     admin = createAdminClient(rawUrl!, `${runId}-setup`);
@@ -256,7 +261,10 @@ export default async function setupDbWorkerPool(
       workerUrls[String(i)] = derivedUrl;
       workerNames[String(i)] = workerDb;
     }
+
+    leaseServer = await startDbSlotLeaseServer(effectiveWorkers);
   } catch (error) {
+    await leaseServer?.close().catch(() => undefined);
     await admin?.end().catch(() => undefined);
     try {
       if (ownedTargets().length > 0) {
@@ -282,12 +290,15 @@ export default async function setupDbWorkerPool(
     workers: effectiveWorkers,
     workerUrls,
     workerNames,
+    leasePort: leaseServer.port,
+    leaseToken: leaseServer.token,
   };
   project.provide("shbsTestDbPool", { mode: "pooled", ...assignment });
 
   return async () => {
     let failures: Array<{ database: string; error: unknown }>;
     try {
+      await leaseServer?.close().catch(() => undefined);
       failures = await runCleanup();
     } finally {
       // Keep synchronous signal cleanup active until async teardown finishes.
