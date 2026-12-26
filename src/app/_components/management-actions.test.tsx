@@ -1795,3 +1795,49 @@ it("renders a single non-duplicate error toast when a decision fails while Reque
   );
   expect(screen.queryByRole("alert")).toBeNull();
 });
+
+it("requires reviewer confirmPassword for admin.setMemberships approvals (Bug 3)", async () => {
+  queue(
+    [
+      {
+        ...row(),
+        operation: "admin.setMemberships",
+        payload: SuperJSON.serialize({
+          userId: "user-1",
+          role: "ADMIN",
+        }),
+        reviewerRoles: ["HEAD"],
+        canDecide: true,
+      },
+    ],
+    true,
+    1,
+    true,
+  );
+  render(view(true));
+
+  const noteInput = screen.getByLabelText(en.approvals.review.noteRequired, {
+    exact: false,
+  });
+  const passwordInput = screen.getByLabelText(
+    en.approvals.review.confirmPassword,
+  );
+  fireEvent.change(noteInput, { target: { value: "Verified role update" } });
+  fireEvent.click(screen.getByRole("button", { name: en.approvals.approve }));
+
+  // Blocked client-side when password is empty
+  expect(mocks.decide).not.toHaveBeenCalled();
+  expect(passwordInput.getAttribute("aria-invalid")).toBe("true");
+
+  fireEvent.change(passwordInput, { target: { value: "head-secret-pass" } });
+  fireEvent.click(screen.getByRole("button", { name: en.approvals.approve }));
+  await waitFor(() =>
+    expect(mocks.decide).toHaveBeenCalledWith({
+      id: "request-1",
+      approve: true,
+      note: "Verified role update",
+      ticket: undefined,
+      confirmPassword: "head-secret-pass",
+    }),
+  );
+});

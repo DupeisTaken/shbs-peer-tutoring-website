@@ -26,6 +26,7 @@ import {
   liveUnconfirmedSurveyDueAt,
   liveUnconfirmedSurveyWhere,
 } from "./live-unconfirmed-survey";
+import { recordTxNotifications } from "./db-scope";
 
 export const personCombineSelection = z.object({
   sources: z
@@ -980,6 +981,16 @@ async function commitPersonReview(
         ownershipTransfers,
       },
     });
+    // PostgreSQL triggers (`initialize_retired_history` -> `revoke_changed_history_sessions`)
+    // bump `retained.id`'s `historyAccessRevision` and `sessionVersion` when duplicate
+    // logins are retired into it without a Prisma `tx.user.update` on `retained.id`.
+    // Buffer a post-commit `shbs_auth_revoke` notification so open SSE streams close immediately.
+    if (retiredUserIds.length > 0 && retained) {
+      recordTxNotifications(
+        [{ channel: "shbs_auth_revoke", payload: retained.id }],
+        db,
+      );
+    }
     return personCombineReceiptResult(receipt);
   });
 }

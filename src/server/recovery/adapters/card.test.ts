@@ -90,6 +90,7 @@ function makeParticipantState(tuteeId: string) {
 function makeTx(card: DisciplinaryCard): TransactionDb {
   return {
     disciplinaryCard: {
+      findUnique: vi.fn(async () => card),
       findUniqueOrThrow: vi.fn(async () => card),
       findMany: vi.fn(async () => [card]),
     },
@@ -353,5 +354,14 @@ describe("cardCheckpointAdapter excuseId issuance hashing & v1 compatibility (#1
         makeContext(),
       ),
     ).rejects.toThrow();
+  });
+
+  it("throws TRPCError NOT_FOUND when source DisciplinaryCard does not exist (Bug 5)", async () => {
+    const missingTx = {
+      disciplinaryCard: { findUnique: vi.fn(async () => null) },
+    } as unknown as TransactionDb;
+    await expect(
+      cardCheckpointAdapter.capture(missingTx, "missing-card"),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
 });

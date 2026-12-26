@@ -90,19 +90,28 @@ export async function confirmAccountAcademics(
   const parsed = academicInput.parse(input);
   return inTransaction(db, async (tx) => {
     if (!options.skipLock) await lockAccountProfile(tx, userId);
-    const user = await tx.user.findUniqueOrThrow({ where: { id: userId } });
+    const user = await tx.user.findUniqueOrThrow({
+      where: { id: userId },
+      include: { schoolDeparture: { select: { reason: true } } },
+    });
     if (user.mergedIntoId || user.recoveryVoidedAt)
       throw new TRPCError({
         code: "CONFLICT",
         message:
           "Cannot update academics for a retired or recovery-voided account.",
       });
-    // Self-service academic edits recheck suspension after locking so a
-    // concurrent suspension cannot be bypassed while waiting on identity locks.
+    // Self-service academic edits recheck suspension and confirmed school departure
+    // after locking so concurrent status changes cannot be bypassed while waiting on locks.
     if (options.source === "SELF_SERVICE" && user.suspendedAt)
       throw new TRPCError({
         code: "FORBIDDEN",
         message: "Your account is suspended.",
+      });
+    if (options.source === "SELF_SERVICE" && user.schoolDeparture?.reason)
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message:
+          "School departure is confirmed. Ask Head to review your return before participating.",
       });
     if (user.profileVersion !== parsed.expectedProfileVersion) staleConflict();
     const data = {

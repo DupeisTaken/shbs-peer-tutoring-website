@@ -1,6 +1,8 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
+import { DEFAULT_TIME_ZONE } from "~/i18n/config";
 import { notificationInAppEvent } from "~/lib/notification-details";
+import { programDateKey } from "~/lib/program-time";
 import {
   notificationAttendanceStatus,
   notificationList,
@@ -50,6 +52,8 @@ import {
 } from "~/server/session-planning/tutee-excuse";
 import { resolveAndLockTuteeProfiles } from "./card";
 import { getFeatures } from "~/server/program/features";
+import { getProgramTimeZone } from "~/server/program/time-zone-reader";
+import { requireExistingRooms } from "~/server/room-references";
 import { withRecoveryDeliverySource } from "~/server/recovery/delivery-effects";
 import { auditActorScope } from "~/server/db-scope";
 import { safeAuditSnapshot } from "~/server/audit/evidence";
@@ -678,6 +682,20 @@ export async function correctAttendance(
     } = input;
     void _id;
     void _version;
+    const timeZone =
+      typeof tx.programSettings?.findUnique === "function"
+        ? await getProgramTimeZone(tx)
+        : DEFAULT_TIME_ZONE;
+    const schoolToday = programDateKey(new Date(), timeZone);
+    if (input.date.toISOString().slice(0, 10) > schoolToday) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: "Session date cannot be in the future.",
+      });
+    }
+    if (!raw.online && raw.actualRoomId) {
+      await requireExistingRooms(tx, [raw.actualRoomId]);
+    }
     const plannedDurationMin = resolvePlannedSessionDurationMin({
       planningCohort: primary.planningCohort,
       timeSlot: primary.timeSlot,

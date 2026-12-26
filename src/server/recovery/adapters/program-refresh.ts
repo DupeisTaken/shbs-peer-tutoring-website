@@ -42,6 +42,7 @@ import {
 } from "./assignment-eligibility";
 import {
   fieldsOnly,
+  participantIdentitiesBatch,
   participantIdentity,
   preservedCheckpointChange,
 } from "./shared";
@@ -102,7 +103,10 @@ const savedSchema = z.object({
     .max(400),
 });
 async function sourceState(tx: TransactionDb, sourceId: string) {
-  const source = await tx.term.findUniqueOrThrow({ where: { id: sourceId } });
+  const source = await tx.term.findUnique({ where: { id: sourceId } });
+  if (!source) {
+    throw new TRPCError({ code: "NOT_FOUND", message: "Term not found." });
+  }
   const features = await getFeatures(tx);
   const destination = nextPeriod(source, !features.QUARTER_SYSTEM);
   const destinationBefore = await tx.term.findUnique({
@@ -406,26 +410,53 @@ export async function programRefreshOwnerIds(
   const ownerIds = new Set<string>(
     saved?.departures.map((row) => row.userId) ?? [],
   );
-  for (const tutorId of tutorIds) {
-    const exists = await tx.tutor.findUnique({
-      where: { id: tutorId },
-      select: { id: true },
-    });
-    if (!exists) continue;
-    for (const ownerId of (await participantIdentity(tx, "TUTOR", tutorId))
-      .ownerIds)
-      ownerIds.add(ownerId);
-  }
-  for (const tuteeId of tuteeIds) {
-    const exists = await tx.tutee.findUnique({
-      where: { id: tuteeId },
-      select: { id: true },
-    });
-    if (!exists) continue;
-    for (const ownerId of (await participantIdentity(tx, "TUTEE", tuteeId))
-      .ownerIds)
-      ownerIds.add(ownerId);
-  }
+  const [existingTutors, existingTutees] = await Promise.all([
+    tutorIds.length > 0
+      ? tx.tutor.findMany({
+          where: { id: { in: tutorIds } },
+          select: { id: true },
+        })
+      : [],
+    tuteeIds.length > 0
+      ? tx.tutee.findMany({
+          where: { id: { in: tuteeIds } },
+          select: { id: true },
+        })
+      : [],
+  ]);
+  const existingTutorIds = existingTutors.map((row) => row.id);
+  const existingTuteeIds = existingTutees.map((row) => row.id);
+  const [directTutorUsers, retainedTutors, directTuteeUsers, retainedTutees] =
+    await Promise.all([
+      existingTutorIds.length > 0
+        ? tx.user.findMany({
+            where: { tutorId: { in: existingTutorIds } },
+            select: { id: true },
+          })
+        : [],
+      existingTutorIds.length > 0
+        ? tx.tutorProfileOwnership.findMany({
+            where: { tutorId: { in: existingTutorIds } },
+            select: { userId: true },
+          })
+        : [],
+      existingTuteeIds.length > 0
+        ? tx.user.findMany({
+            where: { studentId: { in: existingTuteeIds } },
+            select: { id: true },
+          })
+        : [],
+      existingTuteeIds.length > 0
+        ? tx.studentProfileOwnership.findMany({
+            where: { tuteeId: { in: existingTuteeIds } },
+            select: { userId: true },
+          })
+        : [],
+    ]);
+  for (const row of directTutorUsers) ownerIds.add(row.id);
+  for (const row of retainedTutors) ownerIds.add(row.userId);
+  for (const row of directTuteeUsers) ownerIds.add(row.id);
+  for (const row of retainedTutees) ownerIds.add(row.userId);
   for (const ownerId of [...ownerIds].sort()) {
     const readerId = await accountHistoryReaderId(tx, ownerId);
     if (readerId) ownerIds.add(readerId);
@@ -466,10 +497,19 @@ export const programRefreshCheckpointAdapter: CheckpointAdapter = {
       await lockEntity(tx, `membership:tutor:${id}`);
       await tx.$queryRaw`SELECT id FROM "Tutor" WHERE id=${id} FOR UPDATE`;
     }
+    const tuteeSurveys =
+      tutees.length > 0
+        ? await tx.studentSurvey.findMany({
+            where: { tuteeId: { in: tutees } },
+          })
+        : [];
+    const surveyByTuteeId = new Map(
+      tuteeSurveys.flatMap((survey) =>
+        survey.tuteeId ? [[survey.tuteeId, survey] as const] : [],
+      ),
+    );
     for (const id of tutees) {
-      const survey = await tx.studentSurvey.findUnique({
-        where: { tuteeId: id },
-      });
+      const survey = surveyByTuteeId.get(id) ?? null;
       if (survey) await lockStudentRequestReview(tx, survey);
       await lockEntity(tx, `tutee:${id}`);
       await tx.$queryRaw`SELECT id FROM "Tutee" WHERE id=${id} FOR UPDATE`;
@@ -484,12 +524,30 @@ export const programRefreshCheckpointAdapter: CheckpointAdapter = {
     const departures: z.infer<typeof savedSchema>["departures"] = [],
       memberships: z.infer<typeof savedSchema>["memberships"] = [];
     const ownerIds = new Set<string>();
-    for (const [kind, rows, target] of [
-      ["TUTOR", current.tutors, tutors],
-      ["TUTEE", current.tutees, tutees],
+    const [tutorIdentities, tuteeIdentities] = await Promise.all([
+      participantIdentitiesBatch(
+        tx,
+        "TUTOR",
+        current.tutors.map((row) => row.id),
+      ),
+      participantIdentitiesBatch(
+        tx,
+        "TUTEE",
+        current.tutees.map((row) => row.id),
+      ),
+    ]);
+    for (const [kind, rows, target, identityMap] of [
+      ["TUTOR", current.tutors, tutors, tutorIdentities],
+      ["TUTEE", current.tutees, tutees, tuteeIdentities],
     ] as const) {
       for (const row of rows) {
-        const identity = await participantIdentity(tx, kind, row.id);
+        const identity = identityMap.get(row.id);
+        if (!identity) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: kind === "TUTOR" ? "Tutor not found." : "Tutee not found.",
+          });
+        }
         target.push({ ...row, bindingHash: recoveryHash(identity.binding) });
         scope.push({
           entity: kind === "TUTOR" ? "Tutor" : "Tutee",
@@ -503,10 +561,18 @@ export const programRefreshCheckpointAdapter: CheckpointAdapter = {
         for (const ownerId of identity.ownerIds) ownerIds.add(ownerId);
       }
     }
-    for (const userId of [...ownerIds].sort()) {
-      const departure = await tx.schoolDeparture.findUnique({
-        where: { userId },
-      });
+    const sortedOwnerIds = [...ownerIds].sort();
+    const departureRows =
+      sortedOwnerIds.length > 0
+        ? await tx.schoolDeparture.findMany({
+            where: { userId: { in: sortedOwnerIds } },
+          })
+        : [];
+    const departureByUserId = new Map(
+      departureRows.map((row) => [row.userId, row]),
+    );
+    for (const userId of sortedOwnerIds) {
+      const departure = departureByUserId.get(userId) ?? null;
       departures.push({
         userId,
         reason: departure?.reason ?? null,
@@ -577,7 +643,10 @@ export const programRefreshCheckpointAdapter: CheckpointAdapter = {
       select: { id: true },
       orderBy: { id: "asc" },
     });
-    const source = await tx.term.findUniqueOrThrow({ where: { id: sourceId } });
+    const source = await tx.term.findUnique({ where: { id: sourceId } });
+    if (!source) {
+      throw new TRPCError({ code: "NOT_FOUND", message: "Term not found." });
+    }
     const destination = await tx.term.findUnique({
       where: { schoolYear_quarter: saved.destination },
     });
@@ -617,26 +686,57 @@ export const programRefreshCheckpointAdapter: CheckpointAdapter = {
       departures = [],
       assignmentEvidence = [],
       drafts = [];
+    const tutorIds = saved.tutors.map((row) => row.id);
+    const tuteeIds = saved.tutees.map((row) => row.id);
+    const [tutorIdentities, tuteeIdentities, tutorRecords, tuteeRecords] =
+      await Promise.all([
+        participantIdentitiesBatch(tx, "TUTOR", tutorIds),
+        participantIdentitiesBatch(tx, "TUTEE", tuteeIds),
+        tutorIds.length > 0
+          ? tx.tutor.findMany({
+              where: { id: { in: tutorIds } },
+              select: { id: true, status: true, updatedAt: true },
+            })
+          : [],
+        tuteeIds.length > 0
+          ? tx.tutee.findMany({
+              where: { id: { in: tuteeIds } },
+              select: { id: true, status: true, updatedAt: true },
+            })
+          : [],
+      ]);
+    const tutorRecordById = new Map(tutorRecords.map((row) => [row.id, row]));
+    const tuteeRecordById = new Map(tuteeRecords.map((row) => [row.id, row]));
     for (const [kind, rows] of [
       ["TUTOR", saved.tutors],
       ["TUTEE", saved.tutees],
     ] as const)
       for (const row of rows) {
-        const identity = await participantIdentity(tx, kind, row.id);
+        const identity = (
+          kind === "TUTOR" ? tutorIdentities : tuteeIdentities
+        ).get(row.id);
+        if (!identity) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message:
+              kind === "TUTOR" ? "Tutor not found." : "Tutee not found.",
+          });
+        }
         if (recoveryHash(identity.binding) !== row.bindingHash)
           blockers.push(
             "Refresh participant grouping or exact ownership changed.",
           );
         const record =
           kind === "TUTOR"
-            ? await tx.tutor.findUniqueOrThrow({
-                where: { id: row.id },
-                select: { id: true, status: true, updatedAt: true },
-              })
-            : await tx.tutee.findUniqueOrThrow({
-                where: { id: row.id },
-                select: { id: true, status: true, updatedAt: true },
-              });
+            ? tutorRecordById.get(row.id)
+            : tuteeRecordById.get(row.id);
+        if (!record) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message:
+              kind === "TUTOR" ? "Tutor not found." : "Tutee not found.",
+          });
+        }
         currentMembers.push({ kind, record, identity });
       }
     const newTutors = await tx.tutor.findMany({
@@ -659,11 +759,21 @@ export const programRefreshCheckpointAdapter: CheckpointAdapter = {
       blockers.push(
         "New independent participation prevents reversing this period activation.",
       );
+    const departureUserIds = [
+      ...new Set(saved.departures.map((before) => before.userId)),
+    ];
+    const departureRows =
+      departureUserIds.length > 0
+        ? await tx.schoolDeparture.findMany({
+            where: { userId: { in: departureUserIds } },
+          })
+        : [];
+    const departureByUserId = new Map(
+      departureRows.map((row) => [row.userId, row]),
+    );
     const reversedDepartureUserIds = [];
     for (const before of saved.departures) {
-      const current = await tx.schoolDeparture.findUnique({
-        where: { userId: before.userId },
-      });
+      const current = departureByUserId.get(before.userId) ?? null;
       departures.push(current);
       if (
         current?.reason &&
@@ -676,26 +786,72 @@ export const programRefreshCheckpointAdapter: CheckpointAdapter = {
       if (!before.reason && current?.reason === "GRADUATED")
         reversedDepartureUserIds.push(before.userId);
     }
+    const surveyIds = [...new Set(saved.surveys.map((survey) => survey.id))];
+    const surveyRows =
+      surveyIds.length > 0
+        ? await tx.studentSurvey.findMany({
+            where: { id: { in: surveyIds } },
+            select: {
+              id: true,
+              state: true,
+              tuteeId: true,
+              confirmedAt: true,
+              verificationDueAt: true,
+            },
+          })
+        : [];
+    const surveyById = new Map(surveyRows.map((row) => [row.id, row]));
+    const now = new Date();
+    const extraSurveyTuteeIds = [
+      ...new Set(
+        saved.surveys.flatMap((survey) => {
+          const current = surveyById.get(survey.id);
+          if (
+            !current ||
+            survey.state !== "OPEN" ||
+            !(
+              current.state !== "OPEN" ||
+              (!current.confirmedAt &&
+                current.verificationDueAt &&
+                current.verificationDueAt <= now)
+            ) ||
+            !survey.tuteeId ||
+            tuteeIdentities.has(survey.tuteeId)
+          )
+            return [];
+          return [survey.tuteeId];
+        }),
+      ),
+    ];
+    type ParticipantIdentityMap = Awaited<
+      ReturnType<typeof participantIdentitiesBatch>
+    >;
+    const extraSurveyTuteeIdentities: ParticipantIdentityMap =
+      extraSurveyTuteeIds.length > 0
+        ? await participantIdentitiesBatch(tx, "TUTEE", extraSurveyTuteeIds)
+        : new Map<
+            string,
+            ParticipantIdentityMap extends Map<string, infer V> ? V : never
+          >();
     for (const survey of saved.surveys) {
-      const current = await tx.studentSurvey.findUniqueOrThrow({
-        where: { id: survey.id },
-        select: {
-          id: true,
-          state: true,
-          tuteeId: true,
-          confirmedAt: true,
-          verificationDueAt: true,
-        },
-      });
+      const current = surveyById.get(survey.id);
+      if (!current) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "Student request not found.",
+        });
+      }
       if (
         survey.state === "OPEN" &&
         (current.state !== "OPEN" ||
           (!current.confirmedAt &&
             current.verificationDueAt &&
-            current.verificationDueAt <= new Date()))
+            current.verificationDueAt <= now))
       ) {
         const identity = survey.tuteeId
-          ? await participantIdentity(tx, "TUTEE", survey.tuteeId)
+          ? (tuteeIdentities.get(survey.tuteeId) ??
+            extraSurveyTuteeIdentities.get(survey.tuteeId) ??
+            null)
           : null;
         if (
           identity?.ownerIds.length !== 1 ||
@@ -711,6 +867,12 @@ export const programRefreshCheckpointAdapter: CheckpointAdapter = {
       drafts.flatMap((row) => (row.tuteeId ? [row.tuteeId] : [])),
     );
     const accessEvidence = [];
+    const currentStatusByMemberKey = new Map(
+      currentMembers.map((current) => [
+        `${current.kind}:${current.record.id}`,
+        current.record.status,
+      ]),
+    );
     for (const [kind, rows] of [
       ["TUTOR", saved.tutors],
       ["TUTEE", saved.tutees],
@@ -721,12 +883,8 @@ export const programRefreshCheckpointAdapter: CheckpointAdapter = {
           (kind === "TUTEE" && draftTutees.has(row.id))
         )
           continue;
-        const unchanged = currentMembers.some(
-          (current) =>
-            current.kind === kind &&
-            current.record.id === row.id &&
-            current.record.status === row.status,
-        );
+        const unchanged =
+          currentStatusByMemberKey.get(`${kind}:${row.id}`) === row.status;
         if (unchanged) continue;
         const access = await inspectRecoveryParticipantEligibility(tx, {
           kind,
@@ -737,26 +895,48 @@ export const programRefreshCheckpointAdapter: CheckpointAdapter = {
         blockers.push(...access.blockers);
         accessEvidence.push(access.evidence);
       }
+    const nonDraftPairingIds = [
+      ...new Set(
+        saved.memberships
+          .filter((link) => !draftTutees.has(link.tuteeId))
+          .map((link) => link.pairingId),
+      ),
+    ];
+    const pairingRows =
+      nonDraftPairingIds.length > 0
+        ? await tx.pairing.findMany({
+            where: { id: { in: nonDraftPairingIds } },
+            select: { id: true, tutorId: true },
+          })
+        : [];
+    const pairingTutorById = new Map(
+      pairingRows.map((row) => [row.id, row.tutorId]),
+    );
+    const savedTutorStatusById = new Map(
+      saved.tutors.map((row) => [row.id, row.status]),
+    );
+    const savedTuteeStatusById = new Map(
+      saved.tutees.map((row) => [row.id, row.status]),
+    );
     for (const link of saved.memberships) {
       if (draftTutees.has(link.tuteeId)) continue;
       // Source-period and refresh-derived departure checks become valid only
       // after the reviewed period/departure compensation. Hash current evidence
       // now; the same full ordinary eligibility guard runs before any reattach.
-      const tutorId = (
-        await tx.pairing.findUniqueOrThrow({
-          where: { id: link.pairingId },
-          select: { tutorId: true },
-        })
-      ).tutorId;
+      const tutorId = pairingTutorById.get(link.pairingId);
+      if (!tutorId) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "Pairing not found.",
+        });
+      }
       const inspected = await inspectRecoveryAssignmentEligibility(tx, {
         pairingId: link.pairingId,
         tuteeId: link.tuteeId,
         expectedScheduleHash: link.scheduleHash,
         expectedEnrollmentHash: link.enrollmentHash,
-        restoredTutorStatus: saved.tutors.find((row) => row.id === tutorId)
-          ?.status,
-        restoredTuteeStatus: saved.tutees.find((row) => row.id === link.tuteeId)
-          ?.status,
+        restoredTutorStatus: savedTutorStatusById.get(tutorId),
+        restoredTuteeStatus: savedTuteeStatusById.get(link.tuteeId),
         restoredPeriod: { termId: sourceId, schoolYear: source.schoolYear },
         reversedDepartureUserIds,
       });
@@ -880,10 +1060,16 @@ export const programRefreshCheckpointAdapter: CheckpointAdapter = {
     const drafts = [],
       draftTutees = new Set<string>();
     for (const survey of saved.surveys) {
-      const current = await tx.studentSurvey.findUniqueOrThrow({
+      const current = await tx.studentSurvey.findUnique({
         where: { id: survey.id },
         select: { state: true, confirmedAt: true, verificationDueAt: true },
       });
+      if (!current) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "Student request not found.",
+        });
+      }
       if (
         survey.state === "OPEN" &&
         (current.state !== "OPEN" ||
@@ -904,10 +1090,16 @@ export const programRefreshCheckpointAdapter: CheckpointAdapter = {
       }
     }
     for (const row of saved.tutors) {
-      const current = await tx.tutor.findUniqueOrThrow({
+      const current = await tx.tutor.findUnique({
         where: { id: row.id },
         select: { status: true },
       });
+      if (!current) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "Tutor not found.",
+        });
+      }
       if (current.status === row.status) continue;
       if (row.status === "ACTIVE") {
         const identity = await participantIdentity(tx, "TUTOR", row.id);
@@ -947,10 +1139,16 @@ export const programRefreshCheckpointAdapter: CheckpointAdapter = {
     }
     for (const row of saved.tutees)
       if (!draftTutees.has(row.id)) {
-        const current = await tx.tutee.findUniqueOrThrow({
+        const current = await tx.tutee.findUnique({
           where: { id: row.id },
           select: { status: true },
         });
+        if (!current) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Tutee not found.",
+          });
+        }
         if (current.status === row.status) continue;
         const nextStatus = z
           .enum(["ACTIVE", "PENDING", "INACTIVE"])

@@ -276,6 +276,11 @@ function makeDb() {
         reason: "Manual",
       })),
     },
+    tutor: {
+      findUnique: vi.fn(async ({ where }: { where: { id?: string } }) =>
+        where.id === TUTOR_ID ? { id: TUTOR_ID } : null,
+      ),
+    },
     auditLog: {
       create: vi.fn(async () => ({ id: "audit-1" })),
     },

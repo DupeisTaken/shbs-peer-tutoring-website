@@ -24,6 +24,7 @@ import {
   type DomainDb,
   type TransactionDb,
 } from "~/server/transactions";
+import { retryUsernameSnapshot } from "~/server/auth/username-snapshot";
 
 type Row = Record<string, unknown>;
 // Deliberately positive: adding a password/token/body field to a model cannot expose it.
@@ -716,7 +717,19 @@ const dynamicAuthorityOperations = new Set([
 // barrier; an earlier Serializable snapshot could hide that newly applied state.
 class ResolverFailed extends Error {
   constructor(readonly result: unknown) {
-    super("Mutation rejected");
+    const inner =
+      result && typeof result === "object" && "error" in result
+        ? (result as { error?: unknown }).error
+        : undefined;
+    // Only expose cause to retryUsernameSnapshot when tRPC wrapped an unmapped
+    // error as INTERNAL_SERVER_ERROR (or a non-TRPCError). Deliberate domain
+    // TRPCErrors (e.g., CONFLICT from interviewManagement.complete) must never
+    // be retried automatically.
+    const retryableCause =
+      !(inner instanceof TRPCError) || inner.code === "INTERNAL_SERVER_ERROR"
+        ? inner
+        : undefined;
+    super("Mutation rejected", { cause: retryableCause });
   }
 }
 
@@ -1103,15 +1116,20 @@ export async function runAuditedMutation<T extends { ok: boolean }>(
       if (!result.ok) throw new ResolverFailed(result);
     } else if (currentTransaction) result = await execute(currentTransaction);
     else
-      result = await afterCommitScope.run(queue, () =>
-        inTransaction(
-          client,
-          execute,
-          dynamicAuthorityOperations.has(operation)
-            ? { isolationLevel: "Serializable" }
-            : undefined,
-        ),
-      );
+      result = await retryUsernameSnapshot(() => {
+        changes.length = 0;
+        queue.effects.length = 0;
+        queue.committed = false;
+        return afterCommitScope.run(queue, () =>
+          inTransaction(
+            client,
+            execute,
+            dynamicAuthorityOperations.has(operation)
+              ? { isolationLevel: "Serializable" }
+              : undefined,
+          ),
+        );
+      });
   } catch (error) {
     // Normalize outer-boundary PostgreSQL SSI (P2034/40001) and username-snapshot
     // conflicts to HTTP 409 CONFLICT so they never leak as HTTP 500. Inside a nested

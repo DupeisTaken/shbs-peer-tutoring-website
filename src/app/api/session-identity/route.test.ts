@@ -167,3 +167,61 @@ it("rejects cross-site and same-site Sec-Fetch-Site ahead of rate limits and aut
   }
   expect(mocks.auth).not.toHaveBeenCalled();
 });
+
+it("invalidates both identity digest and ETag on mid-session suspension, departure, or capability changes", async () => {
+  const baseSession = {
+    user: { id: "member-1" },
+    role: "TUTOR",
+    tutorId: "tutor-1",
+    sessionVersion: 2,
+    historyAccessRevision: 0,
+    suspended: false,
+    departed: false,
+    observerRevoked: false,
+    crewStatus: null,
+    canTranslate: false,
+    tuteeMember: true,
+    mustChangePassword: false,
+    emailVerified: true,
+  };
+
+  mocks.auth.mockResolvedValueOnce(baseSession);
+  const initialRes = await GET(new Request("http://localhost/api/session-identity"));
+  expect(initialRes.status).toBe(200);
+  const initialEtag = initialRes.headers.get("etag");
+  expect(initialEtag).toBeTruthy();
+  const initialBody = (await initialRes.json()) as { identity: string };
+
+  // Unchanged session returns 304 for matching If-None-Match.
+  mocks.auth.mockResolvedValueOnce({ ...baseSession });
+  const notModified = await GET(
+    new Request("http://localhost/api/session-identity", {
+      headers: { "if-none-match": initialEtag! },
+    }),
+  );
+  expect(notModified.status).toBe(304);
+
+  // Any access-boundary change must bust the ETag and yield a distinct identity string.
+  const mutations = [
+    { suspended: true },
+    { departed: true },
+    { observerRevoked: true },
+    { crewStatus: "ACTIVE" },
+    { canTranslate: true },
+    { tuteeMember: false },
+    { mustChangePassword: true },
+    { emailVerified: false },
+  ];
+  for (const patch of mutations) {
+    mocks.auth.mockResolvedValueOnce({ ...baseSession, ...patch });
+    const nextRes = await GET(
+      new Request("http://localhost/api/session-identity", {
+        headers: { "if-none-match": initialEtag! },
+      }),
+    );
+    expect(nextRes.status).toBe(200);
+    expect(nextRes.headers.get("etag")).not.toBe(initialEtag);
+    const nextBody = (await nextRes.json()) as { identity: string };
+    expect(nextBody.identity).not.toBe(initialBody.identity);
+  }
+});

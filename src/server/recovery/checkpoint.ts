@@ -2,6 +2,7 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { createHash } from "node:crypto";
 import { lockUsernameNamespace } from "~/server/auth/username-namespace";
+import { retryUsernameSnapshot } from "~/server/auth/username-snapshot";
 import { lockAttendanceSchedule } from "~/server/attendance-schedule-lock";
 import { recordAudit } from "~/server/audit/record";
 import {
@@ -546,10 +547,16 @@ export async function withParticipantLifecycleCheckpoint<T>(
 }
 
 async function graph(tx: TransactionDb, checkpointId: string) {
-  const checkpoint = await tx.recoveryCheckpoint.findUniqueOrThrow({
+  const checkpoint = await tx.recoveryCheckpoint.findUnique({
     where: { id: checkpointId },
     include: { action: true },
   });
+  if (!checkpoint) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: "Recovery checkpoint not found.",
+    });
+  }
   const adapterId = z.enum(checkpointAdapterIds).safeParse(checkpoint.adapter);
   const adapter = adapterId.success ? adapters[adapterId.data] : null;
   const events = await tx.recoveryEvent.findMany({
@@ -630,13 +637,13 @@ async function graph(tx: TransactionDb, checkpointId: string) {
   for (const eventId of compensatedEventIds) {
     const rows = context.changes.filter((change) => change.eventId === eventId);
     if (
-      // Consuming a one-time confirmation ticket is part of the compensated write
-      // itself and never emits independent delivery effects, whereas other preserved
-      // facts (e.g. account security, policy acceptance, departures) may.
+      // Consuming a one-time confirmation ticket or recording approval queue
+      // workflow metadata is not an independent domain fact with delivery effects.
       rows.some(
         (change) =>
           preservedCheckpointChange(change) &&
-          change.entity !== "StudentActionConfirmation",
+          change.entity !== "StudentActionConfirmation" &&
+          change.entity !== "ApprovalRequest",
       ) &&
       rows.some((change) => !preservedCheckpointChange(change)) &&
       delivery.effects.some((effect) => effect.eventId === eventId)
@@ -735,10 +742,11 @@ async function apply(
   channel: "WEBSITE" | "OPERATOR",
 ) {
   const input = restoreCheckpointInput.parse(raw);
-  return runWithAfterCommitScope(db, () =>
-    inTransaction(
-      db,
-      async (tx) => {
+  const run = () =>
+    runWithAfterCommitScope(db, () =>
+      inTransaction(
+        db,
+        async (tx) => {
       const checkpoint =
         typeof tx.recoveryCheckpoint?.findUnique === "function"
           ? await tx.recoveryCheckpoint.findUnique({
@@ -942,16 +950,19 @@ async function apply(
       };
     },
     { isolationLevel: "Serializable" },
-  ).catch((cause: unknown) => {
-    if (isSerializationOrSnapshotConflict(cause))
-      throw new TRPCError({
-        code: "CONFLICT",
-        message:
-          "Checkpoint consequences changed concurrently. Inspect and review them again.",
-        cause,
-      });
-    throw cause;
-  }));
+  ));
+  return (databaseScope.getStore() ? run() : retryUsernameSnapshot(run)).catch(
+    (cause: unknown) => {
+      if (isSerializationOrSnapshotConflict(cause))
+        throw new TRPCError({
+          code: "CONFLICT",
+          message:
+            "Checkpoint consequences changed concurrently. Inspect and review them again.",
+          cause,
+        });
+      throw cause;
+    },
+  );
 }
 export const applyRecoveryCheckpoint = (
   db: DomainDb,

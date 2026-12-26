@@ -1465,7 +1465,7 @@ export const approvalRouter = createTRPCRouter({
       // Classify only the immutable operation; authorization and proposal evidence are
       // re-read below while locked. Other approvals retain serializable isolation.
       const initial = input.approve
-        ? await ctx.db.approvalRequest.findUniqueOrThrow({
+        ? await ctx.db.approvalRequest.findUnique({
             where: { id: input.id },
             select: { operation: true, requesterId: true, payload: true },
           })
@@ -1733,9 +1733,20 @@ export const approvalRouter = createTRPCRouter({
                       code: "FORBIDDEN",
                       message: "Administrator access required.",
                     });
-                  const request = await tx.approvalRequest.findUniqueOrThrow({
+                  const request = await tx.approvalRequest.findUnique({
                     where: { id: input.id },
                   });
+                  if (!request)
+                    throw new TRPCError({
+                      code: "NOT_FOUND",
+                      message: "Approval request not found.",
+                    });
+                  if (input.approve && !initial)
+                    throw new TRPCError({
+                      code: "CONFLICT",
+                      message:
+                        "The approval request changed. Reload before reviewing it.",
+                    });
                   if (
                     initial?.operation &&
                     (request.operation !== initial.operation ||

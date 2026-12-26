@@ -125,6 +125,17 @@ vi.mock("~/server/recovery/adapters/shared", async (importOriginal) => {
   return {
     ...actual,
     participantIdentity: mockParticipantIdentity,
+    participantIdentitiesBatch: async (
+      tx: unknown,
+      kind: "TUTOR" | "TUTEE",
+      ids: readonly string[],
+    ) => {
+      const map = new Map<string, unknown>();
+      for (const id of ids) {
+        map.set(id, await mockParticipantIdentity(tx, kind, id));
+      }
+      return map;
+    },
   };
 });
 
@@ -280,17 +291,39 @@ describe("programRefreshOwnerIds & programRefreshCheckpointAdapter.lock (#1093, 
         },
       ),
       tutor: {
-        findMany: vi.fn(async () => [{ id: "tutor-1", status: "ACTIVE" }]),
+        findMany: vi.fn(
+          async (args?: { where?: { id?: { in?: string[] } } }) => {
+            const ids = args?.where?.id?.in;
+            if (ids) {
+              return ids
+                .filter((id) => id !== "tutor-deleted")
+                .map((id) => ({ id }));
+            }
+            return [{ id: "tutor-1", status: "ACTIVE" }];
+          },
+        ),
         findUnique: vi.fn(async (args: { where: { id: string } }) =>
           args.where.id === "tutor-deleted" ? null : { id: args.where.id },
         ),
       },
       tutee: {
-        findMany: vi.fn(async () => [{ id: "tutee-1", status: "ACTIVE" }]),
+        findMany: vi.fn(
+          async (args?: { where?: { id?: { in?: string[] } } }) => {
+            const ids = args?.where?.id?.in;
+            if (ids) {
+              return ids
+                .filter((id) => id !== "tutee-deleted")
+                .map((id) => ({ id }));
+            }
+            return [{ id: "tutee-1", status: "ACTIVE" }];
+          },
+        ),
         findUnique: vi.fn(async (args: { where: { id: string } }) =>
           args.where.id === "tutee-deleted" ? null : { id: args.where.id },
         ),
       },
+      tutorProfileOwnership: { findMany: vi.fn(async () => []) },
+      studentProfileOwnership: { findMany: vi.fn(async () => []) },
       pairingTutee: { findMany: vi.fn(async () => []) },
       studentSurvey: {
         findMany: vi.fn(async () => []),
@@ -304,10 +337,36 @@ describe("programRefreshOwnerIds & programRefreshCheckpointAdapter.lock (#1093, 
           signupOpensAt: null,
           tutorSignupOpensAt: null,
         })),
-        findUnique: vi.fn(async () => null),
+        findUnique: vi.fn(
+          async (args?: { where?: { id?: string } }) =>
+            args?.where?.id === "term-1"
+              ? {
+                  id: "term-1",
+                  schoolYear: "2025-2026",
+                  quarter: "Q3",
+                  signupOpensAt: null,
+                  tutorSignupOpensAt: null,
+                }
+              : null,
+        ),
       },
       user: {
-        findMany: vi.fn(async () => []),
+        findMany: vi.fn(
+          async (args?: {
+            where?: {
+              tutorId?: { in?: string[] };
+              studentId?: { in?: string[] };
+            };
+          }) => {
+            if (args?.where?.tutorId?.in?.includes("tutor-1")) {
+              return [{ id: "user-retired" }];
+            }
+            if (args?.where?.studentId?.in?.includes("tutee-1")) {
+              return [{ id: "user-b" }];
+            }
+            return [];
+          },
+        ),
       },
       scheduledProgramRefresh: {
         findUnique: vi.fn(async () => null),
@@ -511,8 +570,22 @@ describe("processScheduledRefresh & applyProgramRefresh lock order and graduatio
           recoveryVoidedAt: null,
           refreshAuthorityRevision: 3,
         })),
-        findMany: vi.fn(async () => []),
+        findMany: vi.fn(
+          async (args?: { where?: { tutorId?: { in?: string[] } } }) => {
+            const ids = args?.where?.tutorId?.in ?? [];
+            const rows: Array<{ id: string }> = [];
+            if (options?.headOwnsTutor && ids.includes("tutor-head")) {
+              rows.push({ id: headId });
+            }
+            if (ids.includes("tutor-grad")) {
+              rows.push({ id: "grad-user-1" });
+            }
+            return rows;
+          },
+        ),
       },
+      tutorProfileOwnership: { findMany: vi.fn(async () => []) },
+      studentProfileOwnership: { findMany: vi.fn(async () => []) },
       tutor: {
         findMany: vi.fn(async (args?: { include?: unknown }) => {
           if (args?.include) return options?.graduatingTutors ?? [];
@@ -557,7 +630,18 @@ describe("processScheduledRefresh & applyProgramRefresh lock order and graduatio
           signupOpensAt: null,
           tutorSignupOpensAt: null,
         })),
-        findUnique: vi.fn(async () => ({ id: "term-2" })),
+        findUnique: vi.fn(
+          async (args?: { where?: { id?: string } }) =>
+            args?.where?.id === "term-1"
+              ? {
+                  id: "term-1",
+                  schoolYear: "2025-2026",
+                  quarter: "Q3",
+                  signupOpensAt: null,
+                  tutorSignupOpensAt: null,
+                }
+              : { id: "term-2" },
+        ),
       },
       programFeature: {
         findMany: vi.fn(async () => []),
@@ -773,6 +857,12 @@ describe("programRefreshCheckpointAdapter.apply & tutorCheckpointAdapter.apply (
         })),
       },
       studentSurvey: {
+        findUnique: vi.fn(async (args: { where: { id: string } }) => ({
+          id: args.where.id,
+          state: args.where.id === "survey-closed" ? "CLOSED" : "OPEN",
+          confirmedAt: new Date("2026-09-01T00:00:00Z"),
+          verificationDueAt: null,
+        })),
         findUniqueOrThrow: vi.fn(async (args: { where: { id: string } }) => ({
           id: args.where.id,
           state: args.where.id === "survey-closed" ? "CLOSED" : "OPEN",
@@ -781,6 +871,7 @@ describe("programRefreshCheckpointAdapter.apply & tutorCheckpointAdapter.apply (
         })),
       },
       tutor: {
+        findUnique: vi.fn(async () => ({ status: "GRADUATED" })),
         findUniqueOrThrow: vi.fn(async () => ({ status: "GRADUATED" })),
         update: vi.fn(async (args: { where: { id: string } }) => {
           ops.push(`tutor:update:${args.where.id}`);
@@ -788,6 +879,7 @@ describe("programRefreshCheckpointAdapter.apply & tutorCheckpointAdapter.apply (
         }),
       },
       tutee: {
+        findUnique: vi.fn(async () => ({ status: "INACTIVE" })),
         findUniqueOrThrow: vi.fn(async () => ({ status: "INACTIVE" })),
         update: vi.fn(async (args: { where: { id: string } }) => {
           ops.push(`tutee:update:${args.where.id}`);

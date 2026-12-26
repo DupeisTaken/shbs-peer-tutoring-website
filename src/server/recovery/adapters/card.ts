@@ -1,3 +1,4 @@
+import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import type { DisciplinaryCard } from "../../../../generated/prisma";
 import { correctCardReview } from "~/server/corrections/card";
@@ -171,7 +172,13 @@ export function supportedCardConsequence(
   return false;
 }
 async function state(tx: TransactionDb, id: string) {
-  const card = await tx.disciplinaryCard.findUniqueOrThrow({ where: { id } });
+  const card = await tx.disciplinaryCard.findUnique({ where: { id } });
+  if (!card) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: "Disciplinary card not found.",
+    });
+  }
   return {
     card,
     features: await getFeatures(tx),
@@ -220,10 +227,16 @@ export const cardCheckpointAdapter: CheckpointAdapter = {
   directRoles: ["ADMIN", "HEAD"],
   async lock(tx, id, raw) {
     await lockCorrectionAssignments(tx);
-    const card = await tx.disciplinaryCard.findUniqueOrThrow({
+    const card = await tx.disciplinaryCard.findUnique({
       where: { id },
       select: { tuteeId: true },
     });
+    if (!card) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: "Disciplinary card not found.",
+      });
+    }
     const saved = raw ? snapshot.parse(raw) : null;
     const baseTuteeIds = [
       ...new Set([card.tuteeId, ...(saved ? [saved.participant.id] : [])]),

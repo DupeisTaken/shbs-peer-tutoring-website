@@ -187,6 +187,7 @@ function makeAdapterTx(config: {
 
   const tx = {
     session: {
+      findUnique: vi.fn(async () => sessionRow),
       findUniqueOrThrow: vi.fn(async () => sessionRow),
       findMany: vi.fn(async () => [sessionRow]),
     },
@@ -824,5 +825,237 @@ describe("attendanceCheckpointAdapter excuse auto-red-card projection & scope (#
         disciplineAfterCorrection: { validYellow: 0, validRed: 1 },
       }),
     );
+  });
+
+  it("ignores unrelated Session/SessionTutee/SessionFlag/SessionPlan writes and legacy ApprovalRequest rows while preserving genuine blockers (Bug 2)", async () => {
+    const captureTx = makeAdapterTx({
+      planningCohortId: "cohort-1",
+      tutorStatus: "PRESENT",
+      tuteeStatus: "PRESENT",
+      cards: [],
+    });
+    const captured = await attendanceCheckpointAdapter.capture(
+      captureTx,
+      "sess-1",
+    );
+
+    const inspectTx = {
+      ...makeAdapterTx({
+        planningCohortId: "cohort-1",
+        tutorStatus: "PRESENT",
+        tuteeStatus: "PRESENT",
+        cards: [],
+      }),
+      sessionPlanCohort: {
+        findUnique: vi.fn(async () => ({ planId: "plan-1" })),
+      },
+    } as unknown as TransactionDb;
+
+    const unrelatedContext: CheckpointContext = {
+      actionId: "action-1",
+      captureTransactionId: "1001",
+      scope: [],
+      events: [],
+      changes: [
+        {
+          id: "c1",
+          eventId: "ev-other-session",
+          entity: "Session",
+          operation: "INSERT",
+          changedFields: null,
+          recordKey: { id: "sess-other" },
+          before: null,
+          after: {
+            id: "sess-other",
+            tutorId: "tutor-1",
+            pairingId: "pairing-other",
+            mergeGroupId: null,
+            planningCohortId: "cohort-other",
+          },
+        },
+        {
+          id: "c2",
+          eventId: "ev-other-session",
+          entity: "SessionTutee",
+          operation: "INSERT",
+          changedFields: null,
+          recordKey: { sessionId: "sess-other", tuteeId: "tutee-other" },
+          before: null,
+          after: { sessionId: "sess-other", tuteeId: "tutee-other" },
+        },
+        {
+          id: "c3",
+          eventId: "ev-other-session",
+          entity: "SessionFlag",
+          operation: "INSERT",
+          changedFields: null,
+          recordKey: { id: "flag-other" },
+          before: null,
+          after: { id: "flag-other", sessionId: "sess-other" },
+        },
+        {
+          id: "c4",
+          eventId: "ev-other-plan",
+          entity: "SessionPlan",
+          operation: "INSERT",
+          changedFields: null,
+          recordKey: { id: "plan-other" },
+          before: null,
+          after: { id: "plan-other", tutorId: "tutor-1" },
+        },
+        {
+          id: "c5",
+          eventId: "ev-other-plan",
+          entity: "SessionPlanCohort",
+          operation: "INSERT",
+          changedFields: null,
+          recordKey: { id: "cohort-other" },
+          before: null,
+          after: { id: "cohort-other", planId: "plan-other" },
+        },
+        {
+          id: "c6",
+          eventId: "ev-other-plan",
+          entity: "SessionPlanAssignment",
+          operation: "INSERT",
+          changedFields: null,
+          recordKey: { id: "assign-other" },
+          before: null,
+          after: {
+            id: "assign-other",
+            planId: "plan-other",
+            cohortId: "cohort-other",
+            pairingId: "pairing-other",
+          },
+        },
+        {
+          id: "c7",
+          eventId: "ev-other-plan",
+          entity: "SessionPlanParticipant",
+          operation: "INSERT",
+          changedFields: null,
+          recordKey: { id: "part-other" },
+          before: null,
+          after: {
+            id: "part-other",
+            planId: "plan-other",
+            cohortId: "cohort-other",
+            tuteeId: "tutee-other",
+          },
+        },
+        {
+          id: "c7b",
+          eventId: "ev-other-plan",
+          entity: "SessionPlanningRequest",
+          operation: "INSERT",
+          changedFields: null,
+          recordKey: { id: "req-other" },
+          before: null,
+          after: {
+            id: "req-other",
+            planId: "plan-other",
+            cohortId: "cohort-other",
+          },
+        },
+        {
+          id: "c8",
+          eventId: "ev-approval",
+          entity: "ApprovalRequest",
+          operation: "INSERT",
+          changedFields: null,
+          recordKey: { id: "approval-1" },
+          before: null,
+          after: { id: "approval-1", state: "PENDING" },
+        },
+      ],
+    };
+
+    const unrelatedResult = await attendanceCheckpointAdapter.inspect(
+      inspectTx,
+      "sess-1",
+      captured.snapshot as Prisma.JsonValue,
+      unrelatedContext,
+    );
+    expect(unrelatedResult.blockers).toEqual([]);
+    expect(unrelatedResult.compensatedEventIds).toEqual([]);
+
+    // Negative controls: changes to THIS block's cohort/session or Tutor status MUST still block.
+    for (const blockingChange of [
+      {
+        id: "b1",
+        eventId: "ev-own-flag",
+        entity: "SessionFlag",
+        operation: "INSERT",
+        changedFields: null,
+        recordKey: { id: "flag-own" },
+        before: null,
+        after: { id: "flag-own", sessionId: "sess-1" },
+      },
+      {
+        id: "b2",
+        eventId: "ev-own-cohort",
+        entity: "SessionPlanCohort",
+        operation: "UPDATE",
+        changedFields: ["status"],
+        recordKey: { id: "cohort-1" },
+        before: { id: "cohort-1", planId: "plan-1", status: "PLANNED" },
+        after: { id: "cohort-1", planId: "plan-1", status: "CANCELLED" },
+      },
+      {
+        id: "b3",
+        eventId: "ev-tutor-status",
+        entity: "Tutor",
+        operation: "UPDATE",
+        changedFields: ["status"],
+        recordKey: { id: "tutor-1" },
+        before: { id: "tutor-1", status: "ACTIVE" },
+        after: { id: "tutor-1", status: "ARCHIVED" },
+      },
+      {
+        id: "b4",
+        eventId: "ev-rebind-tutee",
+        entity: "SessionTutee",
+        operation: "UPDATE",
+        changedFields: ["sessionId"],
+        recordKey: { sessionId: "sess-other", tuteeId: "tutee-1" },
+        before: { sessionId: "sess-1", tuteeId: "tutee-1" },
+        after: { sessionId: "sess-other", tuteeId: "tutee-1" },
+      },
+      {
+        id: "b5",
+        eventId: "ev-empty-plan-assignment",
+        entity: "SessionPlanAssignment",
+        operation: "INSERT",
+        changedFields: null,
+        recordKey: { id: "assign-unknown" },
+        before: null,
+        after: { id: "assign-unknown" },
+      },
+    ]) {
+      const blocked = await attendanceCheckpointAdapter.inspect(
+        inspectTx,
+        "sess-1",
+        captured.snapshot as Prisma.JsonValue,
+        {
+          actionId: "action-1",
+          captureTransactionId: "1001",
+          scope: [],
+          events: [],
+          changes: [blockingChange],
+        },
+      );
+      expect(blocked.blockers).toContain(
+        "Independent attendance, patrol, card or membership decisions require their own correction.",
+      );
+    }
+  });
+
+  it("throws TRPCError NOT_FOUND when source Session does not exist (Bug 5)", async () => {
+    const missingTx = {
+      session: { findUnique: vi.fn(async () => null) },
+    } as unknown as TransactionDb;
+    await expect(
+      attendanceCheckpointAdapter.capture(missingTx, "missing-session"),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
 });

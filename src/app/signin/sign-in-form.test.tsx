@@ -7,11 +7,32 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-const mockAction = vi.hoisted(() => vi.fn());
-vi.mock("./actions", () => ({ signInAction: mockAction }));
-vi.mock("next-intl", () => ({ useTranslations: () => (key: string) => key }));
+import en from "../../../messages/en.json";
+import zh from "../../../messages/zh.json";
+import type { SignInState } from "./actions";
+
+const mocks = vi.hoisted(() => ({
+  action: vi.fn(),
+  catalog: null as Record<string, unknown> | null,
+}));
+vi.mock("./actions", () => ({ signInAction: mocks.action }));
+vi.mock("next-intl", () => ({
+  useTranslations: (namespace?: string) => (key: string) => {
+    if (!mocks.catalog) return key;
+    const parts = namespace ? [namespace, ...key.split(".")] : key.split(".");
+    let cur: unknown = mocks.catalog;
+    for (const part of parts) {
+      if (!cur || typeof cur !== "object" || !(part in cur)) return key;
+      cur = (cur as Record<string, unknown>)[part];
+    }
+    return typeof cur === "string" ? cur : key;
+  },
+}));
 import { SignInForm } from "./sign-in-form";
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  mocks.catalog = null;
+});
 
 function fillCredentials(container: HTMLElement) {
   const idInput = container.querySelector<HTMLInputElement>("[name=identifier]")!;
@@ -22,7 +43,7 @@ function fillCredentials(container: HTMLElement) {
 
 it("keeps password submit enabled for browser autofill, highlights empty fields on submit, and omits hidden userId/email on the 2FA step", async () => {
   const destination = "/admin/approvals?request=one#details";
-  mockAction
+  mocks.action
     .mockResolvedValueOnce({
       step: "code",
       email: "s***@example.test",
@@ -31,7 +52,7 @@ it("keeps password submit enabled for browser autofill, highlights empty fields 
     .mockResolvedValueOnce({
       step: "code",
       email: "s***@example.test",
-      error: "Invalid code",
+      errorKey: "twoFactor.invalid",
       resendsRemaining: 3,
     });
   const { container } = render(<SignInForm callbackUrl={destination} />);
@@ -49,7 +70,7 @@ it("keeps password submit enabled for browser autofill, highlights empty fields 
   expect(
     container.querySelector("[name=password]")?.getAttribute("aria-invalid"),
   ).toBe("true");
-  expect(mockAction).not.toHaveBeenCalled();
+  expect(mocks.action).not.toHaveBeenCalled();
 
   // Autofilled DOM values submit cleanly without requiring synthetic onChange.
   fillCredentials(container);
@@ -63,7 +84,7 @@ it("keeps password submit enabled for browser autofill, highlights empty fields 
   fireEvent.change(screen.getByRole("textbox"), { target: { value: "1234" } });
   fireEvent.submit(container.querySelector("form")!);
   await waitFor(() =>
-    expect(screen.getByRole("alert").textContent).toBe("Invalid code"),
+    expect(screen.getByRole("alert").textContent).toBe("twoFactor.invalid"),
   );
   expect(
     container.querySelector<HTMLInputElement>("[name=callbackUrl]")?.value,
@@ -74,8 +95,8 @@ it("keeps password submit enabled for browser autofill, highlights empty fields 
 });
 
 it("offers Resend Code with cooldown feedback and disables when resends are exhausted", async () => {
-  mockAction.mockReset();
-  mockAction
+  mocks.action.mockReset();
+  mocks.action
     .mockResolvedValueOnce({
       step: "code",
       email: "s***@example.test",
@@ -84,7 +105,7 @@ it("offers Resend Code with cooldown feedback and disables when resends are exha
     .mockResolvedValueOnce({
       step: "code",
       email: "s***@example.test",
-      notice: "twoFactor.resent",
+      noticeKey: "twoFactor.resent",
       resendsRemaining: 0,
       resendCooldownSeconds: 30,
       resendToken: 1,
@@ -115,8 +136,8 @@ it.each([
   ["typed", "ab1od", "AB10D"],
   ["pasted", " 00-12 ", "0012"],
 ])("keeps Verify enabled, highlights invalid codes, and accepts %s normalized code %s", async (method, raw, expected) => {
-  mockAction.mockReset();
-  mockAction.mockResolvedValueOnce({
+  mocks.action.mockReset();
+  mocks.action.mockResolvedValueOnce({
     step: "code",
     email: "s***@example.test",
     resendsRemaining: 3,
@@ -132,7 +153,7 @@ it.each([
   expect(verify.disabled).toBe(false);
   fireEvent.submit(verify.closest("form")!);
   expect(input.getAttribute("aria-invalid")).toBe("true");
-  expect(mockAction).toHaveBeenCalledTimes(1);
+  expect(mocks.action).toHaveBeenCalledTimes(1);
   if (method === "pasted")
     fireEvent.paste(input, { clipboardData: { getData: () => raw } });
   else
@@ -144,9 +165,9 @@ it.each([
 });
 
 it("blocks duplicate form submission while useActionState is pending (#1220)", async () => {
-  mockAction.mockReset();
-  let resolveAction!: (value: { step: "password"; error?: string }) => void;
-  mockAction.mockImplementationOnce(
+  mocks.action.mockReset();
+  let resolveAction!: (value: SignInState) => void;
+  mocks.action.mockImplementationOnce(
     () =>
       new Promise((resolve) => {
         resolveAction = resolve;
@@ -166,7 +187,61 @@ it("blocks duplicate form submission while useActionState is pending (#1220)", a
   const secondSubmit = new Event("submit", { bubbles: true, cancelable: true });
   form.dispatchEvent(secondSubmit);
   expect(secondSubmit.defaultPrevented).toBe(true);
-  expect(mockAction).toHaveBeenCalledTimes(1);
-  resolveAction({ step: "password", error: "Bad credentials" });
-  await screen.findByText("Bad credentials");
+  expect(mocks.action).toHaveBeenCalledTimes(1);
+  resolveAction({ step: "password", errorKey: "invalidCredentials" });
+  await screen.findByText("invalidCredentials");
+});
+
+it("re-translates active server errors and 2FA notices immediately when the UI locale changes", async () => {
+  mocks.action.mockReset();
+  mocks.catalog = en;
+  mocks.action.mockResolvedValueOnce({
+    step: "password",
+    errorKey: "invalidCredentials",
+  });
+
+  const view = render(<SignInForm />);
+  fillCredentials(view.container);
+  fireEvent.submit(view.container.querySelector("form")!);
+
+  await waitFor(() =>
+    expect(screen.getByRole("alert").textContent).toBe(
+      en.auth.invalidCredentials,
+    ),
+  );
+
+  // Switch active translator to Chinese without resubmitting.
+  mocks.catalog = zh;
+  view.rerender(<SignInForm />);
+  expect(screen.getByRole("alert").textContent).toBe(
+    zh.auth.invalidCredentials,
+  );
+  expect(mocks.action).toHaveBeenCalledTimes(1);
+
+  // Also verify 2FA step notice and error re-translate live on locale switch.
+  mocks.catalog = en;
+  mocks.action.mockResolvedValueOnce({
+    step: "code",
+    email: "s***@example.test",
+    noticeKey: "twoFactor.resent",
+    errorKey: "twoFactor.invalid",
+    resendsRemaining: 1,
+  });
+  view.rerender(<SignInForm />);
+  fillCredentials(view.container);
+  fireEvent.submit(view.container.querySelector("form")!);
+
+  await waitFor(() => {
+    expect(screen.getByRole("status").textContent).toBe(
+      en.auth.twoFactor.resent,
+    );
+    expect(screen.getByRole("alert").textContent).toBe(
+      en.auth.twoFactor.invalid,
+    );
+  });
+
+  mocks.catalog = zh;
+  view.rerender(<SignInForm />);
+  expect(screen.getByRole("status").textContent).toBe(zh.auth.twoFactor.resent);
+  expect(screen.getByRole("alert").textContent).toBe(zh.auth.twoFactor.invalid);
 });

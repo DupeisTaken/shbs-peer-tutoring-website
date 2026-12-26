@@ -40,6 +40,7 @@ export const SSE_CHANGE_JITTER_MIN_MS = 200;
 export const SSE_CHANGE_JITTER_MAX_MS = 1_200;
 
 const INTERVIEW_ONLY_SSE_MODELS = new Set([
+  "interviews",
   "tutorApplication",
   "interviewAssignment",
   "interviewVote",
@@ -47,11 +48,13 @@ const INTERVIEW_ONLY_SSE_MODELS = new Set([
 ]);
 
 const MEETING_ONLY_SSE_MODELS = new Set([
+  "meetings",
   "tutorMeeting",
   "meetingAttendance",
 ]);
 
 const RECURRING_ONLY_SSE_MODELS = new Set([
+  "recurring",
   "pairing",
   "pairingGroup",
   "pairingTutee",

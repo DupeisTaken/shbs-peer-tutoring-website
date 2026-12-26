@@ -682,9 +682,13 @@ describe("#1372 admin.undoAudit, assignTuteeToTutor, assignSignup actor lock ver
 
       expect(serializable.writerResult).toMatchObject({ status: "fulfilled" });
       expect(serializable.observed).toBe(true);
+      const expectedSerialCode =
+        revocation === "merged" || revocation === "recoveryVoided"
+          ? "UNAUTHORIZED"
+          : "FORBIDDEN";
       expect(serializable.actionResult).toMatchObject({
         status: "rejected",
-        reason: { code: "CONFLICT" },
+        reason: { code: expectedSerialCode },
       });
       expect(await db.pairing.count()).toBe(beforePairings);
       expect(

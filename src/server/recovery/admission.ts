@@ -19,6 +19,7 @@ import {
   type TransactionDb,
 } from "~/server/transactions";
 import { lockUsernameNamespace } from "~/server/auth/username-namespace";
+import { retryUsernameSnapshot } from "~/server/auth/username-snapshot";
 import { databaseScope } from "~/server/db-scope";
 import { recoveryAccountSelect, recoveryHash, recoveryJson } from "./capture";
 import { preservedRecoveryEvent } from "./independent-changes";
@@ -324,13 +325,15 @@ async function graph(tx: TransactionDb, actionId: string) {
     : [];
   const receipt = await tx.recoveryReceipt.findUnique({ where: { actionId } });
   const compensatedEventIds = events
-    .filter(
-      (event) =>
-        event.kind === "ADMISSION" ||
-        !preservedRecoveryEvent(
-          changes.filter((change) => change.eventId === event.id),
-        ),
-    )
+    .filter((event) => {
+      if (event.kind === "ADMISSION") return true;
+      const eventChanges = changes.filter(
+        (change) =>
+          change.eventId === event.id && change.entity !== "ApprovalRequest",
+      );
+      if (eventChanges.length === 0) return false;
+      return !preservedRecoveryEvent(eventChanges);
+    })
     .map((event) => event.id);
   const delivery = await inspectRecoveryDeliveryEffects(tx, {
     actionId,
@@ -450,8 +453,10 @@ function buildPlan(g: Graph): AdmissionRecoveryPlan {
     g.after.success &&
     g.after.data.tutor &&
     !validateAdmissionRootChanges(
-      g.changes.filter((change) =>
-        rootEvents.some((event) => event.id === change.eventId),
+      g.changes.filter(
+        (change) =>
+          change.entity !== "ApprovalRequest" &&
+          rootEvents.some((event) => event.id === change.eventId),
       ),
       {
         applicationId: g.action.applicationId,
@@ -471,7 +476,11 @@ function buildPlan(g: Graph): AdmissionRecoveryPlan {
     blockers.push(recoveryEventPrefix + "UNSUPPORTED.");
   const later = g.events.filter((event) => event.kind !== "ADMISSION");
   for (const event of later) {
-    const changes = g.changes.filter((change) => change.eventId === event.id);
+    const changes = g.changes.filter(
+      (change) =>
+        change.eventId === event.id && change.entity !== "ApprovalRequest",
+    );
+    if (changes.length === 0) continue;
     if (event.kind === "REGISTRATION") {
       const payload = z
         .object({ beforeAccount: account.nullable() })
@@ -614,11 +623,15 @@ function buildPlan(g: Graph): AdmissionRecoveryPlan {
     warnings: [
       RECOVERY_EVIDENCE.preserveHistory,
       RECOVERY_EVIDENCE.preserveIdentity,
-      ...(later.some((event) =>
-        preservedRecoveryEvent(
-          g.changes.filter((change) => change.eventId === event.id),
-        ),
-      )
+      ...(later.some((event) => {
+        const eventChanges = g.changes.filter(
+          (change) =>
+            change.eventId === event.id && change.entity !== "ApprovalRequest",
+        );
+        return (
+          eventChanges.length === 0 || preservedRecoveryEvent(eventChanges)
+        );
+      })
         ? [RECOVERY_EVIDENCE.preserveLaterEdits]
         : []),
       ...(independentBefore || g.independentAdmission
@@ -662,13 +675,16 @@ function buildPlan(g: Graph): AdmissionRecoveryPlan {
             )
           ? ("WORKLOAD_PREFERENCE" as const)
           : ("INDEPENDENT_UPDATE" as const),
-      disposition:
-        event.kind !== "ADMISSION" &&
-        preservedRecoveryEvent(
-          g.changes.filter((change) => change.eventId === event.id),
-        )
+      disposition: (() => {
+        if (event.kind === "ADMISSION") return "REVIEW" as const;
+        const eventChanges = g.changes.filter(
+          (change) =>
+            change.eventId === event.id && change.entity !== "ApprovalRequest",
+        );
+        return eventChanges.length === 0 || preservedRecoveryEvent(eventChanges)
           ? ("PRESERVED" as const)
-          : ("REVIEW" as const),
+          : ("REVIEW" as const);
+      })(),
       createdAt: event.createdAt.toISOString(),
     })),
     alreadyVoided: !!g.receipt,
@@ -771,9 +787,10 @@ async function apply(
   channel: "WEBSITE" | "OPERATOR",
 ): Promise<AdmissionRecoveryResult> {
   const input = inputSchema.parse(raw);
-  return inTransaction(
-    db,
-    async (tx) => {
+  const run = () =>
+    inTransaction(
+      db,
+      async (tx) => {
       // Match assignment -> namespace -> sorted account-profile -> application lock ordering.
       // The shared journal fence closes the preview/apply race, including raw SQL descendants.
       await lockEntity(tx, "program:period");
@@ -1144,14 +1161,17 @@ async function apply(
       };
     },
     { isolationLevel: "Serializable" },
-  ).catch((cause: unknown) => {
-    if (isSerializationOrSnapshotConflict(cause))
-      throw serializationConflictError(
-        cause,
-        "Admission consequences changed concurrently. Inspect and review them again.",
-      );
-    throw cause;
-  });
+  );
+  return (databaseScope.getStore() ? run() : retryUsernameSnapshot(run)).catch(
+    (cause: unknown) => {
+      if (isSerializationOrSnapshotConflict(cause))
+        throw serializationConflictError(
+          cause,
+          "Admission consequences changed concurrently. Inspect and review them again.",
+        );
+      throw cause;
+    },
+  );
 }
 
 /** Website callers have no channel input and cannot request the operator override. */

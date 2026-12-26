@@ -1,3 +1,4 @@
+import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import {
   attendanceCorrectionInput,
@@ -70,7 +71,13 @@ const sessionFields = [
 const object = (value: CheckpointJournalChange["recordKey"]) =>
   value && typeof value === "object" && !Array.isArray(value) ? value : {};
 async function state(tx: TransactionDb, id: string) {
-  const requested = await tx.session.findUniqueOrThrow({ where: { id } });
+  const requested = await tx.session.findUnique({ where: { id } });
+  if (!requested) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: "Session not found.",
+    });
+  }
   const primaryId = requested.mergeGroupId ?? requested.id;
   const sessions = await tx.session.findMany({
     where: { OR: [{ id: primaryId }, { mergeGroupId: primaryId }] },
@@ -248,7 +255,13 @@ export const attendanceCheckpointAdapter: CheckpointAdapter = {
   async lock(tx, id, raw) {
     await lockAttendanceSchedule(tx);
     await lockCorrectionAssignments(tx);
-    const requested = await tx.session.findUniqueOrThrow({ where: { id } });
+    const requested = await tx.session.findUnique({ where: { id } });
+    if (!requested) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: "Session not found.",
+      });
+    }
     const primaryId = requested.mergeGroupId ?? requested.id;
     await lockEntity(tx, `attendance-correction:${primaryId}`);
     const sessions = await tx.session.findMany({
@@ -513,6 +526,79 @@ export const attendanceCheckpointAdapter: CheckpointAdapter = {
       }
     }
     const sessionIds = new Set(current.sessions.map((row) => row.id));
+    const blockPairingIds = new Set(
+      current.sessions.flatMap((row) => (row.pairingId ? [row.pairingId] : [])),
+    );
+    const primaryCohort =
+      current.primaryCohortId &&
+      typeof tx.sessionPlanCohort?.findUnique === "function"
+        ? await tx.sessionPlanCohort.findUnique({
+            where: { id: current.primaryCohortId },
+            select: { planId: true },
+          })
+        : null;
+    const relatedCohortIds = new Set<string>(
+      current.primaryCohortId ? [current.primaryCohortId] : [],
+    );
+    const relatedPlanIds = new Set<string>(
+      primaryCohort?.planId ? [primaryCohort.planId] : [],
+    );
+    if (
+      current.primaryCohortId === null &&
+      blockPairingIds.size > 0 &&
+      typeof tx.sessionPlanAssignment?.findMany === "function"
+    ) {
+      const existingPlanAssignments = await tx.sessionPlanAssignment.findMany({
+        where: { pairingId: { in: [...blockPairingIds] } },
+        select: { planId: true },
+      });
+      for (const row of existingPlanAssignments) relatedPlanIds.add(row.planId);
+    }
+    const relatedSessionIds = new Set<string>(sessionIds);
+    for (const change of context.changes) {
+      const beforeObj = object(change.before);
+      const afterObj = object(change.after);
+      const keyObj = object(change.recordKey);
+      if (change.entity === "Session") {
+        const sid = typeof keyObj.id === "string" ? keyObj.id : null;
+        if (
+          sid &&
+          (beforeObj.mergeGroupId === current.primary.id ||
+            afterObj.mergeGroupId === current.primary.id ||
+            (current.primaryCohortId !== null &&
+              (beforeObj.planningCohortId === current.primaryCohortId ||
+                afterObj.planningCohortId === current.primaryCohortId)))
+        ) {
+          relatedSessionIds.add(sid);
+        }
+      } else if (
+        change.entity === "SessionPlanCohort" &&
+        current.primaryCohortId !== null &&
+        keyObj.id === current.primaryCohortId
+      ) {
+        if (typeof beforeObj.planId === "string")
+          relatedPlanIds.add(beforeObj.planId);
+        if (typeof afterObj.planId === "string")
+          relatedPlanIds.add(afterObj.planId);
+      } else if (
+        change.entity === "SessionPlanAssignment" &&
+        current.primaryCohortId === null
+      ) {
+        const bPair =
+          typeof beforeObj.pairingId === "string" ? beforeObj.pairingId : null;
+        const aPair =
+          typeof afterObj.pairingId === "string" ? afterObj.pairingId : null;
+        if (
+          (bPair !== null && blockPairingIds.has(bPair)) ||
+          (aPair !== null && blockPairingIds.has(aPair))
+        ) {
+          if (typeof beforeObj.planId === "string")
+            relatedPlanIds.add(beforeObj.planId);
+          if (typeof afterObj.planId === "string")
+            relatedPlanIds.add(afterObj.planId);
+        }
+      }
+    }
     const cohortExcuseIds = new Set(current.cohortExcuses.map((row) => row.id));
     const isOwnAutoCard = (body: Record<string, unknown>) =>
       body.source === "AUTO" &&
@@ -537,8 +623,141 @@ export const attendanceCheckpointAdapter: CheckpointAdapter = {
     const events = new Set(
       context.changes.filter(direct).map((row) => row.eventId),
     );
+    // Because Tutor is in tracked scope, later writes for a different session or
+    // session plan of the same tutor are recorded on this action's journal.
+    // Treat unrelated Session/SessionTutee/SessionFlag and SessionPlan* rows
+    // outside this block's sessions/cohort/pairings as independent preserved facts.
+    const unrelatedSessionOrPlanning = (change: CheckpointJournalChange) => {
+      if (events.has(change.eventId)) return false;
+      const beforeObj = object(change.before);
+      const afterObj = object(change.after);
+      const key = object(change.recordKey);
+      if (change.entity === "Session") {
+        const sid = typeof key.id === "string" ? key.id : null;
+        return (
+          sid !== null &&
+          !relatedSessionIds.has(sid) &&
+          beforeObj.mergeGroupId !== current.primary.id &&
+          afterObj.mergeGroupId !== current.primary.id &&
+          (current.primaryCohortId === null ||
+            (beforeObj.planningCohortId !== current.primaryCohortId &&
+              afterObj.planningCohortId !== current.primaryCohortId))
+        );
+      }
+      if (change.entity === "SessionTutee") {
+        const kSid = typeof key.sessionId === "string" ? key.sessionId : null;
+        const bSid =
+          typeof beforeObj.sessionId === "string" ? beforeObj.sessionId : null;
+        const aSid =
+          typeof afterObj.sessionId === "string" ? afterObj.sessionId : null;
+        return (
+          (kSid !== null || bSid !== null || aSid !== null) &&
+          (!kSid || !relatedSessionIds.has(kSid)) &&
+          (!bSid || !relatedSessionIds.has(bSid)) &&
+          (!aSid || !relatedSessionIds.has(aSid))
+        );
+      }
+      if (change.entity === "SessionFlag") {
+        const fid = typeof key.id === "string" ? key.id : null;
+        const bSid =
+          typeof beforeObj.sessionId === "string" ? beforeObj.sessionId : null;
+        const aSid =
+          typeof afterObj.sessionId === "string" ? afterObj.sessionId : null;
+        return (
+          (bSid !== null || aSid !== null) &&
+          (!bSid || !relatedSessionIds.has(bSid)) &&
+          (!aSid || !relatedSessionIds.has(aSid)) &&
+          (!fid || !flagIds.has(fid))
+        );
+      }
+      if (change.entity === "SessionPlan") {
+        const pid = typeof key.id === "string" ? key.id : null;
+        return pid !== null && !relatedPlanIds.has(pid);
+      }
+      if (change.entity === "SessionPlanCohort") {
+        const cid = typeof key.id === "string" ? key.id : null;
+        const bPid =
+          typeof beforeObj.planId === "string" ? beforeObj.planId : null;
+        const aPid =
+          typeof afterObj.planId === "string" ? afterObj.planId : null;
+        return (
+          cid !== null &&
+          !relatedCohortIds.has(cid) &&
+          (!bPid || !relatedPlanIds.has(bPid)) &&
+          (!aPid || !relatedPlanIds.has(aPid))
+        );
+      }
+      if (change.entity === "SessionPlanAssignment") {
+        const bPid =
+          typeof beforeObj.planId === "string" ? beforeObj.planId : null;
+        const aPid =
+          typeof afterObj.planId === "string" ? afterObj.planId : null;
+        const bPair =
+          typeof beforeObj.pairingId === "string" ? beforeObj.pairingId : null;
+        const aPair =
+          typeof afterObj.pairingId === "string" ? afterObj.pairingId : null;
+        return (
+          (bPid !== null || aPid !== null || bPair !== null || aPair !== null) &&
+          (!bPid || !relatedPlanIds.has(bPid)) &&
+          (!aPid || !relatedPlanIds.has(aPid)) &&
+          (current.primaryCohortId !== null ||
+            ((!bPair || !blockPairingIds.has(bPair)) &&
+              (!aPair || !blockPairingIds.has(aPair))))
+        );
+      }
+      if (change.entity === "SessionPlanParticipant") {
+        const bCid =
+          typeof beforeObj.cohortId === "string" ? beforeObj.cohortId : null;
+        const aCid =
+          typeof afterObj.cohortId === "string" ? afterObj.cohortId : null;
+        const bPid =
+          typeof beforeObj.planId === "string" ? beforeObj.planId : null;
+        const aPid =
+          typeof afterObj.planId === "string" ? afterObj.planId : null;
+        return (
+          (bCid !== null || aCid !== null || bPid !== null || aPid !== null) &&
+          (!bCid || !relatedCohortIds.has(bCid)) &&
+          (!aCid || !relatedCohortIds.has(aCid)) &&
+          (!bPid || !relatedPlanIds.has(bPid)) &&
+          (!aPid || !relatedPlanIds.has(aPid))
+        );
+      }
+      if (
+        change.entity === "SessionPlanningSuggestion" ||
+        change.entity === "SessionPlanningRequest"
+      ) {
+        const bPid =
+          typeof beforeObj.planId === "string" ? beforeObj.planId : null;
+        const aPid =
+          typeof afterObj.planId === "string" ? afterObj.planId : null;
+        return (
+          (bPid !== null || aPid !== null) &&
+          (!bPid || !relatedPlanIds.has(bPid)) &&
+          (!aPid || !relatedPlanIds.has(aPid))
+        );
+      }
+      if (change.entity === "SessionTuteeExcuse") {
+        const eid = typeof key.id === "string" ? key.id : null;
+        const bCid =
+          typeof beforeObj.cohortId === "string" ? beforeObj.cohortId : null;
+        const aCid =
+          typeof afterObj.cohortId === "string" ? afterObj.cohortId : null;
+        return (
+          (bCid !== null || aCid !== null) &&
+          (!eid || !cohortExcuseIds.has(eid)) &&
+          (!bCid || !relatedCohortIds.has(bCid)) &&
+          (!aCid || !relatedCohortIds.has(aCid))
+        );
+      }
+      return false;
+    };
     const supported = (change: CheckpointJournalChange) => {
-      if (preservedCheckpointChange(change) || direct(change)) return true;
+      if (
+        preservedCheckpointChange(change) ||
+        direct(change) ||
+        unrelatedSessionOrPlanning(change)
+      )
+        return true;
       const body = object(change.after ?? change.before);
       // Other cards keep their current judgment. A later manual judgment of this
       // block's own automatic card needs its own review before overwriting it.

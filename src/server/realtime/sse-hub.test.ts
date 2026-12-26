@@ -29,7 +29,7 @@ function attachClient(userId = "user-1") {
   return { frames, release };
 }
 
-describe("sse-hub coalescing and overflow wildcard", () => {
+describe("sse-hub coalescing, coarse public buckets, and wildcard passthrough", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     resetSseHubForTest();
@@ -42,7 +42,7 @@ describe("sse-hub coalescing and overflow wildcard", () => {
     vi.useRealTimers();
   });
 
-  it("coalesces up to 8 distinct models into a comma-separated change frame (ignoring duplicates)", () => {
+  it("coalesces internal Prisma models onto deduplicated coarse public buckets without leaking model names", () => {
     const { frames, release } = attachClient();
     const eightModels = [
       "sessionPlan",
@@ -52,35 +52,40 @@ describe("sse-hub coalescing and overflow wildcard", () => {
       "schoolCalendarDay",
       "tutorMeeting",
       "interviewVote",
-      "term",
+      "approvalRequest",
+      "schoolDeparture",
     ];
     for (const model of eightModels) {
       dispatchLocalNotify("shbs_schedule", model);
     }
-    // Duplicate notifications for already-pending models must NOT trigger overflow.
+    // Duplicate notifications for already-pending buckets stay deduplicated.
     dispatchLocalNotify("shbs_schedule", "sessionPlan");
     dispatchLocalNotify("shbs_schedule", "room");
 
     expect(frames).toHaveLength(0);
     vi.advanceTimersByTime(150);
-    expect(frames).toEqual([`event: change\ndata: ${eightModels.join(",")}\n\n`]);
+    expect(frames).toEqual([
+      "event: change\ndata: schedule,recurring,meetings,interviews,staff\n\n",
+    ]);
+    for (const rawModel of eightModels) {
+      expect(frames[0]).not.toContain(rawModel);
+    }
     release();
   });
 
-  it("emits explicit '*' overflow token when >8 distinct models change in one 150ms burst and resets afterward", () => {
+  it("emits explicit '*' when '*' is dispatched and resets to coarse buckets afterward", () => {
     const { frames, release } = attachClient();
-    for (let i = 1; i <= 9; i++) {
-      dispatchLocalNotify("shbs_schedule", `model${i}`);
-    }
+    dispatchLocalNotify("shbs_schedule", "tutorMeeting");
+    dispatchLocalNotify("shbs_schedule", "*");
     vi.advanceTimersByTime(150);
     expect(frames).toEqual(["event: change\ndata: *\n\n"]);
 
-    // Subsequent small burst emits its exact model list again.
+    // Subsequent burst emits its coarse bucket cleanly again.
     dispatchLocalNotify("shbs_schedule", "tutorMeeting");
     vi.advanceTimersByTime(150);
     expect(frames).toEqual([
       "event: change\ndata: *\n\n",
-      "event: change\ndata: tutorMeeting\n\n",
+      "event: change\ndata: meetings\n\n",
     ]);
     release();
   });

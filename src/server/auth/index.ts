@@ -37,6 +37,42 @@ function bootstrapAdminEmails(): string[] {
     .filter(Boolean);
 }
 
+type TokenAccessBoundarySource = {
+  suspendedAt: Date | null;
+  schoolDeparture?: {
+    reason: string | null;
+    observerRevoked: boolean;
+  } | null;
+  crewStatus: string | null;
+  canTranslate: boolean;
+  tuteeMember: boolean;
+  mustChangePassword: boolean;
+  emailVerifiedAt: Date | null;
+};
+
+function applyTokenAccessBoundary(
+  token: {
+    suspended?: boolean;
+    departed?: boolean;
+    observerRevoked?: boolean;
+    crewStatus?: string | null;
+    canTranslate?: boolean;
+    tuteeMember?: boolean;
+    mustChangePassword?: boolean;
+    emailVerified?: boolean;
+  },
+  dbUser: TokenAccessBoundarySource,
+): void {
+  token.suspended = Boolean(dbUser.suspendedAt);
+  token.departed = Boolean(dbUser.schoolDeparture?.reason);
+  token.observerRevoked = Boolean(dbUser.schoolDeparture?.observerRevoked);
+  token.crewStatus = dbUser.crewStatus ?? null;
+  token.canTranslate = Boolean(dbUser.canTranslate);
+  token.tuteeMember = Boolean(dbUser.tuteeMember);
+  token.mustChangePassword = Boolean(dbUser.mustChangePassword);
+  token.emailVerified = Boolean(dbUser.emailVerifiedAt);
+}
+
 const credentialsSchema = z.object({
   // Username or email — resolved against User.email or the linked Tutor.username.
   identifier: z.string().min(1).max(SIGNIN_IDENTIFIER_MAX_LENGTH),
@@ -255,7 +291,14 @@ const {
               username: true,
               role: true,
               emailVerifiedAt: true,
+              mustChangePassword: true,
+              tuteeMember: true,
+              crewStatus: true,
+              canTranslate: true,
               suspendedAt: true,
+              schoolDeparture: {
+                select: { reason: true, observerRevoked: true },
+              },
               tutorId: true,
               tutorAccessRevoked: true,
               sessionVersion: true,
@@ -328,7 +371,7 @@ const {
           sessionVersion: number;
           historyAccessRevision: number;
           mergedIntoId: string | null;
-        } = initial;
+        } & TokenAccessBoundarySource = initial;
         let shouldEnsureUsername = needsUsernameSync;
 
         if (needsTutorLinkCheck || needsBootstrapCheck) {
@@ -352,7 +395,14 @@ const {
                 email: true,
                 role: true,
                 emailVerifiedAt: true,
+                mustChangePassword: true,
+                tuteeMember: true,
+                crewStatus: true,
+                canTranslate: true,
                 suspendedAt: true,
+                schoolDeparture: {
+                  select: { reason: true, observerRevoked: true },
+                },
                 tutorId: true,
                 tutorAccessRevoked: true,
                 sessionVersion: true,
@@ -435,6 +485,15 @@ const {
                 name: true,
                 email: true,
                 role: true,
+                emailVerifiedAt: true,
+                mustChangePassword: true,
+                tuteeMember: true,
+                crewStatus: true,
+                canTranslate: true,
+                suspendedAt: true,
+                schoolDeparture: {
+                  select: { reason: true, observerRevoked: true },
+                },
                 tutorId: true,
                 tutorAccessRevoked: true,
                 sessionVersion: true,
@@ -487,6 +546,7 @@ const {
           dbUser.role === "VIEWER" || dbUser.tutorAccessRevoked
             ? null
             : dbUser.tutorId;
+        applyTokenAccessBoundary(token, dbUser);
       } else if (token.sub) {
         // Token reuse (no fresh sign-in): keep the linked `tutorId` in sync with the DB so a
         // can-tutor toggle — which links/creates the Tutor (or archives it) on `/admin/users` —
@@ -520,6 +580,7 @@ const {
         token.historyAccessRevision = dbHistoryRevision;
         token.name = dbUser.name;
         if (dbUser.email !== undefined) token.email = dbUser.email;
+        applyTokenAccessBoundary(token, dbUser);
       }
       return token;
     },

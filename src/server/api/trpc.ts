@@ -578,11 +578,40 @@ const protectedAuditAttemptMiddleware = t.middleware(
         );
       }
     };
+    const normalizeConflict = (error: unknown): TRPCError | null => {
+      if (databaseScope.getStore()) return null;
+      if (
+        error instanceof TRPCError &&
+        error.code === "INTERNAL_SERVER_ERROR" &&
+        isSerializationOrSnapshotConflict(error.cause)
+      ) {
+        return serializationConflictError(error.cause);
+      }
+      if (
+        !(error instanceof TRPCError) &&
+        isSerializationOrSnapshotConflict(error)
+      ) {
+        return serializationConflictError(error);
+      }
+      return null;
+    };
     try {
       const result = await next();
-      if (!result.ok) await capture(result.error);
+      if (!result.ok) {
+        const normalized = normalizeConflict(result.error);
+        if (normalized) {
+          await capture(normalized);
+          return { ...result, error: normalized };
+        }
+        await capture(result.error);
+      }
       return result;
     } catch (error) {
+      const normalized = normalizeConflict(error);
+      if (normalized) {
+        await capture(normalized);
+        throw normalized;
+      }
       await capture(error);
       throw error;
     }

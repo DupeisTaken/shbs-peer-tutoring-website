@@ -71,6 +71,11 @@ function transaction(kind: "TUTOR" | "TUTEE" = "TUTEE") {
   };
   return {
     tutor: {
+      findUnique: vi.fn(async () => ({
+        id: "exact-source",
+        personId: null,
+        historyIdentityRevision: 0,
+      })),
       findUniqueOrThrow: vi.fn(async () => ({
         id: "exact-source",
         personId: null,
@@ -78,6 +83,11 @@ function transaction(kind: "TUTOR" | "TUTEE" = "TUTEE") {
       })),
     },
     tutee: {
+      findUnique: vi.fn(async () => ({
+        id: "exact-source",
+        personId: null,
+        historyIdentityRevision: 0,
+      })),
       findUniqueOrThrow: vi.fn(async () => ({
         id: "exact-source",
         personId: null,

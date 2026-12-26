@@ -1,5 +1,17 @@
-/** Server-owned access/credential generations partition private cached data, even
- * when a corrected account keeps the same role. Display changes do not remount forms. */
+const ACCESS_BOUNDARY_KEYS = [
+  "suspended",
+  "departed",
+  "observerRevoked",
+  "crewStatus",
+  "canTranslate",
+  "tuteeMember",
+  "mustChangePassword",
+  "emailVerified",
+] as const;
+
+/** Server-owned access/credential generations and live access-boundary state
+ * partition private cached data, even when a corrected or restricted account keeps
+ * the same role. Display changes do not remount forms. */
 export function sessionIdentity(session: unknown): string {
   if (!session || typeof session !== "object" || !("user" in session))
     return "anonymous";
@@ -11,11 +23,28 @@ export function sessionIdentity(session: unknown): string {
     typeof user.id !== "string"
   )
     return "anonymous";
-  return JSON.stringify([
+  const record = session as Record<string, unknown>;
+  const tuple: unknown[] = [
     user.id,
-    "role" in session ? session.role : null,
-    "tutorId" in session ? session.tutorId : null,
-    "sessionVersion" in session ? session.sessionVersion : null,
-    "historyAccessRevision" in session ? session.historyAccessRevision : 0,
-  ]);
+    "role" in record ? record.role : null,
+    "tutorId" in record ? record.tutorId : null,
+    "sessionVersion" in record ? record.sessionVersion : null,
+    "historyAccessRevision" in record ? record.historyAccessRevision : 0,
+  ];
+  const hasAccessBoundary = ACCESS_BOUNDARY_KEYS.some(
+    (key) => record[key] !== undefined,
+  );
+  if (hasAccessBoundary) {
+    tuple.push(
+      Boolean(record.suspended),
+      Boolean(record.departed),
+      Boolean(record.observerRevoked),
+      typeof record.crewStatus === "string" ? record.crewStatus : null,
+      Boolean(record.canTranslate),
+      Boolean(record.tuteeMember),
+      Boolean(record.mustChangePassword),
+      Boolean(record.emailVerified),
+    );
+  }
+  return JSON.stringify(tuple);
 }

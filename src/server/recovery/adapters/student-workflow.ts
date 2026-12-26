@@ -1,3 +1,4 @@
+import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import type { Prisma } from "../../../../generated/prisma";
 import { lockAccountProfiles } from "~/server/account-profile-lock";
@@ -29,9 +30,21 @@ const savedSchema = z.object({ version: z.literal(1), id: z.string(), intakeTerm
   subjectDropReviews: z.array(subjectDropReviewSchema).optional(),
   answers: studentSignupAnswersInput, participant: z.json().nullable() });
 async function state(tx: TransactionDb, id: string) {
-  const row = await tx.studentSurvey.findUniqueOrThrow({ where: { id } });
+  const row = await tx.studentSurvey.findUnique({ where: { id } });
+  if (!row) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: "Student request not found.",
+    });
+  }
   const identity = row.tuteeId ? await participantIdentity(tx, "TUTEE", row.tuteeId) : null;
-  const term = await tx.term.findUniqueOrThrow({ where: { id: row.intakeTermId }, select: { id: true, active: true } });
+  const term = await tx.term.findUnique({ where: { id: row.intakeTermId }, select: { id: true, active: true } });
+  if (!term) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: "Term not found.",
+    });
+  }
   const answers = studentSignupAnswersInput.parse(currentStudentSignupPayload(row));
   const subjectDropReviews = await tx.studentRequestReview.findMany({
     where: { surveyId: id, kind: "SUBJECT_DROP" },
@@ -139,7 +152,13 @@ export const studentWorkflowCheckpointAdapter: StudentWorkflowCheckpointAdapter 
       const ownerIds = await studentWorkflowOwnerIds(tx, id, raw);
       await lockAccountProfiles(tx, ownerIds);
     }
-    const current = await tx.studentSurvey.findUniqueOrThrow({ where: { id } });
+    const current = await tx.studentSurvey.findUnique({ where: { id } });
+    if (!current) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: "Student request not found.",
+      });
+    }
     if (current.tuteeId) {
       await lockParticipantDomain(tx, "TUTEE", current.tuteeId, saved?.participant ?? undefined);
     } else {

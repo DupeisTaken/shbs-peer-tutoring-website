@@ -37,6 +37,7 @@ const SSE_VARY = "Cookie, Sec-Fetch-Site";
 const CHANGE_EVENT_PREFIX = "event: change\ndata: ";
 const CHANGE_EVENT_PREFIX_BYTES = new TextEncoder().encode(CHANGE_EVENT_PREFIX);
 const STAFF_ONLY_MODELS = new Set([
+  "staff",
   "approvalRequest",
   "tutorApplication",
   "schoolDeparture",

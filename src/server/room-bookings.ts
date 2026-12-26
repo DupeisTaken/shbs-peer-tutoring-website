@@ -263,6 +263,11 @@ export async function assertRoomAvailabilityChangeAllowed(
       code: "BAD_REQUEST",
       message: "One or more selected time slots no longer exist.",
     });
+  if (slots.some((slot) => !slot.active))
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "One or more selected time slots are no longer active.",
+    });
   if (input.restrictToAllowedSlots) {
     const rule: RoomAllowedSlotRule = {
       restrictToAllowedSlots: true,

@@ -1733,3 +1733,156 @@ describe("correctAttendance 00:00–00:00 overlap symmetry (#1386)", () => {
     ).toMatchObject({ shFactor: 0, shCount: 0 });
   });
 });
+
+describe("correctAttendance room existence and future-date guards", () => {
+  it("rejects a nonexistent actualRoomId with BAD_REQUEST before updating the session", async () => {
+    const session = makeSessionFixture({ actualRoomId: "room-1" });
+    const { db, tx } = makeHarness([session]);
+    tx.$queryRaw.mockImplementation((async (
+      parts: TemplateStringsArray,
+      ...values: unknown[]
+    ) => {
+      const sql = parts.join("?");
+      if (sql.includes('FROM "Room"')) return [];
+      const first = typeof values[0] === "string" ? values[0] : "admin-1";
+      return [{ id: first }];
+    }) as () => Promise<Array<{ id: string }>>);
+
+    await expect(
+      correctAttendance(
+        db,
+        {
+          id: "sess-1",
+          expectedUpdatedAt,
+          reason: "Move to deleted room",
+          date: baseDate,
+          startMin: 900,
+          endMin: 960,
+          tutorStatus: "PRESENT",
+          tutorAbsentReason: null,
+          comments: null,
+          online: false,
+          actualRoomId: "room-missing",
+          ratingPreparedness: 5,
+          ratingParticipation: 5,
+          ratingUnderstanding: 5,
+          ratingBehavior: 5,
+          ratingProgress: 5,
+          tutees: [
+            {
+              tuteeId: "tutee-1",
+              status: "PRESENT",
+              absenceReason: null,
+            },
+          ],
+        },
+        { id: "admin-1", name: "Admin User" },
+      ),
+    ).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message:
+        "A selected room no longer exists. Refresh the room list and select the room used.",
+    });
+
+    expect(tx.session.update).not.toHaveBeenCalled();
+    expect(withAutomaticRecoveryCheckpointMock).not.toHaveBeenCalled();
+  });
+
+  it("skips room existence check when online is true", async () => {
+    const session = makeSessionFixture({ actualRoomId: "room-1" });
+    const { db, tx } = makeHarness([session]);
+    tx.$queryRaw.mockImplementation((async (
+      parts: TemplateStringsArray,
+      ...values: unknown[]
+    ) => {
+      const sql = parts.join("?");
+      if (sql.includes('FROM "Room"')) return [];
+      const first = typeof values[0] === "string" ? values[0] : "admin-1";
+      return [{ id: first }];
+    }) as () => Promise<Array<{ id: string }>>);
+
+    await expect(
+      correctAttendance(
+        db,
+        {
+          id: "sess-1",
+          expectedUpdatedAt,
+          reason: "Session moved online",
+          date: baseDate,
+          startMin: 900,
+          endMin: 960,
+          tutorStatus: "PRESENT",
+          tutorAbsentReason: null,
+          comments: null,
+          online: true,
+          actualRoomId: "room-missing",
+          ratingPreparedness: 5,
+          ratingParticipation: 5,
+          ratingUnderstanding: 5,
+          ratingBehavior: 5,
+          ratingProgress: 5,
+          tutees: [
+            {
+              tuteeId: "tutee-1",
+              status: "PRESENT",
+              absenceReason: null,
+            },
+          ],
+        },
+        { id: "admin-1", name: "Admin User" },
+      ),
+    ).resolves.toEqual({ ok: true });
+
+    expect(tx.session.update).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects a future session date relative to the program timezone with BAD_REQUEST", async () => {
+    const session = makeSessionFixture();
+    const { db, tx } = makeHarness([session]);
+    (tx as Record<string, unknown>).programSettings = {
+      findUnique: vi.fn(async () => ({
+        id: "program",
+        timeZone: "Asia/Shanghai",
+      })),
+    };
+    const futureDate = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+
+    await expect(
+      correctAttendance(
+        db,
+        {
+          id: "sess-1",
+          expectedUpdatedAt,
+          reason: "Accidental future date",
+          date: futureDate,
+          startMin: 900,
+          endMin: 960,
+          tutorStatus: "PRESENT",
+          tutorAbsentReason: null,
+          comments: null,
+          online: false,
+          actualRoomId: "room-1",
+          ratingPreparedness: 5,
+          ratingParticipation: 5,
+          ratingUnderstanding: 5,
+          ratingBehavior: 5,
+          ratingProgress: 5,
+          tutees: [
+            {
+              tuteeId: "tutee-1",
+              status: "PRESENT",
+              absenceReason: null,
+            },
+          ],
+        },
+        { id: "admin-1", name: "Admin User" },
+      ),
+    ).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: "Session date cannot be in the future.",
+    });
+
+    expect(tx.session.update).not.toHaveBeenCalled();
+    expect(withAutomaticRecoveryCheckpointMock).not.toHaveBeenCalled();
+  });
+});

@@ -177,7 +177,7 @@ it("returns to password step when pending 2FA cookie is missing or expired", asy
   form.set("step", "code");
   form.set("code", "1234");
   const state = await signInAction({ step: "code", email: "s***@example.test" }, form);
-  expect(state).toEqual({ step: "password", error: "twoFactor.expired" });
+  expect(state).toEqual({ step: "password", errorKey: "twoFactor.expired" });
   expect(mocks.signIn).not.toHaveBeenCalled();
 });
 
@@ -194,7 +194,7 @@ it("rotates the signed cookie on resend, enforces cooldown and max resends, and 
   expect(resent).toMatchObject({
     step: "code",
     email: "s********@example.test",
-    notice: "twoFactor.resent",
+    noticeKey: "twoFactor.resent",
     resendsRemaining: PENDING_2FA_MAX_RESENDS - 1,
     resendCooldownSeconds: 30,
   });
@@ -212,7 +212,7 @@ it("rotates the signed cookie on resend, enforces cooldown and max resends, and 
   const throttled = await signInAction(resent, form);
   expect(throttled).toMatchObject({
     step: "code",
-    error: "twoFactor.resendCooldownError",
+    errorKey: "twoFactor.resendCooldownError",
   });
   expect(mocks.issue).toHaveBeenCalledTimes(1);
 
@@ -223,7 +223,7 @@ it("rotates the signed cookie on resend, enforces cooldown and max resends, and 
   expect(capped).toEqual({
     step: "code",
     email: "s********@example.test",
-    error: "twoFactor.resendLimitReached",
+    errorKey: "twoFactor.resendLimitReached",
     resendsRemaining: 0,
   });
 
@@ -232,7 +232,7 @@ it("rotates the signed cookie on resend, enforces cooldown and max resends, and 
   seedPendingCookie({ codeRowId: "row-stale", resendCount: 0 });
   mocks.issue.mockRejectedValueOnce(new LoginTwoFactorExpiredError("expired"));
   const expired = await signInAction(resent, form);
-  expect(expired).toEqual({ step: "password", error: "twoFactor.expired" });
+  expect(expired).toEqual({ step: "password", errorKey: "twoFactor.expired" });
   expect(mocks.cookies.has(PENDING_2FA_COOKIE)).toBe(false);
 });
 
@@ -258,7 +258,7 @@ it("uses trustedClientIp instead of spoofable forwarded headers for 2FA password
   expect(mocks.verify).toHaveBeenLastCalledWith("student@example.test", "wrong", "192.0.2.9");
 });
 
-it("loads auth translations lazily only when returning an error state", async () => {
+it("returns structured error keys without loading server translations so client locale switches re-translate live", async () => {
   mocks.candidate.mockResolvedValue({ twoFactorEnabled: true });
   mocks.verify.mockResolvedValue({ ok: false, reason: "rate_limited" });
   const form = new FormData();
@@ -267,8 +267,8 @@ it("loads auth translations lazily only when returning an error state", async ()
   form.set("password", "wrong");
 
   const state = await signInAction({ step: "password" }, form);
-  expect(state).toEqual({ step: "password", error: "tooManyAttempts" });
-  expect(mocks.getTranslations).toHaveBeenCalledTimes(1);
+  expect(state).toEqual({ step: "password", errorKey: "tooManyAttempts" });
+  expect(mocks.getTranslations).not.toHaveBeenCalled();
 });
 
 it("short-circuits already-throttled identifiers before querying findSigninTwoFactorUser or Auth.js", async () => {
@@ -284,7 +284,7 @@ it("short-circuits already-throttled identifiers before querying findSigninTwoFa
   form.set("password", "anything");
 
   const state = await signInAction({ step: "password" }, form);
-  expect(state).toEqual({ step: "password", error: "tooManyAttempts" });
+  expect(state).toEqual({ step: "password", errorKey: "tooManyAttempts" });
   expect(mocks.candidate).not.toHaveBeenCalled();
   expect(mocks.verify).not.toHaveBeenCalled();
   expect(mocks.signIn).not.toHaveBeenCalled();
@@ -298,7 +298,7 @@ it("rejects oversized identifiers immediately before rate-limiting or querying A
     form.set("password", "anything");
 
     const state = await signInAction({ step: "password" }, form);
-    expect(state).toEqual({ step: "password", error: "invalidCredentials" });
+    expect(state).toEqual({ step: "password", errorKey: "invalidCredentials" });
   }
   expect(mocks.candidate).not.toHaveBeenCalled();
   expect(mocks.verify).not.toHaveBeenCalled();
@@ -321,7 +321,7 @@ it("P1-3 shares 2FA send cooldown across step='password' and step='resend' and p
   pwForm.set("password", "ValidPass123!");
   await expect(signInAction({ step: "password" }, pwForm)).resolves.toEqual({
     step: "password",
-    error: "twoFactor.unavailable",
+    errorKey: "twoFactor.unavailable",
   });
 
   // Immediate retry succeeds once SMTP recovers.
@@ -339,14 +339,14 @@ it("P1-3 shares 2FA send cooldown across step='password' and step='resend' and p
   const blockedResend = await signInAction(codeState, resendForm);
   expect(blockedResend).toMatchObject({
     step: "code",
-    error: "twoFactor.resendCooldownError",
+    errorKey: "twoFactor.resendCooldownError",
   });
 
   // Immediate repeat step="password" is ALSO blocked by the shared cooldown.
   const blockedPassword = await signInAction({ step: "password" }, pwForm);
   expect(blockedPassword).toEqual({
     step: "password",
-    error: "twoFactor.resendCooldownError",
+    errorKey: "twoFactor.resendCooldownError",
   });
   expect(mocks.issue).toHaveBeenCalledTimes(2);
 });

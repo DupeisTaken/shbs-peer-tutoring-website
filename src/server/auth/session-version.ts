@@ -14,10 +14,11 @@ export interface ScheduleEventsAccessAccount {
   mustChangePassword: boolean;
   emailVerifiedAt: Date | null;
   role: string;
-  schoolDeparture?: { reason: string | null } | null;
   tutorId?: string | null;
   tutorAccessRevoked?: boolean;
+  tutor?: { status: string } | null;
   tuteeMember?: boolean;
+  schoolDeparture?: { reason: string | null } | null;
 }
 
 export interface ScheduleEventsSessionResult {
@@ -93,11 +94,14 @@ export function evaluateScheduleEventsAccess(
   const hasEntitlementFields =
     user.tutorId !== undefined ||
     user.tutorAccessRevoked !== undefined ||
+    user.tutor !== undefined ||
     user.tuteeMember !== undefined;
   if (hasEntitlementFields) {
     const isStaff = STAFF_ROLES.has(user.role);
     const hasActiveTutor =
-      Boolean(user.tutorId) && user.tutorAccessRevoked !== true;
+      Boolean(user.tutorId) &&
+      user.tutorAccessRevoked !== true &&
+      (user.tutor === undefined || user.tutor?.status === "ACTIVE");
     const hasTutee = user.tuteeMember === true;
     if (!isStaff && !hasActiveTutor && !hasTutee) {
       return "forbidden";
@@ -145,6 +149,7 @@ export async function resolveScheduleEventsSession(
       role: true,
       tutorId: true,
       tutorAccessRevoked: true,
+      tutor: { select: { status: true } },
       tuteeMember: true,
       schoolDeparture: { select: { reason: true } },
     },

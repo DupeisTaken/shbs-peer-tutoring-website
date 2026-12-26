@@ -27,6 +27,7 @@ import {
   foldSchoolHoursPreviousPeople,
   mergeSchoolHoursOpeningPeople,
   normalizeSchoolHoursAccountKey,
+  previewSchoolHoursIconUrl,
   resolveSchoolHoursConsumedOpeningIds,
   resolveSchoolHoursPersonBeneficiary,
   sumSchoolHoursPreviousMonthAmount,
@@ -35,6 +36,7 @@ import {
   type SchoolHoursBaselinePerson,
   type SchoolHoursBaselineSource,
 } from "~/server/school-hours";
+import { emailOrigin } from "~/server/email/urls";
 import {
   quantizeSchoolHours,
   sumSchoolHoursCarry,
@@ -4541,5 +4543,61 @@ describe("Cluster 14: School-hours account-key reconciliation & collapse prevent
       ),
       { numRuns: PROP_RUNS.standard },
     );
+  });
+
+  it("previewSchoolHoursIconUrl degrades safely to undefined when production AUTH_URL is non-HTTPS or unset while emailOrigin() stays fail-closed", () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom(
+          undefined,
+          "",
+          "   ",
+          "http://localhost:3000",
+          "http://127.0.0.1:3000",
+          "http://school.example.test",
+          "https://localhost:3000",
+          "not-a-valid-url",
+        ),
+        (badOrigin) => {
+          vi.stubEnv("NODE_ENV", "production");
+          vi.stubEnv("AUTH_URL", badOrigin);
+          expect(() => emailOrigin()).toThrow();
+          expect(previewSchoolHoursIconUrl()).toBeUndefined();
+          const preview = schoolHoursEmailCopy({
+            brand: "SHBS Peer Tutoring",
+            iconUrl: previewSchoolHoursIconUrl(),
+            report: {
+              postingPolicy: "TENTH_HOUR_CARRY_NONNEGATIVE",
+              month: "2026-10",
+              revision: 1,
+              generatedAt: "2026-10-31T00:00:00.000Z",
+              timeZone: "Asia/Shanghai",
+              rows: [],
+              totals: {
+                people: 0,
+                tutoringChange: 0,
+                crewChange: 0,
+                hoursToAdd: 0,
+                monthAmount: 0,
+              },
+              includeStatistics: false,
+            },
+            reportUrl: "#school-report-preview",
+            preview: true,
+          });
+          expect(preview.html).toContain("View Month Report (preview only)");
+          expect(preview.html).not.toContain("<img");
+          vi.unstubAllEnvs();
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("AUTH_URL", "https://tutoring.example.test");
+    expect(previewSchoolHoursIconUrl()).toBe(
+      "https://tutoring.example.test/icon.png",
+    );
+    vi.unstubAllEnvs();
   });
 });

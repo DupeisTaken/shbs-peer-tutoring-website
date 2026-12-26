@@ -215,6 +215,11 @@ describe("Issue #911 governance & compliance guards", () => {
           return { schoolYear: "26-27", quarter: "Q2", active: true };
         }),
       },
+      tutor: {
+        findUnique: vi.fn().mockResolvedValue({
+          id: "c000000000000000000000912",
+        }),
+      },
       serviceHourAdjustment: {
         create: vi.fn().mockResolvedValue({ id: "adj-1" }),
       },
