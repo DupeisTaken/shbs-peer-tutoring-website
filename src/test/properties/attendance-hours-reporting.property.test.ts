@@ -1763,33 +1763,132 @@ describe("Cluster 7: School-hours names, visibility, prior editions, public proj
     ).toBe("Unnamed participant");
   });
 
-  it("invalidates a preview on any independent change to its head or versions", () => {
+  it("invalidates a preview on any independent change to settings or opening head/versions", () => {
+    const distinctHead = (
+      head: string | null,
+      mode: "toggleNull" | "distinctId",
+    ) => {
+      if (head === null) return "h1";
+      return mode === "toggleNull" ? null : `${head}-next`;
+    };
+    const distinctVersion = (value: number, direction: -1 | 1) =>
+      direction < 0 && value > 0 ? value - 1 : value + 1;
     fc.assert(
       fc.property(
         fc.option(safeIdArb(1, 8), { nil: null }),
+        fc.constantFrom<"toggleNull" | "distinctId">("toggleNull", "distinctId"),
+        fc.constantFrom<"toggleNull" | "distinctId">("toggleNull", "distinctId"),
         fc.nat(),
         fc.nat(),
-        fc.subarray(["head", "settings", "opening"]),
-        (headReportId, version, baselineVersion, changes) => {
+        fc.constantFrom<-1 | 1>(-1, 1),
+        fc.constantFrom<-1 | 1>(-1, 1),
+        fc.constantFrom<-1 | 1>(-1, 1),
+        fc.boolean(),
+        fc.subarray([
+          "settingsHead",
+          "settingsVersion",
+          "settingsBaseline",
+          "openingHead",
+          "openingBaseline",
+        ]),
+        (
+          headReportId,
+          settingsHeadMode,
+          openingHeadMode,
+          version,
+          baselineVersion,
+          settingsVersionDir,
+          settingsBaselineDir,
+          openingBaselineDir,
+          hasOpening,
+          changes,
+        ) => {
+          const settingsChanged =
+            changes.includes("settingsHead") ||
+            changes.includes("settingsVersion") ||
+            changes.includes("settingsBaseline");
+          const openingChanged =
+            hasOpening &&
+            (changes.includes("openingHead") ||
+              changes.includes("openingBaseline"));
           expect(
             schoolHoursPreviewChanged(
               {
-                expectedHeadId: changes.includes("head")
-                  ? headReportId === null
-                    ? "new"
-                    : null
-                  : headReportId,
-                configVersion: version + Number(changes.includes("settings")),
-                baselineVersion:
-                  baselineVersion + Number(changes.includes("opening")),
+                expectedHeadId: headReportId,
+                configVersion: version,
+                baselineVersion,
               },
-              { headReportId, config: { version, baselineVersion } },
+              {
+                headReportId: changes.includes("settingsHead")
+                  ? distinctHead(headReportId, settingsHeadMode)
+                  : headReportId,
+                config: {
+                  version: changes.includes("settingsVersion")
+                    ? distinctVersion(version, settingsVersionDir)
+                    : version,
+                  baselineVersion: changes.includes("settingsBaseline")
+                    ? distinctVersion(baselineVersion, settingsBaselineDir)
+                    : baselineVersion,
+                },
+              },
+              hasOpening
+                ? {
+                    headReportId: changes.includes("openingHead")
+                      ? distinctHead(headReportId, openingHeadMode)
+                      : headReportId,
+                    baselineVersion: changes.includes("openingBaseline")
+                      ? distinctVersion(baselineVersion, openingBaselineDir)
+                      : baselineVersion,
+                  }
+                : undefined,
             ),
-          ).toBe(changes.length > 0);
+          ).toBe(settingsChanged || openingChanged);
         },
       ),
       { numRuns: PROP_RUNS.standard },
     );
+
+    // Explicit pins for distinct non-null head IDs and both version directions.
+    const preview = {
+      expectedHeadId: "h1",
+      configVersion: 2,
+      baselineVersion: 2,
+    };
+    expect(
+      schoolHoursPreviewChanged(
+        preview,
+        { headReportId: "h2", config: { version: 2, baselineVersion: 2 } },
+        { headReportId: "h1", baselineVersion: 2 },
+      ),
+    ).toBe(true);
+    expect(
+      schoolHoursPreviewChanged(
+        preview,
+        { headReportId: "h1", config: { version: 2, baselineVersion: 2 } },
+        { headReportId: "h2", baselineVersion: 2 },
+      ),
+    ).toBe(true);
+    expect(
+      schoolHoursPreviewChanged(
+        preview,
+        { headReportId: "h1", config: { version: 2, baselineVersion: 2 } },
+        { headReportId: "h1", baselineVersion: 3 },
+      ),
+    ).toBe(true);
+    expect(
+      schoolHoursPreviewChanged(
+        preview,
+        { headReportId: "h1", config: { version: 2, baselineVersion: 2 } },
+        { headReportId: "h1", baselineVersion: 1 },
+      ),
+    ).toBe(true);
+    expect(
+      schoolHoursPreviewChanged(
+        preview,
+        { headReportId: "h1", config: { version: 2, baselineVersion: 2 } },
+        { headReportId: "h1", baselineVersion: 2 },
+      ),
+    ).toBe(false);
   });
 
   it("schoolHoursVisibleRows hides unchanged rows on rev 1, keeps all on rev > 1, and never mutates input", () => {
