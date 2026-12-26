@@ -18,7 +18,7 @@ import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 import { useFormatter, useTranslations } from "next-intl";
 import { api, type RouterInputs } from "~/trpc/react";
 import { MessageGroupChoices } from "./message-inbox";
-import { Pager } from "./student-portal";
+import { Pager } from "./ui/pager";
 import Link from "next/link";
 import { useProgramWriteAdmission } from "./program-write-admission";
 import { useSafeLocale } from "./use-safe-locale";

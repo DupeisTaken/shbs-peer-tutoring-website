@@ -59,7 +59,9 @@ it.each(Object.entries(catalogs))(
   (locale, messages) => {
     const t = createTranslator({
       locale,
-      messages,
+      messages: {
+        admin: { applications: messages.admin.applications },
+      },
       namespace: "admin.applications",
     });
     const [count, heading, tally] = labels[locale as keyof typeof labels];

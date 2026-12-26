@@ -257,7 +257,7 @@ export async function runCreateAdmin(
 ): Promise<{ id: string; email: string; role: string }> {
   const input = parseBootstrapAdminEnv(source);
   const passwordHash = hashPassword(input.password);
-  const db = new PrismaClient({
+  const db: PrismaClient = new PrismaClient({
     adapter: new PrismaPg({
       connectionString: utcDatabaseUrl(input.connectionString),
     }),

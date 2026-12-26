@@ -765,7 +765,7 @@ it("persists eighty minutes of debt across unchanged issues, retry and a fresh c
   expect(retried.sourceBaseline).toEqual(saved.sourceBaseline);
 
   // A separate client models a restarted service: all carry comes from storage.
-  const restarted = new PrismaClient({
+  const restarted: PrismaClient = new PrismaClient({
     adapter: new PrismaPg(
       { connectionString: utcDatabaseUrl(process.env.DATABASE_URL!) },
       schedulingPgOptions,

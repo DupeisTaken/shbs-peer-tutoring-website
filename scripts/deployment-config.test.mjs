@@ -48,6 +48,8 @@ test("image context omits GitHub help derivatives while retaining CI-baked captu
   assert.match(config, /["']\.\/docs\/guides\/help\/assets\/\*\.jpg["']/);
   assert.match(config, /["']\.\/public\/fonts\/help\/noto-sans-sc\.otf["']/);
   assert.match(config, /["']\.\/node_modules\/geist\/dist\/fonts\/geist-sans\/Geist-Regular\.ttf["']/);
+  assert.match(config, /["']\.\/node_modules\/geist\/dist\/fonts\/geist-sans\/Geist-Medium\.ttf["']/);
+  assert.match(config, /["']\.\/node_modules\/geist\/dist\/fonts\/geist-sans\/Geist-SemiBold\.ttf["']/);
   assert.match(config, /["']\.\/node_modules\/geist\/dist\/fonts\/geist-sans\/Geist-Bold\.ttf["']/);
   assert.match(config, /["']\.\/node_modules\/geist\/dist\/fonts\/geist-mono\/GeistMono-Regular\.ttf["']/);
   const qrIncludes = /["']\/api\/public-qr["']\s*:\s*\[([^\]]*)\]/.exec(config)?.[1] ?? "";

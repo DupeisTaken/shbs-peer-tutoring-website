@@ -4,7 +4,7 @@ import { useFormatter, useTranslations } from "next-intl";
 import { api, type RouterOutputs } from "~/trpc/react";
 import { ProfileDialog } from "~/app/_components/profile-dialog";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
-import { Pager } from "~/app/_components/student-portal";
+import { Pager } from "~/app/_components/ui/pager";
 import { useHistoryReadDenial } from "./use-history-read-denial";
 import {
   SummaryTable,

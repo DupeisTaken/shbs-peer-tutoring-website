@@ -45,7 +45,7 @@ vi.mock("~/lib/translation-intent-client", async (importOriginal) => {
     },
   };
 });
-vi.mock("./student-portal", () => ({ Pager: () => null }));
+vi.mock("./ui/pager", () => ({ Pager: () => null }));
 vi.mock("~/trpc/react", async () => {
   const { createStaticTranslationQueryFixture } =
     await import("~/test/translation-query-bindings");

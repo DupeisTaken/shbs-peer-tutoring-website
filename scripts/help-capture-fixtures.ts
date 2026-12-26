@@ -29,7 +29,7 @@ export async function prepareHelpCaptureFixtures(): Promise<HelpCaptureDynamicTo
   assertDemoDatabase(connectionString, process.env);
 
   const adapter = new PrismaPg({ connectionString });
-  const db = new PrismaClient({ adapter });
+  const db: PrismaClient = new PrismaClient({ adapter });
 
   try {
     const tokens: HelpCaptureDynamicTokens = {};

@@ -40,7 +40,7 @@ afterEach(() => {
 afterAll(() => db.$disconnect());
 
 it("cannot overspend the final durable allowance across independent clients or reconnects", async () => {
-  const second = new PrismaClient({
+  const second: PrismaClient = new PrismaClient({
     adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }),
   });
   const quotas = [{ key: "mail:global", max: 1, windowMs: 900_000 }];

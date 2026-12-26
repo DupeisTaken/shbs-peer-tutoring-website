@@ -645,7 +645,10 @@ describe("copy quality and EN/ZH consistency regressions (#825-#828)", () => {
       ]) {
         expect(section.trim()).not.toBe("");
       }
-      const t = createTranslator({ locale, messages: m });
+      const t = createTranslator({
+        locale,
+        messages: { adminNavigation: m.adminNavigation },
+      });
       expect(t("adminNavigation.pendingCount", { count: 3 })).toContain("3");
       expect(m.admin.dashboard.needsAttention.viewActivity.trim()).not.toBe("");
     }
@@ -701,7 +704,10 @@ describe("copy quality and EN/ZH consistency regressions (#825-#828)", () => {
 
 describe("catalog regressions (#749, #769, #771, #774)", () => {
   it("pluralizes Service Hours hiddenInactive cleanly for singular and plural counts (#769)", () => {
-    const tEn = createTranslator({ locale: "en", messages: en });
+    const tEn = createTranslator({
+      locale: "en",
+      messages: { admin: { summary: en.admin.summary } },
+    });
     expect(tEn("admin.summary.hiddenInactive", { count: 1 })).toBe(
       "1 inactive tutor with records is hidden by the status filter.",
     );
@@ -709,7 +715,10 @@ describe("catalog regressions (#749, #769, #771, #774)", () => {
       "2 inactive tutors with records are hidden by the status filter.",
     );
     for (const locale of LOCALES) {
-      const t = createTranslator({ locale, messages: bundledMessages[locale] });
+      const t = createTranslator({
+        locale,
+        messages: { admin: { summary: bundledMessages[locale].admin.summary } },
+      });
       expect(t("admin.summary.hiddenInactive", { count: 1 })).toContain("1");
       expect(t("admin.summary.hiddenInactive", { count: 3 })).toContain("3");
     }
@@ -745,7 +754,10 @@ describe("catalog regressions (#749, #769, #771, #774)", () => {
         );
       }
 
-      const t = createTranslator({ locale, messages: m });
+      const t = createTranslator({
+        locale,
+        messages: { tutor: { settings: m.tutor.settings } },
+      });
       for (const days of [0, 1, 2, 7] as const) {
         const help = t("tutor.settings.optOutHelpWithCooldown", { days });
         const review = t("tutor.settings.optOutReviewHelpWithCooldown", {
@@ -881,7 +893,10 @@ describe("catalog regressions (#749, #769, #771, #774)", () => {
     });
     for (const locale of LOCALES) {
       const m = bundledMessages[locale];
-      const t = createTranslator({ locale, messages: m });
+      const t = createTranslator({
+        locale,
+        messages: { profileCompletion: m.profileCompletion },
+      });
       expect(m.profileCompletion.title.trim()).not.toBe("");
       expect(m.profileCompletion.proceed.trim()).not.toBe("");
       expect(m.profileCompletion.usernameHelp.trim()).not.toBe("");
@@ -959,7 +974,10 @@ describe("catalog regressions (#749, #769, #771, #774)", () => {
       expect(reason, `${locale}: no ASCII parens`).not.toContain("(");
       expect(reason, `${locale}: no fullwidth parens`).not.toContain("（");
 
-      const t = createTranslator({ locale, messages: m });
+      const t = createTranslator({
+        locale,
+        messages: { disciplineIndicators: m.disciplineIndicators },
+      });
       const summary = t("disciplineIndicators.standingSummary", {
         red: 1,
         yellow: 2,
@@ -1448,7 +1466,10 @@ describe("UI copy regressions (#1056)", () => {
         m.workflows.appealDeadlinePassed,
         `${locale}: appealDeadlinePassed`,
       ).toContain("{date}");
-      const t = createTranslator({ locale, messages: m });
+      const t = createTranslator({
+        locale,
+        messages: { sessionPlanning: m.sessionPlanning },
+      });
       const noSessionIntro = t("sessionPlanning.warningPopupIntroNoSession", {
         subjects: "Math",
         date: "2026-10-26",

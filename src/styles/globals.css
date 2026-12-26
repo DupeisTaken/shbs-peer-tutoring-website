@@ -1,4 +1,13 @@
 @import "tailwindcss" source("../");
+/* Exclude server-only code and test files from Tailwind v4 utility scanning so
+   editing tests or server logic never triggers CSS rebuilds or emits false-positive
+   classes from arbitrary server/test strings. */
+@source not "../server";
+@source not "../test";
+@source not "../**/*.test.ts";
+@source not "../**/*.test.tsx";
+@source not "../**/*.spec.ts";
+@source not "../**/*.spec.tsx";
 
 /* Purpose pairs each code surface with hue-matched border, placeholder, label
  * and ink tokens so tinted boxes avoid muddy neutral-slate text while keeping

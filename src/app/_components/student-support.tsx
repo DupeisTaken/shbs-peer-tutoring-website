@@ -22,7 +22,7 @@ import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
 import { useSafeLocale } from "./use-safe-locale";
 import { useDialog } from "./confirm-dialog";
-import { Pager } from "./student-portal";
+import { Pager } from "./ui/pager";
 import {
   useSessionPageScroll,
   useSessionViewState,

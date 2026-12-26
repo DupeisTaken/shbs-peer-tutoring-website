@@ -167,6 +167,11 @@ export function compiledClientI18nCacheSizeForTest(): number {
   return getBundleCacheState().localeCache.size;
 }
 
+/** Return the active compiled base-bundle cache size (for isolated unit/property tests). */
+export function compiledClientI18nBaseCacheSizeForTest(): number {
+  return getBundleCacheState().baseCache.size;
+}
+
 /** Clear compiled client i18n caches (for isolated unit/property tests). */
 export function resetCompiledClientI18nCacheForTest(): void {
   const { baseCache, localeCache } = getBundleCacheState();
@@ -187,13 +192,20 @@ function pickTierMessages(
   return pickSignedInClientMessages(full);
 }
 
+function shouldBypassCompiledBundleCache(): boolean {
+  // In `next dev`, bypass both global compiled maps so HMR edits to `messages/*.json`
+  // take effect immediately without restarting the dev server.
+  return process.env.NODE_ENV === "development";
+}
+
 async function getBaseCompiledBundle(
   baseLocale: Locale,
   tier: ClientI18nTier,
 ): Promise<BaseCompiledBundle> {
+  const bypassCache = shouldBypassCompiledBundleCache();
   const { baseCache } = getBundleCacheState();
   const baseKey = `${baseLocale}:${tier}`;
-  const existing = baseCache.get(baseKey);
+  const existing = bypassCache ? undefined : baseCache.get(baseKey);
   if (existing) return existing;
 
   const base = (await LOADERS[baseLocale]()).default;
@@ -211,7 +223,9 @@ async function getBaseCompiledBundle(
     json,
     messages: tierMessages,
   };
-  baseCache.set(baseKey, compiledBase);
+  if (!bypassCache) {
+    baseCache.set(baseKey, compiledBase);
+  }
   return compiledBase;
 }
 
@@ -227,10 +241,11 @@ export async function getCompiledClientI18nBundle(
   options?: { registerForSsr?: boolean },
 ): Promise<CompiledClientI18nBundle> {
   const registerForSsr = options?.registerForSsr ?? true;
+  const bypassCache = shouldBypassCompiledBundleCache();
   const baseLocale: Locale = isLocale(locale) ? locale : DEFAULT_LOCALE;
   const cacheKey = `${locale}:${tier}`;
   const { localeCache } = getBundleCacheState();
-  const existing = localeCache.get(cacheKey);
+  const existing = bypassCache ? undefined : localeCache.get(cacheKey);
   if (existing) {
     if (registerForSsr) {
       registerI18nBundle(existing.bundleId, existing.messages);
@@ -282,7 +297,10 @@ export async function getCompiledClientI18nBundle(
     accountErrorsJson,
     messages: baseCompiled.messages,
   };
-  if (localeCache.size < MAX_COMPILED_LOCALE_CACHE_ENTRIES || isLocale(locale)) {
+  if (
+    !bypassCache &&
+    (localeCache.size < MAX_COMPILED_LOCALE_CACHE_ENTRIES || isLocale(locale))
+  ) {
     localeCache.set(cacheKey, compiled);
   }
   if (registerForSsr) {

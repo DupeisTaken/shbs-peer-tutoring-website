@@ -84,7 +84,7 @@ vi.mock("next-intl", () => ({
   useTranslations: () => (key: string) => key,
   useFormatter: () => ({ dateTime: () => "Synthetic date" }),
 }));
-vi.mock("./student-portal", () => ({ Pager: () => null }));
+vi.mock("./ui/pager", () => ({ Pager: () => null }));
 vi.mock("~/trpc/react", async () => {
   const { useMutation, useQuery, useQueryClient } =
     await import("@tanstack/react-query");

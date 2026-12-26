@@ -49,7 +49,7 @@ function seedUsername(firstName: string, lastName: string, gradeLevel: number): 
 const connectionString = process.env.DATABASE_URL;
 if (!connectionString) throw new Error("DATABASE_URL is required to seed.");
 assertDemoDatabase(connectionString);
-const db = new PrismaClient({
+const db: PrismaClient = new PrismaClient({
   adapter: new PrismaPg({ connectionString: utcDatabaseUrl(connectionString) }),
 });
 

@@ -47,7 +47,10 @@ describe("client error recovery mapping", () => {
     ["en", en],
     ["zh", zh],
   ] as const)("formats localized recovery copy in %s", (locale, messages) => {
-    const t = createTranslator({ locale, messages });
+    const t = createTranslator({
+      locale,
+      messages: { errorRecovery: messages.errorRecovery },
+    });
     const text = formatClientError(
       { data: { code: "CONFLICT" }, message: "optimistic lock version mismatch" },
       (k) => t(k as Parameters<typeof t>[0]),

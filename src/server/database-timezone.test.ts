@@ -23,7 +23,7 @@ it.each(["Asia/Shanghai", "America/New_York"])(
       "options",
       `-c statement_timeout=5000 -c timezone=${zone}`,
     );
-    const client = new PrismaClient({
+    const client: PrismaClient = new PrismaClient({
       adapter: new PrismaPg({
         connectionString: utcDatabaseUrl(source.href),
         max: 2,
