@@ -1,8 +1,11 @@
 "use client";
 
 import {
+  createContext,
   useCallback,
+  useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type HTMLAttributes,
@@ -10,6 +13,24 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+
+export type ScrollCueMetrics = {
+  scrollTop: number;
+  scrollHeight: number;
+  clientHeight: number;
+};
+
+type ScrollCueMetricsListener = (metrics: ScrollCueMetrics) => void;
+type ScrollCueMetricsHub = {
+  subscribe: (listener: ScrollCueMetricsListener) => () => void;
+  getLatest: () => ScrollCueMetrics | null;
+};
+
+const ScrollCueMetricsContext = createContext<ScrollCueMetricsHub | null>(null);
+
+export function useScrollCueMetricsHub(): ScrollCueMetricsHub | null {
+  return useContext(ScrollCueMetricsContext);
+}
 
 type EdgeState = {
   hasOverflow: boolean;
@@ -92,30 +113,94 @@ export function ScrollCueContainer({
   const [scrolling, setScrolling] = useState(false);
   const [dragging, setDragging] = useState(false);
 
+  const listenersRef = useRef<Set<ScrollCueMetricsListener>>(new Set());
+  const latestMetricsRef = useRef<ScrollCueMetrics | null>(null);
+  const appliedStylesRef = useRef<{
+    scrollPaddingTop: string | null;
+    trackTop: string | null;
+    thumbHeight: string | null;
+    thumbTransform: string | null;
+  }>({
+    scrollPaddingTop: null,
+    trackTop: null,
+    thumbHeight: null,
+    thumbTransform: null,
+  });
+  const metricsHub = useMemo<ScrollCueMetricsHub>(
+    () => ({
+      subscribe: (listener) => {
+        listenersRef.current.add(listener);
+        if (latestMetricsRef.current) {
+          listener(latestMetricsRef.current);
+        }
+        return () => {
+          listenersRef.current.delete(listener);
+        };
+      },
+      getLatest: () => latestMetricsRef.current,
+    }),
+    [],
+  );
+
   const syncMetrics = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
 
+    // Batch all DOM layout reads before issuing any style writes.
     const { scrollTop, scrollHeight, clientHeight } = el;
+    const track = trackRef.current;
+    const thumb = thumbRef.current;
+    const insetEl = topInsetRef?.current ?? null;
+    const insetHeight = insetEl ? insetEl.offsetHeight : 0;
+    const measuredTrackHeight = track ? track.clientHeight : 0;
+
     const maxScroll = Math.max(0, scrollHeight - clientHeight);
     const hasOverflow = clientHeight > 0 && maxScroll > OVERFLOW_THRESHOLD_PX;
     const canScrollUp = hasOverflow && scrollTop > OVERFLOW_THRESHOLD_PX;
     const canScrollDown =
       hasOverflow && scrollTop < maxScroll - OVERFLOW_THRESHOLD_PX;
-
-    const track = trackRef.current;
-    const thumb = thumbRef.current;
-    const insetEl = topInsetRef?.current ?? null;
-    const insetHeight = insetEl ? insetEl.offsetHeight : 0;
     const topInset =
       insetHeight > 0
         ? insetHeight + RAIL_DEFAULT_INSET_PX
         : RAIL_DEFAULT_INSET_PX;
 
-    if (insetEl && insetHeight > 0) {
-      el.style.scrollPaddingTop = `${insetHeight + 8}px`;
-    } else {
-      el.style.removeProperty("scroll-padding-top");
+    const nextScrollPaddingTop =
+      insetEl && insetHeight > 0 ? `${insetHeight + 8}px` : "";
+    const nextTrackTop = insetEl ? `${topInset}px` : "";
+    const applied = appliedStylesRef.current;
+    const trackTopChanged = applied.trackTop !== nextTrackTop;
+
+    const fallbackTrackHeight = Math.max(
+      0,
+      clientHeight - topInset - RAIL_DEFAULT_INSET_PX,
+    );
+    const trackHeight =
+      !trackTopChanged && measuredTrackHeight > 0
+        ? measuredTrackHeight
+        : fallbackTrackHeight;
+
+    let nextThumbHeight = "0px";
+    let nextThumbTransform = "translateY(0px)";
+    if (hasOverflow && trackHeight > 0) {
+      const thumbHeight = Math.min(
+        trackHeight,
+        Math.max(MIN_THUMB_PX, (clientHeight / scrollHeight) * trackHeight),
+      );
+      const travel = Math.max(0, trackHeight - thumbHeight);
+      const ratio =
+        maxScroll > 0 ? Math.min(1, Math.max(0, scrollTop / maxScroll)) : 0;
+      nextThumbHeight = `${thumbHeight.toFixed(1)}px`;
+      nextThumbTransform = `translateY(${(ratio * travel).toFixed(1)}px)`;
+    }
+
+    // Apply all DOM style writes together after reads are complete.
+    if (applied.scrollPaddingTop !== nextScrollPaddingTop) {
+      if (nextScrollPaddingTop) {
+        el.style.scrollPaddingTop = nextScrollPaddingTop;
+      } else {
+        el.style.removeProperty("scroll-padding-top");
+      }
+      applied.scrollPaddingTop = nextScrollPaddingTop;
     }
 
     if (!hasOverflow && dragStateRef.current) {
@@ -130,32 +215,28 @@ export function ScrollCueContainer({
     }
 
     if (track && thumb) {
-      if (insetEl) {
-        track.style.top = `${topInset}px`;
-      } else {
-        track.style.removeProperty("top");
+      if (trackTopChanged) {
+        if (nextTrackTop) {
+          track.style.top = nextTrackTop;
+        } else {
+          track.style.removeProperty("top");
+        }
+        applied.trackTop = nextTrackTop;
       }
-
-      const fallbackTrackHeight = Math.max(
-        0,
-        clientHeight - topInset - RAIL_DEFAULT_INSET_PX,
-      );
-      const trackHeight = track.clientHeight || fallbackTrackHeight;
-
-      if (!hasOverflow || trackHeight <= 0) {
-        thumb.style.height = "0px";
-        thumb.style.transform = "translateY(0px)";
-      } else {
-        const thumbHeight = Math.min(
-          trackHeight,
-          Math.max(MIN_THUMB_PX, (clientHeight / scrollHeight) * trackHeight),
-        );
-        const travel = Math.max(0, trackHeight - thumbHeight);
-        const ratio =
-          maxScroll > 0 ? Math.min(1, Math.max(0, scrollTop / maxScroll)) : 0;
-        thumb.style.height = `${thumbHeight.toFixed(1)}px`;
-        thumb.style.transform = `translateY(${(ratio * travel).toFixed(1)}px)`;
+      if (applied.thumbHeight !== nextThumbHeight) {
+        thumb.style.height = nextThumbHeight;
+        applied.thumbHeight = nextThumbHeight;
       }
+      if (applied.thumbTransform !== nextThumbTransform) {
+        thumb.style.transform = nextThumbTransform;
+        applied.thumbTransform = nextThumbTransform;
+      }
+    }
+
+    const metrics: ScrollCueMetrics = { scrollTop, scrollHeight, clientHeight };
+    latestMetricsRef.current = metrics;
+    for (const listener of listenersRef.current) {
+      listener(metrics);
     }
 
     setEdges((prev) => {
@@ -267,6 +348,12 @@ export function ScrollCueContainer({
       dialogOpenObserver?.disconnect();
       el.style.removeProperty("scroll-padding-top");
       track?.style.removeProperty("top");
+      appliedStylesRef.current = {
+        scrollPaddingTop: null,
+        trackTop: null,
+        thumbHeight: null,
+        thumbTransform: null,
+      };
       dragStateRef.current = null;
       setDragging(false);
       if (frame !== null) {
@@ -395,9 +482,10 @@ export function ScrollCueContainer({
     );
 
   return (
-    <div
-      className={`group/scroll relative flex min-h-0 flex-col ${className}`.trim()}
-    >
+    <ScrollCueMetricsContext.Provider value={metricsHub}>
+      <div
+        className={`group/scroll relative flex min-h-0 flex-col ${className}`.trim()}
+      >
       {showTopFade && (
         <div
           aria-hidden="true"
@@ -463,5 +551,6 @@ export function ScrollCueContainer({
         />
       </div>
     </div>
+    </ScrollCueMetricsContext.Provider>
   );
 }

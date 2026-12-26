@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  MAX_COLLATOR_CACHE_ENTRIES,
+  _collatorCacheSizeForTests,
+  getLocaleCollator,
+} from "./locale-collator";
+import {
   initialServiceHoursView as defaults,
   selectServiceHoursRows,
   serviceHoursSubtotal,
@@ -168,5 +173,39 @@ describe("service-hour roster presentation", () => {
       serviceHoursSubtotal([row("exact", { extras: 76.58333333333334, total: 76.58333333333334 })])
         .total,
     ).toBe(76.58333333333334);
+  });
+
+  it("reuses a bounded Intl.Collator cache across locales without unbounded growth", () => {
+    const first = getLocaleCollator("en");
+    expect(getLocaleCollator("en")).toBe(first);
+    expect(first.compare("Room 2", "Room 10")).toBeLessThan(0);
+    const locales = [
+      "en",
+      "zh",
+      "es",
+      "fr",
+      "de",
+      "ja",
+      "ko",
+      "el",
+      "en-US",
+      "en-GB",
+      "zh-CN",
+      "zh-TW",
+      "fr-CA",
+      "de-AT",
+      "es-MX",
+      "pt-BR",
+      "it-IT",
+      "nl-NL",
+      "sv-SE",
+      "pl-PL",
+    ];
+    for (const locale of locales) {
+      getLocaleCollator(locale);
+    }
+    expect(_collatorCacheSizeForTests()).toBeLessThanOrEqual(
+      MAX_COLLATOR_CACHE_ENTRIES,
+    );
   });
 });

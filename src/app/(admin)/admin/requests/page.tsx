@@ -38,7 +38,7 @@ import {
   type InvalidityRecord,
 } from "~/app/_components/request-invalidity";
 
-import { useEffect, useId, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useId, useMemo, useState } from "react";
 import { useIdlePollInterval } from "~/app/_components/use-idle-poll";
 import {
   useSessionAccessDenied,
@@ -244,6 +244,14 @@ function LegacyStaffActionMenu({
   );
 }
 
+const EMPTY_ASSIGNED_MAP: ReadonlyMap<string, string> = new Map();
+type LegacyRequestTutor = {
+  id: string;
+  englishName: string;
+  user?: { username: string | null } | null;
+};
+const EMPTY_TUTORS: LegacyRequestTutor[] = [];
+
 function LegacyChoiceAssignment({
   course,
   filled,
@@ -257,12 +265,7 @@ function LegacyChoiceAssignment({
 }: {
   course: { id: string; name: string } | null;
   filled: boolean;
-  tutors: {
-    id: string;
-    englishName: string;
-    active: boolean;
-    user?: { username: string | null } | null;
-  }[];
+  tutors: LegacyRequestTutor[];
   value: string;
   assignPending: boolean;
   matchingContext?: AssignmentMatchingContext;
@@ -327,28 +330,25 @@ function LegacyChoiceAssignment({
   );
 }
 
-function RequestCard({
+const RequestCard = memo(function RequestCard({
   tutee,
   order,
   tutors,
   assigned,
   fulfilled,
   matchingContext,
+  accountRole,
   onChanged,
   onFulfilled,
 }: {
   tutee: PendingTutee;
   order: number;
-  tutors: {
-    id: string;
-    englishName: string;
-    active: boolean;
-    user?: { username: string | null } | null;
-  }[];
+  tutors: LegacyRequestTutor[];
   /** subject (course name) → tutor display name, for choices already assigned. */
-  assigned: Map<string, string>;
+  assigned: ReadonlyMap<string, string>;
   fulfilled: boolean;
   matchingContext?: AssignmentMatchingContext;
+  accountRole: string | undefined;
   onChanged: () => Promise<unknown> | void;
   onFulfilled: (tuteeId: string) => void;
 }) {
@@ -372,7 +372,6 @@ function RequestCard({
   const emailStatus = readOnly
     ? null
     : requestEmailStatus(tutee.email, tutee.user ?? tutee.owner);
-  const account = api.account.me.useQuery().data;
   const [accountOpen, setAccountOpen] = useState(false);
   const [verificationFeedback, setVerificationFeedback] = useState<{
     kind: "sent" | "unavailable" | "error";
@@ -465,7 +464,6 @@ function RequestCard({
         ],
       }
     : null;
-  const activeTutors = tutors.filter((tu) => tu.active);
   const legacySubjects = [
     tutee.firstChoice
       ? `${t("admin.requests.firstChoice")}: ${tutee.firstChoice.name}`
@@ -656,7 +654,7 @@ function RequestCard({
               emailStatus={emailStatus}
               fulfilled={fulfilled}
               assignPending={assign.isPending}
-              coordinator={account?.role === "COORDINATOR"}
+              coordinator={accountRole === "COORDINATOR"}
               onOpenAccount={() => setAccountOpen(true)}
               onVerificationFeedback={setVerificationFeedback}
             />
@@ -771,7 +769,7 @@ function RequestCard({
                         <LegacyChoiceAssignment
                           course={p.course}
                           filled={filled}
-                          tutors={activeTutors}
+                          tutors={tutors}
                           value={filled ? (picks[p.course!.name] ?? "") : ""}
                           assignPending={assign.isPending}
                           matchingContext={readOnly ? undefined : matchingContext}
@@ -834,7 +832,7 @@ function RequestCard({
       </div>
     </div>
   );
-}
+});
 
 export default function RequestsPage() {
   const readOnly = useReadOnly();
@@ -912,40 +910,73 @@ function RequestsPageContent() {
     enabled: readOnly && !denied,
   });
 
-  const invalidate = () =>
-    settleRefreshes([
-      () => invalidateAndReport(utils.admin.tutees),
-      () => invalidateAndReport(utils.admin.pairings),
-      () => invalidateWorkloads(utils, true),
-    ]);
+  const invalidate = useCallback(
+    () =>
+      settleRefreshes([
+        () => invalidateAndReport(utils.admin.tutees),
+        () => invalidateAndReport(utils.admin.pairings),
+        () => invalidateWorkloads(utils, true),
+      ]),
+    [utils],
+  );
 
   const hasPeriod = !!currentPeriod.data;
 
   // Retain newly fulfilled records until the shared board has reconciled their new group.
   const [retained, setRetained] = useState<Set<string>>(new Set());
-  const onFulfilled = (id: string) =>
-    setRetained((prev) => new Set(prev).add(id));
+  const onFulfilled = useCallback(
+    (id: string) => setRetained((prev) => new Set(prev).add(id)),
+    [],
+  );
+
+  const tutorRows = tutors.data;
+  const tutorsById = useMemo(() => {
+    const map = new Map<string, NonNullable<typeof tutorRows>[number]>();
+    for (const tutor of tutorRows ?? []) map.set(tutor.id, tutor);
+    return map;
+  }, [tutorRows]);
+
+  const assignableTutors = useMemo<LegacyRequestTutor[]>(
+    () =>
+      (tutorRows ?? [])
+        .filter(isAssignableTutor)
+        .map((tu) => ({
+          id: tu.id,
+          englishName: tu.englishName,
+          user: tu.user,
+        })),
+    [tutorRows],
+  );
+
+  const managedTuteeIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const row of managed.data ?? []) {
+      if (row.tuteeId) ids.add(row.tuteeId);
+    }
+    return ids;
+  }, [managed.data]);
 
   // subject already assigned per tutee → tutor display name (from existing pairings).
   const assignedByTutee = useMemo(() => {
     const m = new Map<string, Map<string, string>>();
+    const unnamed = t("participantNames.unnamed");
     for (const p of pairings.data ?? []) {
+      const tutorName = participantNameLabel(
+        p.tutor.englishName,
+        tutorsById.get(p.tutorId)?.user?.username,
+        unnamed,
+      );
       for (const pt of p.tutees) {
-        const inner = m.get(pt.tutee.id) ?? new Map<string, string>();
-        inner.set(
-          p.subject,
-          participantNameLabel(
-            p.tutor.englishName,
-            tutors.data?.find((tutor) => tutor.id === p.tutorId)?.user
-              ?.username,
-            t("participantNames.unnamed"),
-          ),
-        );
-        m.set(pt.tutee.id, inner);
+        let inner = m.get(pt.tutee.id);
+        if (!inner) {
+          inner = new Map<string, string>();
+          m.set(pt.tutee.id, inner);
+        }
+        inner.set(p.subject, tutorName);
       }
     }
     return m;
-  }, [pairings.data, tutors.data, t]);
+  }, [pairings.data, tutorsById, t]);
 
   // Include pending and newly fulfilled records; the board owns the mixed-source
   // queue's final group, priority order and visible numbering.
@@ -958,7 +989,7 @@ function RequestsPageContent() {
           // response before composing a local queue; never widen the API shape.
           signupDecline: "signupDecline" in row ? row.signupDecline : null,
         }))
-        .filter((t2) => !managed.data?.some((r) => r.tuteeId === t2.id))
+        .filter((t2) => !managedTuteeIds.has(t2.id))
         .filter((t2) =>
           t2.signupDecline
             ? t2.signupDecline.termId === currentPeriod.data?.termId
@@ -976,20 +1007,89 @@ function RequestsPageContent() {
         ),
     [
       tutees.data,
-      managed.data,
+      managedTuteeIds,
       retained,
       currentPeriod.data?.termId,
       assignedByTutee,
     ],
   );
 
-  const isFulfilled = (tutee: PendingTutee) => {
-    const assigned = assignedByTutee.get(tutee.id) ?? new Map<string, string>();
-    const provided = [tutee.firstChoice?.name, tutee.secondChoice?.name].filter(
-      (n): n is string => !!n,
-    );
-    return provided.length > 0 && provided.every((c) => assigned.has(c));
-  };
+  const isFulfilled = useCallback(
+    (tutee: PendingTutee) => {
+      const assigned = assignedByTutee.get(tutee.id) ?? EMPTY_ASSIGNED_MAP;
+      const provided = [
+        tutee.firstChoice?.name,
+        tutee.secondChoice?.name,
+      ].filter((n): n is string => !!n);
+      return provided.length > 0 && provided.every((c) => assigned.has(c));
+    },
+    [assignedByTutee],
+  );
+
+  const accountRole = account.data?.role;
+  const additionalEntries = useMemo(
+    () =>
+      hasPeriod && !readOnly
+        ? display.map((t2) => ({
+            id: `manual-${t2.id}`,
+            sourceId: t2.id,
+            submittedAt: t2.signupDecline
+              ? new Date(
+                  t2.signupDecline.snapshot.source.signupSubmittedAt ??
+                    t2.signupDecline.snapshot.source.createdAt,
+                )
+              : (t2.signupSubmittedAt ?? t2.createdAt),
+            invalid: t2.signupDecline ? false : t2.isInvalid,
+            unverified: t2.signupDecline
+              ? false
+              : isUnverifiedSignupRequest(t2, false),
+            group: t2.signupDecline
+              ? ("processed" as const)
+              : signupRequestGroup(
+                  "OPEN",
+                  [t2.firstChoice?.name, t2.secondChoice?.name].filter(
+                    (name): name is string => !!name,
+                  ),
+                  [...(assignedByTutee.get(t2.id)?.keys() ?? [])],
+                  {
+                    invalid: t2.isInvalid,
+                    needsReview: t2.hasPendingInvalidityAppeal,
+                  },
+                ),
+            content: (order: number) =>
+              t2.signupDecline ? (
+                <DeclinedLegacySignupCard
+                  decline={t2.signupDecline}
+                  order={order}
+                />
+              ) : (
+                <RequestCard
+                  tutee={t2}
+                  order={order}
+                  tutors={assignableTutors}
+                  assigned={assignedByTutee.get(t2.id) ?? EMPTY_ASSIGNED_MAP}
+                  fulfilled={isFulfilled(t2)}
+                  matchingContext={matchingContextQuery}
+                  accountRole={accountRole}
+                  onChanged={invalidate}
+                  onFulfilled={onFulfilled}
+                />
+              ),
+          }))
+        : [],
+    [
+      hasPeriod,
+      readOnly,
+      display,
+      assignedByTutee,
+      assignableTutors,
+      isFulfilled,
+      matchingContextQuery,
+      accountRole,
+      invalidate,
+      onFulfilled,
+    ],
+  );
 
   const deniedError =
     tutees.error ??
@@ -1068,60 +1168,7 @@ function RequestsPageContent() {
             pairings.data === undefined ||
             periodLoading
           }
-          additionalEntries={
-            hasPeriod
-              ? display.map((t2) => ({
-                  id: `manual-${t2.id}`,
-                  sourceId: t2.id,
-                  submittedAt: t2.signupDecline
-                    ? new Date(
-                        t2.signupDecline.snapshot.source.signupSubmittedAt ??
-                          t2.signupDecline.snapshot.source.createdAt,
-                      )
-                    : (t2.signupSubmittedAt ?? t2.createdAt),
-                  invalid: t2.signupDecline ? false : t2.isInvalid,
-                  unverified: t2.signupDecline
-                    ? false
-                    : isUnverifiedSignupRequest(t2, false),
-                  group: t2.signupDecline
-                    ? "processed"
-                    : signupRequestGroup(
-                        "OPEN",
-                        [t2.firstChoice?.name, t2.secondChoice?.name].filter(
-                          (name): name is string => !!name,
-                        ),
-                        [...(assignedByTutee.get(t2.id)?.keys() ?? [])],
-                        {
-                          invalid: t2.isInvalid,
-                          needsReview: t2.hasPendingInvalidityAppeal,
-                        },
-                      ),
-                  content: (order: number) =>
-                    t2.signupDecline ? (
-                      <DeclinedLegacySignupCard
-                        decline={t2.signupDecline}
-                        order={order}
-                      />
-                    ) : (
-                      <RequestCard
-                        tutee={t2}
-                        order={order}
-                        tutors={(tutors.data ?? []).map((tu) => ({
-                          id: tu.id,
-                          englishName: tu.englishName,
-                          user: tu.user,
-                          active: isAssignableTutor(tu),
-                        }))}
-                        assigned={assignedByTutee.get(t2.id) ?? new Map()}
-                        fulfilled={isFulfilled(t2)}
-                        matchingContext={matchingContextQuery}
-                        onChanged={invalidate}
-                        onFulfilled={onFulfilled}
-                      />
-                    ),
-                }))
-              : []
-          }
+          additionalEntries={additionalEntries}
         />
       ) : (
         <div className="space-y-4">
@@ -1145,9 +1192,10 @@ function RequestsPageContent() {
                   key={t2.id}
                   tutee={t2}
                   order={i + 1}
-                  tutors={[]}
-                  assigned={assignedByTutee.get(t2.id) ?? new Map()}
+                  tutors={EMPTY_TUTORS}
+                  assigned={assignedByTutee.get(t2.id) ?? EMPTY_ASSIGNED_MAP}
                   fulfilled={isFulfilled(t2)}
+                  accountRole={accountRole}
                   onChanged={invalidate}
                   onFulfilled={onFulfilled}
                 />

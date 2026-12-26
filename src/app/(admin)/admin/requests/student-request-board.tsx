@@ -37,6 +37,7 @@ import {
   RequestInvalidityHost,
 } from "~/app/_components/request-invalidity";
 import {
+  memo,
   useCallback,
   useEffect,
   useId,
@@ -45,10 +46,15 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { StudentSignupEditor } from "~/app/_components/student-signup-editor";
 import { CreationRiskDialog } from "~/app/_components/creation-risk-dialog";
+import { ProfileDialog } from "~/app/_components/profile-dialog";
+import {
+  DynamicChunkBoundary,
+  DynamicLoadingStatus,
+} from "~/app/_components/ui/dynamic-boundary";
 import { FieldRequirement } from "~/app/_components/field-requirement";
 import { queuedApprovalId } from "~/lib/approval-outcome";
 import { settleRefreshes } from "~/lib/settle-refreshes";
@@ -117,6 +123,41 @@ const parseRequestTabParam = viewEnum(REQUEST_TABS);
 function requestBoardViewFromSearch(search: string): RequestTab | null {
   const raw = new URLSearchParams(search).get("view");
   return raw ? (parseRequestTabParam(raw) ?? null) : null;
+}
+
+const createSignupEditorForm = () =>
+  dynamic(
+    () =>
+      import("~/app/_components/student-signup-editor").then(
+        (module) => module.SignupEditorForm,
+      ),
+    { loading: (props) => <DynamicLoadingStatus {...props} /> },
+  );
+const InitialSignupEditorForm = createSignupEditorForm();
+
+// Clearing a flag or closing the request can leave an old PENDING appeal in
+// history. Only an open, still-invalid request has an actionable appeal.
+function needsAppealReview(row: Row) {
+  return (
+    row.state === "OPEN" && row.isInvalid && row.appeal?.state === "PENDING"
+  );
+}
+
+function rowGroup(row: Row): RequestTab {
+  return signupRequestGroup(
+    row.state,
+    row.subjects.map((subject) => subject.name),
+    row.pairings.map((pairing) => pairing.subject),
+    {
+      invalid: row.isInvalid,
+      droppedSubjects: (row.droppedSubjects ?? []).map(
+        (drop) => drop.subjectName,
+      ),
+      needsReview:
+        needsAppealReview(row) ||
+        row.reviews.some((review) => review.state === "PENDING"),
+    },
+  );
 }
 
 /** Review captures the complete write when opened. Background list reads cannot
@@ -517,50 +558,63 @@ function StudentRequestBoardView({
     refetchIntervalInBackground: false,
   });
   const tutors = api.admin.tutors.useQuery();
+  const account = api.account.me.useQuery();
+  const names = useTranslations("participantNames");
   const legacyReviews = api.studentWorkflow.legacyReviews.useQuery(undefined, {
     refetchInterval: boardPollInterval,
     refetchIntervalInBackground: false,
   });
-  const legacyProcessed = (legacyReviews.data ?? []).filter(
-    (r) => r.state !== "PENDING",
+  const assignableTutors = useMemo(
+    () => (tutors.data ?? []).filter(isAssignableTutor),
+    [tutors.data],
   );
-  const pendingLegacy = (legacyReviews.data ?? []).filter(
-    (r) => r.state === "PENDING",
+  const tutorOptionLabel = useMemo(() => {
+    const unnamed = names("unnamed");
+    const byId = new Map<string, string>();
+    for (const tutor of assignableTutors) {
+      byId.set(
+        tutor.id,
+        participantNameLabel(tutor.englishName, tutor.user?.username, unnamed),
+      );
+    }
+    return (id: string) => byId.get(id) ?? unnamed;
+  }, [assignableTutors, names]);
+  const legacyReviewRows = legacyReviews.data;
+  const { legacyProcessed, pendingLegacy, pendingLegacyIds } = useMemo(() => {
+    const processed: NonNullable<typeof legacyReviewRows> = [];
+    const pending: NonNullable<typeof legacyReviewRows> = [];
+    const pendingIds = new Set<string | null>();
+    for (const review of legacyReviewRows ?? []) {
+      if (review.state === "PENDING") {
+        pending.push(review);
+        pendingIds.add(review.legacyTuteeId);
+      } else {
+        processed.push(review);
+      }
+    }
+    return {
+      legacyProcessed: processed,
+      pendingLegacy: pending,
+      pendingLegacyIds: pendingIds,
+    };
+  }, [legacyReviewRows]);
+  const groupedAdditional = useMemo(
+    () =>
+      additionalEntries.map((entry) => ({
+        ...entry,
+        ownReview: entry.group === "reviews",
+        group: pendingLegacyIds.has(entry.sourceId ?? entry.id)
+          ? ("reviews" as const)
+          : entry.group === "reviews"
+            ? entry.group
+            : entry.invalid
+              ? ("processed" as const)
+              : entry.group,
+      })),
+    [additionalEntries, pendingLegacyIds],
   );
-  const pendingLegacyIds = new Set(pendingLegacy.map((r) => r.legacyTuteeId));
-  const groupedAdditional = additionalEntries.map((entry) => ({
-    ...entry,
-    ownReview: entry.group === "reviews",
-    group: pendingLegacyIds.has(entry.sourceId ?? entry.id)
-      ? ("reviews" as const)
-      : entry.group === "reviews"
-        ? entry.group
-        : entry.invalid
-          ? ("processed" as const)
-          : entry.group,
-  }));
-  // Clearing a flag or closing the request can leave an old PENDING appeal in
-  // history. Only an open, still-invalid request has an actionable appeal.
-  const needsAppealReview = (row: Row) =>
-    row.state === "OPEN" && row.isInvalid && row.appeal?.state === "PENDING";
-  const rowGroup = (row: Row) =>
-    signupRequestGroup(
-      row.state,
-      row.subjects.map((subject) => subject.name),
-      row.pairings.map((pairing) => pairing.subject),
-      {
-        invalid: row.isInvalid,
-        droppedSubjects: (row.droppedSubjects ?? []).map(
-          (drop) => drop.subjectName,
-        ),
-        needsReview:
-          needsAppealReview(row) ||
-          row.reviews.some((review) => review.state === "PENDING"),
-      },
-    );
   const queryDenied = useSessionAccessDenied(rows, tutors, legacyReviews);
   const denied = viewDenied || queryDenied;
-  const pendingAppeals = (rows.data ?? []).filter(needsAppealReview);
   const verified = useSessionViewVerified();
   const arrivalSequence = useRef(0);
   const [arrival, setArrival] = useState<
@@ -726,75 +780,164 @@ function StudentRequestBoardView({
     enabled: !denied,
   });
   const showLegacyProcessed = filter === "open" || filter === "all";
-  const visibleRows = (rows.data ?? []).filter((row) =>
-    matchesRequestQueueFilter(
-      { invalid: row.isInvalid, unverified: !row.confirmedAt },
-      filter,
-    ),
-  );
-  const visibleAdditional = groupedAdditional.filter(
-    (entry) =>
-      // Pending decisions must remain reachable regardless of the queue filter.
-      entry.group === "reviews" ||
-      matchesRequestQueueFilter(
-        { invalid: !!entry.invalid, unverified: !!entry.unverified },
-        filter,
-      ),
-  );
-  const groups = {
-    matching: visibleRows.filter((r) => rowGroup(r) === "matching"),
-    assigned: visibleRows.filter((r) => rowGroup(r) === "assigned"),
-    reviews: [
-      ...(rows.data ?? []).flatMap((row) =>
-        row.reviews
-          .filter((review) => review.state === "PENDING")
-          .map((review, index) => ({
+  const {
+    pendingAppeals,
+    groups,
+    additionalByTab,
+    additionalReviews,
+    counts,
+  } = useMemo(() => {
+    const appealsList: Row[] = [];
+    const matching: Row[] = [];
+    const assigned: Row[] = [];
+    const processed: Row[] = [];
+    const reviewItems: Array<{
+      row: Row | { name: string };
+      review:
+        | Row["reviews"][number]
+        | NonNullable<typeof legacyReviewRows>[number];
+      targetId: string | undefined;
+    }> = [];
+    for (const row of rows.data ?? []) {
+      const hasAppeal = needsAppealReview(row);
+      if (hasAppeal) appealsList.push(row);
+      let pendingReviewIdx = 0;
+      for (const review of row.reviews) {
+        if (review.state === "PENDING") {
+          reviewItems.push({
             row,
             review,
             targetId:
-              index === 0 && !needsAppealReview(row)
+              pendingReviewIdx === 0 && !hasAppeal
                 ? `request-survey-${row.id}`
                 : undefined,
-          })),
-      ),
-      ...pendingLegacy.map((review, index) => ({
+          });
+          pendingReviewIdx++;
+        }
+      }
+      if (
+        matchesRequestQueueFilter(
+          { invalid: row.isInvalid, unverified: !row.confirmedAt },
+          filter,
+        )
+      ) {
+        const group = rowGroup(row);
+        if (group === "matching") matching.push(row);
+        else if (group === "assigned") assigned.push(row);
+        else if (group === "processed") processed.push(row);
+      }
+    }
+    const ownReviewLegacyIds = new Set<string>();
+    const addByTab: Record<
+      "matching" | "assigned" | "processed",
+      typeof groupedAdditional
+    > = {
+      matching: [],
+      assigned: [],
+      processed: [],
+    };
+    const addReviews: typeof groupedAdditional = [];
+    for (const entry of groupedAdditional) {
+      if (entry.ownReview) ownReviewLegacyIds.add(entry.sourceId ?? entry.id);
+      if (entry.group === "reviews") {
+        if (
+          entry.ownReview ||
+          !pendingLegacyIds.has(entry.sourceId ?? entry.id)
+        ) {
+          addReviews.push(entry);
+        }
+      } else if (
+        matchesRequestQueueFilter(
+          { invalid: !!entry.invalid, unverified: !!entry.unverified },
+          filter,
+        )
+      ) {
+        addByTab[entry.group].push(entry);
+      }
+    }
+    const seenLegacyTuteeIds = new Set<string>();
+    for (const review of pendingLegacy) {
+      const legacyId = review.legacyTuteeId;
+      const isFirstLegacyTarget =
+        Boolean(legacyId) &&
+        !ownReviewLegacyIds.has(legacyId!) &&
+        !seenLegacyTuteeIds.has(legacyId!);
+      if (legacyId) seenLegacyTuteeIds.add(legacyId);
+      reviewItems.push({
         row: { name: review.name },
         review,
-        targetId:
-          !groupedAdditional.some(
-            (entry) =>
-              entry.ownReview &&
-              (entry.sourceId ?? entry.id) === review.legacyTuteeId,
-          ) &&
-          review.legacyTuteeId &&
-          pendingLegacy.findIndex(
-            (entry) => entry.legacyTuteeId === review.legacyTuteeId,
-          ) === index
-            ? `request-signup-${review.legacyTuteeId}`
-            : undefined,
-      })),
-    ],
-    processed: visibleRows.filter((r) => rowGroup(r) === "processed"),
-  };
-  const additionalReviews = visibleAdditional.filter(
-    (entry) =>
-      entry.group === "reviews" &&
-      (entry.ownReview || !pendingLegacyIds.has(entry.sourceId ?? entry.id)),
+        targetId: isFirstLegacyTarget
+          ? `request-signup-${legacyId}`
+          : undefined,
+      });
+    }
+    return {
+      pendingAppeals: appealsList,
+      groups: {
+        matching,
+        assigned,
+        reviews: reviewItems,
+        processed,
+      },
+      additionalByTab: addByTab,
+      additionalReviews: addReviews,
+      counts: {
+        matching: matching.length + addByTab.matching.length,
+        assigned: assigned.length + addByTab.assigned.length,
+        reviews:
+          reviewItems.length + appealsList.length + addReviews.length,
+        processed:
+          processed.length +
+          addByTab.processed.length +
+          (showLegacyProcessed ? legacyProcessed.length : 0),
+      },
+    };
+  }, [
+    rows.data,
+    filter,
+    groupedAdditional,
+    pendingLegacy,
+    pendingLegacyIds,
+    showLegacyProcessed,
+    legacyProcessed.length,
+  ]);
+  const accountRole = account.data?.role;
+  const sortedAdditionalReviews = useMemo(
+    () => bySignupPriority(additionalReviews),
+    [additionalReviews],
   );
-  const counts = {
-    matching:
-      groups.matching.length +
-      visibleAdditional.filter((entry) => entry.group === "matching").length,
-    assigned:
-      groups.assigned.length +
-      visibleAdditional.filter((entry) => entry.group === "assigned").length,
-    reviews:
-      groups.reviews.length + pendingAppeals.length + additionalReviews.length,
-    processed:
-      groups.processed.length +
-      visibleAdditional.filter((entry) => entry.group === "processed").length +
-      (showLegacyProcessed ? legacyProcessed.length : 0),
-  };
+  const activeTabEntries = useMemo(() => {
+    if (tab === "reviews") return [];
+    return bySignupPriority([
+      ...groups[tab].map((row) => ({
+        id: row.id,
+        submittedAt: row.submittedAt,
+        priorityAt: row.priorityAt,
+        content: (order: number) => (
+          <RequestCard
+            row={row}
+            order={order}
+            tutors={assignableTutors}
+            tutorOptionLabel={tutorOptionLabel}
+            matchingContext={readOnly ? undefined : matchingContextQuery}
+            returnFocusFallback={queueFocusFallback}
+            accountRole={accountRole}
+          />
+        ),
+      })),
+      ...additionalByTab[tab],
+    ]);
+  }, [
+    tab,
+    groups,
+    additionalByTab,
+    assignableTutors,
+    tutorOptionLabel,
+    readOnly,
+    matchingContextQuery,
+    queueFocusFallback,
+    accountRole,
+  ]);
   const retryBoardReads = () => {
     if (rows.error || rows.data === undefined) void rows.refetch?.();
     if (legacyReviews.error || legacyReviews.data === undefined)
@@ -893,7 +1036,7 @@ function StudentRequestBoardView({
                       />
                     </div>
                   ))}
-                  {bySignupPriority(additionalReviews).map((entry, index) => (
+                  {sortedAdditionalReviews.map((entry, index) => (
                     <div key={entry.id}>
                       {typeof entry.content === "function"
                         ? entry.content(index + 1)
@@ -902,25 +1045,7 @@ function StudentRequestBoardView({
                   ))}
                 </>
               ) : (
-                bySignupPriority([
-                  ...groups[tab].map((row) => ({
-                    id: row.id,
-                    submittedAt: row.submittedAt,
-                    priorityAt: row.priorityAt,
-                    content: (order: number) => (
-                      <RequestCard
-                        row={row}
-                        order={order}
-                        tutors={(tutors.data ?? []).filter(isAssignableTutor)}
-                        matchingContext={
-                          readOnly ? undefined : matchingContextQuery
-                        }
-                        returnFocusFallback={queueFocusFallback}
-                      />
-                    ),
-                  })),
-                  ...visibleAdditional.filter((entry) => entry.group === tab),
-                ]).map((entry, index) => (
+                activeTabEntries.map((entry, index) => (
                   <div key={entry.id}>
                     {typeof entry.content === "function"
                       ? entry.content(index + 1)
@@ -952,9 +1077,11 @@ function StudentRequestBoardView({
                 !additionalLoading &&
                 !rows.error &&
                 !legacyReviews.error &&
-                !visibleAdditional.some((entry) => entry.group === tab) &&
-                !groups[tab].length &&
-                !(tab === "reviews" && pendingAppeals.length) &&
+                (tab === "reviews"
+                  ? !additionalReviews.length &&
+                    !groups.reviews.length &&
+                    !pendingAppeals.length
+                  : !additionalByTab[tab].length && !groups[tab].length) &&
                 !(
                   tab === "processed" &&
                   showLegacyProcessed &&
@@ -1065,23 +1192,28 @@ function SurveyStaffActionMenu({
   );
 }
 
-function RequestCard({
+const RequestCard = memo(function RequestCard({
   row,
   tutors,
+  tutorOptionLabel,
   order,
   matchingContext,
   returnFocusFallback,
+  accountRole,
 }: {
   row: Row;
   tutors: Tutor[];
+  tutorOptionLabel: (id: string) => string;
   order: number;
   matchingContext?: AssignmentMatchingContext;
   returnFocusFallback?: () => HTMLElement | null;
+  accountRole: string | undefined;
 }) {
   const format = useFormatter();
   const locale = useSafeLocale();
   const t = useTranslations("workflow");
   const requests = useTranslations("admin.requests");
+  const editing = useTranslations("signupEditing");
   const survey = useTranslations("survey");
   const appeals = useTranslations("signupAppeal");
   const names = useTranslations("participantNames");
@@ -1099,7 +1231,6 @@ function RequestCard({
       row.contactMissingPhone ??
       contactPreferenceMissingPhone(row.contact, row.phone),
     );
-  const account = api.account.me.useQuery().data;
   const [editRiskOpen, setEditRiskOpen] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
@@ -1152,7 +1283,7 @@ function RequestCard({
   // Fresh write feedback must remain discoverable even after automatic collapse.
   const revealDetails = useCallback(() => setCollapsed(false), []);
   const management =
-    !!account && ["HEAD", "ADMIN", "COORDINATOR"].includes(account.role);
+    !!accountRole && ["HEAD", "ADMIN", "COORDINATOR"].includes(accountRole);
   const statusSummary = [
     survey(row.confirmedAt ? "requestConfirmed" : "requestIncomplete"),
     row.isInvalid ? requests("statusInvalid") : null,
@@ -1322,7 +1453,7 @@ function RequestCard({
               row={row}
               displayName={displayName}
               management={management}
-              coordinator={account?.role === "COORDINATOR"}
+              coordinator={accountRole === "COORDINATOR"}
               onOpenAccount={() => setAccountOpen(true)}
               onEditAnswers={() => setEditRiskOpen(true)}
               onResendFeedback={setResendFeedback}
@@ -1381,11 +1512,24 @@ function RequestCard({
         />
       )}
       {editorOpen && (
-        <StudentSignupEditor
-          managed
-          requestId={row.id}
+        <ProfileDialog
+          title={editing("headEdit")}
+          size="wide"
+          tone="warning"
           onClose={() => setEditorOpen(false)}
-        />
+        >
+          <DynamicChunkBoundary
+            initialLoader={InitialSignupEditorForm}
+            createLoader={createSignupEditorForm}
+            render={(LoadedSignupEditorForm) => (
+              <LoadedSignupEditorForm
+                key={`managed:${row.id}`}
+                requestId={row.id}
+                managed
+              />
+            )}
+          />
+        </ProfileDialog>
       )}
       {/* Hiding mounted details preserves drafts, admitted reviews and read recovery. */}
       <div id={choicesId} hidden={collapsed}>
@@ -1412,6 +1556,7 @@ function RequestCard({
                       row={row}
                       subject={entry.subject}
                       tutors={tutors}
+                      tutorOptionLabel={tutorOptionLabel}
                       assigned={entry.assigned}
                       matchingContext={matchingContext}
                       onAttention={revealDetails}
@@ -1473,7 +1618,7 @@ function RequestCard({
                       pairing={entry.pairing}
                       canRelease={management && !readOnly}
                       proposal={
-                        !["HEAD", "ADMIN"].includes(account?.role ?? "")
+                        !["HEAD", "ADMIN"].includes(accountRole ?? "")
                       }
                       onAttention={revealDetails}
                       returnFocusFallback={returnFocusFallback}
@@ -1520,7 +1665,7 @@ function RequestCard({
       </div>
     </article>
   );
-}
+});
 /** Assignment evidence and its existing review stay together, one row per pairing. */
 function AssignedSubject({
   row,
@@ -1572,6 +1717,7 @@ function Assignment({
   row,
   subject,
   tutors,
+  tutorOptionLabel,
   assigned,
   matchingContext,
   onAttention,
@@ -1580,6 +1726,7 @@ function Assignment({
   row: Row;
   subject: { id: string; name: string };
   tutors: Tutor[];
+  tutorOptionLabel: (id: string) => string;
   assigned: boolean;
   matchingContext?: AssignmentMatchingContext;
   onAttention?: () => void;
@@ -1777,14 +1924,7 @@ function Assignment({
                 }
                 label={t("chooseTutor", { subject: subject.name })}
                 tutors={tutors}
-                optionLabel={(id) => {
-                  const tutor = tutors.find((candidate) => candidate.id === id);
-                  return participantNameLabel(
-                    tutor?.englishName,
-                    tutor?.user?.username,
-                    names("unnamed"),
-                  );
-                }}
+                optionLabel={tutorOptionLabel}
                 subjectId={subject.id}
                 value={tutorId}
                 disabled={assignBusy || needsRefresh}

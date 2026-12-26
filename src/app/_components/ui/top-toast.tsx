@@ -77,6 +77,11 @@ let activeStackElement: HTMLDivElement | null = null;
 let syncViewportTopLayerCallback: ((repromote?: boolean) => void) | null = null;
 let viewportIsTopMost = false;
 let viewportTopMostForDialog: Element | null = null;
+const mountedViewports: Array<{
+  viewport: HTMLDivElement;
+  stack: HTMLDivElement;
+  syncTopLayer: (repromote?: boolean) => void;
+}> = [];
 const viewportListeners = new Set<ViewportListener>();
 
 const modalDialogStack: ModalToastHostEntry[] = [];
@@ -198,6 +203,9 @@ export function useNotificationStack(): HTMLDivElement | null {
   );
 }
 
+/** Backwards-compatible alias for subscribing to the mounted toast stack host. */
+export const useNotificationViewportStack = useNotificationStack;
+
 function subscribeMandatoryGate(listener: ViewportListener) {
   mandatoryGateListeners.add(listener);
   return () => {
@@ -221,7 +229,6 @@ export function useMandatoryGateActive(): boolean {
     getServerMandatoryGateSnapshot,
   );
 }
-
 /** Subscribe to notifications when a specific component success toast mounts inside the shared viewport. */
 export function subscribeSpecificSuccessMount(listener: ViewportListener) {
   specificSuccessListeners.add(listener);
@@ -594,7 +601,6 @@ export function NotificationViewport({
     if (supportsPopoverApi(viewport)) {
       viewport.setAttribute("popover", "manual");
     }
-
     const stack = document.createElement("div");
     stack.setAttribute("data-toast-stack", "");
     stack.className =
@@ -611,13 +617,17 @@ export function NotificationViewport({
     };
     viewport.addEventListener("click", onClickCapture, true);
 
+    const syncEntry = (repromote = false) =>
+      syncTopLayer(viewport, stack, repromote);
+    const entry = { viewport, stack, syncTopLayer: syncEntry };
+    mountedViewports.push(entry);
+
     viewportRef.current = viewport;
     activeViewportElement = viewport;
     activeStackElement = stack;
     viewportIsTopMost = false;
     viewportTopMostForDialog = null;
-    syncViewportTopLayerCallback = (repromote = false) =>
-      syncTopLayer(viewport, stack, repromote);
+    syncViewportTopLayerCallback = syncEntry;
     syncToastHostParent(true);
     emitViewportChange();
 
@@ -638,12 +648,15 @@ export function NotificationViewport({
       if (viewportRef.current === viewport) {
         viewportRef.current = null;
       }
+      const entryIndex = mountedViewports.lastIndexOf(entry);
+      if (entryIndex >= 0) mountedViewports.splice(entryIndex, 1);
+      const previous = mountedViewports[mountedViewports.length - 1] ?? null;
       if (activeViewportElement === viewport) {
-        activeViewportElement = null;
+        activeViewportElement = previous?.viewport ?? null;
       }
       if (activeStackElement === stack) {
-        activeStackElement = null;
-        syncViewportTopLayerCallback = null;
+        activeStackElement = previous?.stack ?? null;
+        syncViewportTopLayerCallback = previous?.syncTopLayer ?? null;
         viewportIsTopMost = false;
         viewportTopMostForDialog = null;
         emitViewportChange();

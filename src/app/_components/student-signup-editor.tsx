@@ -165,7 +165,7 @@ export function StudentSignupEditor({
   );
 }
 
-function SignupEditorForm({
+export function SignupEditorForm({
   requestId,
   managed,
 }: {

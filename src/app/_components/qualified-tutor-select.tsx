@@ -7,9 +7,9 @@ import {
   AssignmentWorkloadFeedback,
   useAssignmentWorkloads,
 } from "./assignment-workload";
-import {
-  groupAssignmentTutors,
-  type QualificationOption,
+import type {
+  QualificationOption,
+  RecordedGrant,
 } from "~/lib/assignment-qualification";
 
 export type AssignmentMatchingContext = {
@@ -22,6 +22,69 @@ export type AssignmentMatchingContext = {
   error?: unknown;
 };
 
+type WorkloadRow = {
+  id: string;
+  count: number;
+  preferredMaximum: number | null;
+};
+type SubjectRow = {
+  id: string;
+  active: boolean;
+  level?: { active: boolean } | null;
+};
+
+const workloadIndexCache = new WeakMap<
+  readonly WorkloadRow[],
+  Map<string, WorkloadRow>
+>();
+const subjectIndexCache = new WeakMap<
+  readonly SubjectRow[],
+  Map<string, SubjectRow>
+>();
+const grantIndexCache = new WeakMap<
+  readonly RecordedGrant[],
+  Map<string, Set<string>>
+>();
+
+function getWorkloadIndex(rows: readonly WorkloadRow[] | undefined) {
+  if (!rows) return undefined;
+  let index = workloadIndexCache.get(rows);
+  if (!index) {
+    index = new Map();
+    for (const row of rows) index.set(row.id, row);
+    workloadIndexCache.set(rows, index);
+  }
+  return index;
+}
+
+function getSubjectIndex(rows: readonly SubjectRow[] | undefined) {
+  if (!rows) return undefined;
+  let index = subjectIndexCache.get(rows);
+  if (!index) {
+    index = new Map();
+    for (const row of rows) index.set(row.id, row);
+    subjectIndexCache.set(rows, index);
+  }
+  return index;
+}
+
+function getGrantIndex(grants: readonly RecordedGrant[] | undefined) {
+  if (!grants) return undefined;
+  let index = grantIndexCache.get(grants);
+  if (!index) {
+    index = new Map();
+    for (const grant of grants) {
+      let set = index.get(grant.subjectId);
+      if (!set) {
+        set = new Set();
+        index.set(grant.subjectId, set);
+      }
+      set.add(grant.tutorId);
+    }
+    grantIndexCache.set(grants, index);
+  }
+  return index;
+}
 /** Native optgroups retain keyboard navigation and announce the meaning of each group. */
 export function QualifiedTutorSelect({
   tutors,
@@ -84,11 +147,41 @@ export function QualifiedTutorSelect({
     () => (tuteeSlotIds ? [...new Set(tuteeSlotIds)] : null),
     [tuteeSlotIds],
   );
+  const workloadsByTutorId = useMemo(
+    () => getWorkloadIndex(workloads.data?.tutors),
+    [workloads.data?.tutors],
+  );
+  const grants = api.admin.subjectEligibility.useQuery();
+  const subjects = api.admin.subjects.useQuery();
+  const subject = useMemo(
+    () => getSubjectIndex(subjects.data)?.get(subjectId),
+    [subjects.data, subjectId],
+  );
+  const unavailable = !subject?.active || subject.level?.active === false;
+  const groups = useMemo(() => {
+    const qualifiedIds = getGrantIndex(grants.data)?.get(subjectId);
+    const qualified: QualificationOption[] = [];
+    const unqualified: QualificationOption[] = [];
+    for (const tutor of tutors) {
+      if (qualifiedIds?.has(tutor.id)) qualified.push(tutor);
+      else unqualified.push(tutor);
+    }
+    return { qualified, unqualified };
+  }, [tutors, subjectId, grants.data]);
+  const unnamedLabel = names("unnamed");
+  // Keep caller-owned workload decorations, but never leave a native option unnamed.
+  const displayName = (tutor: QualificationOption) =>
+    participantNameLabel(tutor.englishName, tutor.username, unnamedLabel);
+  const optionName = (tutor: QualificationOption) => {
+    const supplied = optionLabel?.(tutor.id);
+    return supplied?.trim() ? supplied : displayName(tutor);
+  };
+  const workloadUnknown = Boolean(workloads.error) || workloads.isFetching;
   const tutorLabel = (tutor: QualificationOption) => {
-    const workload = workloads.data?.tutors?.find((row) => row.id === tutor.id);
+    const workload = workloadsByTutorId?.get(tutor.id);
     // Keep subject/name space available. Unknown or stale data never looks like zero.
     const suffix =
-      !workload || workloads.error || workloads.isFetching
+      !workload || workloadUnknown
         ? "(?)"
         : workload.preferredMaximum === null
           ? `(${workload.count})`
@@ -121,18 +214,6 @@ export function QualifiedTutorSelect({
       if (tutorSlots.has(slotId)) overlap += 1;
     }
     return `${base} · ${willingnessLabel} · ${t("mutualSlots", { count: overlap })}`;
-  };
-  const grants = api.admin.subjectEligibility.useQuery();
-  const subjects = api.admin.subjects.useQuery();
-  const subject = subjects.data?.find((item) => item.id === subjectId);
-  const unavailable = !subject?.active || subject.level?.active === false;
-  const groups = groupAssignmentTutors(tutors, subjectId, grants.data ?? []);
-  // Keep caller-owned workload decorations, but never leave a native option unnamed.
-  const displayName = (tutor: QualificationOption) =>
-    participantNameLabel(tutor.englishName, tutor.username, names("unnamed"));
-  const optionName = (tutor: QualificationOption) => {
-    const supplied = optionLabel?.(tutor.id);
-    return supplied?.trim() ? supplied : displayName(tutor);
   };
   return (
     // Explicit rows support wrapped labels without language-dependent offsets.

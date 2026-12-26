@@ -215,27 +215,50 @@ export function WorkspaceHeaderFrame({ children }: { children: ReactNode }) {
   const progressBarRef = useRef<HTMLDivElement>(null);
   const pathname = useOptionalPathname();
 
+  const lastWrittenRef = useRef<{
+    opacity: string | null;
+    transform: string | null;
+    progress: string | null;
+    scrolled: boolean | null;
+  }>({
+    opacity: null,
+    transform: null,
+    progress: null,
+    scrolled: null,
+  });
+
   const syncScrollProgress = useRef(() => {
     const header = ref.current;
     const track = progressTrackRef.current;
     const bar = progressBarRef.current;
     if (!track || !bar) return;
     const { scrollTop, maxScroll } = resolveActiveScrollOwner();
-    if (
-      maxScroll <= SCROLL_PROGRESS_MIN_OVERFLOW ||
-      scrollTop <= SCROLL_PROGRESS_MIN_OVERFLOW
-    ) {
-      track.style.opacity = "0";
-      bar.style.transform = "scaleX(0)";
-      track.dataset.progress = "0";
-      header?.removeAttribute("data-scrolled");
-      return;
+    const last = lastWrittenRef.current;
+    const active =
+      maxScroll > SCROLL_PROGRESS_MIN_OVERFLOW &&
+      scrollTop > SCROLL_PROGRESS_MIN_OVERFLOW;
+    const ratio = active ? Math.min(1, Math.max(0, scrollTop / maxScroll)) : 0;
+    const nextOpacity = active ? "1" : "0";
+    const nextTransform = active ? `scaleX(${ratio.toFixed(4)})` : "scaleX(0)";
+    const nextProgress = active ? String(Math.round(ratio * 100)) : "0";
+
+    if (last.opacity !== nextOpacity) {
+      track.style.opacity = nextOpacity;
+      last.opacity = nextOpacity;
     }
-    const ratio = Math.min(1, Math.max(0, scrollTop / maxScroll));
-    track.style.opacity = "1";
-    bar.style.transform = `scaleX(${ratio.toFixed(4)})`;
-    track.dataset.progress = String(Math.round(ratio * 100));
-    header?.setAttribute("data-scrolled", "true");
+    if (last.transform !== nextTransform) {
+      bar.style.transform = nextTransform;
+      last.transform = nextTransform;
+    }
+    if (last.progress !== nextProgress) {
+      track.dataset.progress = nextProgress;
+      last.progress = nextProgress;
+    }
+    if (header && last.scrolled !== active) {
+      if (active) header.setAttribute("data-scrolled", "true");
+      else header.removeAttribute("data-scrolled");
+      last.scrolled = active;
+    }
   });
 
   useLayoutEffect(() => {
