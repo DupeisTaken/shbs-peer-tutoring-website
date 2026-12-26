@@ -109,10 +109,11 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --health-cmd pg_isready
-          --health-interval 10s
+          --tmpfs /var/lib/postgresql/data:rw,noexec,nosuid,size=2g
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d shbs_help_capture_demo"
+          --health-interval 1s
           --health-timeout 5s
-          --health-retries 5
+          --health-retries 20
     env:
       DATABASE_URL: postgresql://postgres:postgres_ci_password@127.0.0.1:5432/shbs_help_capture_demo
       AUTH_SECRET: ci-help-capture-synthetic-secret-do-not-use-in-prod

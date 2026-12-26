@@ -225,8 +225,13 @@ it("rejects zero-signup review after an in-flight signup creates ownership", asy
   const entered = new Promise<void>((resolve) => {
     locked = resolve;
   });
+  let signupPid!: number;
   const signup = db.$transaction(
     async (tx) => {
+      const [backend] = await tx.$queryRaw<
+        { pid: number }[]
+      >`SELECT pg_backend_pid() AS pid`;
+      signupPid = backend!.pid;
       await lockUsernameNamespace(tx);
       await lockAccountProfile(tx, duplicateId);
       locked();
@@ -254,7 +259,7 @@ it("rejects zero-signup review after an in-flight signup creates ownership", asy
     for (let attempt = 0; attempt < 100; attempt++) {
       const rows = await db.$queryRaw<
         { waiting: boolean }[]
-      >`SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype='advisory' AND NOT granted) AS waiting`;
+      >`SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype='advisory' AND NOT granted AND ${signupPid}::int = ANY(pg_blocking_pids(pid))) AS waiting`;
       if (rows[0]?.waiting) {
         observed = true;
         break;
@@ -759,8 +764,13 @@ it("waits for an in-flight profile writer without lock inversion and rejects its
   const locked = new Promise<void>((resolve) => {
     signalLocked = resolve;
   });
+  let writerPid!: number;
   const writer = db.$transaction(
     async (tx) => {
+      const [backend] = await tx.$queryRaw<
+        { pid: number }[]
+      >`SELECT pg_backend_pid() AS pid`;
+      writerPid = backend!.pid;
       await lockAccountProfile(tx, duplicateId);
       signalLocked();
       await release;
@@ -779,7 +789,7 @@ it("waits for an in-flight profile writer without lock inversion and rejects its
     for (let attempt = 0; attempt < 100; attempt++) {
       const rows = await db.$queryRaw<
         { waiting: boolean }[]
-      >`SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted) AS waiting`;
+      >`SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND ${writerPid}::int = ANY(pg_blocking_pids(pid))) AS waiting`;
       if (rows[0]?.waiting) {
         observed = true;
         break;

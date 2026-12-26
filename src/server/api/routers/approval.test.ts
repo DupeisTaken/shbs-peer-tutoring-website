@@ -1,4 +1,5 @@
 import { afterAll, beforeEach, expect, it, vi } from "vitest";
+import { assertIsolatedShippingTestDatabase } from "~/test/database-guard";
 import type { Session } from "next-auth";
 import type { Prisma } from "../../../../generated/prisma";
 vi.mock("~/server/auth", () => ({ auth: async () => null }));
@@ -59,14 +60,7 @@ async function legacyProposal(operation: string, input: unknown, requesterId = "
 }
 
 beforeEach(async () => {
-  const url = new URL(process.env.DATABASE_URL!);
-  if (
-    !["127.0.0.1", "localhost"].includes(url.hostname) ||
-    !["/shbs_coordinator_approvals_test", "/shbs_shipping_test"].includes(
-      url.pathname,
-    )
-  )
-    throw Error("Approval tests require the dedicated local database");
+  assertIsolatedShippingTestDatabase(process.env.DATABASE_URL, ["/shbs_coordinator_approvals_test"]);
   await resetTestDatabase(db);
   await db.user.createMany({
     data: [

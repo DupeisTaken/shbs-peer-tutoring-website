@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Session } from "next-auth";
-import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import { assertIsolatedShippingTestDatabase } from "~/test/database-guard";
 
 vi.mock("~/server/auth", () => ({ auth: async () => null }));
 vi.mock("~/server/rate-limit", () => ({ rateLimit: () => ({ ok: true }) }));
@@ -28,10 +28,7 @@ const caller = (
 
 describe("profile completion (PostgreSQL integration)", () => {
 beforeEach(async () => {
-  assertIsolatedTestDatabase(process.env.DATABASE_URL);
-  if (new URL(process.env.DATABASE_URL!).pathname !== "/shbs_shipping_test") {
-    throw Error("Profile completion tests require isolated shbs_shipping_test");
-  }
+  assertIsolatedShippingTestDatabase(process.env.DATABASE_URL);
   await resetTestDatabase(db);
   await db.term.create({
     data: {

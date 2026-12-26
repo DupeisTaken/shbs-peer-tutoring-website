@@ -1,4 +1,5 @@
 import { proposeTranslation } from "./translation-drafts";
+import { assertIsolatedShippingTestDatabase } from "~/test/database-guard";
 import { beforeEach, afterAll, expect, it, vi } from "vitest";
 import type { Session } from "next-auth";
 vi.mock("~/server/auth", () => ({ auth: async () => null }));
@@ -86,12 +87,7 @@ async function confirmed() {
   return { user, survey, student: actor(user.id) };
 }
 beforeEach(async () => {
-  const url = new URL(process.env.DATABASE_URL!);
-  if (
-    !["localhost", "127.0.0.1"].includes(url.hostname) ||
-    url.pathname !== "/shbs_shipping_test"
-  )
-    throw Error("Requires dedicated shipping test database");
+  assertIsolatedShippingTestDatabase(process.env.DATABASE_URL);
   await resetTestDatabase(db);
   send.mockReset().mockResolvedValue(undefined);
   await db.user.createMany({

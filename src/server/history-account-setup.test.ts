@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
+import { assertIsolatedShippingTestDatabase } from "~/test/database-guard";
 import { createHash } from "node:crypto";
 import type { EmailMessage } from "~/server/email/sender";
 vi.mock("~/server/auth", () => ({ auth: async () => null }));
@@ -53,12 +54,7 @@ const staff = () =>
     },
   });
 beforeEach(async () => {
-  const url = new URL(process.env.DATABASE_URL!);
-  if (
-    !["localhost", "127.0.0.1"].includes(url.hostname) ||
-    url.pathname !== "/shbs_shipping_test"
-  )
-    throw new Error("Requires isolated shbs_shipping_test");
+  assertIsolatedShippingTestDatabase(process.env.DATABASE_URL);
   await resetTestDatabase(db);
   resetRateLimitsForTest("registration");
   actorId = `history-manager-${sequence++}`;

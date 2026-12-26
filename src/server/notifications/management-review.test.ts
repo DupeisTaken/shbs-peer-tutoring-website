@@ -7,7 +7,7 @@ import { db } from "~/server/db";
 import { createCaller } from "~/server/api/root";
 import { fingerprint, queueProposal } from "~/server/approvals";
 import { hashPasswordForTest } from "~/test/password-fixture";
-import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import { assertIsolatedShippingTestDatabase } from "~/test/database-guard";
 import { requestMembership } from "~/server/membership";
 import { resetTestDatabase } from "~/test/db-reset";
 
@@ -28,9 +28,7 @@ async function reauthenticatedCaller(id: string) {
 }
 
 beforeEach(async () => {
-  assertIsolatedTestDatabase(process.env.DATABASE_URL);
-  if (new URL(process.env.DATABASE_URL!).pathname !== "/shbs_shipping_test")
-    throw new Error("Review reconciliation owns only serial shbs_shipping_test fixtures");
+  assertIsolatedShippingTestDatabase(process.env.DATABASE_URL);
   await resetTestDatabase(db);
   await db.user.createMany({ data: ([
     [head, "HEAD"], [admin, "STUDENT"], [coordinator, "COORDINATOR"], [requester, "ADMIN"],

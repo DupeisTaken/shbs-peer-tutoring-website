@@ -8,7 +8,7 @@ import {
   finishAdmissionRecoveryCapture,
 } from "~/server/recovery/capture";
 import { reconcileApplication } from "~/server/tutors/application-status";
-import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import { assertIsolatedShippingTestDatabase } from "~/test/database-guard";
 import { resetTestDatabase } from "~/test/db-reset";
 
 // Deliberately forged cookie roles prove that every endpoint uses current authority.
@@ -25,9 +25,7 @@ const caller = (id: string) =>
   });
 
 beforeEach(async () => {
-  assertIsolatedTestDatabase(process.env.DATABASE_URL);
-  if (new URL(process.env.DATABASE_URL!).pathname !== "/shbs_shipping_test")
-    throw new Error("Use the isolated shipping test database.");
+  assertIsolatedShippingTestDatabase(process.env.DATABASE_URL);
   await resetTestDatabase(db);
   await db.term.create({
     data: {

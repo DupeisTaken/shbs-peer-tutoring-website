@@ -558,13 +558,18 @@ async function prepare(
 }
 async function idle() {
   await waitFor(() => expect(client.isMutating()).toBe(0));
-  await waitFor(() =>
+  await waitFor(() => {
+    const dialogs = Array.from(document.querySelectorAll("dialog"));
+    expect(dialogs.length).toBeGreaterThan(0);
     expect(
-      screen
-        .getAllByRole("dialog")
-        .every((dialog) => dialog.getAttribute("aria-busy") === "false"),
-    ).toBe(true),
-  );
+      dialogs.every((dialog) => dialog.getAttribute("aria-busy") === "false"),
+    ).toBe(true);
+  });
+  expect(
+    screen
+      .getAllByRole("dialog")
+      .every((dialog) => dialog.getAttribute("aria-busy") === "false"),
+  ).toBe(true);
 }
 function blocked(close: ReturnType<typeof vi.fn>) {
   for (const dialog of screen.getAllByRole("dialog")) {

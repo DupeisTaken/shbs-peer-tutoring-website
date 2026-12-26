@@ -60,9 +60,14 @@ async function runUnderActorRevocationBarrier<T>(args: {
     release = resolve;
   });
 
+  let writerPid!: number;
   const writer = db
     .$transaction(
       async (tx) => {
+        const [backend] = await tx.$queryRaw<
+          { pid: number }[]
+        >`SELECT pg_backend_pid() AS pid`;
+        writerPid = backend!.pid;
         if (args.barrierLock === "program:period") {
           await lockEntity(tx, "program:period");
         }
@@ -116,6 +121,7 @@ async function runUnderActorRevocationBarrier<T>(args: {
           FROM pg_locks
           WHERE locktype = 'advisory'
             AND NOT granted
+            AND ${writerPid}::int = ANY(pg_blocking_pids(pid))
         ) AS waiting`;
       if (rows[0]?.waiting) {
         observed = true;

@@ -6,7 +6,7 @@ import {
   getInFlightRequestCount,
   resetShutdownStateForTest,
 } from "~/server/shutdown";
-import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import { assertIsolatedShippingTestDatabase } from "~/test/database-guard";
 
 const mocks = vi.hoisted(() => ({
   session: null as Session | null,
@@ -36,10 +36,7 @@ let serial = 0;
 let id = "";
 const password = "OnboardingOldPassword123!";
 function assertOnboardingTestDatabase() {
-  assertIsolatedTestDatabase(process.env.DATABASE_URL);
-  const url = new URL(process.env.DATABASE_URL!);
-  if (!["localhost", "127.0.0.1"].includes(url.hostname) || url.pathname !== "/shbs_shipping_test")
-    throw new Error("Use the isolated local shbs_shipping_test database.");
+  assertIsolatedShippingTestDatabase(process.env.DATABASE_URL);
 }
 beforeEach(async () => {
   assertOnboardingTestDatabase();

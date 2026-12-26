@@ -1,6 +1,24 @@
 import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
+import type * as PasswordModule from "./auth/password";
 vi.mock("~/server/auth", () => ({ auth: async () => null }));
+let useFastPasswordHash = false;
+vi.mock("./auth/password", async (importOriginal) => {
+  const actual = await importOriginal<typeof PasswordModule>();
+  const fastHashCache = new Map<string, string>();
+  return {
+    ...actual,
+    hashPasswordAsync: async (password: string) => {
+      if (!useFastPasswordHash) return actual.hashPasswordAsync(password);
+      let cached = fastHashCache.get(password);
+      if (!cached) {
+        cached = actual.hashPassword(password);
+        fastHashCache.set(password, cached);
+      }
+      return cached;
+    },
+  };
+});
 vi.mock("~/server/email/sender", () => ({
   emailSender: { send: vi.fn().mockResolvedValue(undefined) },
   isEmailDeliveryAvailable: () => true,
@@ -33,6 +51,7 @@ beforeEach(async () => {
   send.mockReset().mockResolvedValue(undefined);
 });
 afterEach(() => {
+  useFastPasswordHash = false;
   resetSignupBurstsForTest();
   vi.unstubAllEnvs();
   vi.useRealTimers();
@@ -179,6 +198,7 @@ it("allows 100 mixed registrations, reads, verification and ordinary retries fro
   });
   const policy = await currentPolicy(db, "tutee-policy");
   const start = Date.now();
+  useFastPasswordHash = true;
   vi.useFakeTimers({ toFake: ["Date"] });
   for (let i = 0; i < 100; i++) {
     vi.setSystemTime(start + i * 8_000);

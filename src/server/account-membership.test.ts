@@ -1,4 +1,5 @@
 import { afterAll, beforeEach, expect, it, vi } from "vitest";
+import { assertIsolatedShippingTestDatabase } from "~/test/database-guard";
 import type { Session } from "next-auth";
 vi.mock("~/server/auth", () => ({ auth: async () => null }));
 import { db } from "~/server/db";
@@ -25,9 +26,7 @@ beforeEach(async () => {
   // The synthetic accounts are recreated each case; reset their process-local budgets too.
   const limiter = (globalThis as { rateLimitStore?: Map<string, unknown> }).rateLimitStore;
   for (const id of [head, admin, person, viewer]) limiter?.delete(`password-confirmation:${id}`);
-  const url = new URL(process.env.DATABASE_URL!);
-  if (!["localhost", "127.0.0.1"].includes(url.hostname) || url.pathname !== "/shbs_shipping_test")
-    throw new Error("Membership tests require isolated local shbs_shipping_test");
+  assertIsolatedShippingTestDatabase(process.env.DATABASE_URL);
   await resetTestDatabase(db);
   await db.user.createMany({ data: [
     { emailVerifiedAt: new Date(), id: head, email: "head@example.test", role: "HEAD", passwordHash: hashPasswordForTest(password) },

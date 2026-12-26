@@ -41,6 +41,8 @@ describe("assertIsolatedTestDatabase", () => {
     "postgresql://postgres:password@localhost:5432/shbs_shipping_test?dbname=prod",
     "postgresql://postgres:password@localhost:5432/shbs_shipping_test?database=prod",
     "postgresql://postgres:password@localhost:5432/shbs_shipping_test?SERVICE=prod",
+    "postgresql://postgres:password@localhost:5432/shbs_shipping_test?user=other",
+    "postgresql://postgres:password@localhost:5432/shbs_shipping_test?password=other",
   ])("rejects unsafe target %s", (url) => {
     expect(() => assertIsolatedTestDatabase(url)).toThrow(
       TEST_DATABASE_GUARD_ERROR,

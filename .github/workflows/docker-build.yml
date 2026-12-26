@@ -25,6 +25,7 @@ jobs:
     timeout-minutes: 30
     outputs:
       rehearse: ${{ steps.rehearsal-scope.outputs.rehearse }}
+      storage-compare: ${{ steps.storage-scope.outputs.compare }}
     env:
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/shbs_shipping_test
       AUTH_SECRET: ci-only-secret-that-is-at-least-thirty-two-characters
@@ -44,21 +45,31 @@ jobs:
         env:
           REHEARSAL_BASE_REF: ${{ github.event.pull_request.base.sha }}
         run: node scripts/ci-rehearsal-scope.mjs
+      - name: Select packaging comparison scope
+        id: storage-scope
+        env:
+          STORAGE_BASE_REF: ${{ inputs.storage-baseline || github.event.pull_request.base.sha || github.event.before }}
+        run: node scripts/compare-runtime-images.mjs scope
       - name: Install dependencies
         run: npm ci
-      - name: Cache ESLint and TypeScript incremental metadata
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore TypeScript incremental metadata
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            .eslintcache
-            tsconfig.tsbuildinfo
-          key: ${{ runner.os }}-lint-ts-${{ hashFiles('package-lock.json', 'eslint.config.js', 'tsconfig.json') }}
-          restore-keys: ${{ runner.os }}-lint-ts-
+          path: tsconfig.tsbuildinfo
+          key: ${{ runner.os }}-tsbuildinfo-${{ hashFiles('package-lock.json', 'tsconfig.json') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-tsbuildinfo-${{ hashFiles('package-lock.json', 'tsconfig.json') }}-
       - name: Generate route types, lint and type-check
         # Typed ESLint exhausted 6 GiB on cold full-repo runs; scope the bounded 8 GiB heap to this check.
         env:
           NODE_OPTIONS: --max-old-space-size=8192
         run: npm run check
+      - name: Save TypeScript incremental metadata (main only)
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: tsconfig.tsbuildinfo
+          key: ${{ runner.os }}-tsbuildinfo-${{ hashFiles('package-lock.json', 'tsconfig.json') }}-${{ github.sha }}
       - name: Lint new SQL migrations
         env:
           MIGRATION_BASE_REF: ${{ github.event.pull_request.base.sha || (github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000' && github.event.before) || '' }}
@@ -85,6 +96,8 @@ jobs:
         run: npm run test:recovery
       - name: Audit all dependencies
         run: npm audit
+      - name: Audit smoke-test dependencies
+        run: npm --prefix .github/smoke-deps audit
 
   tests:
     name: tests (${{ matrix.shard }}/${{ strategy.job-total }})
@@ -99,11 +112,10 @@ jobs:
       max-parallel: 3
       matrix:
         shard: [1, 2, 3]
-    # Each runner owns its database. Files stay serial within each shard because
-    # integration fixtures truncate shared tables; local test defaults are unchanged.
-    # Back PGDATA with bounded tmpfs so ephemeral test transactions and TRUNCATEs
-    # do not stall on hosted-runner virtual-disk fsync variance (which caused 2-5x
-    # DB slowdowns and 30m shard timeouts) while keeping PostgreSQL settings stock.
+    # Each runner owns its tmpfs-backed PostgreSQL container. Non-DB projects run
+    # in parallel across runner vCPUs (groupOrder: 0) with a forced non-*_test URL;
+    # integration-db runs in groupOrder: 1 across bounded run-scoped per-worker DB
+    # clones (`shbs_shipping_r<runId>_w<N>_test`) provisioned from `shbs_shipping_test`.
     services:
       postgres:
         image: postgres:16-alpine
@@ -115,10 +127,10 @@ jobs:
           - 5432:5432
         options: >-
           --tmpfs /var/lib/postgresql/data:rw,noexec,nosuid,size=2g
-          --health-cmd "pg_isready -U postgres -d shbs_shipping_test"
-          --health-interval 10s
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d shbs_shipping_test"
+          --health-interval 1s
           --health-timeout 5s
-          --health-retries 5
+          --health-retries 20
     env:
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/shbs_shipping_test
       AUTH_SECRET: ci-only-secret-that-is-at-least-thirty-two-characters
@@ -142,7 +154,9 @@ jobs:
         env:
           SHARD_INDEX: ${{ matrix.shard }}
           SHARD_TOTAL: ${{ strategy.job-total }}
-        run: npm test -- --shard="${SHARD_INDEX}/${SHARD_TOTAL}" --maxWorkers=1 --reporter=default --reporter=json --outputFile.json=.validation/test-results.json
+          SHBS_TEST_DB_WORKERS: "2"
+          SHBS_TEST_DB_POOL_MAX: "8"
+        run: npm test -- --shard="${SHARD_INDEX}/${SHARD_TOTAL}" --reporter=default --reporter=json --outputFile.json=.validation/test-results.json
       - name: Upload test results and timings
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -170,10 +184,10 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U postgres -d shbs_boot_test"
-          --health-interval 10s
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d shbs_boot_test"
+          --health-interval 1s
           --health-timeout 5s
-          --health-retries 5
+          --health-retries 20
     env:
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/shbs_boot_test
       AUTH_SECRET: ci-only-secret-that-is-at-least-thirty-two-characters
@@ -189,6 +203,8 @@ jobs:
           cache: npm
       - name: Set up Docker builder
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          cleanup: false
       - name: Image metadata
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
@@ -215,6 +231,9 @@ jobs:
           load: true
           tags: shbs-smoke:local
           labels: ${{ steps.meta.outputs.labels }}
+          # `checks` already verified `next typegen` + full-project type-checking on this exact SHA.
+          build-args: |
+            SHBS_SKIP_TYPECHECK=1
           # Reuse existing cache, but never export it on the required build path.
           # GHA's backend timeout does not bound all preparation/blob uploads;
           # keep the remaining job budget for smoke checks and tested-image upload.
@@ -230,10 +249,18 @@ jobs:
           ignore-unfixed: true
           vuln-type: os
           severity: CRITICAL,HIGH
-      # The branding assertions use jsdom. No host Prisma generation or build is
-      # needed; the runtime image already contains its own generated client.
+      # Smoke scripts use native ESM imports (which ignore NODE_PATH) for jsdom,
+      # pngjs, and jsqr; install the tiny locked manifest and symlink root
+      # node_modules instead of installing the 790+ package root tree.
       - name: Install smoke-test dependencies
-        run: npm ci --ignore-scripts
+        run: |
+          npm --prefix .github/smoke-deps ci --ignore-scripts
+          if [ -e node_modules ] || [ -L node_modules ]; then
+            echo "Expected clean workspace without root node_modules before linking smoke-test dependencies" >&2
+            exit 1
+          fi
+          ln -s .github/smoke-deps/node_modules node_modules
+          node --input-type=module -e 'await import("jsdom"); await import("jsqr"); await import("pngjs");'
       - name: Boot and recreate image with runtime configuration
         run: bash scripts/smoke-image.sh shbs-smoke:local
       # Only publishable runs pay image archive/upload costs. The artifact ID binds
@@ -253,8 +280,10 @@ jobs:
           if-no-files-found: error
 
   image-storage:
-    # Packaging comparisons reuse the fourth slot after image verification.
-    needs: image
+    # Packaging comparisons reuse the fourth slot after image verification and
+    # skip runner startup completely when `checks` reports no packaging changes.
+    needs: [checks, image]
+    if: needs.checks.outputs.storage-compare == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -272,14 +301,21 @@ jobs:
       - name: Select packaging comparison scope
         id: scope
         run: node scripts/compare-runtime-images.mjs scope
+      - name: Verify packaging comparison scope agreement
+        env:
+          LOCAL_COMPARE: ${{ steps.scope.outputs.compare }}
+        run: |
+          if [ "$LOCAL_COMPARE" != "true" ]; then
+            echo "Packaging comparison scope disagreed with checks (expected compare=true, got ${LOCAL_COMPARE:-<empty>})" >&2
+            exit 1
+          fi
       - name: Install locked source-graph inspection tools
-        if: steps.scope.outputs.compare == 'true'
         run: npm ci --ignore-scripts
       - name: Set up isolated storage comparison builder
-        if: steps.scope.outputs.compare == 'true'
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          cleanup: false
       - name: Expose cache authentication to the comparison build
-        if: steps.scope.outputs.compare == 'true'
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
@@ -291,10 +327,9 @@ jobs:
               if (process.env[name]) core.exportVariable(name, process.env[name]);
             }
       - name: Compare identical runtime files and retained image layouts
-        if: steps.scope.outputs.compare == 'true'
         run: node scripts/compare-runtime-images.mjs compare "$RUNNER_TEMP/runtime-storage-comparison"
       - name: Upload storage comparison evidence
-        if: ${{ !cancelled() && steps.scope.outputs.compare == 'true' }}
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: runtime-storage-comparison-${{ github.run_attempt }}
@@ -303,10 +338,17 @@ jobs:
           if-no-files-found: warn
 
   recovery-rehearsal:
-    # Reuses the fourth runner slot after image-storage on matching PRs, keeping
+    # Reuses the fourth runner slot after image/image-storage on matching PRs, keeping
     # core CI at a 4-runner peak while enforcing recovery checks under verify.
-    needs: [checks, image-storage]
-    if: github.event_name == 'pull_request' && needs.checks.outputs.rehearse == 'true'
+    needs: [checks, image, image-storage]
+    if: >-
+      ${{ always() && !cancelled() &&
+      github.event_name == 'pull_request' &&
+      needs.checks.outputs.rehearse == 'true' &&
+      needs.checks.result == 'success' &&
+      needs.image.result == 'success' &&
+      (needs.image-storage.result == 'success' ||
+        (needs.checks.outputs.storage-compare == 'false' && needs.image-storage.result == 'skipped')) }}
     uses: ./.github/workflows/recovery-rehearsal.yml
 
   verify:
@@ -323,13 +365,25 @@ jobs:
           NEEDS_JSON: ${{ toJSON(needs) }}
           EVENT_NAME: ${{ github.event_name }}
           REHEARSE_REQUIRED: ${{ needs.checks.outputs.rehearse }}
+          STORAGE_COMPARE_REQUIRED: ${{ needs.checks.outputs.storage-compare }}
         with:
           script: |
             const results = JSON.parse(process.env.NEEDS_JSON);
-            for (const job of ["checks", "tests", "image", "image-storage"]) {
+            for (const job of ["checks", "tests", "image"]) {
               if (results[job]?.result !== "success") {
                 core.setFailed(`${job}: ${results[job]?.result ?? "missing"}`);
               }
+            }
+            const storageResult = results["image-storage"]?.result;
+            const storageRequired = process.env.STORAGE_COMPARE_REQUIRED;
+            if (storageRequired === "false") {
+              if (storageResult !== "skipped" && storageResult !== "success") {
+                core.setFailed(`image-storage: ${storageResult ?? "missing"}`);
+              }
+            } else if (storageResult !== "success") {
+              core.setFailed(
+                `image-storage: ${storageResult ?? "missing"} (required=${storageRequired || "missing"})`,
+              );
             }
             const rehearseResult = results["recovery-rehearsal"]?.result;
             const eventName = process.env.EVENT_NAME;
@@ -427,6 +481,8 @@ jobs:
       - name: Set up Docker builder for cache warming
         continue-on-error: true
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          cleanup: false
       - name: Expose cache authentication for cache warming
         continue-on-error: true
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
@@ -445,6 +501,7 @@ jobs:
         run: |
           REPO="$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
           docker buildx build \
+            --build-arg SHBS_SKIP_TYPECHECK=1 \
             --cache-from "type=registry,ref=ghcr.io/${REPO}:buildcache" \
             --cache-from type=gha \
             --cache-to "type=registry,ref=ghcr.io/${REPO}:buildcache,mode=max" \

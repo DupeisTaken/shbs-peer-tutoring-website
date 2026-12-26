@@ -495,9 +495,11 @@ function signal() {
 async function waitForLock(mode: "ShareLock" | "ExclusiveLock") {
   await vi.waitFor(
     async () => {
-      const blocked = await db.$queryRaw<
-        { count: bigint }[]
-      >`SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND granted=false AND mode=${mode}`;
+      const blocked = await db.$queryRaw<{ count: bigint }[]>`
+        SELECT count(*) FROM pg_locks l
+        JOIN pg_stat_activity a ON a.pid = l.pid
+        WHERE l.locktype='advisory' AND l.granted=false AND l.mode=${mode}
+          AND a.datname = current_database()`;
       expect(Number(blocked[0]?.count)).toBeGreaterThan(0);
     },
     { timeout: 3000, interval: 20 },

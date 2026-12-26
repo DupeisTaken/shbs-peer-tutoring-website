@@ -115,6 +115,7 @@ describe("db PrismaClient singleton caching", () => {
     vi.stubEnv("NODE_ENV", "production");
     vi.stubEnv("SKIP_ENV_VALIDATION", "1");
     vi.stubEnv("DATABASE_URL", ISOLATED_TEST_URL);
+    vi.stubEnv("DATABASE_POOL_MAX", undefined);
 
     const adapterCalls: Array<{
       poolOrConfig: Pool | Record<string, unknown>;

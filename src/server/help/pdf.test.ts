@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
-import { readdir } from "node:fs/promises";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
 import os from "node:os";
+import path from "node:path";
 import { Writable } from "node:stream";
 import PDFDocument from "pdfkit";
 import { beforeAll, beforeEach, expect, it, vi } from "vitest";
@@ -607,35 +608,41 @@ it.each(["en", "zh"] as const)(
 );
 
 it("streams disk-spooled PDF bytes matching renderHelpPdf and cleans up temp directories on completion and cancel", async () => {
-  const beforeTempDirs = new Set(
-    (await readdir(os.tmpdir())).filter((name) =>
-      name.startsWith("shbs-help-pdf-"),
-    ),
-  );
-  const downloadedAt = new Date("2026-11-24T04:55:00Z");
-  const buffered = await renderHelpPdf("observer", "en", downloadedAt);
-  const { stream, byteLength } = await renderHelpPdfToStream(
-    "observer",
-    "en",
-    downloadedAt,
-  );
-  expect(byteLength).toBe(buffered.byteLength);
-  const streamed = Buffer.from(await new Response(stream).arrayBuffer());
-  expect(streamed.byteLength).toBe(buffered.byteLength);
-  expect(streamed.subarray(0, 5).toString("latin1")).toBe("%PDF-");
-
-  // Early cancellation must also remove the spooled temp directory cleanly.
-  const cancelled = await renderHelpPdfToStream("observer", "en", downloadedAt);
-  const reader = cancelled.stream.getReader();
-  await reader.read();
-  await reader.cancel();
-
-  await vi.waitFor(async () => {
-    const remaining = (await readdir(os.tmpdir())).filter(
-      (name) => name.startsWith("shbs-help-pdf-") && !beforeTempDirs.has(name),
+  const testTmpRoot = await mkdtemp(path.join(os.tmpdir(), "shbs-pdf-test-"));
+  const tmpdirSpy = vi.spyOn(os, "tmpdir").mockReturnValue(testTmpRoot);
+  try {
+    const downloadedAt = new Date("2026-11-24T04:55:00Z");
+    const buffered = await renderHelpPdf("observer", "en", downloadedAt);
+    const { stream, byteLength } = await renderHelpPdfToStream(
+      "observer",
+      "en",
+      downloadedAt,
     );
-    expect(remaining).toEqual([]);
-  });
+    expect(byteLength).toBe(buffered.byteLength);
+    const streamed = Buffer.from(await new Response(stream).arrayBuffer());
+    expect(streamed.byteLength).toBe(buffered.byteLength);
+    expect(streamed.subarray(0, 5).toString("latin1")).toBe("%PDF-");
+
+    // Early cancellation must also remove the spooled temp directory cleanly.
+    const cancelled = await renderHelpPdfToStream(
+      "observer",
+      "en",
+      downloadedAt,
+    );
+    const reader = cancelled.stream.getReader();
+    await reader.read();
+    await reader.cancel();
+
+    await vi.waitFor(async () => {
+      const remaining = (await readdir(testTmpRoot)).filter((name) =>
+        name.startsWith("shbs-help-pdf-"),
+      );
+      expect(remaining).toEqual([]);
+    });
+  } finally {
+    tmpdirSpy.mockRestore();
+    await rm(testTmpRoot, { recursive: true, force: true });
+  }
 });
 
 it.each(["en", "zh"] as const)(

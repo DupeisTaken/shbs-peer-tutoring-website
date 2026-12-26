@@ -15,7 +15,7 @@ vi.mock("~/server/rate-limit", () => ({ rateLimit: () => ({ ok: true }) }));
 import { db } from "~/server/db";
 import { createCaller } from "../root";
 import { currentPolicy } from "~/server/policy-acceptance";
-import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import { assertIsolatedShippingTestDatabase } from "~/test/database-guard";
 import {
   SIGNUP_FIELDS,
   type SignupFormKind,
@@ -75,9 +75,7 @@ const tuteeInput = async () => ({
 });
 
 beforeEach(async () => {
-  assertIsolatedTestDatabase(process.env.DATABASE_URL);
-  if (new URL(process.env.DATABASE_URL!).pathname !== "/shbs_shipping_test")
-    throw new Error("Use shbs_shipping_test");
+  assertIsolatedShippingTestDatabase(process.env.DATABASE_URL);
   await resetTestDatabase(db);
   for (const role of [
     "HEAD",

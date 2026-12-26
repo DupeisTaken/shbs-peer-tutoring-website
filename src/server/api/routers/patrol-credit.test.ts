@@ -4,7 +4,7 @@ import type { Session } from "next-auth";
 vi.mock("~/server/auth", () => ({ auth: async () => null }));
 import { db } from "~/server/db";
 import { createCaller } from "~/server/api/root";
-import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import { assertIsolatedShippingTestDatabase } from "~/test/database-guard";
 import { PATROL_CREDIT_INTERVAL_MS } from "~/server/crew/patrol-credit";
 import { hashPasswordForTest } from "~/test/password-fixture";
 import { previewPersonCombine } from "~/server/person-combine";
@@ -16,8 +16,7 @@ import { lockUsernameNamespace } from "~/server/auth/username";
 import { changeSchoolDeparture } from "~/server/school-departure";
 import { resetTestDatabase } from "~/test/db-reset";
 
-assertIsolatedTestDatabase(process.env.DATABASE_URL);
-if (new URL(process.env.DATABASE_URL!).pathname !== "/shbs_shipping_test") throw Error("Use shbs_shipping_test");
+assertIsolatedShippingTestDatabase(process.env.DATABASE_URL);
 let crewId: string, otherId: string, headId: string, roomId: string, otherRoomId: string, activeTermId: string, inactiveTermId: string;
 const password = "Patrol-test-password!";
 const caller = (id = crewId, role: Session["role"] = "CREW") => createCaller({

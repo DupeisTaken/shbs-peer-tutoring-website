@@ -1,4 +1,5 @@
 import { afterAll, beforeEach, expect, it, vi } from "vitest";
+import { assertIsolatedShippingTestDatabase } from "~/test/database-guard";
 import { createHash } from "node:crypto";
 import type { EmailMessage } from "~/server/email/sender";
 import { expectNoCodeSecrets } from "~/test/code-secrets";
@@ -85,12 +86,7 @@ const code = () => {
 };
 beforeEach(async () => {
   resetRateLimitsForTest();
-  const url = new URL(process.env.DATABASE_URL!);
-  if (
-    !["localhost", "127.0.0.1"].includes(url.hostname) ||
-    url.pathname !== "/shbs_shipping_test"
-  )
-    throw Error("Dedicated local test database required");
+  assertIsolatedShippingTestDatabase(process.env.DATABASE_URL);
   await resetTestDatabase(db);
   mail.send.mockReset().mockResolvedValue(undefined);
   await db.user.create({

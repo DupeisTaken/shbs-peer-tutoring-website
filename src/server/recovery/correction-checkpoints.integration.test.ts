@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeEach, expect, it } from "vitest";
 import { db } from "~/server/db";
 import type { TransactionDb } from "~/server/transactions";
-import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import { assertIsolatedShippingTestDatabase } from "~/test/database-guard";
 import { resetTestDatabase } from "~/test/db-reset";
 import { correctAttendance } from "~/server/corrections/attendance";
 import { reviewCard } from "~/server/corrections/card";
@@ -31,9 +31,7 @@ async function fixtureDdl(work: (tx: TransactionDb) => Promise<void>) {
 }
 
 async function resetFixture(statementTimeoutMs: 2_000 | 6_000 = 6_000) {
-  assertIsolatedTestDatabase(process.env.DATABASE_URL);
-  if (new URL(process.env.DATABASE_URL!).pathname !== "/shbs_shipping_test")
-    throw new Error("Use the serial shbs_shipping_test database");
+  assertIsolatedShippingTestDatabase(process.env.DATABASE_URL);
   // TRUNCATE fires real scheduling/calendar triggers even for empty tables.
   // Keep the complete atomic reset; legitimate CI work can take more than 2s.
   const started = performance.now();

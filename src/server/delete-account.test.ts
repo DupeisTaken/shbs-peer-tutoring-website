@@ -644,8 +644,13 @@ it("waits for concurrent signup ownership before rejecting the old deletion prev
   const entered = new Promise<void>((resolve) => {
     locked = resolve;
   });
+  let signupPid!: number;
   const signup = db.$transaction(
     async (tx) => {
+      const [backend] = await tx.$queryRaw<
+        { pid: number }[]
+      >`SELECT pg_backend_pid() AS pid`;
+      signupPid = backend!.pid;
       await lockUsernameNamespace(tx);
       await lockEntity(tx, `account-profile:${targetId}`);
       locked();
@@ -673,7 +678,7 @@ it("waits for concurrent signup ownership before rejecting the old deletion prev
     for (let attempt = 0; attempt < 100; attempt++) {
       const rows = await db.$queryRaw<
         { waiting: boolean }[]
-      >`SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype='advisory' AND NOT granted) AS waiting`;
+      >`SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype='advisory' AND NOT granted AND ${signupPid}::int = ANY(pg_blocking_pids(pid))) AS waiting`;
       if (rows[0]?.waiting) {
         observed = true;
         break;
@@ -1147,8 +1152,13 @@ it("locks SessionTuteeExcuse in SHARE ROW EXCLUSIVE MODE and rejects concurrent 
     enteredWrite = resolve;
   });
 
+  let excuseWriterPid!: number;
   const excuseWriter = db.$transaction(
     async (tx) => {
+      const [backend] = await tx.$queryRaw<
+        { pid: number }[]
+      >`SELECT pg_backend_pid() AS pid`;
+      excuseWriterPid = backend!.pid;
       await tx.sessionTuteeExcuse.create({
         data: {
           cohortId: cohort.id,
@@ -1181,6 +1191,7 @@ it("locks SessionTuteeExcuse in SHARE ROW EXCLUSIVE MODE and rejects concurrent 
             AND c.relname = 'SessionTuteeExcuse'
             AND l.mode = 'ShareRowExclusiveLock'
             AND NOT l.granted
+            AND ${excuseWriterPid}::int = ANY(pg_blocking_pids(l.pid))
         ) AS waiting
       `;
       if (rows[0]?.waiting) {

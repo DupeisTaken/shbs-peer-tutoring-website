@@ -10,7 +10,7 @@ import {
   eligibleSubjectIds,
 } from "~/server/qualifications";
 import { changeSchoolDeparture } from "~/server/school-departure";
-import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import { assertIsolatedShippingTestDatabase } from "~/test/database-guard";
 import { reconcileApplication } from "~/server/tutors/application-status";
 import { qualificationSnapshot } from "~/lib/qualification-applications";
 import { resetTestDatabase } from "~/test/db-reset";
@@ -57,9 +57,7 @@ async function panel(id: string, chair = "admin-tutor") {
 }
 
 beforeEach(async () => {
-  assertIsolatedTestDatabase(process.env.DATABASE_URL);
-  if (new URL(process.env.DATABASE_URL!).pathname !== "/shbs_shipping_test")
-    throw new Error("Use the serial shbs_shipping_test database");
+  assertIsolatedShippingTestDatabase(process.env.DATABASE_URL);
   await resetTestDatabase(db);
   await db.term.create({ data: { name: "Test Q1", schoolYear: "26-27", quarter: "Q1", active: true } });
   for (const [id, role] of [

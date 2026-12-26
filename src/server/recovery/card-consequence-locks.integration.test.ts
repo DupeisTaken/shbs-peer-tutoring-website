@@ -5,7 +5,7 @@ import { applyUndo } from "~/server/audit/log";
 import { db } from "~/server/db";
 import { databaseScope } from "~/server/db-scope";
 import { lockEntity } from "~/server/transactions";
-import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import { assertIsolatedShippingTestDatabase } from "~/test/database-guard";
 import { resetTestDatabase } from "~/test/db-reset";
 
 function deferred<T>() {
@@ -17,9 +17,7 @@ function deferred<T>() {
 }
 
 beforeEach(async () => {
-  assertIsolatedTestDatabase(process.env.DATABASE_URL);
-  if (new URL(process.env.DATABASE_URL!).pathname !== "/shbs_shipping_test")
-    throw new Error("Use the serial shbs_shipping_test database");
+  assertIsolatedShippingTestDatabase(process.env.DATABASE_URL);
   await resetTestDatabase(db);
   await db.user.create({
     data: { emailVerifiedAt: new Date(), id: "reviewer", email: "reviewer@example.test", role: "HEAD" },

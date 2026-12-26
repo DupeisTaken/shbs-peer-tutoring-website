@@ -17,7 +17,7 @@ import { db } from "~/server/db";
 import { createCaller } from "../root";
 import { currentPolicy } from "~/server/policy-acceptance";
 import { notifyAdmins } from "~/server/notifications/create";
-import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import { assertIsolatedShippingTestDatabase } from "~/test/database-guard";
 import { stageCrewVerification, verifyCrewApplication } from "~/server/crew/signup";
 import {
   APPLICATION_EMAIL_MAX,
@@ -87,9 +87,7 @@ const originalTrustProxy = process.env.SIGNUP_TRUST_PROXY;
 
 beforeEach(async () => {
   process.env.SIGNUP_TRUST_PROXY = "true";
-  assertIsolatedTestDatabase(process.env.DATABASE_URL);
-  if (new URL(process.env.DATABASE_URL!).pathname !== "/shbs_shipping_test")
-    throw new Error("Use shbs_shipping_test");
+  assertIsolatedShippingTestDatabase(process.env.DATABASE_URL);
   await resetTestDatabase(db);
   vi.mocked(notifyAdmins).mockClear();
   mail.send.mockReset().mockResolvedValue(undefined);

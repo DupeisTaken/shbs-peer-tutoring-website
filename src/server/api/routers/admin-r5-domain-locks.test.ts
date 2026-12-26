@@ -70,9 +70,14 @@ async function runBehindLockBarrier<T>(options: {
     releaseHolder = resolve;
   });
 
+  let holderPid!: number;
   const holderPromise = db
     .$transaction(
       async (tx) => {
+        const [backend] = await tx.$queryRaw<
+          { pid: number }[]
+        >`SELECT pg_backend_pid() AS pid`;
+        holderPid = backend!.pid;
         await options.acquireLock(tx);
         announceReady();
         await holderGate;
@@ -105,7 +110,9 @@ async function runBehindLockBarrier<T>(options: {
         SELECT EXISTS(
           SELECT 1
           FROM pg_locks
-          WHERE locktype = 'advisory' AND NOT granted
+          WHERE locktype = 'advisory'
+            AND NOT granted
+            AND ${holderPid}::int = ANY(pg_blocking_pids(pid))
         ) AS waiting
       `;
       if (rows[0]?.waiting) {

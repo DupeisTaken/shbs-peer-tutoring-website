@@ -25,7 +25,7 @@ import {
   confirmEmailCode,
 } from "./auth/registration";
 import { submitSurvey, confirmSurvey, surveyInput } from "./student-survey";
-import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import { assertIsolatedShippingTestDatabase } from "~/test/database-guard";
 import { resetTestDatabase } from "~/test/db-reset";
 const caller = (id: string, role: Session["role"] = "STUDENT", client: PrismaClient = db) =>
   createCaller({
@@ -45,9 +45,7 @@ const reported = (
   reason: "Self-reported confirmation",
 });
 beforeEach(async () => {
-  assertIsolatedTestDatabase(process.env.DATABASE_URL);
-  if (new URL(process.env.DATABASE_URL!).pathname !== "/shbs_shipping_test")
-    throw Error("Academic tests require isolated local shbs_shipping_test");
+  assertIsolatedShippingTestDatabase(process.env.DATABASE_URL);
   await resetTestDatabase(db);
   await db.user.createMany({
     data: [

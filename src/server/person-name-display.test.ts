@@ -6,7 +6,7 @@ import {
   updateAccountProfile,
   lockAccountProfile,
 } from "~/server/account-profile";
-import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import { assertIsolatedShippingTestDatabase } from "~/test/database-guard";
 import { personNameSchema } from "~/lib/person-name";
 import { resetTestDatabase } from "~/test/db-reset";
 const defaults = {
@@ -28,9 +28,7 @@ const caller = () =>
     },
   });
 beforeEach(async () => {
-  assertIsolatedTestDatabase(process.env.DATABASE_URL);
-  if (new URL(process.env.DATABASE_URL!).pathname !== "/shbs_shipping_test")
-    throw Error("Wrong database");
+  assertIsolatedShippingTestDatabase(process.env.DATABASE_URL);
   await resetTestDatabase(db);
   await db.user.create({
     data: { emailVerifiedAt: new Date(),
@@ -224,7 +222,12 @@ it("refreshes settings atomically after a concurrent account edit", async () => 
   let announce!: () => void;
   const ready = new Promise<void>((r) => (announce = r));
   const released = new Promise<void>((r) => (unlock = r));
+  let editPid!: number;
   const edit = db.$transaction(async (tx) => {
+    const [backend] = await tx.$queryRaw<
+      { pid: number }[]
+    >`SELECT pg_backend_pid() AS pid`;
+    editPid = backend!.pid;
     await lockAccountProfile(tx, "name-user");
     announce();
     await released;
@@ -244,7 +247,7 @@ it("refreshes settings atomically after a concurrent account edit", async () => 
     for (let i = 0; i < 100; i++) {
       const rows = await db.$queryRaw<
         { n: bigint }[]
-      >`SELECT count(*) n FROM pg_locks WHERE locktype='advisory' AND mode='ExclusiveLock' AND NOT granted`;
+      >`SELECT count(*) n FROM pg_locks WHERE locktype='advisory' AND mode='ExclusiveLock' AND NOT granted AND ${editPid}::int = ANY(pg_blocking_pids(pid))`;
       if (Number(rows[0]?.n)) {
         waiting = true;
         break;

@@ -14,7 +14,7 @@ import {
   readSessionRefreshSchedules,
   sessionRefreshSuppressed,
 } from "~/server/session-planning/refresh-boundary";
-import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import { assertIsolatedShippingTestDatabase } from "~/test/database-guard";
 import * as nextRecruitmentDomain from "~/server/program/next-recruitment";
 import * as refreshDomain from "~/server/program/refresh";
 import { resetTestDatabase } from "~/test/db-reset";
@@ -36,11 +36,7 @@ const caller = (role: Role) =>
 const future = () => new Date(Date.now() + 3_600_000);
 
 beforeEach(async () => {
-  assertIsolatedTestDatabase(process.env.DATABASE_URL);
-  if (new URL(process.env.DATABASE_URL!).pathname !== "/shbs_shipping_test")
-    throw new Error(
-      "Scheduled refresh tests require serial isolated shbs_shipping_test",
-    );
+  assertIsolatedShippingTestDatabase(process.env.DATABASE_URL);
   await resetTestDatabase(db);
   await db.user.createMany({
     data: roles.map((role) => ({ emailVerifiedAt: new Date(),

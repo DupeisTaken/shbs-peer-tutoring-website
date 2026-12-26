@@ -4,7 +4,7 @@ import { db } from "~/server/db";
 import { createCaller } from "../root";
 import { ApprovalQueued } from "~/server/approvals";
 import { FEATURE_KEYS } from "~/server/program/features";
-import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import { assertIsolatedShippingTestDatabase } from "~/test/database-guard";
 import { resetTestDatabase } from "~/test/db-reset";
 
 const source = "feature-refresh-source";
@@ -13,9 +13,7 @@ const caller = (role: "ADMIN" | "HEAD") => createCaller({ db, headers: new Heade
     tutorId: null, expires: "2099-01-01" } });
 
 beforeEach(async () => {
-  assertIsolatedTestDatabase(process.env.DATABASE_URL);
-  if (new URL(process.env.DATABASE_URL!).pathname !== "/shbs_shipping_test")
-    throw new Error("Feature refresh evidence requires serial local shbs_shipping_test");
+  assertIsolatedShippingTestDatabase(process.env.DATABASE_URL);
   await resetTestDatabase(db);
   await db.user.createMany({ data: (["ADMIN", "HEAD"] as const).map((role) => ({ emailVerifiedAt: new Date(),
     id: `feature-refresh-${role}`, role, email: `${role}@example.test`, name: role,

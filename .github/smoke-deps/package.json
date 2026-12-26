@@ -1,0 +1,10 @@
+{
+  "name": "shbs-ci-smoke-deps",
+  "private": true,
+  "description": "Minimal locked runtime-smoke test dependencies for scripts/smoke-image.sh (mirrors root package.json versions).",
+  "dependencies": {
+    "jsdom": "^30.0.1",
+    "jsqr": "^1.4.0",
+    "pngjs": "^7.0.0"
+  }
+}

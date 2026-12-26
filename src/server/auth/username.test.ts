@@ -1,4 +1,5 @@
 import { retryUsernameSnapshot } from "./username-snapshot";
+import { assertIsolatedShippingTestDatabase } from "~/test/database-guard";
 import { beforeEach, afterAll, expect, it, vi } from "vitest";
 const send = vi.hoisted(() => vi.fn<(message: { text?: string }) => Promise<void>>());
 vi.mock("~/server/auth", () => ({ auth: async () => null }));
@@ -26,12 +27,7 @@ import { resetTestDatabase } from "~/test/db-reset";
 
 beforeEach(async () => {
   send.mockClear();
-  const url = new URL(process.env.DATABASE_URL!);
-  if (
-    !["localhost", "127.0.0.1"].includes(url.hostname) ||
-    url.pathname !== "/shbs_shipping_test"
-  )
-    throw Error("Isolated test database required");
+  assertIsolatedShippingTestDatabase(process.env.DATABASE_URL);
   await resetTestDatabase(db);
   await db.user.create({
     data: {

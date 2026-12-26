@@ -10,6 +10,7 @@ vi.mock("~/server/email/sender", () => ({
 
 import { db } from "~/server/db";
 import { createCaller } from "~/server/api/root";
+import { assertIsolatedShippingTestDatabase } from "~/test/database-guard";
 import { hashPasswordForTest } from "~/test/password-fixture";
 
 let prefix = "";
@@ -31,18 +32,8 @@ const caller = (id: string, role: Session["role"]) =>
     },
   });
 
-const isSafeTestDb = () => {
-  if (!process.env.DATABASE_URL) return false;
-  const url = new URL(process.env.DATABASE_URL);
-  return (
-    ["localhost", "127.0.0.1"].includes(url.hostname) &&
-    url.pathname === "/shbs_shipping_test"
-  );
-};
-
 beforeEach(async () => {
-  if (!isSafeTestDb())
-    throw new Error("Use the isolated local shbs_shipping_test database.");
+  assertIsolatedShippingTestDatabase(process.env.DATABASE_URL);
 
   const stamp = Date.now().toString(36);
   prefix = `appeal641-${stamp}-${++serial}`;
@@ -97,7 +88,11 @@ beforeEach(async () => {
 });
 
 afterAll(async () => {
-  if (!isSafeTestDb()) return;
+  try {
+    assertIsolatedShippingTestDatabase(process.env.DATABASE_URL);
+  } catch {
+    return;
+  }
   const users = await db.user.findMany({
     where: { id: { startsWith: "appeal641-" } },
     select: { id: true },

@@ -404,7 +404,12 @@ it("locks referenced rooms until the write transaction ends", async () => {
   const locked = new Promise<void>((resolve) => {
     entered = resolve;
   });
+  let blockerPid!: number;
   const writer = db.$transaction(async (tx) => {
+    const [backend] = await tx.$queryRaw<
+      { pid: number }[]
+    >`SELECT pg_backend_pid() AS pid`;
+    blockerPid = backend!.pid;
     await requireExistingRooms(tx, [legacyRoom, generatedRoom, legacyRoom]);
     entered();
     await gate;
@@ -417,7 +422,9 @@ it("locks referenced rooms until the write transaction ends", async () => {
     await vi.waitFor(
       async () => {
         const waiting = await db.$queryRaw<{ count: bigint }[]>`
-        SELECT count(*) FROM pg_locks WHERE locktype='transactionid' AND granted=false
+        SELECT count(*) FROM pg_locks
+        WHERE locktype='transactionid' AND granted=false
+          AND ${blockerPid}::int = ANY(pg_blocking_pids(pid))
       `;
         expect(Number(waiting[0]?.count)).toBeGreaterThan(0);
       },

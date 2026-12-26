@@ -677,8 +677,11 @@ describe("#1288 corrections.correctPatrol room uniqueness and existence validati
           // before Room FOR UPDATE (transactionid), so it serializes behind
           // correctPatrol on the namespace fence before reaching the room lock.
           const waiting = await db.$queryRaw<{ count: bigint }[]>`
-            SELECT count(*) FROM pg_locks
-            WHERE locktype IN ('advisory', 'transactionid') AND granted = false
+            SELECT count(*) FROM pg_locks l
+            JOIN pg_stat_activity a ON a.pid = l.pid
+            WHERE l.locktype IN ('advisory', 'transactionid')
+              AND l.granted = false
+              AND a.datname = current_database()
           `;
           expect(Number(waiting[0]?.count)).toBeGreaterThan(0);
         },

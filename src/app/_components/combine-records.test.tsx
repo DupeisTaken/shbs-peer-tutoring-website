@@ -399,8 +399,14 @@ it("keeps other exact-scope invitations fenced while one standalone receipt is u
   const first = (await screen.findByRole("heading", { name: en.historicalInvitation.title })).closest("section")!;
   const firstCallbacks = fixture.invitationCallbacks!;
   fireEvent.click(summaries[1]!);
-  await waitFor(() => expect(screen.getAllByRole("heading", { name: en.historicalInvitation.title })).toHaveLength(2));
-  const second = screen.getAllByRole("heading", { name: en.historicalInvitation.title })[1]!.closest("section")!;
+  await waitFor(() =>
+    expect(screen.getAllByText(en.historicalInvitation.title)).toHaveLength(2),
+  );
+  const headings = screen.getAllByRole("heading", {
+    name: en.historicalInvitation.title,
+  });
+  expect(headings).toHaveLength(2);
+  const second = headings[1]!.closest("section")!;
   fireEvent.change(within(first).getByLabelText(en.tuteeHistory.email), { target: { value: "alumni@example.test" } });
   fireEvent.change(within(first).getByLabelText(en.combineRecords.evidence), { target: { value: "Verified the original invitation source" } });
   fireEvent.click(within(first).getByRole("button", { name: en.historicalInvitation.review }));

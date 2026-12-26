@@ -4,7 +4,7 @@ import { db } from "~/server/db";
 import { createCaller } from "../root";
 import { hashPasswordForTest } from "~/test/password-fixture";
 import { lockUsernameNamespace } from "~/server/auth/username";
-import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import { assertIsolatedShippingTestDatabase } from "~/test/database-guard";
 import { resetTestDatabase } from "~/test/db-reset";
 
 const actorId = "c000000000000000000000495";
@@ -16,9 +16,7 @@ const caller = () => createCaller({ db, headers: new Headers(), session: {
 } });
 
 beforeEach(async () => {
-  assertIsolatedTestDatabase(process.env.DATABASE_URL);
-  if (new URL(process.env.DATABASE_URL!).pathname !== "/shbs_shipping_test")
-    throw new Error("Management actor freshness requires serial local shbs_shipping_test");
+  assertIsolatedShippingTestDatabase(process.env.DATABASE_URL);
   (globalThis as { rateLimitStore?: Map<string, unknown> }).rateLimitStore?.delete(`password-confirmation:${actorId}`);
   await resetTestDatabase(db);
   await db.user.createMany({ data: ([
@@ -76,7 +74,10 @@ it.each(["demoted", "suspended", "merged", "password"] as const)(
     let release!: () => void;
     const ready = new Promise<void>((resolve) => { announce = resolve; });
     const gate = new Promise<void>((resolve) => { release = resolve; });
+    let writerPid!: number;
     const writer = db.$transaction(async (tx) => {
+      const [backend] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+      writerPid = backend!.pid;
       await lockUsernameNamespace(tx);
       announce();
       await gate;
@@ -99,7 +100,7 @@ it.each(["demoted", "suspended", "merged", "password"] as const)(
       const deadline = Date.now() + 3_000;
       while (Date.now() < deadline) {
         const rows = await db.$queryRaw<{ waiting: boolean }[]>`
-          SELECT EXISTS(SELECT 1 FROM pg_locks WHERE locktype='advisory' AND NOT granted) AS waiting`;
+          SELECT EXISTS(SELECT 1 FROM pg_locks WHERE locktype='advisory' AND NOT granted AND ${writerPid}::int = ANY(pg_blocking_pids(pid))) AS waiting`;
         if (rows[0]?.waiting) { observed = true; break; }
         await new Promise((resolve) => setTimeout(resolve, 20));
       }

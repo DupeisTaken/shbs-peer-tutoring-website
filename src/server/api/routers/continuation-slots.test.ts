@@ -323,8 +323,13 @@ function signal() {
 it("waits for the username fence before sharing the actor row during a real slot mutation", async () => {
   const entered = signal();
   const release = signal();
+  let holderPid!: number;
   const profile = db.$transaction(
     async (tx) => {
+      const [backend] = await tx.$queryRaw<
+        { pid: number }[]
+      >`SELECT pg_backend_pid() AS pid`;
+      holderPid = backend!.pid;
       await lockUsernameNamespace(tx);
       entered.resolve();
       await release.promise;
@@ -345,7 +350,7 @@ it("waits for the username fence before sharing the actor row during a real slot
       async () => {
         const blocked = await db.$queryRaw<
           { count: bigint }[]
-        >`SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND granted=false`;
+        >`SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND granted=false AND ${holderPid}::int = ANY(pg_blocking_pids(pid))`;
         expect(Number(blocked[0]?.count)).toBeGreaterThan(0);
       },
       { timeout: 3000, interval: 20 },

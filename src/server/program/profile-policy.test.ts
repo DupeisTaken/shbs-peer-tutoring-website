@@ -5,7 +5,7 @@ vi.mock("~/server/rate-limit", () => ({ rateLimit: () => ({ ok: true }) }));
 import { db } from "~/server/db";
 import { createCaller } from "~/server/api/root";
 import { ALL_GRADES, profilePolicySchema } from "~/lib/profile-policy";
-import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import { assertIsolatedShippingTestDatabase } from "~/test/database-guard";
 import { confirmAccountAcademics } from "~/server/academics";
 import { issueRegistrationCode, setEmailVerification, confirmEmailCode, completeRegistration } from "~/server/auth/registration";
 import { resetTestDatabase } from "~/test/db-reset";
@@ -29,8 +29,7 @@ const caller = (role: Session["role"] = "STUDENT") =>
     },
   });
 beforeEach(async () => {
-  assertIsolatedTestDatabase(process.env.DATABASE_URL);
-  if (new URL(process.env.DATABASE_URL!).pathname !== "/shbs_shipping_test") throw Error("Use isolated shbs_shipping_test");
+  assertIsolatedShippingTestDatabase(process.env.DATABASE_URL);
   await resetTestDatabase(db);
   for (const role of ["HEAD", "ADMIN", "COORDINATOR", "STUDENT", "VIEWER"] as const)
     await db.user.create({ data: { emailVerifiedAt: new Date(), id: `policy-${role}`, role, name: role, email: `${role}@example.test`, username: role.toLowerCase() } });

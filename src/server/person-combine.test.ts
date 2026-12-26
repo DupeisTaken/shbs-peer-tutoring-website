@@ -2029,8 +2029,13 @@ it("fences EmailDelivery with SHARE ROW EXCLUSIVE table lock during personCombin
     workerLocked = resolve;
   });
 
+  let workerPid!: number;
   const workerTx = db.$transaction(
     async (tx) => {
+      const [backend] = await tx.$queryRaw<
+        { pid: number }[]
+      >`SELECT pg_backend_pid() AS pid`;
+      workerPid = backend!.pid;
       // Simulate the notification worker leasing/admitting the row (ROW EXCLUSIVE on EmailDelivery).
       await tx.emailDelivery.update({
         where: { id: delivery.id },
@@ -2058,6 +2063,7 @@ it("fences EmailDelivery with SHARE ROW EXCLUSIVE table lock during personCombin
           WHERE relation = '"EmailDelivery"'::regclass
             AND mode = 'ShareRowExclusiveLock'
             AND NOT granted
+            AND ${workerPid}::int = ANY(pg_blocking_pids(pid))
         ) AS waiting`;
       if (rows[0]?.waiting) {
         observedWait = true;

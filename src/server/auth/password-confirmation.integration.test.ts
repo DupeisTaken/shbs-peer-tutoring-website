@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
-import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import { assertIsolatedShippingTestDatabase } from "~/test/database-guard";
 
 vi.mock("~/server/auth", () => ({ auth: async () => null }));
 import { db } from "~/server/db";
@@ -16,9 +16,7 @@ const password = "SyntheticConfirmation239!";
 let userId: string;
 let serial = 0;
 function guardDatabase() {
-  assertIsolatedTestDatabase(process.env.DATABASE_URL);
-  if (new URL(process.env.DATABASE_URL!).pathname !== "/shbs_shipping_test")
-    throw new Error("Use the isolated local shbs_shipping_test database.");
+  assertIsolatedShippingTestDatabase(process.env.DATABASE_URL);
 }
 const caller = (id = userId) => createCaller({
   db,
