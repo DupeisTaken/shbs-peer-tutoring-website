@@ -586,12 +586,14 @@ function UnsubscribeDraft({ token }: { token?: string }) {
         </div>
         <div
           data-invalid={selectionInvalid ? "true" : undefined}
-          className={selectionInvalid ? "field-group-invalid" : undefined}
+          className={
+            selectionInvalid ? "field-group-invalid space-y-3" : undefined
+          }
         >
-          {categoryGroupsView}
           <FieldError id="unsubscribe-selection-error">
             {selectionInvalid ? validationText("selectCategory") : null}
           </FieldError>
+          {categoryGroupsView}
         </div>
         <p className="text-sm leading-6 text-slate-600">{t("accountWide")}</p>
         <SafetyNote />

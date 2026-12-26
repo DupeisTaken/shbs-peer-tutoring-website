@@ -50,6 +50,7 @@ export function HelpCatalogue({
   const copy = helpCopy[locale];
   const id = useId();
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const skipNextFocusFetchRef = useRef(false);
   const [search, setSearch] = useState("");
   const [audience, setAudience] = useState<HelpAudience | "all">("all");
   const [category, setCategory] = useState<HelpCategory | "all">("all");
@@ -302,7 +303,11 @@ export function HelpCatalogue({
     setSearch("");
     setAudience("all");
     setCategory("all");
-    searchInputRef.current?.focus();
+    if (searchInputRef.current) {
+      skipNextFocusFetchRef.current = true;
+      searchInputRef.current.focus();
+      skipNextFocusFetchRef.current = false;
+    }
   };
   const active = Boolean(
     search || effectiveAudience !== "all" || effectiveCategory !== "all",
@@ -335,7 +340,13 @@ export function HelpCatalogue({
               id={`${id}-search`}
               type="search"
               value={search}
-              onFocus={() => loadSearchIndex(false)}
+              onFocus={() => {
+                if (skipNextFocusFetchRef.current) {
+                  skipNextFocusFetchRef.current = false;
+                  return;
+                }
+                loadSearchIndex(false);
+              }}
               onChange={(event) => {
                 const next = event.target.value;
                 setSearch(next);

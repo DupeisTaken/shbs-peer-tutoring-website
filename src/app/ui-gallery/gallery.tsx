@@ -21,6 +21,7 @@ import {
   Skeleton,
   TableSkeleton,
 } from "~/app/_components/ui/skeleton";
+import { useSafeLocale } from "~/app/_components/use-safe-locale";
 import { SortingExample } from "./sorting-example";
 import { RecipeGallery } from "./recipes";
 
@@ -278,7 +279,10 @@ function Example({
 
 /** A living component catalogue: state is local, and no example imports application mutations. */
 export function UIGallery() {
-  const [locale, setLocale] = useState<"en" | "zh">("en");
+  const activeLocale = useSafeLocale();
+  const [locale, setLocale] = useState<"en" | "zh">(() =>
+    activeLocale.toLowerCase().startsWith("zh") ? "zh" : "en",
+  );
   const [theme, setTheme] = useState<Theme>(DEFAULT_THEME);
   const [state, setState] = useState<ExampleState>("normal");
   const [draft, setDraft] = useState({
@@ -650,7 +654,7 @@ export function UIGallery() {
               <caption className="sr-only">{t.matrixLabel}</caption>
               <thead className="bg-slate-50 text-slate-600">
                 <tr>
-                  <th scope="col" className="p-3">
+                  <th scope="col" className="table-sticky-start p-3">
                     {t.slot}
                   </th>
                   {["204", "205", "206"].map((room) => (
@@ -666,7 +670,7 @@ export function UIGallery() {
               <tbody>
                 {["15:00", "16:00", "17:00"].map((time, index) => (
                   <tr key={time} className="border-b border-slate-100">
-                    <th scope="row" className="p-3 font-medium">
+                    <th scope="row" className="table-sticky-start p-3 font-medium">
                       {time}
                     </th>
                     {[0, 1, 2].map((room) => (

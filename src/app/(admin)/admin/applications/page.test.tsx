@@ -54,7 +54,6 @@ const mocks = vi.hoisted(() => {
     setupRead: vi.fn(),
     setupState: "active",
     changeInvalidity: vi.fn(),
-    assignInterviewers: vi.fn(),
     fetchApplications: vi.fn(),
     fetchMe: vi.fn(),
     fetchFeatures: vi.fn(),

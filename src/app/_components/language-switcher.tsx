@@ -35,10 +35,10 @@ export function LanguageSwitcher({
   const heightClass = embedded
     ? "h-11 w-full text-base lg:text-sm"
     : compact
-      ? "h-8 text-[13px]"
+      ? "h-8 text-base lg:text-[13px]"
       : compactAtDesktop
-        ? "h-11 text-[13px] lg:h-8"
-        : "h-11 text-[13px]";
+        ? "h-11 text-base lg:h-8 lg:text-[13px]"
+        : "h-11 text-base lg:text-[13px]";
 
   const select = (
     <select
