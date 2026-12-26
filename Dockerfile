@@ -31,16 +31,30 @@ RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev --ignore-scripts \
     && node node_modules/esbuild/install.js
 
 ############################
-# 3. Build
+# 3. Generate Prisma client & pre-source cache anchor
 ############################
-FROM base AS build
-COPY --from=deps /app/node_modules ./node_modules
+FROM deps AS generated-client
 # Generate Prisma client once; cached unless schema, config, or dependencies change.
-COPY prisma ./prisma
-COPY prisma.config.ts package.json tsconfig.json ./
+COPY prisma/schema.prisma ./prisma/schema.prisma
+COPY prisma.config.ts tsconfig.json ./
 COPY src/server/database-url.ts ./src/server/database-url.ts
 RUN npx prisma generate
-COPY . .
+
+# Pre-source cache-warming target so `publish` warms both deps/generated-client
+# and prod-deps in parallel without running `npm run build` or unpacking help assets.
+FROM generated-client AS build-cache-anchor
+COPY --from=prod-deps /app/node_modules/prisma/package.json /cache-anchor/prisma.json
+
+############################
+# 4. Build
+############################
+FROM generated-client AS build
+# Narrow build inputs so docs/ops/script/migration edits do not invalidate Next build.
+COPY next.config.js postcss.config.js tsconfig.build.json ./
+COPY messages ./messages
+COPY public ./public
+COPY docs/guides/help ./docs/guides/help
+COPY src ./src
 ENV NEXT_TELEMETRY_DISABLED=1
 # Env is validated at runtime, not build time. Branding is read by the running server.
 # Never pass production secrets or branding as build arguments.
@@ -48,9 +62,16 @@ ENV SKIP_ENV_VALIDATION=1
 # Production build type-checking can exhaust Node's default 4 GiB V8 heap; scope
 # the 6 GiB heap strictly to this RUN command so later stages stay clean.
 # Opt-in build-arg lets CI `image` (already gated on `checks`'s full `next typegen`
-# + typecheck) skip Next's duplicate TypeScript pass while default `0` keeps it active.
+# + `tsc --noEmit`) skip Next's duplicate TypeScript pass; local builds and
+# `image-storage` default to `0` (full check).
 ARG SHBS_SKIP_TYPECHECK=0
 RUN --mount=type=cache,target=/app/.next/cache NODE_OPTIONS=--max-old-space-size=6144 npm run build
+# Stage runtime-only Prisma migrations/assets, entrypoint, and operator scripts after
+# `npm run build` so changes here never invalidate the Next build cache while keeping
+# the assembled `/app` runtime tree byte-identical to baseline.
+COPY prisma ./prisma
+COPY entrypoint.sh ./entrypoint.sh
+COPY scripts ./scripts
 
 # Assemble two disjoint, deduplicated runtime trees before creating final image
 # layers:
@@ -65,11 +86,10 @@ RUN --mount=type=cache,target=/app/.next/cache NODE_OPTIONS=--max-old-space-size
 # Staging everything here eliminates 120+ intermediate COPY layers and prevents
 # overlapping runner layers from storing duplicate bytes across retained releases.
 FROM build AS runtime-files
-COPY --from=prod-deps /app/node_modules /runtime-production/node_modules
-RUN node scripts/assemble-runtime.mjs .next/standalone /runtime-production/node_modules /runtime-output --app-root /app
+RUN --mount=type=bind,from=prod-deps,source=/app/node_modules,target=/runtime-production/node_modules node scripts/assemble-runtime.mjs .next/standalone /runtime-production/node_modules /runtime-output --app-root /app
 
 ############################
-# 4. Runtime (slim, non-root)
+# 5. Runtime (slim, non-root)
 ############################
 FROM node:22-alpine AS runner
 WORKDIR /app

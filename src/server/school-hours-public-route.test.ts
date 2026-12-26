@@ -4,8 +4,13 @@ const fixture = vi.hoisted(() => ({ findUnique: vi.fn() }));
 vi.mock("~/server/db", () => ({
   db: { schoolHoursReport: { findUnique: fixture.findUnique } },
 }));
-import { GET, HEAD } from "~/app/reports/service-hours/[token]/route";
+import { GET, HEAD, POST } from "~/app/reports/service-hours/[token]/route";
 import { GET as getCsv } from "~/app/reports/service-hours/[token]/csv/route";
+import {
+  closeShutdownAdmission,
+  getInFlightRequestCount,
+  resetShutdownStateForTest,
+} from "~/server/shutdown";
 import {
   issueSchoolHoursToken,
   schoolHoursTokenHash,
@@ -13,6 +18,7 @@ import {
 import { schoolHoursTestSnapshot } from "./school-hours-test-fixture";
 let token: string;
 beforeEach(() => {
+  resetShutdownStateForTest();
   vi.stubEnv("AUTH_SECRET", "synthetic-public-report-language-secret");
   token = issueSchoolHoursToken("synthetic-report", 1);
   fixture.findUnique.mockReset().mockResolvedValue({
@@ -23,7 +29,10 @@ beforeEach(() => {
     supersededById: null,
   });
 });
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => {
+  resetShutdownStateForTest();
+  vi.unstubAllEnvs();
+});
 
 it.each(["en", "zh"] as const)(
   "keeps CSV bytes canonical and localizes its %s unavailable page",
@@ -102,4 +111,71 @@ it("falls back to English for an unsupported language without reflecting query c
   expect(response.headers.get("Content-Language")).toBe("en");
   expect(html).not.toContain("<script>");
   expect(html).toContain("<h1>School Report</h1>");
+});
+
+it("returns 503 with report security headers across GET, HEAD, POST and CSV when shutdown admission is closed", async () => {
+  closeShutdownAdmission();
+  const params = () => ({ params: Promise.resolve({ token }) });
+
+  const getRes = await GET(
+    new Request(
+      `https://reports.example.test/reports/service-hours/${token}?lang=zh`,
+    ),
+    params(),
+  );
+  expect(getRes.status).toBe(503);
+  expect(getRes.headers.get("Content-Language")).toBe("zh");
+  expect(getRes.headers.get("Cache-Control")).toBe(
+    "private, no-store, max-age=0, must-revalidate",
+  );
+  expect(getRes.headers.get("X-Robots-Tag")).toBe(
+    "noindex, nofollow, noarchive, nosnippet",
+  );
+
+  const headRes = await HEAD(
+    new Request(
+      `https://reports.example.test/reports/service-hours/${token}?lang=en`,
+      { method: "HEAD" },
+    ),
+    params(),
+  );
+  expect(headRes.status).toBe(503);
+  expect(await headRes.text()).toBe("");
+  expect(headRes.headers.get("Cache-Control")).toBe(
+    "private, no-store, max-age=0, must-revalidate",
+  );
+  expect(headRes.headers.get("X-Robots-Tag")).toBe(
+    "noindex, nofollow, noarchive, nosnippet",
+  );
+
+  const postRes = await POST(
+    new Request(
+      `https://reports.example.test/reports/service-hours/${token}?lang=zh`,
+      { method: "POST" },
+    ),
+    params(),
+  );
+  expect(postRes.status).toBe(503);
+  expect(postRes.headers.get("Content-Language")).toBe("zh");
+  expect(postRes.headers.get("Cache-Control")).toBe(
+    "private, no-store, max-age=0, must-revalidate",
+  );
+
+  const csvRes = await getCsv(
+    new Request(
+      `https://reports.example.test/reports/service-hours/${token}/csv?lang=en`,
+    ),
+    params(),
+  );
+  expect(csvRes.status).toBe(503);
+  expect(csvRes.headers.get("Content-Language")).toBe("en");
+  expect(csvRes.headers.get("Cache-Control")).toBe(
+    "private, no-store, max-age=0, must-revalidate",
+  );
+  expect(csvRes.headers.get("X-Robots-Tag")).toBe(
+    "noindex, nofollow, noarchive, nosnippet",
+  );
+
+  expect(fixture.findUnique).not.toHaveBeenCalled();
+  expect(getInFlightRequestCount()).toBe(0);
 });

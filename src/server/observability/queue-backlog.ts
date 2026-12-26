@@ -244,6 +244,18 @@ function toSafeSeconds(
   return Math.round(n * 100) / 100;
 }
 
+/**
+ * Return the last cached queue backlog snapshot without executing any SQL.
+ * Used on shutdown fast paths so internal probes never compete for DB slots.
+ */
+export function getCachedQueueBacklogSnapshot(): QueueBacklogSnapshot {
+  const cached = getCacheState().shbsQueueBacklogCached;
+  if (cached?.available) {
+    return cached;
+  }
+  return { available: false, fetchedAt: Date.now() };
+}
+
 export async function getQueueBacklogSnapshot(
   dbClient: QueueBacklogDb | null | undefined,
 ): Promise<QueueBacklogSnapshot> {

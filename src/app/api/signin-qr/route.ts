@@ -7,7 +7,10 @@ import {
 } from "~/server/public-qr/cache";
 import { publicQrOrigin } from "~/server/public-qr/origin";
 import { rateLimit } from "~/server/rate-limit";
-import { withInFlightRequest } from "~/server/shutdown";
+import {
+  ShutdownAdmissionClosedError,
+  withInFlightRequest,
+} from "~/server/shutdown";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -172,5 +175,13 @@ export async function GET(request: Request) {
         { status: 503, headers: errorHeaders },
       );
     }
+  }).catch((error: unknown) => {
+    if (error instanceof ShutdownAdmissionClosedError) {
+      return Response.json(
+        { error: "Service shutting down" },
+        { status: 503, headers: errorHeaders },
+      );
+    }
+    throw error;
   });
 }

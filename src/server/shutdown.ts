@@ -2,11 +2,21 @@ import { AsyncLocalStorage } from "node:async_hooks";
 
 type ShutdownGlobalState = typeof globalThis & {
   shbsShuttingDown?: boolean;
+  shbsAdmissionClosed?: boolean;
   shbsInFlightRequests?: number;
   shbsInFlightWaiters?: Set<() => void>;
   shbsInFlightScope?: AsyncLocalStorage<boolean>;
   shbsSseAbortControllers?: Set<AbortController>;
 };
+
+export class ShutdownAdmissionClosedError extends Error {
+  readonly statusCode = 503;
+
+  constructor(message = "Service is shutting down") {
+    super(message);
+    this.name = "ShutdownAdmissionClosedError";
+  }
+}
 
 function getShutdownState(): ShutdownGlobalState {
   const state: ShutdownGlobalState = globalThis;
@@ -31,6 +41,19 @@ export function isShuttingDown(): boolean {
 
 export function markShuttingDown(): void {
   getShutdownState().shbsShuttingDown = true;
+}
+
+export function isShutdownAdmissionClosed(): boolean {
+  return Boolean(getShutdownState().shbsAdmissionClosed);
+}
+
+/**
+ * Stop admitting new top-level requests via `withInFlightRequest()` right before
+ * shared database/listener pools begin closing. Already-admitted nested calls
+ * continue until their enclosing request finishes.
+ */
+export function closeShutdownAdmission(): void {
+  getShutdownState().shbsAdmissionClosed = true;
 }
 
 export function getInFlightRequestCount(): number {
@@ -73,6 +96,9 @@ export async function withInFlightRequest<T>(
   const scope = getInFlightScope();
   if (scope.getStore()) {
     return await fn();
+  }
+  if (isShutdownAdmissionClosed()) {
+    throw new ShutdownAdmissionClosedError();
   }
   const release = trackInFlightRequest();
   try {
@@ -167,6 +193,7 @@ export function abortAllSseStreams(): void {
 export function resetShutdownStateForTest(): void {
   const state = getShutdownState();
   delete state.shbsShuttingDown;
+  delete state.shbsAdmissionClosed;
   delete state.shbsInFlightRequests;
   state.shbsInFlightWaiters?.clear();
   delete state.shbsInFlightWaiters;

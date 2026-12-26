@@ -254,6 +254,7 @@ export async function inspectCurrentEvidence(path: string) {
   );
   return { path, bytes, sha256: hash.digest("hex") };
 }
+const CHECKPOINT_COUNT_CHUNK_SIZE = 40;
 async function checkpoint(
   connection: OperatorSql,
 ): Promise<SitePlan["checkpoint"]> {
@@ -268,13 +269,38 @@ async function checkpoint(
     );
     operatorAssert(rows.length <= 500, "TOO_MANY_TABLES");
     const tables: { table: string; count: string }[] = [];
-    for (const row of rows) {
-      const name = String(row.name);
-      const quoted = `"${name.replaceAll('"', '""')}"`;
+    for (
+      let offset = 0;
+      offset < rows.length;
+      offset += CHECKPOINT_COUNT_CHUNK_SIZE
+    ) {
+      const chunkNames = rows
+        .slice(offset, offset + CHECKPOINT_COUNT_CHUNK_SIZE)
+        .map((row) => String(row.name));
+      const branches = chunkNames.map((name, index) => {
+        const quoted = `"${name.replaceAll('"', '""')}"`;
+        return `SELECT ${index} AS ord, $${index + 1}::text AS table_name, count(*)::text AS count_text FROM public.${quoted}`;
+      });
       const result = await connection.query(
-        `SELECT count(*)::text AS count FROM public.${quoted}`,
+        `SELECT table_name, count_text FROM (${branches.join(" UNION ALL ")}) AS counts ORDER BY ord`,
+        chunkNames,
       );
-      tables.push({ table: name, count: String(result.rows[0]?.count) });
+      operatorAssert(
+        result.rows.length === chunkNames.length,
+        "INVALID_CHECKPOINT_TABLE_COUNTS",
+      );
+      for (let index = 0; index < chunkNames.length; index++) {
+        const expectedName = chunkNames[index]!;
+        const row = result.rows[index];
+        operatorAssert(
+          String(row?.table_name) === expectedName,
+          "INVALID_CHECKPOINT_TABLE_ORDER",
+        );
+        tables.push({
+          table: expectedName,
+          count: String(row?.count_text),
+        });
+      }
     }
     await connection.query("COMMIT");
     return {

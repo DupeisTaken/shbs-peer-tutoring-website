@@ -200,8 +200,10 @@ export async function invitationSignIn(input: {
 
 /** Explicit account switch retains the invitation destination without trusting an external URL. */
 export async function switchInvitationAccount(invitationId: string) {
-  const id = z.string().min(1).max(128).parse(invitationId);
-  await signOut({
-    redirectTo: `/signin?callbackUrl=${encodeURIComponent(`/register?invitation=${id}`)}`,
+  return withInFlightRequest(async () => {
+    const id = z.string().min(1).max(128).parse(invitationId);
+    await signOut({
+      redirectTo: `/signin?callbackUrl=${encodeURIComponent(`/register?invitation=${id}`)}`,
+    });
   });
 }

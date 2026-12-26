@@ -31,6 +31,7 @@ import {
 import { isEmailDeliveryAvailable } from "~/server/email/sender";
 import { getFeatures } from "~/server/program/features";
 import { peekRateLimit, rateLimit } from "~/server/rate-limit";
+import { withInFlightRequest } from "~/server/shutdown";
 import { returnDestination } from "~/lib/return-destination";
 
 const TWO_FACTOR_RESEND_COOLDOWN_MS = 30_000;
@@ -70,6 +71,13 @@ async function clearPendingTwoFactorCookie(): Promise<void> {
  * `rate_limited`, which we surface as a distinct "too many attempts" message.
  */
 export async function signInAction(
+  prevState: SignInState,
+  formData: FormData,
+): Promise<SignInState> {
+  return withInFlightRequest(() => runSignInAction(prevState, formData));
+}
+
+async function runSignInAction(
   prevState: SignInState,
   formData: FormData,
 ): Promise<SignInState> {

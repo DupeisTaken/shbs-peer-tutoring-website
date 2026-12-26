@@ -1,5 +1,7 @@
 const WORKER_DRAIN_GRACE_MS = 10_000;
 const DB_DISCONNECT_GRACE_MS = 5_000;
+const MAX_SHUTDOWN_PRE_DRAIN_MS = 5_000;
+const PG_LISTENER_READY_WAIT_MS = 1_000;
 
 type WorkerHooks = {
   wakeStudentDeadline?: (opts?: { immediate?: boolean }) => unknown;
@@ -17,11 +19,24 @@ type ShutdownState = typeof globalThis & {
   shbsShutdownRegistered?: boolean;
   shbsUnhandledRejectionRegistered?: boolean;
   shbsShuttingDown?: boolean;
+  shbsAdmissionClosed?: boolean;
   shbsShutdownPromise?: Promise<void>;
   shbsResourcesClosed?: boolean;
   shbsWorkersStarted?: boolean;
   shbsWorkerHooks?: WorkerHooks;
+  shbsRealtimeWired?: boolean;
 };
+
+function resolveShutdownPreDrainMs(
+  raw = process.env.SHUTDOWN_PRE_DRAIN_MS,
+): number {
+  if (!raw) return 0;
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return 0;
+  const parsed = Number.parseInt(trimmed, 10);
+  if (!Number.isSafeInteger(parsed) || parsed <= 0) return 0;
+  return Math.min(MAX_SHUTDOWN_PRE_DRAIN_MS, parsed);
+}
 
 function signalExitCode(signal?: NodeJS.Signals): number {
   switch (signal) {
@@ -42,53 +57,62 @@ async function closeSharedResources(
   if (process.env.NEXT_RUNTIME === "nodejs") {
     if (shutdownState.shbsResourcesClosed) return;
     shutdownState.shbsResourcesClosed = true;
+    const [metricsMod, senderMod] = await Promise.all([
+      import("./server/observability/metrics").catch(() => null),
+      import("./server/email/sender").catch(() => null),
+    ]);
     try {
-      const { stopEventLoopMonitor } =
-        await import("./server/observability/metrics");
-      stopEventLoopMonitor();
+      metricsMod?.stopEventLoopMonitor();
     } catch {
       /* Ignore event loop monitor teardown errors during shutdown. */
     }
     try {
-      const { closeTransports } = await import("./server/email/sender");
-      closeTransports();
+      senderMod?.closeTransports();
     } catch {
       /* Ignore transport close errors during shutdown. */
     }
-    try {
-      const { stopPgListener } = await import("./server/realtime/notify-bus");
-      await stopPgListener();
-    } catch {
-      /* Ignore PG listener teardown errors during shutdown. */
-    }
-    let disconnectTimer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      const { db } = await import("./server/db");
-      const outcome = await Promise.race([
-        db.$disconnect().then(
-          () => "disconnected" as const,
-          () => "error" as const,
-        ),
-        new Promise<"timeout">((resolve) => {
-          disconnectTimer = setTimeout(
-            () => resolve("timeout"),
-            DB_DISCONNECT_GRACE_MS,
-          );
-          disconnectTimer.unref?.();
-        }),
-      ]);
-      if (outcome === "timeout") {
-        console.warn("[shutdown] db disconnect timed out", {
-          component: "shutdown",
-          signal: signalLabel,
-          timeoutMs: DB_DISCONNECT_GRACE_MS,
-        });
+
+    const stopPgTask = (async () => {
+      try {
+        const { stopPgListener } = await import("./server/realtime/notify-bus");
+        await stopPgListener();
+      } catch {
+        /* Ignore PG listener teardown errors during shutdown. */
       }
-    } catch {
-      /* Ignore DB import or disconnect errors during shutdown. */
-    } finally {
-      clearTimeout(disconnectTimer);
-    }
+    })();
+
+    const disconnectDbTask = (async () => {
+      let disconnectTimer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const { db } = await import("./server/db");
+        const outcome = await Promise.race([
+          db.$disconnect().then(
+            () => "disconnected" as const,
+            () => "error" as const,
+          ),
+          new Promise<"timeout">((resolve) => {
+            disconnectTimer = setTimeout(
+              () => resolve("timeout"),
+              DB_DISCONNECT_GRACE_MS,
+            );
+            disconnectTimer.unref?.();
+          }),
+        ]);
+        if (outcome === "timeout") {
+          console.warn("[shutdown] db disconnect timed out", {
+            component: "shutdown",
+            signal: signalLabel,
+            timeoutMs: DB_DISCONNECT_GRACE_MS,
+          });
+        }
+      } catch {
+        /* Ignore DB import or disconnect errors during shutdown. */
+      } finally {
+        clearTimeout(disconnectTimer);
+      }
+    })();
+
+    await Promise.allSettled([stopPgTask, disconnectDbTask]);
   }
 }
 
@@ -121,15 +145,18 @@ export async function gracefulShutdown(signal?: NodeJS.Signals): Promise<void> {
       let workerTimedOut = false;
       let httpTimedOut = false;
       let remainingRequests = 0;
+      let closeAdmission: (() => void) | undefined;
 
       try {
         const shutdownMod = await import("./server/shutdown");
         const {
+          closeShutdownAdmission,
           getInFlightRequestCount,
           markShuttingDown,
           waitForInFlightRequests,
           abortAllSseStreams,
         } = shutdownMod;
+        closeAdmission = closeShutdownAdmission;
         markShuttingDown();
         abortAllSseStreams?.();
 
@@ -211,11 +238,25 @@ export async function gracefulShutdown(signal?: NodeJS.Signals): Promise<void> {
           }
         })();
 
-        await Promise.all([workersDrain, httpDrain]);
+        const preDrainMs = resolveShutdownPreDrainMs();
+        const preDrain =
+          preDrainMs > 0
+            ? (() => {
+                let preDrainTimer: ReturnType<typeof setTimeout> | undefined;
+                return new Promise<void>((resolve) => {
+                  preDrainTimer = setTimeout(resolve, preDrainMs);
+                  preDrainTimer.unref?.();
+                }).finally(() => {
+                  clearTimeout(preDrainTimer);
+                });
+              })()
+            : Promise.resolve();
 
-        // Re-check in-flight requests after workers finish so any HTTP request or
-        // Server Action that started while `workersDrain` was still running is
-        // drained cleanly within the remaining shared grace budget.
+        await Promise.all([workersDrain, httpDrain, preDrain]);
+
+        // Re-check in-flight requests after workers and pre-drain finish so any
+        // HTTP request or Server Action that arrived mid-drain is completed
+        // cleanly within the remaining shared grace budget.
         while (!httpTimedOut && getInFlightRequestCount() > 0) {
           const remainingGraceMs = drainDeadline - Date.now();
           if (remainingGraceMs <= 0) {
@@ -243,6 +284,13 @@ export async function gracefulShutdown(signal?: NodeJS.Signals): Promise<void> {
           }
         }
       } finally {
+        // Close request admission synchronously right before shared pools tear down
+        // so no new top-level requests can enter while PostgreSQL disconnects.
+        if (closeAdmission) {
+          closeAdmission();
+        } else {
+          shutdownState.shbsAdmissionClosed = true;
+        }
         try {
           await closeSharedResources(shutdownState, signalLabel);
         } finally {
@@ -280,11 +328,27 @@ export async function register() {
   // and Turbopack can exclude PostgreSQL/fs from the Edge instrumentation bundle.
   if (process.env.NEXT_RUNTIME === "nodejs") {
     if (process.env.NODE_ENV === "test") return;
+
     const shutdownState = globalThis as ShutdownState;
     const isShutdownStarted = () =>
       Boolean(shutdownState.shbsShuttingDown) ||
       shutdownState.shbsShutdownPromise !== undefined;
     if (isShutdownStarted()) return;
+
+    // Register SIGTERM/SIGINT synchronously FIRST so NEXT_MANUAL_SIG_HANDLE=1
+    // never drops a boot-time signal while async startup work is in flight.
+    if (!shutdownState.shbsShutdownRegistered) {
+      shutdownState.shbsShutdownRegistered = true;
+      // Use `process.on` rather than `process.once` so a duplicate signal arriving
+      // mid-drain is absorbed by `gracefulShutdown` instead of triggering Node's
+      // default immediate termination.
+      process.on("SIGTERM", () => {
+        void gracefulShutdown("SIGTERM");
+      });
+      process.on("SIGINT", () => {
+        void gracefulShutdown("SIGINT");
+      });
+    }
 
     // Workers stay enabled by default in development so live queues and schedules
     // match production. Developers doing pure UI iteration can explicitly opt out
@@ -293,27 +357,185 @@ export async function register() {
       process.env.NODE_ENV === "development" &&
       process.env.SHBS_DISABLE_DEV_WORKERS === "1";
 
-    if (!disableDevWorkers) {
-      // Resolve all worker modules concurrently before starting any worker so
-      // shutdown can never observe partially imported state, and check for an
-      // intervening shutdown before starting each worker.
+    // Resolve all required modules concurrently while keeping optional observability
+    // and realtime modules isolated so their failure never blocks server startup.
+    const [workerMods, loggerMod, metricsMod, realtimeResult] =
+      await Promise.all([
+        disableDevWorkers
+          ? Promise.resolve(null)
+          : Promise.all([
+              import("./server/student-deadline-worker"),
+              import("./server/program/scheduled-refresh-worker"),
+              import("./server/school-hours-worker"),
+              import("./server/session-planning-delivery"),
+              import("./server/email/notification-delivery"),
+            ]),
+        import("./server/observability/logger").catch(() => null),
+        import("./server/observability/metrics").catch(() => null),
+        Promise.all([
+          import("./server/realtime/notify-bus"),
+          import("./server/i18n/message-overrides-cache"),
+          import("./server/i18n/languages"),
+          import("./server/program/time-zone"),
+          import("./server/program/features"),
+          import("./server/home/cache"),
+        ]).then(
+          (mods) => ({ ok: true as const, mods }),
+          (error: unknown) => ({ ok: false as const, error }),
+        ),
+      ]);
+
+    if (isShutdownStarted()) return;
+
+    if (!shutdownState.shbsUnhandledRejectionRegistered && loggerMod) {
+      shutdownState.shbsUnhandledRejectionRegistered = true;
+      const { extractSafeErrorMeta, logError } = loggerMod;
+      process.on("unhandledRejection", (reason) => {
+        logError(
+          "process",
+          "unhandled_rejection",
+          extractSafeErrorMeta(reason),
+        );
+        // Preserve Node 22's fail-fast crash behavior: attaching an
+        // unhandledRejection listener suppresses Node's default termination,
+        // so exit non-zero after logging sanitized error metadata.
+        process.exit(1);
+      });
+    }
+
+    if (isShutdownStarted()) return;
+
+    let startedEventLoopMonitorThisCall = false;
+    let stopPgListenerForRollback: (() => Promise<void>) | undefined;
+    let startedPgListenerThisCall = false;
+
+    try {
+      if (typeof metricsMod?.startEventLoopMonitor === "function") {
+        startedEventLoopMonitorThisCall =
+          (metricsMod.startEventLoopMonitor() as boolean | undefined) !== false;
+      }
+    } catch {
+      /* Ignore optional event loop monitor initialization errors. */
+    }
+
+    if (isShutdownStarted()) return;
+
+    // Wire cross-instance PostgreSQL LISTEN/NOTIFY fan-out BEFORE starting
+    // background workers so workers enter notify-driven sleep on their first tick.
+    if (realtimeResult.ok) {
+      try {
+        const [
+          notifyBusMod,
+          { invalidateMessageOverridesCache },
+          { invalidateLanguagesCache },
+          { invalidateProgramTimeZoneCache },
+          { invalidateFeaturesCache },
+          { invalidateHomeCache },
+        ] = realtimeResult.mods;
+        const {
+          startPgListener,
+          stopPgListener,
+          subscribeNotifyChannel,
+          subscribePgReconnect,
+        } = notifyBusMod;
+        const waitForPgListenerReady =
+          "waitForPgListenerReady" in notifyBusMod
+            ? notifyBusMod.waitForPgListenerReady
+            : undefined;
+        if (!shutdownState.shbsRealtimeWired) {
+          shutdownState.shbsRealtimeWired = true;
+          subscribeNotifyChannel("shbs_workers", (target) => {
+            const hooks = shutdownState.shbsWorkerHooks;
+            if (target === "session_planning" || target === "*") {
+              hooks?.wakeSessionPlanning?.({ immediate: true });
+            } else if (target === "session_planning_delivery") {
+              hooks?.wakeSessionPlanning?.({ immediate: true, prep: false });
+            }
+            if (target === "notifications" || target === "*") {
+              hooks?.wakeNotification?.({ immediate: true });
+            }
+            if (target === "student_deadlines" || target === "*") {
+              hooks?.wakeStudentDeadline?.({ immediate: true });
+            }
+            if (target === "scheduled_refresh" || target === "*") {
+              hooks?.wakeScheduledRefresh?.({ immediate: true });
+            }
+            if (target === "school_hours" || target === "*") {
+              hooks?.wakeSchoolHours?.({ immediate: true });
+            }
+          });
+          subscribeNotifyChannel("shbs_i18n", (tag) => {
+            if (tag === "override" || tag === "*") {
+              invalidateMessageOverridesCache();
+            }
+            if (tag === "language" || tag === "*") {
+              invalidateLanguagesCache();
+            }
+            if (tag === "timezone" || tag === "*") {
+              invalidateProgramTimeZoneCache();
+            }
+            if (tag === "features" || tag === "*") {
+              invalidateFeaturesCache();
+            }
+            if (tag === "home" || tag === "*") {
+              invalidateHomeCache();
+            }
+          });
+          subscribePgReconnect(() => {
+            invalidateMessageOverridesCache();
+            invalidateLanguagesCache();
+            invalidateProgramTimeZoneCache();
+            invalidateFeaturesCache();
+            invalidateHomeCache();
+            const hooks = shutdownState.shbsWorkerHooks;
+            hooks?.wakeSessionPlanning?.({ immediate: true });
+            hooks?.wakeNotification?.({ immediate: true });
+            hooks?.wakeStudentDeadline?.({ immediate: true });
+            hooks?.wakeScheduledRefresh?.({ immediate: true });
+            hooks?.wakeSchoolHours?.({ immediate: true });
+          });
+        }
+        if (isShutdownStarted()) return;
+        stopPgListenerForRollback = stopPgListener;
+        startedPgListenerThisCall =
+          (startPgListener() as boolean | undefined) !== false;
+        if (typeof waitForPgListenerReady === "function") {
+          await waitForPgListenerReady(PG_LISTENER_READY_WAIT_MS);
+        }
+      } catch (error) {
+        // Never prevent server startup if optional realtime bus fails to initialize.
+        try {
+          loggerMod?.logWarn(
+            "realtime",
+            "init_failed",
+            loggerMod.extractSafeErrorMeta(error),
+          );
+        } catch {
+          /* Ignore logging errors during startup. */
+        }
+      }
+    } else {
+      try {
+        loggerMod?.logWarn(
+          "realtime",
+          "init_failed",
+          loggerMod.extractSafeErrorMeta(realtimeResult.error),
+        );
+      } catch {
+        /* Ignore logging errors during startup. */
+      }
+    }
+
+    if (isShutdownStarted()) return;
+
+    if (workerMods) {
       const [
         studentDeadlineMod,
         scheduledRefreshMod,
-        notificationMod,
-        sessionPlanningMod,
         schoolHoursMod,
-      ] = await Promise.all([
-        import("./server/student-deadline-worker"),
-        import("./server/program/scheduled-refresh-worker"),
-        import("./server/email/notification-delivery"),
-        import("./server/session-planning-delivery"),
-        import("./server/school-hours-worker"),
-      ]);
-
-      if (isShutdownStarted()) {
-        return;
-      }
+        sessionPlanningMod,
+        notificationMod,
+      ] = workerMods;
 
       const previousWorkersStarted = shutdownState.shbsWorkersStarted;
       const previousHooks: WorkerHooks | undefined =
@@ -338,13 +560,17 @@ export async function register() {
         };
       };
 
+      // Stagger initial worker probes to prevent a cold-start DB pool thundering herd.
       const startSequence: Array<{
         start: () => unknown;
         stop: () => unknown;
         wireWake: (hooks: WorkerHooks) => void;
       }> = [
         {
-          start: () => studentDeadlineMod.startStudentDeadlineWorker(),
+          start: () =>
+            studentDeadlineMod.startStudentDeadlineWorker({
+              initialDelayMs: 500,
+            }),
           stop: studentDeadlineMod.stopStudentDeadlineWorker,
           wireWake: (hooks) => {
             hooks.wakeStudentDeadline =
@@ -354,7 +580,10 @@ export async function register() {
           },
         },
         {
-          start: () => scheduledRefreshMod.startScheduledRefreshWorker(),
+          start: () =>
+            scheduledRefreshMod.startScheduledRefreshWorker({
+              initialDelayMs: 1_500,
+            }),
           stop: scheduledRefreshMod.stopScheduledRefreshWorker,
           wireWake: (hooks) => {
             hooks.wakeScheduledRefresh =
@@ -364,17 +593,23 @@ export async function register() {
           },
         },
         {
-          start: () => notificationMod.startNotificationWorker(),
-          stop: notificationMod.stopNotificationWorker,
+          start: () =>
+            schoolHoursMod.startSchoolHoursWorker({
+              initialDelayMs: 2_500,
+            }),
+          stop: schoolHoursMod.stopSchoolHoursWorker,
           wireWake: (hooks) => {
-            hooks.wakeNotification =
-              "wakeNotificationWorker" in notificationMod
-                ? notificationMod.wakeNotificationWorker
+            hooks.wakeSchoolHours =
+              "wakeSchoolHoursWorker" in schoolHoursMod
+                ? schoolHoursMod.wakeSchoolHoursWorker
                 : undefined;
           },
         },
         {
-          start: () => sessionPlanningMod.startSessionPlanningWorker(),
+          start: () =>
+            sessionPlanningMod.startSessionPlanningWorker({
+              initialDelayMs: 3_500,
+            }),
           stop: sessionPlanningMod.stopSessionPlanningWorker,
           wireWake: (hooks) => {
             hooks.wakeSessionPlanning =
@@ -384,12 +619,15 @@ export async function register() {
           },
         },
         {
-          start: () => schoolHoursMod.startSchoolHoursWorker(),
-          stop: schoolHoursMod.stopSchoolHoursWorker,
+          start: () =>
+            notificationMod.startNotificationWorker({
+              initialDelayMs: 4_500,
+            }),
+          stop: notificationMod.stopNotificationWorker,
           wireWake: (hooks) => {
-            hooks.wakeSchoolHours =
-              "wakeSchoolHoursWorker" in schoolHoursMod
-                ? schoolHoursMod.wakeSchoolHoursWorker
+            hooks.wakeNotification =
+              "wakeNotificationWorker" in notificationMod
+                ? notificationMod.wakeNotificationWorker
                 : undefined;
           },
         },
@@ -413,169 +651,29 @@ export async function register() {
           shutdownState.shbsWorkerHooks = hooks;
         }
       } catch (error) {
-        // Automatically drain every worker started during this failed
-        // registration so no orphaned background timers remain running even
-        // before signal handlers are installed.
-        await Promise.allSettled(startedThisCall.map((stop) => stop()));
+        // Automatically drain every worker and clean up newly started listener/monitor
+        // from this failed registration so no orphaned background resources remain.
+        const rollbackTasks: Array<Promise<unknown>> = startedThisCall.map(
+          (stop) => Promise.resolve().then(() => stop()),
+        );
+        if (startedPgListenerThisCall && stopPgListenerForRollback) {
+          const stopPg = stopPgListenerForRollback;
+          rollbackTasks.push(Promise.resolve().then(() => stopPg()));
+        }
+        if (startedEventLoopMonitorThisCall) {
+          try {
+            metricsMod?.stopEventLoopMonitor?.();
+          } catch {
+            /* Ignore monitor teardown errors during startup rollback. */
+          }
+        }
+        await Promise.allSettled(rollbackTasks);
         shutdownState.shbsWorkersStarted = previousWorkersStarted ?? false;
         shutdownState.shbsWorkerHooks = previousHooks;
         throw error;
       }
-
-      if (isShutdownStarted()) {
-        return;
-      }
     } else {
       shutdownState.shbsWorkersStarted ??= false;
-    }
-
-    try {
-      const { startEventLoopMonitor } =
-        await import("./server/observability/metrics");
-      if (isShutdownStarted()) {
-        return;
-      }
-      startEventLoopMonitor();
-    } catch {
-      /* Ignore optional event loop monitor initialization errors. */
-    }
-
-    if (isShutdownStarted()) {
-      return;
-    }
-
-    // Wire cross-instance PostgreSQL LISTEN/NOTIFY fan-out so workers sleep until
-    // exact deadlines and multi-replica caches invalidate in <100ms on commit.
-    try {
-      const [
-        { startPgListener, subscribeNotifyChannel, subscribePgReconnect },
-        { invalidateMessageOverridesCache },
-        { invalidateLanguagesCache },
-        { invalidateProgramTimeZoneCache },
-        { invalidateFeaturesCache },
-        { invalidateHomeCache },
-      ] = await Promise.all([
-        import("./server/realtime/notify-bus"),
-        import("./server/i18n/message-overrides-cache"),
-        import("./server/i18n/languages"),
-        import("./server/program/time-zone"),
-        import("./server/program/features"),
-        import("./server/home/cache"),
-      ]);
-      if (isShutdownStarted()) {
-        return;
-      }
-      const busState = globalThis as ShutdownState & {
-        shbsRealtimeWired?: boolean;
-      };
-      if (!busState.shbsRealtimeWired) {
-        busState.shbsRealtimeWired = true;
-        subscribeNotifyChannel("shbs_workers", (target) => {
-          const hooks = busState.shbsWorkerHooks;
-          if (target === "session_planning" || target === "*") {
-            hooks?.wakeSessionPlanning?.({ immediate: true });
-          } else if (target === "session_planning_delivery") {
-            hooks?.wakeSessionPlanning?.({ immediate: true, prep: false });
-          }
-          if (target === "notifications" || target === "*") {
-            hooks?.wakeNotification?.({ immediate: true });
-          }
-          if (target === "student_deadlines" || target === "*") {
-            hooks?.wakeStudentDeadline?.({ immediate: true });
-          }
-          if (target === "scheduled_refresh" || target === "*") {
-            hooks?.wakeScheduledRefresh?.({ immediate: true });
-          }
-          if (target === "school_hours" || target === "*") {
-            hooks?.wakeSchoolHours?.({ immediate: true });
-          }
-        });
-        subscribeNotifyChannel("shbs_i18n", (tag) => {
-          if (tag === "override" || tag === "*") {
-            invalidateMessageOverridesCache();
-          }
-          if (tag === "language" || tag === "*") {
-            invalidateLanguagesCache();
-          }
-          if (tag === "timezone" || tag === "*") {
-            invalidateProgramTimeZoneCache();
-          }
-          if (tag === "features" || tag === "*") {
-            invalidateFeaturesCache();
-          }
-          if (tag === "home" || tag === "*") {
-            invalidateHomeCache();
-          }
-        });
-        subscribePgReconnect(() => {
-          invalidateMessageOverridesCache();
-          invalidateLanguagesCache();
-          invalidateProgramTimeZoneCache();
-          invalidateFeaturesCache();
-          invalidateHomeCache();
-          const hooks = busState.shbsWorkerHooks;
-          hooks?.wakeSessionPlanning?.({ immediate: true });
-          hooks?.wakeNotification?.({ immediate: true });
-          hooks?.wakeStudentDeadline?.({ immediate: true });
-          hooks?.wakeScheduledRefresh?.({ immediate: true });
-          hooks?.wakeSchoolHours?.({ immediate: true });
-        });
-      }
-      if (isShutdownStarted()) {
-        return;
-      }
-      startPgListener();
-    } catch (error) {
-      // Never prevent server startup if optional realtime bus fails to initialize.
-      try {
-        const { extractSafeErrorMeta, logWarn } =
-          await import("./server/observability/logger");
-        logWarn("realtime", "init_failed", extractSafeErrorMeta(error));
-      } catch {
-        /* Ignore logging errors during startup. */
-      }
-    }
-
-    if (isShutdownStarted()) {
-      return;
-    }
-
-    if (!shutdownState.shbsUnhandledRejectionRegistered) {
-      try {
-        const { extractSafeErrorMeta, logError } =
-          await import("./server/observability/logger");
-        if (isShutdownStarted()) {
-          return;
-        }
-        if (!shutdownState.shbsUnhandledRejectionRegistered) {
-          shutdownState.shbsUnhandledRejectionRegistered = true;
-          process.on("unhandledRejection", (reason) => {
-            logError(
-              "process",
-              "unhandled_rejection",
-              extractSafeErrorMeta(reason),
-            );
-            // Preserve Node 22's fail-fast crash behavior: attaching an
-            // unhandledRejection listener suppresses Node's default termination,
-            // so exit non-zero after logging sanitized error metadata.
-            process.exit(1);
-          });
-        }
-      } catch {
-        /* Ignore optional unhandledRejection logger setup failure. */
-      }
-    }
-    if (!shutdownState.shbsShutdownRegistered && !isShutdownStarted()) {
-      shutdownState.shbsShutdownRegistered = true;
-      // Use `process.on` rather than `process.once` so a duplicate signal arriving
-      // mid-drain is absorbed by `gracefulShutdown` instead of triggering Node's
-      // default immediate termination.
-      process.on("SIGTERM", () => {
-        void gracefulShutdown("SIGTERM");
-      });
-      process.on("SIGINT", () => {
-        void gracefulShutdown("SIGINT");
-      });
     }
   }
 }

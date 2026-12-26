@@ -287,6 +287,10 @@ test("packaging comparison follows image verification and runs only for relevant
     storage.if,
     "needs.checks.outputs.storage-compare == 'true'",
   );
+  assert.deepEqual(storage.permissions, {
+    contents: "read",
+    packages: "read",
+  });
   assert.equal(
     checks.outputs?.["storage-compare"],
     "${{ steps.storage-scope.outputs.compare }}",
@@ -314,12 +318,48 @@ test("packaging comparison follows image verification and runs only for relevant
   assert.ok(scopeGuard, "image-storage must fail closed if local scope disagrees with checks");
   assert.equal(scopeGuard.env?.LOCAL_COMPARE, "${{ steps.scope.outputs.compare }}");
   assert.match(scopeGuard.run, /LOCAL_COMPARE.*!=.*"true"/);
+  const buildxStep = storage.steps.find((step) =>
+    step.uses?.startsWith("docker/setup-buildx-action@"),
+  );
+  assert.equal(buildxStep?.with?.cleanup, false);
+  const repoStep = storage.steps.find((step) => step.id === "repo");
+  assert.equal(repoStep?.if, undefined);
+  assert.equal(repoStep?.env?.GITHUB_REPOSITORY, "${{ github.repository }}");
+  assert.match(repoStep?.run ?? "", /tr '\[:upper:\]' '\[:lower:\]'/);
+  const loginStep = storage.steps.find((step) => step.id === "ghcr-login");
+  assert.equal(
+    loginStep?.uses,
+    "docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550",
+  );
+  assert.equal(
+    loginStep?.if,
+    "(github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.actor != 'dependabot[bot]'",
+  );
+  assert.equal(loginStep?.["continue-on-error"], true);
+  assert.deepEqual(loginStep?.with, {
+    registry: "ghcr.io",
+    username: "${{ github.actor }}",
+    password: "${{ secrets.GITHUB_TOKEN }}",
+  });
+  assert.equal(
+    storage.steps.some(
+      (step) =>
+        step.name === "Expose cache authentication to the comparison build" ||
+        String(step.with?.script ?? "").includes("ACTIONS_RUNTIME_TOKEN"),
+    ),
+    false,
+    "unused GHA cache token exposure must stay removed from image-storage",
+  );
   const comparison = storage.steps.find(
     (step) =>
       step.name ===
       "Compare identical runtime files and retained image layouts",
   );
   assert.equal(comparison.if, undefined);
+  assert.equal(
+    comparison.env?.STORAGE_CACHE_REF,
+    "${{ steps.ghcr-login.outcome == 'success' && format('ghcr.io/{0}:buildcache', steps.repo.outputs.lower) || '' }}",
+  );
   assert.match(comparison.run, /\$RUNNER_TEMP\/runtime-storage-comparison/);
   const graphTools = storage.steps.find((step) => step.name === "Install locked source-graph inspection tools");
   assert.equal(graphTools.if, undefined);
@@ -327,6 +367,8 @@ test("packaging comparison follows image verification and runs only for relevant
   assert.ok(storage.steps.indexOf(scopeGuard) > storage.steps.indexOf(scope));
   assert.ok(storage.steps.indexOf(graphTools) > storage.steps.indexOf(scopeGuard));
   assert.ok(storage.steps.indexOf(graphTools) < storage.steps.indexOf(comparison));
+  assert.ok(storage.steps.indexOf(repoStep) < storage.steps.indexOf(comparison));
+  assert.ok(storage.steps.indexOf(loginStep) < storage.steps.indexOf(comparison));
   const evidence = storage.steps.find(
     (step) => step.uses?.startsWith("actions/upload-artifact@"),
   );
@@ -338,35 +380,6 @@ test("packaging comparison follows image verification and runs only for relevant
   );
 });
 
-test("inline comparison builds receive masked runtime cache authentication", () => {
-  const step = workflow.jobs["image-storage"].steps.find(
-    (item) =>
-      item.name === "Expose cache authentication to the comparison build",
-  );
-  assert.equal(step.if, undefined);
-  assert.match(step.uses, /^actions\/github-script@[a-f0-9]{40}$/);
-  const env = {
-    ACTIONS_RUNTIME_TOKEN: "synthetic-test-token",
-    ACTIONS_RESULTS_URL: "https://example.invalid/cache",
-    ACTIONS_CACHE_SERVICE_V2: "true",
-  };
-  const exported = {};
-  const masked = [];
-  vm.runInNewContext(step.with.script, {
-    process: { env },
-    core: {
-      setSecret: (value) => masked.push(value),
-      exportVariable: (name, value) => {
-        exported[name] = value;
-      },
-    },
-  });
-  assert.deepEqual(exported, env);
-  assert.deepEqual(masked, [env.ACTIONS_RUNTIME_TOKEN]);
-  assert.throws(() =>
-    vm.runInNewContext(step.with.script, { process: { env: {} } }),
-  );
-});
 
 test("parallel jobs retain checks, isolated databases, bounded workers and failure reports", () => {
   for (const job of [checks, tests]) assert.equal(job.needs, undefined);
@@ -410,6 +423,18 @@ test("parallel jobs retain checks, isolated databases, bounded workers and failu
     "ephemeral shard Postgres must use bounded tmpfs PGDATA to avoid hosted-disk fsync stalls",
   );
   assert.equal(image.services.postgres.env.POSTGRES_DB, "shbs_boot_test");
+  assert.match(
+    image.services.postgres.options,
+    /--tmpfs \/var\/lib\/postgresql\/data:rw,noexec,nosuid,size=512m\b/,
+    "ephemeral smoke Postgres must use bounded tmpfs PGDATA",
+  );
+  assert.match(
+    image.services.postgres.options,
+    /--health-cmd "pg_isready -h 127\.0\.0\.1 -U postgres -d shbs_boot_test"/,
+    "fast smoke Postgres healthcheck must probe TCP 127.0.0.1 rather than initdb local sockets",
+  );
+  assert.match(image.services.postgres.options, /--health-interval 1s\b/);
+  assert.match(image.services.postgres.options, /--health-retries 25\b/);
   assert.match(tests.env.DATABASE_URL, /localhost:5432\/shbs_shipping_test$/);
   assert.match(image.env.DATABASE_URL, /localhost:5432\/shbs_boot_test$/);
   assert.ok(tests.steps.some((step) => step.run === "npm run db:migrate"));
@@ -1196,13 +1221,14 @@ test("unmeasured specs are distributed reproducibly when discovery order changes
 });
 
 test("the required image build reads cache without optional export or ignored verification failures", () => {
-  const repoStep = image.steps.find((step) => step.id === "repo");
-  const build = image.steps.find((step) => step.id === "build");
-  assert.equal(
-    image.steps.find((step) => step.uses?.startsWith("docker/login-action@")),
-    undefined,
-    "fork-reachable image job must stay read-only without registry login or expanded token scopes",
+  const buildx = image.steps.find((step) =>
+    step.uses?.startsWith("docker/setup-buildx-action@"),
   );
+  const repoStep = image.steps.find((step) => step.id === "repo");
+  const loginStep = image.steps.find((step) =>
+    step.uses?.startsWith("docker/login-action@"),
+  );
+  const build = image.steps.find((step) => step.id === "build");
   assert.match(
     String(build.with["build-args"] ?? ""),
     /\bSHBS_SKIP_TYPECHECK=1\b/,
@@ -1295,25 +1321,39 @@ test("the required image build reads cache without optional export or ignored ve
     undefined,
     "smoke step must not rely on NODE_PATH (ignored by Node ESM)",
   );
+  assert.equal(buildx?.with?.cleanup, false);
   assert.ok(repoStep, "image job must normalize repository name to lowercase");
   assert.ok(image.steps.indexOf(repoStep) < image.steps.indexOf(build));
   assert.equal(repoStep.env?.GITHUB_REPOSITORY, "${{ github.repository }}");
   assert.match(repoStep.run, /tr '\[:upper:\]' '\[:lower:\]'/);
-  const cacheFromRaw = String(build.with["cache-from"] ?? "");
+  assert.ok(loginStep, "image job must authenticate read-only GHCR cache pulls on trusted events");
+  assert.equal(loginStep.id, "ghcr-login");
+  assert.equal(loginStep["continue-on-error"], true);
+  assert.ok(image.steps.indexOf(loginStep) < image.steps.indexOf(build));
+  assert.equal(
+    loginStep.uses,
+    "docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550",
+  );
+  assert.equal(
+    loginStep.if,
+    "(github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.actor != 'dependabot[bot]'",
+  );
+  assert.deepEqual(loginStep.with, {
+    registry: "ghcr.io",
+    username: "${{ github.actor }}",
+    password: "${{ secrets.GITHUB_TOKEN }}",
+  });
+  assert.equal(build.with["build-args"], "SHBS_SKIP_TYPECHECK=1");
+  const cacheFromRaw = String(build.with["cache-from"] ?? "").trim();
   assert.doesNotMatch(
     cacheFromRaw,
     /\$\{\{\s*github\.repository\s*\}\}/,
     "cache-from must use a normalized lowercase repository name, never raw github.repository",
   );
-  const cacheFromLines = cacheFromRaw
-    .trim()
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean);
-  assert.deepEqual(cacheFromLines, [
-    "type=registry,ref=ghcr.io/${{ steps.repo.outputs.lower }}:buildcache",
-    "type=gha",
-  ]);
+  assert.equal(
+    cacheFromRaw,
+    "${{ steps.ghcr-login.outcome == 'success' && format('type=registry,ref=ghcr.io/{0}:buildcache', steps.repo.outputs.lower) || '' }}",
+  );
   assert.equal(
     build.with["cache-to"],
     undefined,
@@ -1334,6 +1374,10 @@ test("the required image build reads cache without optional export or ignored ve
   assert.equal(smoke.if, undefined);
   assert.equal(image["continue-on-error"], undefined);
   for (const step of image.steps) {
+    if (step === loginStep) {
+      assert.equal(step["continue-on-error"], true);
+      continue;
+    }
     assert.equal(
       step["continue-on-error"],
       undefined,
@@ -1351,10 +1395,28 @@ test("publishing receives only the smoke-tested artifact and cannot bypass the g
     attestations: "write",
     "id-token": "write",
   });
-  for (const job of [checks, tests, image, verify]) {
+  assert.deepEqual(image.permissions, {
+    contents: "read",
+    packages: "read",
+  });
+  assert.deepEqual(workflow.jobs["image-storage"].permissions, {
+    contents: "read",
+    packages: "read",
+  });
+  for (const job of [checks, tests, verify]) {
     assert.equal(job.permissions?.packages, undefined);
     assert.equal(job.permissions?.attestations, undefined);
     assert.equal(job.permissions?.["id-token"], undefined);
+  }
+  for (const [name, job] of Object.entries(workflow.jobs)) {
+    if (name === "publish") continue;
+    assert.notEqual(
+      job.permissions?.packages,
+      "write",
+      `${name} must never grant packages: write`,
+    );
+    assert.equal(job.permissions?.attestations, undefined, `${name} attestations`);
+    assert.equal(job.permissions?.["id-token"], undefined, `${name} id-token`);
   }
   assert.equal(
     workflow.concurrency["cancel-in-progress"],
@@ -1444,7 +1506,9 @@ test("publishing receives only the smoke-tested artifact and cannot bypass the g
       "docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069",
   );
   const warmCacheAuthStep = publish.steps.find(
-    (step) => step.name === "Expose cache authentication for cache warming",
+    (step) =>
+      step.name === "Expose cache authentication for cache warming" ||
+      String(step.with?.script ?? "").includes("ACTIONS_RUNTIME_TOKEN"),
   );
   const warmCacheStep = publish.steps.find(
     (step) => step.name === "Warm GHCR BuildKit cache (main only)",
@@ -1462,23 +1526,25 @@ test("publishing receives only the smoke-tested artifact and cannot bypass the g
   );
   assert.equal(attestStep.with["push-to-registry"], true);
   assert.equal(attestStep["continue-on-error"], undefined);
-  assert.ok(warmUnpackStep && warmBuildxStep && warmCacheAuthStep && warmCacheStep);
-  assert.equal(warmUnpackStep.env?.GH_TOKEN, "${{ secrets.GITHUB_TOKEN }}");
-  assert.equal(warmUnpackStep["continue-on-error"], true);
-  assert.ok(
-    publish.steps.indexOf(warmUnpackStep) < publish.steps.indexOf(warmCacheStep),
+  assert.equal(
+    warmUnpackStep,
+    undefined,
+    "publish cache warming targets pre-source build-cache-anchor and needs no help asset unpack",
   );
+  assert.equal(
+    warmCacheAuthStep,
+    undefined,
+    "unused GHA cache token exposure must stay removed from publish",
+  );
+  assert.ok(warmBuildxStep && warmCacheStep);
+  assert.equal(warmBuildxStep.with?.cleanup, false);
   assert.ok(
     publish.steps.indexOf(warmCacheStep) > publish.steps.indexOf(warmBuildxStep),
   );
-  assert.ok(
-    publish.steps.indexOf(warmCacheStep) > publish.steps.indexOf(warmCacheAuthStep),
-  );
   assert.equal(warmBuildxStep["continue-on-error"], true);
-  assert.equal(warmCacheAuthStep["continue-on-error"], true);
   assert.equal(warmCacheStep["continue-on-error"], true);
-  assert.match(warmCacheStep.run, /--cache-from type=gha/);
-  assert.match(warmCacheStep.run, /--target runtime-files/);
+  assert.doesNotMatch(warmCacheStep.run, /type=gha/);
+  assert.match(warmCacheStep.run, /--target build-cache-anchor/);
   assert.match(warmCacheStep.run, /:buildcache,mode=max/);
 });
 

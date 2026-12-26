@@ -50,7 +50,10 @@ function checkPoolPressure(pool: Pool, poolMax: number): void {
   const idle = pool.idleCount;
   const waiting = pool.waitingCount;
   const active = Math.max(0, total - idle);
-  if (waiting > 0 || active / poolMax >= 0.8) {
+  // Only treat queued waiters as pool pressure once the pool has actually ramped
+  // to `poolMax`; during cold-start lazy ramp-up (`total < poolMax`), concurrent
+  // queries briefly queue while pg.Pool opens additional sockets.
+  if ((waiting > 0 && total >= poolMax) || active / poolMax >= 0.8) {
     const now = Date.now();
     if (
       now - (globalForPrisma.prismaPoolPressureWarnAt ?? 0) >=

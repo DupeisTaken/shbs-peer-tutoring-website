@@ -3,7 +3,10 @@ import { handlers } from "~/server/auth";
 import { trustedClientIp } from "~/server/auth/client-ip";
 import { readBoundedRequestBody } from "~/server/bounded-request-body";
 import { rateLimit } from "~/server/rate-limit";
-import { withInFlightRequest } from "~/server/shutdown";
+import {
+  ShutdownAdmissionClosedError,
+  withInFlightRequest,
+} from "~/server/shutdown";
 
 const MAX_AUTH_POST_BYTES = 16 * 1024;
 const AUTH_ROUTE_WINDOW_MS = 60_000;
@@ -70,6 +73,11 @@ export function GET(request: NextRequest) {
     const limited = enforceAuthRouteRateLimit(request, "get");
     if (limited) return Promise.resolve(limited);
     return handlers.GET(request);
+  }).catch((error: unknown) => {
+    if (error instanceof ShutdownAdmissionClosedError) {
+      return rejectAuthBody(503, "Service shutting down");
+    }
+    throw error;
   });
 }
 
@@ -111,5 +119,10 @@ export function POST(request: NextRequest) {
     }
 
     return handlers.POST(guarded);
+  }).catch((error: unknown) => {
+    if (error instanceof ShutdownAdmissionClosedError) {
+      return rejectAuthBody(503, "Service shutting down");
+    }
+    throw error;
   });
 }

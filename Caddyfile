@@ -2,6 +2,15 @@
 # reverse-proxies to the internal `app` service. The DNS A record for $DOMAIN
 # must point at this server before the first start (so the ACME challenge passes).
 
+{
+	servers {
+		timeouts {
+			read_header 10s
+			idle 2m
+		}
+	}
+}
+
 (browser_security_headers) {
 	# Apply at the public boundary after upstream headers, including redirects.
 	# Only this hostname opts into HSTS; do not includeSubDomains or preload.
@@ -26,7 +35,8 @@
 
 {$DOMAIN} {
 	import browser_security_headers
-	encode zstd gzip
+	@compressible not path /api/schedule-events
+	encode @compressible zstd gzip
 	# Ensure content-hashed static chunks retain immutable browser caching if upstream omits Cache-Control.
 	@immutable_static path /_next/static/*
 	header @immutable_static {
@@ -46,10 +56,18 @@
 		reverse_proxy app:3000 {
 			lb_try_duration 3s
 			lb_try_interval 250ms
-			fail_duration 10s
 			health_uri /api/trpc/health
 			health_interval 2s
-			health_timeout 2s
+			health_timeout 4s
+			health_fails 2
+			health_passes 1
+			transport http {
+				dial_timeout 3s
+				response_header_timeout 60s
+				keepalive 45s
+				keepalive_idle_conns 64
+				keepalive_idle_conns_per_host 64
+			}
 			# Single public proxy: overwrite, never append a client-supplied identity.
 			header_up X-Signup-Client-IP {remote_host}
 			header_up X-Real-IP {remote_host}

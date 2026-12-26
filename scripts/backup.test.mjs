@@ -56,21 +56,63 @@ function fixture(t, options = {}) {
     "",
   ].join("\n"));
   const stubs = {};
-  for (const command of ["bash", "dirname", "mkdir", "rm", "rmdir", "awk", "find", "mv", "sha256sum", "wc", "sort"]) {
+  for (const command of ["bash", "dirname", "mkdir", "rm", "rmdir", "awk", "find", "mv", "sha256sum", "wc", "sort", "sleep"]) {
     stubs[command] = `#!/bin/bash\nexec /usr/bin/${command} "$@"\n`;
+  }
+  if (options.recordSyncInCalls) {
+    stubs.mv = `#!/bin/bash
+if [[ "$*" == *".backup-status.prom"* ]]; then
+  printf 'mv-status\\n' >> calls.log
+fi
+exec /usr/bin/mv "$@"
+`;
+  }
+  if (options.missingTool !== "sync") {
+    stubs.sync = `#!/bin/bash
+[[ "$1" = -- ]] || exit 91
+shift
+for p in "$@"; do
+  printf '%s\\n' "$p" >> fsync.log
+done
+case "$1" in
+  */.backup.lock/dump.partial.*)
+    ${options.recordSyncInCalls ? "printf 'fsync-staging\\n' >> calls.log" : ":"}
+    [[ "$SCENARIO" != fsync-staging-fail ]] || exit 1
+    ;;
+  */.backup-status.prom.tmp.*)
+    ${options.recordSyncInCalls ? "printf 'fsync-status\\n' >> calls.log" : ":"}
+    ;;
+  *)
+    ${options.recordSyncInCalls ? "printf 'fsync-dir\\n' >> calls.log" : ":"}
+    [[ "$SCENARIO" != fsync-dir-fail ]] || exit 1
+    ;;
+esac
+`;
+  }
+  if (options.stubFlock) {
+    stubs.flock = `#!/bin/bash
+printf '%s\\n' "$*" >> flock.log
+[[ "$1" = -w && "$2" = 5 && "$3" = 9 ]] || exit 92
+if [[ "$SCENARIO" = status-lock-contended ]]; then
+  exit 1
+fi
+exit 0
+`;
   }
   stubs.df = `#!/bin/bash
 [[ "$1" = -Pk && "$2" = -- ]] || exit 88
-if [[ "$SCENARIO" = low-disk ]]; then
+if [[ -n "\${STUB_AVAIL_KIB:-}" ]]; then
+  printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n/dev/vda1 41943040 10000000 %s 50%% /\\n' "$STUB_AVAIL_KIB"
+elif [[ "$SCENARIO" = low-disk ]]; then
   printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n/dev/vda1 41943040 41700000 100000 99%% /\\n'
 else
   printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n/dev/vda1 41943040 10000000 31943040 24%% /\\n'
 fi
 `;
   stubs.timeout = `#!/bin/bash
-[[ $# -ge 3 && "$1" = -- && "$2" =~ ^[0-9]+$ ]] || exit 89
-printf '%s %s\\n' "$2" "$3" >> timeouts.log
-shift 2
+[[ $# -ge 5 && "$1" = -k && "$2" =~ ^[1-9][0-9]*$ && "$3" = -- && "$4" =~ ^[0-9]+$ ]] || exit 89
+printf '%s %s %s\\n' "$2" "$4" "$5" >> timeouts.log
+shift 4
 exec "$@"
 `;
   stubs.date = `#!/bin/bash
@@ -142,10 +184,12 @@ printf '%s\\n' '-- PostgreSQL database dump' 'SELECT 1;' '-- PostgreSQL database
   stubs.gzip = `#!/bin/bash
 if [[ $# = 0 || ( $# = 1 && "$1" =~ ^-[1-9]$ ) ]]; then
   printf 'compress\\n' >> calls.log
+  printf '%s\\n' "\${1:-default}" >> gzip-level.log
   case "$SCENARIO" in
     compress-fail) /usr/bin/cat >/dev/null; printf 'partial'; exit 5 ;;
     invalid-gzip) /usr/bin/cat >/dev/null; printf 'not a gzip stream'; exit 0 ;;
     truncated-gzip) /usr/bin/gzip | /usr/bin/head -c 12; exit 0 ;;
+    trailing-garbage) /usr/bin/gzip "$@"; printf 'trailing-garbage'; exit 0 ;;
   esac
 elif [[ $# = 3 && "$2" = -- && "$3" = */.backup.lock/dump.partial.* ]]; then
   case "$1" in
@@ -176,7 +220,7 @@ if [[ "$SCENARIO" = current-old ]]; then /usr/bin/touch -t 200001010000 "$4"; fi
       ? '[[ $# = 3 && "$1" = copy && "$3" = fixture:daily ]]; file="$2"'
       : tool === "aws"
         ? '[[ $# = 4 && "$1" = s3 && "$2" = cp && "$4" = "s3://fixture/daily/${3##*/}" ]]; file="$3"'
-        : '[[ $# = 7 && "$1" = -o && "$2" = BatchMode=yes && "$3" = -o && "$4" = ConnectTimeout=30 && "$5" = -- && "$7" = fixture@invalid.example:/daily/ ]]; file="$6"';
+        : '[[ $# = 11 && "$1" = -o && "$2" = BatchMode=yes && "$3" = -o && "$4" = ConnectTimeout=30 && "$5" = -o && "$6" = ServerAliveInterval=30 && "$7" = -o && "$8" = ServerAliveCountMax=3 && "$9" = -- && "${11}" = fixture@invalid.example:/daily/ ]]; file="${10}"';
     stubs[tool] = `#!/bin/bash
 set -e
 ${contract}
@@ -192,6 +236,17 @@ else
 fi
 # Each configured transfer must precede deletion of the expired owned fixture.
 [[ ! -e require-old || -f "$BACKUP_DIR/${oldName}" ]]
+if [[ "$SCENARIO" = ${tool}-flaky ]]; then
+  count=0
+  if [[ -f "${tool}.attempts" ]]; then
+    read -r count < "${tool}.attempts" || count=0
+  fi
+  count=$((count + 1))
+  printf '%s\\n' "$count" > "${tool}.attempts"
+  if (( count == 1 )); then
+    exit 7
+  fi
+fi
 [[ "$SCENARIO" != ${tool}-fail ]]
 `;
   }
@@ -286,7 +341,7 @@ async function waitFor(file) {
   }
 }
 
-for (const scenario of ["dump-fail", "compress-fail", "invalid-gzip", "truncated-gzip", "empty", "incomplete", "reversed"]) {
+for (const scenario of ["dump-fail", "compress-fail", "invalid-gzip", "truncated-gzip", "trailing-garbage", "empty", "incomplete", "reversed"]) {
   test(`${scenario} preserves recovery points and publishes no final backup`, (t) => {
     const f = fixture(t, { uploads: ["rclone", "aws", "scp"] });
     const old = f.seed();
@@ -310,7 +365,9 @@ test("publishes validated private output atomically with unique same-second name
   const firstBytes = readFileSync(path.join(f.backup, firstName));
   assert.equal(gunzipSync(firstBytes).toString(), sql);
   if (process.platform !== "win32") assert.equal(statSync(f.backup).mode & 0o777, 0o700);
-  assert.deepEqual(f.calls().filter((call) => call !== "docker" && call !== "compress"), ["integrity", "framing", "publish", "publish-sha"]);
+  // Single-read decompression + framing check; no redundant gzip -t integrity pass.
+  assert.deepEqual(f.calls().filter((call) => call !== "docker" && call !== "compress"), ["framing", "publish", "publish-sha"]);
+  assert.equal(readFileSync(path.join(f.directory, "gzip-level.log"), "utf8").trim(), "-6");
   const shaSidecar = readFileSync(path.join(f.backup, `${firstName}.sha256`), "utf8").trim();
   assert.match(shaSidecar, new RegExp(`^[0-9a-f]{64}  ${firstName.replaceAll(".", "\\.")}$`));
   const second = f.run();
@@ -384,7 +441,7 @@ for (const tool of ["rclone", "aws", "scp"]) {
     const f = fixture(t, { uploads: ["rclone", "aws", "scp"] });
     const old = f.seed();
     writeFileSync(path.join(f.directory, "require-old"), "required\n");
-    const result = f.run(`${tool}-fail`);
+    const result = f.run(`${tool}-fail`, { BACKUP_UPLOAD_RETRIES: "1", BACKUP_UPLOAD_RETRY_DELAY: "0" });
     assert.notEqual(result.status, 0);
     assert.ok(existsSync(old));
     assert.equal(f.files().length, 2);
@@ -475,7 +532,11 @@ test("concurrent runs cannot publish or clean the active owner's private staging
   const first = f.start("barrier");
   await waitFor(path.join(f.directory, "ready"));
   const lock = path.join(f.backup, ".backup.lock");
-  const partials = readdirSync(lock);
+  const lockEntries = readdirSync(lock).sort();
+  assert.ok(lockEntries.includes("owner"), "Expected owner metadata inside .backup.lock");
+  const ownerContent = readFileSync(path.join(lock, "owner"), "utf8").trim();
+  assert.match(ownerContent, /^owner=backup pid=\d+ boot_id=\S+ started_epoch=\d+$/);
+  const partials = lockEntries.filter((name) => name !== "owner");
   assert.equal(partials.length, 1);
   assert.match(partials[0], /^dump\.partial\.[A-Za-z0-9]{10}$/);
   assert.deepEqual(f.files(), []);
@@ -486,7 +547,8 @@ test("concurrent runs cannot publish or clean the active owner's private staging
   const second = f.run();
   assert.notEqual(second.status, 0);
   assert.match(second.stderr, /Backup lock exists or cannot be created/);
-  assert.deepEqual(readdirSync(lock), partials);
+  assert.match(second.stderr, /owner=backup pid=\d+/);
+  assert.deepEqual(readdirSync(lock).sort(), lockEntries);
   assert.equal(f.calls().filter((call) => call === "docker").length, 1);
   assert.deepEqual(f.files(), []);
   writeFileSync(path.join(f.directory, "release"), "release\n");
@@ -519,13 +581,16 @@ test("abrupt interruption leaves a fail-closed lock and retry never sweeps its a
   assert.notEqual(result.status, 0);
   const lock = path.join(f.backup, ".backup.lock");
   assert.ok(existsSync(lock));
-  const artifacts = readdirSync(lock).map((name) => [name, readFileSync(path.join(lock, name))]);
-  assert.equal(artifacts.length, 1);
+  const artifacts = readdirSync(lock).sort().map((name) => [name, readFileSync(path.join(lock, name))]);
+  const names = artifacts.map(([name]) => name);
+  assert.ok(names.includes("owner"));
+  assert.ok(names.some((name) => /^dump\.partial\.[A-Za-z0-9]{10}$/.test(name)));
   assert.deepEqual(f.files(), [oldName]);
   const retry = f.run();
   assert.notEqual(retry.status, 0);
   assert.match(retry.stderr, /Inspect the owner before retrying/);
-  assert.deepEqual(readdirSync(lock).map((name) => [name, readFileSync(path.join(lock, name))]), artifacts);
+  assert.match(retry.stderr, /owner=backup pid=\d+/);
+  assert.deepEqual(readdirSync(lock).sort().map((name) => [name, readFileSync(path.join(lock, name))]), artifacts);
   assert.deepEqual(f.files(), [oldName]);
 });
 
@@ -545,13 +610,13 @@ test("parses .env without executing shell commands, normalizes S3 URI without tr
   assert.equal(existsSync(marker), false, ".env must never be executed as shell code");
   const timeouts = readFileSync(path.join(f.directory, "timeouts.log"), "utf8").trim().split(/\r?\n/);
   assert.deepEqual(timeouts, [
-    "3600 docker",
-    "1800 rclone",
-    "1800 aws",
-    "1800 scp",
-    "1800 rclone",
-    "1800 aws",
-    "1800 scp",
+    "10 3600 docker",
+    "5 1800 rclone",
+    "5 1800 aws",
+    "5 1800 scp",
+    "5 1800 rclone",
+    "5 1800 aws",
+    "5 1800 scp",
   ]);
   assertClean(f);
 });
@@ -612,7 +677,7 @@ test("sends heartbeat /fail on upload failure while preserving prior last_succes
   assert.equal(first.status, 0, first.stderr);
   const priorSuccess = f.statusProm().metrics.shbs_backup_last_success_timestamp_seconds;
 
-  const failed = f.run("aws-fail", { STUB_EPOCH: "1793680000" });
+  const failed = f.run("aws-fail", { STUB_EPOCH: "1793680000", BACKUP_UPLOAD_RETRIES: "1", BACKUP_UPLOAD_RETRY_DELAY: "0" });
   assert.notEqual(failed.status, 0);
   assert.deepEqual(f.heartbeats().slice(-2), [
     "https://hc-ping.invalid/fixture-uuid/start",
@@ -777,4 +842,136 @@ test("preserves caller-supplied BACKUP_DIR override instead of letting .env clob
     /\[backup\] Published validated local backup: .*caller-override-backups.* \(sha256:[0-9a-f]{64}\)/,
   );
   assert.equal(existsSync(path.join(customDir, ".backup.lock")), false);
+});
+
+test("retries transient upload failures within shared deadline and uploads archive before sidecar before rotating", (t) => {
+  const f = fixture(t, { uploads: ["aws"] });
+  const expired = f.seed();
+  writeFileSync(path.join(f.directory, "require-old"), "required\n");
+  const result = f.run("aws-flaky", {
+    BACKUP_UPLOAD_RETRIES: "3",
+    BACKUP_UPLOAD_RETRY_DELAY: "0",
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /Warning: S3 upload failed \(attempt 1\/3/);
+  const uploadCalls = f.calls().filter((call) => call === "aws" || call === "aws-sha");
+  assert.deepEqual(uploadCalls, ["aws", "aws", "aws-sha"]);
+  assert.equal(existsSync(expired), false, "Expired backup rotates after retry succeeds");
+  assertClean(f);
+});
+
+test("stops retrying when retry delay exceeds remaining BACKUP_UPLOAD_TIMEOUT and prohibits rotation", (t) => {
+  const f = fixture(t, { uploads: ["aws"] });
+  const expired = f.seed();
+  const result = f.run("aws-fail", {
+    BACKUP_UPLOAD_TIMEOUT: "3",
+    BACKUP_UPLOAD_RETRIES: "3",
+    BACKUP_UPLOAD_RETRY_DELAY: "5",
+  });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /insufficient remaining timeout/);
+  assert.deepEqual(f.calls().filter((call) => call === "aws" || call === "aws-sha"), ["aws"]);
+  assert.equal(existsSync(expired), true, "Rotation must not run after failed upload");
+  assertClean(f);
+});
+
+test("sanitizes stale .backup.lock/owner metadata on stderr while staying fail-closed", (t) => {
+  const f = fixture(t);
+  const lockDir = path.join(f.backup, ".backup.lock");
+  mkdirSync(lockDir);
+  writeFileSync(path.join(lockDir, "owner"), "owner=backup\x1b[31m\tpid=99999   boot_id=abc\nsecond-line-ignored\n");
+  const blocked = f.run();
+  assert.notEqual(blocked.status, 0);
+  assert.match(blocked.stderr, /owner=backup \[31m pid=99999 boot_id=abc/);
+  assert.doesNotMatch(blocked.stderr, /\x1b/);
+  assert.doesNotMatch(blocked.stderr, /second-line-ignored/);
+  assert.ok(existsSync(lockDir), ".backup.lock must stay fail-closed");
+});
+
+test("syncs staged files before hard-link publication, backup dir after publication, and status temp before rename", (t) => {
+  const f = fixture(t, { recordSyncInCalls: true });
+  const result = f.run();
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(
+    f.calls().filter((call) => call !== "docker" && call !== "compress"),
+    ["framing", "fsync-staging", "publish", "publish-sha", "fsync-dir", "fsync-status", "mv-status"],
+  );
+  const synced = readFileSync(path.join(f.directory, "fsync.log"), "utf8").trim().split(/\r?\n/);
+  assert.equal(synced.length, 4);
+  assert.match(synced[0], /\/\.backup\.lock\/dump\.partial\.[A-Za-z0-9]{10}$/);
+  assert.match(synced[1], /\/\.backup\.lock\/dump\.partial\.[A-Za-z0-9]{10}\.sha256$/);
+  assert.equal(synced[2].endsWith("backups with spaces"), true);
+  assert.match(synced[3], /\/\.backup-status\.prom\.tmp\./);
+  assertClean(f);
+});
+
+test("enforces dynamic local headroom check based on newest owned archive without calling Docker", (t) => {
+  const f = fixture(t);
+  // Seed a 100 KiB owned daily archive; dynamic requirement is ceil(100 * 1.25) + 65536 = 65661 KiB.
+  f.seed("fixture-daily-20261102-030000-BBBBBBBBBB.sql.gz", day, Buffer.alloc(100 * 1024, 0x61));
+  // With BACKUP_MIN_FREE_MIB=1 (1024 KiB static floor) and 65600 KiB free, dynamic headroom must reject before Docker.
+  const denied = f.run("normal", { BACKUP_MIN_FREE_MIB: "1", STUB_AVAIL_KIB: "65600" });
+  assert.notEqual(denied.status, 0);
+  assert.match(denied.stderr, /Insufficient free space.*65661 KiB required/);
+  assert.deepEqual(f.calls(), []);
+  assertClean(f);
+
+  // With 65661 KiB free, dynamic headroom passes.
+  const allowed = f.run("normal", { BACKUP_MIN_FREE_MIB: "1", STUB_AVAIL_KIB: "65661" });
+  assert.equal(allowed.status, 0, allowed.stderr);
+  assertClean(f);
+});
+
+test("fails closed before upload and rotation when staging fsync, directory fsync, or sync binary fails", (t) => {
+  // (a) Staging fsync failure aborts before hard-link publication, upload, and rotation.
+  const fStaging = fixture(t, { uploads: ["rclone", "aws", "scp"] });
+  const oldStaging = fStaging.seed();
+  const originalStaging = readFileSync(oldStaging);
+  const resStaging = fStaging.run("fsync-staging-fail");
+  assert.notEqual(resStaging.status, 0);
+  assert.match(resStaging.stderr, /Failed to fsync backup publication path/);
+  assert.deepEqual(fStaging.files(), [oldName]);
+  assert.deepEqual(readFileSync(oldStaging), originalStaging);
+  assert.equal(fStaging.calls().includes("publish"), false);
+  assert.equal(fStaging.calls().some((call) => ["rclone", "aws", "scp"].includes(call)), false);
+  assertClean(fStaging);
+
+  // (b) Directory fsync failure after link aborts before upload and rotation, preserving prior backups.
+  const fDir = fixture(t, { uploads: ["rclone", "aws", "scp"] });
+  const oldDir = fDir.seed();
+  const originalDir = readFileSync(oldDir);
+  const resDir = fDir.run("fsync-dir-fail");
+  assert.notEqual(resDir.status, 0);
+  assert.match(resDir.stderr, /Failed to fsync backup publication path/);
+  assert.ok(existsSync(oldDir), "Prior recovery point must stay intact when directory fsync fails");
+  assert.deepEqual(readFileSync(oldDir), originalDir);
+  assert.equal(fDir.calls().some((call) => ["rclone", "aws", "scp"].includes(call)), false);
+  assertClean(fDir);
+
+  // (c) Missing sync binary fails closed before publication, upload, and rotation.
+  const fNoSync = fixture(t, { uploads: ["aws"], missingTool: "sync" });
+  const oldNoSync = fNoSync.seed();
+  const resNoSync = fNoSync.run();
+  assert.notEqual(resNoSync.status, 0);
+  assert.match(resNoSync.stderr, /sync is required to guarantee durable backup publication/);
+  assert.deepEqual(fNoSync.files(), [oldName]);
+  assert.ok(existsSync(oldNoSync));
+  assert.equal(fNoSync.calls().includes("publish"), false);
+  assert.equal(fNoSync.calls().includes("aws"), false);
+  assertClean(fNoSync);
+});
+
+test("serializes status file updates with flock and skips writing on lock contention without an unlocked fallback", (t) => {
+  const f = fixture(t, { stubFlock: true });
+  const first = f.run("normal", { STUB_EPOCH: "1793670000" });
+  assert.equal(first.status, 0, first.stderr);
+  const firstRaw = f.statusProm().raw;
+  const firstFlockCalls = readFileSync(path.join(f.directory, "flock.log"), "utf8").trim().split(/\r?\n/);
+  assert.deepEqual(firstFlockCalls, ["-w 5 9"]);
+
+  const contended = f.run("status-lock-contended", { STUB_EPOCH: "1793690000" });
+  assert.equal(contended.status, 0, contended.stderr);
+  assert.match(contended.stderr, /Warning: could not acquire status lock; skipping status file update to avoid race/);
+  assert.equal(f.statusProm().raw, firstRaw, "Contended lock must leave existing .backup-status.prom untouched");
+  assertClean(f);
 });

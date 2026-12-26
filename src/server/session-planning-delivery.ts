@@ -723,6 +723,7 @@ export async function retrySessionNotice(database: DomainDb, id: string, actorId
 
 const state = globalThis as typeof globalThis & {
   sessionPlanningWorker?: ReturnType<typeof setInterval>;
+  sessionPlanningWorkerToken?: symbol;
   sessionPlanningShutdown?: boolean;
   sessionPlanningActiveTick?: Promise<void>;
   sessionPlanningRunning?: boolean;
@@ -732,6 +733,7 @@ const state = globalThis as typeof globalThis & {
   sessionPlanningPrepWakeGeneration?: number;
   sessionPlanningWakePending?: boolean;
   sessionPlanningFollowUpTimer?: ReturnType<typeof setTimeout>;
+  sessionPlanningInitialTimer?: ReturnType<typeof setTimeout>;
   sessionPlanningRunNow?: () => void;
 };
 
@@ -791,7 +793,7 @@ export function wakeSessionPlanningWorker(options?: {
   recordWorkerNextWake("session-planning", Date.now());
   if (
     options?.immediate &&
-    state.sessionPlanningWorker &&
+    (state.sessionPlanningWorker || state.sessionPlanningInitialTimer) &&
     !state.sessionPlanningShutdown
   ) {
     if (state.sessionPlanningRunning) {
@@ -954,8 +956,12 @@ async function probeSessionPlanningWork(now: Date) {
   return probe ?? null;
 }
 
-export function startSessionPlanningWorker() {
-  if (state.sessionPlanningWorker) return;
+export function startSessionPlanningWorker(options?: {
+  initialDelayMs?: number;
+}) {
+  if (state.sessionPlanningWorker || state.sessionPlanningInitialTimer) return;
+  const workerToken = Symbol("session-planning-worker");
+  state.sessionPlanningWorkerToken = workerToken;
   state.sessionPlanningShutdown = false;
   state.sessionPlanningRunning = false;
   state.sessionPlanningNextIdleProbeAt = 0;
@@ -969,13 +975,29 @@ export function startSessionPlanningWorker() {
     clearTimeout(state.sessionPlanningFollowUpTimer);
     state.sessionPlanningFollowUpTimer = undefined;
   }
+  if (state.sessionPlanningInitialTimer) {
+    clearTimeout(state.sessionPlanningInitialTimer);
+    state.sessionPlanningInitialTimer = undefined;
+  }
   recordWorkerStart("session-planning", 30_000);
   let running = false;
   let idleStep = 0;
   const isCurrentWorker = () =>
-    state.sessionPlanningWorker === worker && !state.sessionPlanningShutdown;
+    state.sessionPlanningWorkerToken === workerToken &&
+    !state.sessionPlanningShutdown;
+  const ensureRecurringInterval = () => {
+    if (state.sessionPlanningWorker || !isCurrentWorker()) return;
+    const worker = setInterval(() => void run(), 30_000);
+    state.sessionPlanningWorker = worker;
+    worker.unref();
+  };
   const run = async () => {
     if (running || !isCurrentWorker()) return;
+    if (state.sessionPlanningInitialTimer) {
+      clearTimeout(state.sessionPlanningInitialTimer);
+      state.sessionPlanningInitialTimer = undefined;
+    }
+    ensureRecurringInterval();
     running = true;
     state.sessionPlanningRunning = true;
     const tickWakeGeneration = state.sessionPlanningWakeGeneration ?? 0;
@@ -1042,10 +1064,10 @@ export function startSessionPlanningWorker() {
                         Math.min(idleStep, SESSION_PLANNING_IDLE_STEPS_MS.length - 1)
                       ]!;
                   const untilDeadline = probe.nextWakeAt
-                    ? Math.max(30_000, probe.nextWakeAt.getTime() - nowMs)
+                    ? Math.max(0, probe.nextWakeAt.getTime() - nowMs)
                     : maxSleep;
                   const untilPrep = Math.max(
-                    30_000,
+                    0,
                     (state.sessionPlanningNextPrepAt ?? nowMs + maxSleep) - nowMs,
                   );
                   const computedNextIdleProbeAt =
@@ -1056,7 +1078,7 @@ export function startSessionPlanningWorker() {
                       state.sessionPlanningWakeGeneration ?? 0,
                     wakePending: Boolean(state.sessionPlanningWakePending),
                     shutdown: Boolean(state.sessionPlanningShutdown),
-                    hasWorker: state.sessionPlanningWorker === worker,
+                    hasWorker: state.sessionPlanningWorkerToken === workerToken,
                     tickFailed,
                     computedNextIdleProbeAt,
                   });
@@ -1131,7 +1153,7 @@ export function startSessionPlanningWorker() {
           state.sessionPlanningRunning = false;
           state.sessionPlanningActiveTick = undefined;
         }
-        if (state.sessionPlanningWorker === worker) {
+        if (state.sessionPlanningWorkerToken === workerToken) {
           const wakeResolution = resolveSessionPlanningWakeAfterTick({
             tickWakeGeneration,
             currentWakeGeneration: state.sessionPlanningWakeGeneration ?? 0,
@@ -1160,16 +1182,36 @@ export function startSessionPlanningWorker() {
     await tick;
   };
   state.sessionPlanningRunNow = () => void run();
-  const worker = setInterval(() => void run(), 30_000);
-  state.sessionPlanningWorker = worker;
-  worker.unref();
-  void run();
+  const initialDelayMs =
+    typeof options?.initialDelayMs === "number" &&
+    Number.isFinite(options.initialDelayMs) &&
+    options.initialDelayMs > 0
+      ? options.initialDelayMs
+      : 0;
+  if (initialDelayMs > 0) {
+    const initialTimer = setTimeout(() => {
+      if (state.sessionPlanningInitialTimer === initialTimer) {
+        state.sessionPlanningInitialTimer = undefined;
+      }
+      void run();
+    }, initialDelayMs);
+    state.sessionPlanningInitialTimer = initialTimer;
+    initialTimer.unref?.();
+  } else {
+    ensureRecurringInterval();
+    void run();
+  }
 }
 
 export function stopSessionPlanningWorker(): Promise<void> {
   state.sessionPlanningShutdown = true;
+  state.sessionPlanningWorkerToken = undefined;
   state.sessionPlanningWakePending = false;
   state.sessionPlanningRunNow = undefined;
+  if (state.sessionPlanningInitialTimer) {
+    clearTimeout(state.sessionPlanningInitialTimer);
+    state.sessionPlanningInitialTimer = undefined;
+  }
   if (state.sessionPlanningFollowUpTimer) {
     clearTimeout(state.sessionPlanningFollowUpTimer);
     state.sessionPlanningFollowUpTimer = undefined;

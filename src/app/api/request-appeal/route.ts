@@ -11,7 +11,10 @@ import {
 } from "~/server/email/request-appeal-token";
 import { emailOrigin } from "~/server/email/urls";
 import { rateLimit } from "~/server/rate-limit";
-import { withInFlightRequest } from "~/server/shutdown";
+import {
+  ShutdownAdmissionClosedError,
+  withInFlightRequest,
+} from "~/server/shutdown";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -80,6 +83,9 @@ export async function GET(request: Request) {
     } catch {
       return unavailable();
     }
+  }).catch((error: unknown) => {
+    if (error instanceof ShutdownAdmissionClosedError) return unavailable();
+    throw error;
   });
 }
 export async function POST(request: Request) {
@@ -122,5 +128,8 @@ export async function POST(request: Request) {
     } catch {
       return unavailable();
     }
+  }).catch((error: unknown) => {
+    if (error instanceof ShutdownAdmissionClosedError) return unavailable();
+    throw error;
   });
 }

@@ -95,11 +95,14 @@ it("externalizes @prisma/client-runtime-utils so Next server chunks share one Sq
 });
 
 it("scopes Next type-checking to tsconfig.build.json and keeps ignoreBuildErrors strictly opt-in", async () => {
-  vi.stubEnv("SHBS_SKIP_TYPECHECK", "");
-  const { default: defaultConfig } = await import("../../next.config.js");
-  expect(defaultConfig.typescript).toEqual({
-    tsconfigPath: "tsconfig.build.json",
-  });
+  for (const raw of ["", "0", "true"]) {
+    vi.resetModules();
+    vi.stubEnv("SHBS_SKIP_TYPECHECK", raw);
+    const { default: defaultConfig } = await import("../../next.config.js");
+    expect(defaultConfig.typescript).toEqual({
+      tsconfigPath: "tsconfig.build.json",
+    });
+  }
 
   vi.resetModules();
   vi.stubEnv("SHBS_SKIP_TYPECHECK", "1");

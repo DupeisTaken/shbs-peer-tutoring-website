@@ -568,14 +568,15 @@ export function setQueueBacklogMetrics(snapshot: QueueBacklogMetrics): void {
 
 // --- Node Runtime / Event Loop Lag Telemetry ---
 
-export function startEventLoopMonitor(): void {
+export function startEventLoopMonitor(): boolean {
   const registry = getRegistry();
-  if (registry.eventLoopMonitor) return;
+  if (registry.eventLoopMonitor) return false;
   const monitor = monitorEventLoopDelay({ resolution: 20 });
   monitor.enable();
   registry.eventLoopMonitor = monitor;
   registry.eventLoopWindowStartedAt = Date.now();
   registry.eventLoopLastCompletedWindow = null;
+  return true;
 }
 
 export function stopEventLoopMonitor(): void {

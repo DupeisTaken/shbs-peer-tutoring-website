@@ -53,6 +53,7 @@ import { resetRateLimitsForTest } from "./rate-limit";
 
 const workerState = globalThis as typeof globalThis & {
   sessionPlanningWorker?: ReturnType<typeof setInterval>;
+  sessionPlanningWorkerToken?: symbol;
   sessionPlanningShutdown?: boolean;
   sessionPlanningActiveTick?: Promise<void>;
   sessionPlanningRunning?: boolean;
@@ -61,6 +62,7 @@ const workerState = globalThis as typeof globalThis & {
   sessionPlanningWakeGeneration?: number;
   sessionPlanningPrepWakeGeneration?: number;
   sessionPlanningWakePending?: boolean;
+  sessionPlanningInitialTimer?: ReturnType<typeof setTimeout>;
   sessionPlanningFollowUpTimer?: ReturnType<typeof setTimeout>;
   sessionPlanningRunNow?: () => void;
 };
@@ -86,10 +88,14 @@ afterEach(async () => {
   if (workerState.sessionPlanningWorker) {
     clearInterval(workerState.sessionPlanningWorker);
   }
+  if (workerState.sessionPlanningInitialTimer) {
+    clearTimeout(workerState.sessionPlanningInitialTimer);
+  }
   if (workerState.sessionPlanningFollowUpTimer) {
     clearTimeout(workerState.sessionPlanningFollowUpTimer);
   }
   delete workerState.sessionPlanningWorker;
+  delete workerState.sessionPlanningWorkerToken;
   delete workerState.sessionPlanningShutdown;
   delete workerState.sessionPlanningActiveTick;
   delete workerState.sessionPlanningRunning;
@@ -98,6 +104,7 @@ afterEach(async () => {
   delete workerState.sessionPlanningWakeGeneration;
   delete workerState.sessionPlanningPrepWakeGeneration;
   delete workerState.sessionPlanningWakePending;
+  delete workerState.sessionPlanningInitialTimer;
   delete workerState.sessionPlanningFollowUpTimer;
   delete workerState.sessionPlanningRunNow;
   delete (db.sessionNotice as unknown as { findFirst?: unknown }).findFirst;
@@ -904,6 +911,63 @@ describe("session planning worker lifecycle", () => {
       finishEnsure?.();
       await Promise.allSettled(stopping ? [stopping] : []);
     }
+  });
+
+  it("anchors recurring cadence to staggered startup so deadlines inside the first window are not skipped", async () => {
+    setPgListenerConnectedForTest(true);
+    (db.sessionNotice as unknown as { findFirst?: unknown }).findFirst = vi.fn();
+    const dueInsideFirstCadence = new Date(now.getTime() + 20_000);
+    transport.queryRaw
+      .mockResolvedValueOnce([
+        {
+          sweepNeeded: false,
+          noticesDue: false,
+          nextWakeAt: dueInsideFirstCadence,
+        },
+      ])
+      .mockResolvedValue([
+        { sweepNeeded: false, noticesDue: false, nextWakeAt: null },
+      ]);
+
+    // 1. Staggered start is idempotent and anchors 30s cadence to t=500ms.
+    startSessionPlanningWorker({ initialDelayMs: 500 });
+    startSessionPlanningWorker({ initialDelayMs: 500 });
+    expect(transport.queryRaw).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(499);
+    expect(transport.queryRaw).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(transport.queryRaw).toHaveBeenCalledTimes(1);
+
+    // Next tick fires at t=30_500ms (500 + 30_000), NOT skipped until t=60_000ms.
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(transport.queryRaw).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(transport.queryRaw).toHaveBeenCalledTimes(2);
+    await stopSessionPlanningWorker();
+    expect(vi.getTimerCount()).toBe(0);
+
+    // 2. Early immediate wake cancels initialTimer without double-firing.
+    transport.queryRaw.mockClear();
+    startSessionPlanningWorker({ initialDelayMs: 500 });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(transport.queryRaw).not.toHaveBeenCalled();
+    wakeSessionPlanningWorker({ immediate: true });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(transport.queryRaw).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(transport.queryRaw).toHaveBeenCalledTimes(1);
+    await stopSessionPlanningWorker();
+    expect(vi.getTimerCount()).toBe(0);
+
+    // 3. Stopping before initialDelayMs fires leaves zero timers.
+    transport.queryRaw.mockClear();
+    startSessionPlanningWorker({ initialDelayMs: 500 });
+    await stopSessionPlanningWorker();
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(transport.queryRaw).not.toHaveBeenCalled();
   });
 });
 

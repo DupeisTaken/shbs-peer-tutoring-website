@@ -25,7 +25,10 @@ import {
   generateCspNonce,
   isHttpsRequest,
 } from "~/server/security-headers";
-import { withInFlightRequest } from "~/server/shutdown";
+import {
+  ShutdownAdmissionClosedError,
+  withInFlightRequest,
+} from "~/server/shutdown";
 
 // Next 16 Proxy runs in Node: reject revoked credentials before page rendering and clear
 // stale cookies here, where response cookies are writable. The `authorized`
@@ -159,6 +162,32 @@ export default async function proxy(
       ? withoutSessionRefreshCookies(response, request)
       : NextResponse.next();
     return applyDocumentCspAndHeaders(finalResponse, request);
+  }).catch((error: unknown) => {
+    if (error instanceof ShutdownAdmissionClosedError) {
+      if (request.nextUrl.pathname.startsWith("/api/")) {
+        const response = Response.json(
+          { error: "Service shutting down" },
+          {
+            status: 503,
+            headers: { "Cache-Control": "private, no-store" },
+          },
+        );
+        applyBoundarySecurityHeaders(response, {
+          csp: API_ENFORCED_CSP,
+          skipReferrerPolicy: true,
+        });
+        return response;
+      }
+      const response = new Response("Service shutting down", {
+        status: 503,
+        headers: {
+          "Content-Type": "text/plain; charset=utf-8",
+          "Cache-Control": "private, no-store",
+        },
+      });
+      return applyDocumentCspAndHeaders(response, request);
+    }
+    throw error;
   });
 }
 

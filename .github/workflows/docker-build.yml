@@ -171,6 +171,9 @@ jobs:
     needs: checks
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read
     outputs:
       image-id: ${{ steps.build.outputs.imageid }}
       artifact-id: ${{ steps.archive.outputs.artifact-id }}
@@ -184,10 +187,11 @@ jobs:
         ports:
           - 5432:5432
         options: >-
+          --tmpfs /var/lib/postgresql/data:rw,noexec,nosuid,size=512m
           --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d shbs_boot_test"
           --health-interval 1s
           --health-timeout 5s
-          --health-retries 20
+          --health-retries 25
     env:
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/shbs_boot_test
       AUTH_SECRET: ci-only-secret-that-is-at-least-thirty-two-characters
@@ -218,6 +222,15 @@ jobs:
         env:
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: printf 'lower=%s\n' "$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
+      - name: Log in to GHCR (read-only cache)
+        id: ghcr-login
+        if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.actor != 'dependabot[bot]'
+        continue-on-error: true
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
       - name: Unpack baked help screenshots from latest release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -232,14 +245,9 @@ jobs:
           tags: shbs-smoke:local
           labels: ${{ steps.meta.outputs.labels }}
           # `checks` already verified `next typegen` + full-project type-checking on this exact SHA.
-          build-args: |
-            SHBS_SKIP_TYPECHECK=1
-          # Reuse existing cache, but never export it on the required build path.
-          # GHA's backend timeout does not bound all preparation/blob uploads;
-          # keep the remaining job budget for smoke checks and tested-image upload.
-          cache-from: |
-            type=registry,ref=ghcr.io/${{ steps.repo.outputs.lower }}:buildcache
-            type=gha
+          build-args: SHBS_SKIP_TYPECHECK=1
+          # Reuse existing GHCR BuildKit cache without exporting on the required build path.
+          cache-from: ${{ steps.ghcr-login.outcome == 'success' && format('type=registry,ref=ghcr.io/{0}:buildcache', steps.repo.outputs.lower) || '' }}
       - name: Scan built image for fixable High/Critical OS CVEs
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
@@ -286,6 +294,9 @@ jobs:
     if: needs.checks.outputs.storage-compare == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read
     env:
       STORAGE_BASE_REF: ${{ inputs.storage-baseline || github.event.pull_request.base.sha || github.event.before }}
     steps:
@@ -315,18 +326,23 @@ jobs:
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
           cleanup: false
-      - name: Expose cache authentication to the comparison build
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+      - name: Normalize repository name
+        id: repo
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: printf 'lower=%s\n' "$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
+      - name: Log in to GHCR (read-only cache)
+        id: ghcr-login
+        if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.actor != 'dependabot[bot]'
+        continue-on-error: true
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
-          script: |
-            if (!process.env.ACTIONS_RUNTIME_TOKEN || !process.env.ACTIONS_RESULTS_URL) {
-              throw new Error('GitHub Actions runtime cache credentials are unavailable');
-            }
-            core.setSecret(process.env.ACTIONS_RUNTIME_TOKEN);
-            for (const name of ['ACTIONS_RUNTIME_TOKEN', 'ACTIONS_CACHE_URL', 'ACTIONS_RESULTS_URL', 'ACTIONS_CACHE_SERVICE_V2']) {
-              if (process.env[name]) core.exportVariable(name, process.env[name]);
-            }
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
       - name: Compare identical runtime files and retained image layouts
+        env:
+          STORAGE_CACHE_REF: ${{ steps.ghcr-login.outcome == 'success' && format('ghcr.io/{0}:buildcache', steps.repo.outputs.lower) || '' }}
         run: node scripts/compare-runtime-images.mjs compare "$RUNNER_TEMP/runtime-storage-comparison"
       - name: Upload storage comparison evidence
         if: ${{ !cancelled() }}
@@ -473,27 +489,11 @@ jobs:
           subject-name: ${{ steps.published-digest.outputs.name }}
           subject-digest: ${{ steps.published-digest.outputs.digest }}
           push-to-registry: true
-      - name: Unpack baked help screenshots for cache warming
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: node scripts/unpack-help-assets.mjs
       - name: Set up Docker builder for cache warming
         continue-on-error: true
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
           cleanup: false
-      - name: Expose cache authentication for cache warming
-        continue-on-error: true
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        with:
-          script: |
-            if (process.env.ACTIONS_RUNTIME_TOKEN) {
-              core.setSecret(process.env.ACTIONS_RUNTIME_TOKEN);
-            }
-            for (const name of ['ACTIONS_RUNTIME_TOKEN', 'ACTIONS_CACHE_URL', 'ACTIONS_RESULTS_URL', 'ACTIONS_CACHE_SERVICE_V2']) {
-              if (process.env[name]) core.exportVariable(name, process.env[name]);
-            }
       - name: Warm GHCR BuildKit cache (main only)
         continue-on-error: true
         env:
@@ -503,7 +503,6 @@ jobs:
           docker buildx build \
             --build-arg SHBS_SKIP_TYPECHECK=1 \
             --cache-from "type=registry,ref=ghcr.io/${REPO}:buildcache" \
-            --cache-from type=gha \
             --cache-to "type=registry,ref=ghcr.io/${REPO}:buildcache,mode=max" \
-            --target runtime-files \
+            --target build-cache-anchor \
             .

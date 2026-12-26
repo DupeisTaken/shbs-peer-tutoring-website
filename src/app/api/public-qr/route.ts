@@ -10,7 +10,10 @@ import {
   type PublicQrDestination,
 } from "~/server/public-qr/render";
 import { rateLimit } from "~/server/rate-limit";
-import { withInFlightRequest } from "~/server/shutdown";
+import {
+  ShutdownAdmissionClosedError,
+  withInFlightRequest,
+} from "~/server/shutdown";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -174,5 +177,13 @@ export async function GET(request: Request) {
     } finally {
       activePublicQrRenders--;
     }
+  }).catch((error: unknown) => {
+    if (error instanceof ShutdownAdmissionClosedError) {
+      return Response.json(
+        { error: "Service shutting down" },
+        { status: 503, headers },
+      );
+    }
+    throw error;
   });
 }

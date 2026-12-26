@@ -12,6 +12,7 @@ import {
 
 const state = globalThis as typeof globalThis & {
   schoolHoursWorker?: ReturnType<typeof setInterval>;
+  schoolHoursWorkerToken?: symbol;
   schoolHoursShutdown?: boolean;
   schoolHoursActiveTick?: Promise<void>;
   schoolHoursRunning?: boolean;
@@ -19,6 +20,7 @@ const state = globalThis as typeof globalThis & {
   schoolHoursWakeGeneration?: number;
   schoolHoursWakePending?: boolean;
   schoolHoursFollowUpTimer?: ReturnType<typeof setTimeout>;
+  schoolHoursInitialTimer?: ReturnType<typeof setTimeout>;
   schoolHoursRunNow?: () => void;
 };
 
@@ -33,7 +35,7 @@ export function wakeSchoolHoursWorker(options?: { immediate?: boolean }) {
   recordWorkerNextWake("school-hours", Date.now());
   if (
     options?.immediate &&
-    state.schoolHoursWorker &&
+    (state.schoolHoursWorker || state.schoolHoursInitialTimer) &&
     !state.schoolHoursShutdown
   ) {
     if (state.schoolHoursRunning) {
@@ -46,8 +48,12 @@ export function wakeSchoolHoursWorker(options?: { immediate?: boolean }) {
 
 /** One bounded domain sweep per tick. The persisted occurrence and predecessor,
  * not the timer or delivery success, own the financial reporting chain. */
-export function startSchoolHoursWorker() {
-  if (state.schoolHoursWorker) return;
+export function startSchoolHoursWorker(options?: {
+  initialDelayMs?: number;
+}) {
+  if (state.schoolHoursWorker || state.schoolHoursInitialTimer) return;
+  const workerToken = Symbol("school-hours-worker");
+  state.schoolHoursWorkerToken = workerToken;
   state.schoolHoursShutdown = false;
   state.schoolHoursRunning = false;
   state.schoolHoursNextAllowedAt = 0;
@@ -57,12 +63,27 @@ export function startSchoolHoursWorker() {
     clearTimeout(state.schoolHoursFollowUpTimer);
     state.schoolHoursFollowUpTimer = undefined;
   }
+  if (state.schoolHoursInitialTimer) {
+    clearTimeout(state.schoolHoursInitialTimer);
+    state.schoolHoursInitialTimer = undefined;
+  }
   recordWorkerStart("school-hours", 60_000);
   let running = false;
   const isCurrentWorker = () =>
-    state.schoolHoursWorker === worker && !state.schoolHoursShutdown;
+    state.schoolHoursWorkerToken === workerToken && !state.schoolHoursShutdown;
+  const ensureRecurringInterval = () => {
+    if (state.schoolHoursWorker || !isCurrentWorker()) return;
+    const worker = setInterval(() => void run(), 60_000);
+    state.schoolHoursWorker = worker;
+    worker.unref();
+  };
   const run = async () => {
     if (running || !isCurrentWorker()) return;
+    if (state.schoolHoursInitialTimer) {
+      clearTimeout(state.schoolHoursInitialTimer);
+      state.schoolHoursInitialTimer = undefined;
+    }
+    ensureRecurringInterval();
     if (Date.now() < (state.schoolHoursNextAllowedAt ?? 0)) return;
     running = true;
     state.schoolHoursRunning = true;
@@ -117,7 +138,7 @@ export function startSchoolHoursWorker() {
               currentWakeGeneration: state.schoolHoursWakeGeneration ?? 0,
               wakePending: Boolean(state.schoolHoursWakePending),
               shutdown: Boolean(state.schoolHoursShutdown),
-              hasWorker: state.schoolHoursWorker === worker,
+              hasWorker: state.schoolHoursWorkerToken === workerToken,
               tickFailed: false,
               computedNextAllowedAt,
             });
@@ -148,7 +169,7 @@ export function startSchoolHoursWorker() {
           state.schoolHoursRunning = false;
           state.schoolHoursActiveTick = undefined;
         }
-        if (state.schoolHoursWorker === worker) {
+        if (state.schoolHoursWorkerToken === workerToken) {
           const wakeResolution = resolveWorkerWakeAfterTick({
             tickWakeGeneration,
             currentWakeGeneration: state.schoolHoursWakeGeneration ?? 0,
@@ -177,16 +198,36 @@ export function startSchoolHoursWorker() {
     await tick;
   };
   state.schoolHoursRunNow = () => void run();
-  const worker = setInterval(() => void run(), 60_000);
-  state.schoolHoursWorker = worker;
-  worker.unref();
-  void run();
+  const initialDelayMs =
+    typeof options?.initialDelayMs === "number" &&
+    Number.isFinite(options.initialDelayMs) &&
+    options.initialDelayMs > 0
+      ? options.initialDelayMs
+      : 0;
+  if (initialDelayMs > 0) {
+    const initialTimer = setTimeout(() => {
+      if (state.schoolHoursInitialTimer === initialTimer) {
+        state.schoolHoursInitialTimer = undefined;
+      }
+      void run();
+    }, initialDelayMs);
+    state.schoolHoursInitialTimer = initialTimer;
+    initialTimer.unref?.();
+  } else {
+    ensureRecurringInterval();
+    void run();
+  }
 }
 
 export function stopSchoolHoursWorker(): Promise<void> {
   state.schoolHoursShutdown = true;
+  state.schoolHoursWorkerToken = undefined;
   state.schoolHoursWakePending = false;
   state.schoolHoursRunNow = undefined;
+  if (state.schoolHoursInitialTimer) {
+    clearTimeout(state.schoolHoursInitialTimer);
+    state.schoolHoursInitialTimer = undefined;
+  }
   if (state.schoolHoursFollowUpTimer) {
     clearTimeout(state.schoolHoursFollowUpTimer);
     state.schoolHoursFollowUpTimer = undefined;

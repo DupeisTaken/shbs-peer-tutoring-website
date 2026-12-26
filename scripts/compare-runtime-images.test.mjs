@@ -1,22 +1,29 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { regularRuntimeSource, requiredOperatorFiles, runtimeImports } from "./runtime-cli-graph.mjs";
+import {
+  regularRuntimeSource,
+  requiredOperatorFiles,
+  requiredOperatorGraph,
+  runtimeImports,
+} from "./runtime-cli-graph.mjs";
 import {
   assertMeasuredIdentity,
   auditRuntimeInventoryDelta,
   baselineRevision,
   buildIdentity,
   compareInventories,
+  extractBaselineAssembler,
   identityDiagnostics,
-  materializeBaselineRuntimeScripts,
   needsStorageComparison,
   pinBase,
   runtimeConfig,
+  storageCacheArgs,
   withAppProbe,
-  withBaselineRuntimeScripts,
+  withBaselineAssembler,
   withCommonOperatorPayload,
   withCommonRuntimeOsUpgrades,
   withExportNextStage,
@@ -598,91 +605,11 @@ test("withAppProbe preserves BuildKit cache mounts and inline NODE_OPTIONS heap 
   const sharedHeap = withSharedNextBuild(heapLayout);
   assert.ok(!sharedHeap.includes("npm run build"));
   assert.ok(sharedHeap.includes("COPY --from=shared-next /.next /app/.next"));
-  const baselineWithScripts = withBaselineRuntimeScripts(sharedHeap, [
-    "scripts/assemble-runtime.mjs",
-    "scripts/runtime-cli-graph.mjs",
-  ]);
-  assert.ok(
-    baselineWithScripts.includes(
-      "COPY --from=baseline-scripts /scripts/assemble-runtime.mjs /app/scripts/assemble-runtime.mjs\nCOPY --from=baseline-scripts /scripts/runtime-cli-graph.mjs /app/scripts/runtime-cli-graph.mjs\nRUN node scripts/assemble-runtime.mjs",
-    ),
-  );
-  assert.throws(
-    () => withBaselineRuntimeScripts(sharedHeap, []),
-    /historical baseline assembler script must be supplied/,
-  );
-  assert.equal(withBaselineRuntimeScripts(dockerfile, []), dockerfile);
-  assert.ok(withAppProbe(baselineWithScripts).includes("/app/.next/standalone/server.js"));
+  assert.ok(withAppProbe(sharedHeap).includes("/app/.next/standalone/server.js"));
   assert.throws(() =>
     withAppProbe(
       "RUN --mount=type=cache,target=/app/.next/cache npm run build\nRUN npm run build",
     ),
-  );
-});
-
-test("materializeBaselineRuntimeScripts explicitly checks historical existence and fails closed on missing or unreadable scripts", (t) => {
-  const dir = mkdtempSync(path.join(tmpdir(), "shbs-baseline-scripts-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const rev = "a".repeat(40);
-
-  // Revision with both scripts materializes both cleanly.
-  const bothDir = path.join(dir, "both");
-  const both = materializeBaselineRuntimeScripts({
-    revision: rev,
-    baselineScriptsDir: bothDir,
-    baselineDockerfile: automatedLayout,
-    git: (args) => {
-      if (args[0] === "ls-tree") {
-        return "scripts/assemble-runtime.mjs\nscripts/runtime-cli-graph.mjs\n";
-      }
-      return `// ${args[1]}\n`;
-    },
-  });
-  assert.deepEqual(both, [
-    "scripts/assemble-runtime.mjs",
-    "scripts/runtime-cli-graph.mjs",
-  ]);
-  assert.equal(
-    readFileSync(path.join(bothDir, "scripts/assemble-runtime.mjs"), "utf8"),
-    `// ${rev}:scripts/assemble-runtime.mjs\n`,
-  );
-
-  // Older revision predating runtime-cli-graph.mjs materializes only assemble-runtime.mjs.
-  const onlyAssemblerDir = path.join(dir, "only-assembler");
-  const onlyAssembler = materializeBaselineRuntimeScripts({
-    revision: rev,
-    baselineScriptsDir: onlyAssemblerDir,
-    baselineDockerfile: automatedLayout,
-    git: (args) =>
-      args[0] === "ls-tree" ? "scripts/assemble-runtime.mjs\n" : "// legacy\n",
-  });
-  assert.deepEqual(onlyAssembler, ["scripts/assemble-runtime.mjs"]);
-
-  // Missing assemble-runtime.mjs when baseline Dockerfile invokes it fails closed.
-  assert.throws(
-    () =>
-      materializeBaselineRuntimeScripts({
-        revision: rev,
-        baselineScriptsDir: path.join(dir, "missing"),
-        baselineDockerfile: automatedLayout,
-        git: () => "",
-      }),
-    /missing scripts\/assemble-runtime\.mjs/,
-  );
-
-  // Git retrieval errors propagate instead of silently falling back to candidate scripts.
-  assert.throws(
-    () =>
-      materializeBaselineRuntimeScripts({
-        revision: rev,
-        baselineScriptsDir: path.join(dir, "git-err"),
-        baselineDockerfile: automatedLayout,
-        git: (args) => {
-          if (args[0] === "ls-tree") return "scripts/assemble-runtime.mjs\n";
-          throw new Error("git show timeout");
-        },
-      }),
-    /git show timeout/,
   );
 });
 
@@ -946,4 +873,338 @@ test("withExportNextStage and withSharedNextBuild share one Next build across re
   );
   assert.throws(() => withSharedNextBuild("RUN npm run other-build"));
   assert.throws(() => withExportNextStage("RUN npm run other-build"));
+});
+
+test("mounted read-only bind-mount candidate normalizes legacy baselines and rejects invalid mounts", () => {
+  const legacyBaseline = operatorLayout(
+    sourceCopy("src/server/program/continuation-opening.ts"),
+  );
+  const mountedCandidate = `FROM build AS runtime-files
+RUN --mount=type=bind,from=prod-deps,source=/app/node_modules,target=/runtime-production/node_modules node scripts/assemble-runtime.mjs .next/standalone /runtime-production/node_modules /runtime-output --app-root /app
+FROM node:22-alpine AS runner
+COPY --from=runtime-files --chown=nextjs:nodejs /runtime-output/app ./
+ENV NODE_ENV=production
+`;
+  const normalized = withCommonOperatorPayload(
+    legacyBaseline,
+    mountedCandidate,
+    requiredFiles,
+  );
+  assert.deepEqual(normalized.addedFiles, [
+    "messages/en.json",
+    "src/server/history-row-ownership.ts",
+  ]);
+  // Legacy consolidated baseline vs mounted candidate requires zero normalization.
+  const legacyConsolidated = `FROM build AS runtime-files
+COPY --from=prod-deps /app/node_modules /runtime-production/node_modules
+RUN node scripts/assemble-runtime.mjs .next/standalone /runtime-production/node_modules /runtime-output --app-root /app
+FROM node:22-alpine AS runner
+COPY --from=runtime-files --chown=nextjs:nodejs /runtime-output/app ./
+ENV NODE_ENV=production
+`;
+  assert.deepEqual(
+    withCommonOperatorPayload(
+      legacyConsolidated,
+      mountedCandidate,
+      requiredFiles,
+    ).addedFiles,
+    [],
+  );
+  // Reject writable mounts, wrong mount types, wrong stages, and alternate targets.
+  for (const invalidMount of [
+    mountedCandidate.replace(
+      "target=/runtime-production/node_modules",
+      "target=/runtime-production/node_modules,rw",
+    ),
+    mountedCandidate.replace(
+      "target=/runtime-production/node_modules",
+      "target=/runtime-production/node_modules,readwrite",
+    ),
+    mountedCandidate.replace(
+      "target=/runtime-production/node_modules",
+      "target=/runtime-production/node_modules,readonly=false",
+    ),
+    mountedCandidate.replace("from=prod-deps", "from=deps"),
+    mountedCandidate.replace("type=bind", "type=cache"),
+    mountedCandidate.replace(
+      "source=/app/node_modules",
+      "source=/app/other_modules",
+    ),
+    mountedCandidate.replace(
+      "target=/runtime-production/node_modules",
+      "target=/other/node_modules",
+    ),
+    mountedCandidate.replace("--app-root /app", "--app-root /elsewhere"),
+  ]) {
+    assert.throws(
+      () => withCommonOperatorPayload(legacyBaseline, invalidMount, requiredFiles),
+      /exact read-only prod-deps mount/,
+      invalidMount,
+    );
+  }
+});
+
+test("multiline read-only bind-mount RUN instructions are recognized and invalid multiline mounts are rejected", () => {
+  const legacyBaseline = operatorLayout(
+    sourceCopy("src/server/program/continuation-opening.ts"),
+  );
+  const multilineValid = `FROM build AS runtime-files
+RUN \\
+  # Read-only bind mount avoids duplicating node_modules into runtime-files
+  --mount=type=bind,from=prod-deps,source=/app/node_modules,target=/runtime-production/node_modules \\
+  node scripts/assemble-runtime.mjs \\
+    .next/standalone \\
+    /runtime-production/node_modules \\
+    /runtime-output \\
+    --app-root /app
+FROM node:22-alpine AS runner
+COPY --from=runtime-files --chown=nextjs:nodejs /runtime-output/app ./
+ENV NODE_ENV=production
+`;
+  const normalized = withCommonOperatorPayload(
+    legacyBaseline,
+    multilineValid,
+    requiredFiles,
+  );
+  assert.deepEqual(normalized.addedFiles, [
+    "messages/en.json",
+    "src/server/history-row-ownership.ts",
+  ]);
+  assert.deepEqual(
+    withCommonOperatorPayload(normalized.source, multilineValid, requiredFiles)
+      .addedFiles,
+    [],
+  );
+
+  for (const invalidMultiline of [
+    multilineValid.replace(
+      "target=/runtime-production/node_modules",
+      "target=/runtime-production/node_modules,rw",
+    ),
+    multilineValid.replace(
+      "target=/runtime-production/node_modules \\",
+      "target=/runtime-production/node_modules\\\n,rw \\",
+    ),
+    multilineValid.replace("from=prod-deps", "from=deps"),
+    multilineValid.replace(
+      "target=/runtime-production/node_modules",
+      "target=/other/node_modules",
+    ),
+    multilineValid.replace("--app-root /app", "--app-root /elsewhere"),
+  ]) {
+    assert.throws(
+      () =>
+        withCommonOperatorPayload(legacyBaseline, invalidMultiline, requiredFiles),
+      /exact read-only prod-deps mount/,
+      invalidMultiline,
+    );
+  }
+});
+
+test("withBaselineAssembler and extractBaselineAssembler inject historical assembler scripts into baseline runtime-files", (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), "shbs-baseline-assembler-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const revision = "c".repeat(40);
+  const extracted = extractBaselineAssembler(revision, dir, (args) => {
+    if (args[0] === "ls-tree") {
+      return "scripts/assemble-runtime.mjs\nscripts/runtime-cli-graph.mjs\n";
+    }
+    if (args[0] === "show" && args[1] === `${revision}:scripts/assemble-runtime.mjs`) {
+      return "// historical assemble-runtime\n";
+    }
+    if (args[0] === "show" && args[1] === `${revision}:scripts/runtime-cli-graph.mjs`) {
+      return "// historical runtime-cli-graph\n";
+    }
+    throw new Error(`Unexpected git call: ${args.join(" ")}`);
+  });
+  assert.equal(extracted.dir, path.join(dir, "baseline-assembler"));
+  assert.deepEqual(
+    extracted.files.map((entry) => entry.path),
+    ["scripts/assemble-runtime.mjs", "scripts/runtime-cli-graph.mjs"],
+  );
+  assert.equal(
+    readFileSync(path.join(extracted.dir, "scripts/assemble-runtime.mjs"), "utf8"),
+    "// historical assemble-runtime\n",
+  );
+  const injected = withBaselineAssembler(
+    automatedLayout,
+    extracted.files.map((entry) => entry.path),
+  );
+  assert.match(
+    injected,
+    /FROM build AS runtime-files\n# Controlled comparison: execute the baseline revision's own runtime assembler\.\nCOPY --from=baseline-assembler \/scripts\/assemble-runtime\.mjs \/app\/scripts\/assemble-runtime\.mjs\nCOPY --from=baseline-assembler \/scripts\/runtime-cli-graph\.mjs \/app\/scripts\/runtime-cli-graph\.mjs\n/,
+  );
+  assert.equal(withBaselineAssembler(automatedLayout, []), automatedLayout);
+  assert.throws(
+    () => withBaselineAssembler(automatedLayout, ["scripts/other.mjs"]),
+    /Unsupported baseline assembler override/,
+  );
+  // Older revision predating runtime-cli-graph.mjs materializes only assemble-runtime.mjs.
+  const legacyDir = path.join(dir, "legacy");
+  mkdirSync(legacyDir);
+  const onlyAssembler = extractBaselineAssembler(revision, legacyDir, (args) =>
+    args[0] === "ls-tree" ? "scripts/assemble-runtime.mjs\n" : "// legacy\n",
+  );
+  assert.deepEqual(
+    onlyAssembler.files.map((entry) => entry.path),
+    ["scripts/assemble-runtime.mjs"],
+  );
+  // Git retrieval errors propagate instead of silently falling back to candidate scripts.
+  assert.throws(
+    () =>
+      extractBaselineAssembler(revision, path.join(dir, "git-err"), (args) => {
+        if (args[0] === "ls-tree") return "scripts/assemble-runtime.mjs\n";
+        throw new Error("git show timeout");
+      }),
+    /git show timeout/,
+  );
+  // Revisions without historical assembler scripts return null/empty cleanly.
+  assert.deepEqual(
+    extractBaselineAssembler(revision, dir, () => ""),
+    { dir: null, files: [] },
+  );
+});
+
+test("storageCacheArgs accepts only validated lowercase ghcr.io buildcache refs or empty", () => {
+  assert.deepEqual(storageCacheArgs(undefined), []);
+  assert.deepEqual(storageCacheArgs(""), []);
+  assert.deepEqual(storageCacheArgs("   "), []);
+  assert.deepEqual(
+    storageCacheArgs("ghcr.io/dupeistaken/shbs-peer-tutoring-website:buildcache"),
+    [
+      "--cache-from",
+      "type=registry,ref=ghcr.io/dupeistaken/shbs-peer-tutoring-website:buildcache",
+    ],
+  );
+  for (const invalid of [
+    "ghcr.io/DupeisTaken/shbs-peer-tutoring-website:buildcache",
+    "ghcr.io/org/repo:latest",
+    "ghcr.io/org/repo:buildcache,mode=max",
+    "docker.io/org/repo:buildcache",
+    "type=gha",
+    "ghcr.io/org/a..b:buildcache",
+  ]) {
+    assert.throws(
+      () => storageCacheArgs(invalid),
+      /Invalid STORAGE_CACHE_REF/,
+      invalid,
+    );
+  }
+});
+
+test("runtimeImports preserves verbatimModuleSyntax semantics across type-only, mixed, side-effect, re-export, dynamic import and require", () => {
+  const result = runtimeImports(
+    `
+    import type { PureType } from "./elided-import";
+    import type DefaultType from "./elided-default";
+    import type * as NamespaceType from "./elided-ns";
+    import { type RetainedTypeOnlySpecifier } from "./retained-inline-type";
+    import { type MixedType, runtimeVal } from "./mixed-import";
+    import "./side-effect";
+    export type { PureExport } from "./elided-export";
+    export type * from "./elided-export-star";
+    export { type RetainedExportType } from "./retained-inline-export-type";
+    export { runtimeVal as forwarded } from "./re-export";
+    export * from "./re-export-star";
+    declare module "./ambient-module" {
+      export const x: number;
+    }
+    type LazyType = typeof import("./type-position-import");
+    export const dyn = () => import("./dynamic-import");
+    export const dynTpl = () => import(\`./dynamic-template\`);
+    export const req = () => require("./cjs-require");
+    export const objReq = (o: { require: (s: string) => unknown }) => o.require("./not-global-require");
+    export { runtimeVal };
+    `,
+    "fixture.ts",
+  );
+  assert.deepEqual(result.sort(), [
+    "./cjs-require",
+    "./dynamic-import",
+    "./dynamic-template",
+    "./mixed-import",
+    "./re-export",
+    "./re-export-star",
+    "./retained-inline-export-type",
+    "./retained-inline-type",
+    "./side-effect",
+  ]);
+});
+
+test("runtimeImports captures heritage extends and wrapped literal specifiers without leaking type-only edges", () => {
+  const result = runtimeImports(
+    `
+    class SyncSub extends require("./base-req").Base {}
+    async function makeAsyncSub() {
+      class AsyncSub extends (await import("./base-dyn")).Base {}
+      return AsyncSub;
+    }
+    const AnonSub = class extends require("./base-expr").Base<typeof import("./elided-heritage-type-arg")> {};
+    interface I extends Foo<typeof import("./elided-interface-extends")> {
+      x: typeof import("./elided-interface-prop");
+    }
+    declare class DeclaredSub extends require("./elided-declare-base").Base {}
+    class ImplOnly implements Bar<typeof import("./elided-implements-arg")> {}
+    export const partAsConst = () => import("./part-as-const" as const);
+    export const partSatisfies = () => import("./part-satisfies" satisfies string);
+    export const partSatisfiesTypeImport = () =>
+      import("./part-satisfies-safe" satisfies typeof import("./elided-satisfies-rhs"));
+    export const reqNonNull = () => require("./thing-non-null"!);
+    export const reqCalleeNonNull = () => require!("./callee-non-null");
+    export const reqCalleeAs = () => (require as NodeRequire)("./callee-as");
+    export const reqCalleeSatisfies = () => (require satisfies typeof require)("./callee-satisfies");
+    export const reqCalleeAngle = () => (<NodeRequire>require)("./callee-angle");
+    export const reqCalleeNested = () => (((require! as NodeRequire))("./callee-nested" as const));
+    export const objReqWrapped = (o: { require: (s: string) => unknown }) => (o.require as NodeRequire)("./not-global-require-wrapped");
+    export const parenWrapped = () => import((("./paren-const" as const)));
+    export const angleAssert = () => import(<const>"./angle-assert");
+    export { SyncSub, makeAsyncSub, AnonSub, ImplOnly };
+    `,
+    "heritage-and-wrapped.ts",
+  );
+  assert.deepEqual(result.sort(), [
+    "./angle-assert",
+    "./base-dyn",
+    "./base-expr",
+    "./base-req",
+    "./callee-angle",
+    "./callee-as",
+    "./callee-nested",
+    "./callee-non-null",
+    "./callee-satisfies",
+    "./paren-const",
+    "./part-as-const",
+    "./part-satisfies",
+    "./part-satisfies-safe",
+    "./thing-non-null",
+  ]);
+});
+
+test("runtimeImports matches ts.transpileModule output across the real operator graph", () => {
+  const repoRoot = path.resolve(import.meta.dirname, "..");
+  const graph = requiredOperatorGraph(repoRoot);
+  assert.ok(graph.files.size > 0);
+  assert.ok(graph.packages.has("tsx"));
+  const require = createRequire(import.meta.url);
+  const ts = require("typescript");
+  for (const file of graph.files) {
+    if (file.startsWith("generated/") || file.endsWith(".json")) continue;
+    const source = readFileSync(regularRuntimeSource(repoRoot, file), "utf8");
+    const direct = runtimeImports(source, file).sort();
+    const { outputText } = ts.transpileModule(source, {
+      fileName: file,
+      compilerOptions: {
+        module: ts.ModuleKind.ESNext,
+        target: ts.ScriptTarget.ES2022,
+        verbatimModuleSyntax: true,
+        jsx: ts.JsxEmit.Preserve,
+      },
+    });
+    const transpiled = runtimeImports(outputText, file.replace(/\.tsx?$/, ".mjs")).sort();
+    assert.deepEqual(
+      direct,
+      transpiled,
+      `AST runtimeImports must match ts.transpileModule for ${file}`,
+    );
+  }
 });

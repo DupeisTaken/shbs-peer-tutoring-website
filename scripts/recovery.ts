@@ -375,6 +375,7 @@ async function main() {
   const db = new PrismaClient({
     adapter: new PrismaPg({
       connectionString: utcDatabaseUrl(postgresClientUrl(sourceUrl)),
+      max: 2,
     }),
   });
   try {

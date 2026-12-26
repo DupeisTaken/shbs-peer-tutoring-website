@@ -207,6 +207,36 @@ describe("db PrismaClient singleton caching", () => {
     expect(getDbPoolMetrics()?.max).toBe(15);
   });
 
+  it("suppresses cold-start pool_pressure warnings while total < max and warns once saturated", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("SKIP_ENV_VALIDATION", "1");
+    vi.stubEnv("DATABASE_URL", ISOLATED_TEST_URL);
+    vi.stubEnv("DATABASE_POOL_MAX", "15");
+
+    const warnSpy = vi
+      .spyOn(console, "warn")
+      .mockImplementation(() => undefined);
+
+    await import("./db");
+    const pool = globalForPrisma.prismaPool!;
+    expect(pool).toBeDefined();
+
+    // Cold-start lazy ramp-up: total=1 < max=15 with 2 waiters must NOT emit pool_pressure.
+    vi.spyOn(pool, "totalCount", "get").mockReturnValue(1);
+    vi.spyOn(pool, "idleCount", "get").mockReturnValue(0);
+    vi.spyOn(pool, "waitingCount", "get").mockReturnValue(2);
+    pool.emit("acquire", {});
+    expect(warnSpy).not.toHaveBeenCalled();
+
+    // Saturated pool: total=15 === max=15 with waiters MUST emit pool_pressure.
+    vi.spyOn(pool, "totalCount", "get").mockReturnValue(15);
+    vi.spyOn(pool, "idleCount", "get").mockReturnValue(0);
+    vi.spyOn(pool, "waitingCount", "get").mockReturnValue(1);
+    pool.emit("acquire", {});
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+    expect(String(warnSpy.mock.calls[0]?.[0] ?? "")).toContain("pool_pressure");
+  });
+
   it("normalizes genuine cross-bundle Sql fragments without promoting plain JSON objects into raw SQL", async () => {
     const { scopedDatabase } = await import("./db-scope");
 

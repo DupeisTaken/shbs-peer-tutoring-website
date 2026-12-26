@@ -1,7 +1,10 @@
 import { trustedClientIp } from "~/server/auth/client-ip";
 import { db } from "~/server/db";
 import { rateLimit } from "~/server/rate-limit";
-import { withInFlightRequest } from "~/server/shutdown";
+import {
+  ShutdownAdmissionClosedError,
+  withInFlightRequest,
+} from "~/server/shutdown";
 import { parseSchoolHoursToken } from "~/server/school-hours-link";
 import {
   getSchoolHoursRecipientState,
@@ -46,6 +49,18 @@ function temporaryResponse(
       },
     },
   );
+}
+
+function requestLocale(request: Request): SchoolHoursReportLocale {
+  try {
+    return (
+      parseSchoolHoursReportLocale(
+        new URL(request.url).searchParams.get("lang"),
+      ) ?? "en"
+    );
+  } catch {
+    return "en";
+  }
 }
 
 export async function GET(
@@ -103,5 +118,10 @@ export async function GET(
     } catch {
       return temporaryResponse(503, locale);
     }
+  }).catch((error: unknown) => {
+    if (error instanceof ShutdownAdmissionClosedError) {
+      return temporaryResponse(503, requestLocale(request));
+    }
+    throw error;
   });
 }

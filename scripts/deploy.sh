@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Zero-downtime blue/green deployment helper for single-VPS Docker Compose.
 # Usage:
-#   bash scripts/deploy.sh <image-ref> [--allow-mutable] [--skip-backup] [--skip-storage-check]
+#   bash scripts/deploy.sh <image-ref> [--allow-mutable] [--allow-schema-ahead] [--skip-backup] [--skip-storage-check] [--skip-memory-check] [--storage-peak-gib <N>]
+#   bash scripts/deploy.sh --rollback [--force-across-migrations] [--skip-memory-check]
 set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -9,37 +10,91 @@ cd "$PROJECT_DIR"
 
 usage() {
   cat >&2 <<'EOF'
-Usage: bash scripts/deploy.sh <image-ref> [--allow-mutable] [--skip-backup] [--skip-storage-check] [--storage-peak-gib <N>]
+Usage:
+  bash scripts/deploy.sh <image-ref> [options]
+  bash scripts/deploy.sh --rollback [--force-across-migrations] [--skip-memory-check]
 
 Options:
-  --allow-mutable        Allow mutable image tags such as :latest (default: require @sha256:... or :sha-<hex>)
-  --skip-backup          Skip the pre-deploy backup when pending Prisma migrations are detected
-  --skip-storage-check   Skip scripts/check-storage-capacity.sh preflight
-  --storage-peak-gib <N> Peak GiB headroom budget passed to check-storage-capacity.sh (default: 4)
+  --allow-mutable             Allow mutable image tags such as :latest (default: require @sha256:... or :sha-<hex>)
+  --allow-schema-ahead        Allow deploying an image whose migration set is a verified clean prefix of the live DB
+  --rollback                  Roll back to the previous local image recorded in .caddy-state/release-state.env (no pull)
+  --force-across-migrations   Allow --rollback even when migrations were applied after the previous release
+  --skip-backup               Skip the pre-deploy backup when pending Prisma migrations are detected
+  --skip-storage-check        Skip scripts/check-storage-capacity.sh preflight
+  --skip-memory-check         Skip host physical MemAvailable headroom preflight
+  --storage-peak-gib <N>      Peak GiB headroom budget passed to check-storage-capacity.sh (default: 4)
 EOF
 }
 
+HAS_OPS_METRICS_TOKEN=0
+OPS_METRICS_TOKEN_ERROR_REASON=""
+
 # Safely load selected non-secret keys from .env without executing shell code.
+# Records only whether .env defines a non-empty literal OPS_METRICS_TOKEN (matching
+# what Docker Compose env_file: [.env] injects into containers); never exports its value.
 parse_env_file() {
-  local file="$1" line key raw value loaded_keys=" "
+  local file="$1" line key raw value trimmed_raw quote_style dd='$$' unescaped_check loaded_keys=" "
+  local sq="'"
+  local re_ansi_quoted='^[[:space:]]*\$'"${sq}"'(([^'"${sq}"'\]|\\.)*)'"${sq}"'[[:space:]]*(#.*)?$'
+  local re_single_quoted='^[[:space:]]*'"${sq}"'([^'"${sq}"']*)'"${sq}"'[[:space:]]*(#.*)?$'
+  local re_double_quoted='^[[:space:]]*"(([^"\]|\\.)*)"[[:space:]]*(#.*)?$'
+  local re_inline_comment='^(.*)[[:space:]]+#.*$'
   while IFS= read -r line || [[ -n "$line" ]]; do
     line="${line%$'\r'}"
     [[ "$line" =~ ^[[:space:]]*($|#) ]] && continue
-    if [[ "$line" =~ ^[[:space:]]*(export[[:space:]]+)?(BACKUP_DIR|DOMAIN|POSTGRES_DB|DEPLOY_[A-Z0-9_]+)=(.*)$ ]]; then
+    if [[ "$line" =~ ^[[:space:]]*(export[[:space:]]+)?(OPS_METRICS_TOKEN|BACKUP_DIR|DOMAIN|POSTGRES_DB|DEPLOY_[A-Z0-9_]+)=(.*)$ ]]; then
       key="${BASH_REMATCH[2]}"
       raw="${BASH_REMATCH[3]}"
-      if [[ "$raw" =~ ^\$\'(.*)\'[[:space:]]*$ ]]; then
+      quote_style="unquoted"
+      if [[ "$raw" =~ $re_ansi_quoted ]]; then
+        quote_style="ansi"
         value="${BASH_REMATCH[1]}"
         value="${value//\\n/$'\n'}"
         value="${value//\\r/$'\r'}"
         value="${value//\\\'/\'}"
         value="${value//\\\\/\\}"
-      elif [[ "$raw" =~ ^\'(.*)\'[[:space:]]*$ ]]; then
+      elif [[ "$raw" =~ $re_single_quoted ]]; then
+        quote_style="single"
         value="${BASH_REMATCH[1]}"
-      elif [[ "$raw" =~ ^\"(.*)\"[[:space:]]*$ ]]; then
+      elif [[ "$raw" =~ $re_double_quoted ]]; then
+        quote_style="double"
         value="${BASH_REMATCH[1]}"
       else
+        trimmed_raw="${raw#"${raw%%[![:space:]]*}"}"
+        if [[ "$trimmed_raw" == \"* || "$trimmed_raw" == \'* || "$trimmed_raw" == \$\'* ]]; then
+          if [[ "$key" == "OPS_METRICS_TOKEN" ]]; then
+            HAS_OPS_METRICS_TOKEN=0
+            OPS_METRICS_TOKEN_ERROR_REASON=""
+          fi
+          continue
+        fi
         value="$raw"
+        while [[ "$value" =~ $re_inline_comment ]]; do
+          value="${BASH_REMATCH[1]}"
+        done
+        value="${value#"${value%%[![:space:]]*}"}"
+        value="${value%"${value##*[![:space:]]}"}"
+      fi
+      if [[ "$key" == "OPS_METRICS_TOKEN" ]]; then
+        OPS_METRICS_TOKEN_ERROR_REASON=""
+        if [[ "$quote_style" != "single" ]]; then
+          # Docker Compose interpolates $VAR / ${...} in unquoted and double-quoted
+          # .env values (only $$ is an escaped literal $). Reject unescaped $ so
+          # unset/empty interpolations cannot bypass preflight and fail readiness
+          # after migrations have already run.
+          unescaped_check="${value//"$dd"/}"
+          if [[ "$unescaped_check" == *'$'* ]]; then
+            HAS_OPS_METRICS_TOKEN=0
+            OPS_METRICS_TOKEN_ERROR_REASON="do not use \$VAR/\${...} interpolation in .env for OPS_METRICS_TOKEN; set a literal token or wrap it in single quotes ('...')"
+            continue
+          fi
+        fi
+        if [[ -n "${value//[[:space:]]/}" ]]; then
+          HAS_OPS_METRICS_TOKEN=1
+        else
+          HAS_OPS_METRICS_TOKEN=0
+        fi
+        continue
       fi
       # Preserve explicit environment overrides passed by the caller while
       # retaining last-line-wins within .env.
@@ -60,8 +115,12 @@ fi
 
 IMAGE_REF=""
 ALLOW_MUTABLE=0
+ALLOW_SCHEMA_AHEAD=0
+ROLLBACK_MODE=0
+FORCE_ACROSS_MIGRATIONS=0
 SKIP_BACKUP=0
 SKIP_STORAGE_CHECK=0
+SKIP_MEMORY_CHECK=0
 STORAGE_PEAK_GIB="${DEPLOY_STORAGE_PEAK_GIB:-4}"
 
 while [[ $# -gt 0 ]]; do
@@ -70,12 +129,28 @@ while [[ $# -gt 0 ]]; do
       ALLOW_MUTABLE=1
       shift
       ;;
+    --allow-schema-ahead)
+      ALLOW_SCHEMA_AHEAD=1
+      shift
+      ;;
+    --rollback)
+      ROLLBACK_MODE=1
+      shift
+      ;;
+    --force-across-migrations)
+      FORCE_ACROSS_MIGRATIONS=1
+      shift
+      ;;
     --skip-backup)
       SKIP_BACKUP=1
       shift
       ;;
     --skip-storage-check)
       SKIP_STORAGE_CHECK=1
+      shift
+      ;;
+    --skip-memory-check)
+      SKIP_MEMORY_CHECK=1
       shift
       ;;
     --storage-peak-gib)
@@ -108,16 +183,32 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-if [[ -z "$IMAGE_REF" ]]; then
-  echo "[deploy] Missing required <image-ref> argument." >&2
-  usage
-  exit 64
+if (( ROLLBACK_MODE == 1 )); then
+  if [[ -n "$IMAGE_REF" ]]; then
+    echo "[deploy] --rollback does not accept a positional <image-ref> argument." >&2
+    usage
+    exit 64
+  fi
+else
+  if [[ -z "$IMAGE_REF" ]]; then
+    echo "[deploy] Missing required <image-ref> argument." >&2
+    usage
+    exit 64
+  fi
+  if [[ "$IMAGE_REF" =~ [[:space:][:cntrl:]] ]]; then
+    echo "[deploy] Image reference cannot contain whitespace or control characters." >&2
+    exit 64
+  fi
 fi
 
-if [[ "$IMAGE_REF" =~ [[:space:][:cntrl:]] ]]; then
-  echo "[deploy] Image reference cannot contain whitespace or control characters." >&2
-  exit 64
-fi
+require_uint() {
+  local name="$1" val="$2" min="$3" max="$4"
+  if [[ ! "$val" =~ ^[0-9]+$ ]] || (( 10#$val < min || 10#$val > max )); then
+    echo "[deploy] ${name} must be an integer between ${min} and ${max}." >&2
+    exit 64
+  fi
+  printf -v "$name" '%d' "$(( 10#$val ))"
+}
 
 # 1. Reject mutable image tags unless --allow-mutable is explicitly supplied.
 is_immutable_ref() {
@@ -131,7 +222,7 @@ is_immutable_ref() {
   return 1
 }
 
-if (( ALLOW_MUTABLE == 0 )); then
+if (( ROLLBACK_MODE == 0 && ALLOW_MUTABLE == 0 )); then
   if [[ "$IMAGE_REF" == *:latest ]] || ! is_immutable_ref "$IMAGE_REF"; then
     echo "[deploy] Refusing mutable image reference '${IMAGE_REF}'. Pin an @sha256:<digest> or :sha-<7+> tag, or pass --allow-mutable." >&2
     exit 1
@@ -145,12 +236,118 @@ DEPLOY_LOCK_HELD=0
 BACKUP_LOCK_HELD=0
 CADDY_STATE_DIR="$PROJECT_DIR/.caddy-state"
 UPSTREAM_CADDY="$CADDY_STATE_DIR/upstream.caddy"
+RELEASE_STATE_FILE="$CADDY_STATE_DIR/release-state.env"
 COMPOSE_ARGS=(-f "$PROJECT_DIR/docker-compose.yml" -f "$PROJECT_DIR/docker-compose.bluegreen.yml")
 DEPLOY_HEALTH_TIMEOUT="${DEPLOY_HEALTH_TIMEOUT:-60}"
-DEPLOY_HEALTH_INTERVAL="${DEPLOY_HEALTH_INTERVAL:-2}"
+DEPLOY_HEALTH_INTERVAL="${DEPLOY_HEALTH_INTERVAL:-1}"
 DEPLOY_VERIFY_RETRIES="${DEPLOY_VERIFY_RETRIES:-3}"
 DEPLOY_VERIFY_INTERVAL="${DEPLOY_VERIFY_INTERVAL:-1}"
+DEPLOY_DRAIN_DELAY="${DEPLOY_DRAIN_DELAY:-3}"
+DEPLOY_MIN_AVAIL_RAM_MIB="${DEPLOY_MIN_AVAIL_RAM_MIB:-256}"
+DEPLOY_MEMINFO_FILE="${DEPLOY_MEMINFO_FILE:-/proc/meminfo}"
 DEPLOY_STORAGE_CHECK_DIR="${DEPLOY_STORAGE_CHECK_DIR:-$PROJECT_DIR}"
+DEPLOY_MIGRATE_LOCK_TIMEOUT_MS="${DEPLOY_MIGRATE_LOCK_TIMEOUT_MS:-2000}"
+DEPLOY_MIGRATE_STATEMENT_TIMEOUT_MS="${DEPLOY_MIGRATE_STATEMENT_TIMEOUT_MS:-60000}"
+DEPLOY_MIGRATE_IDLE_TX_TIMEOUT_MS="${DEPLOY_MIGRATE_IDLE_TX_TIMEOUT_MS:-30000}"
+DEPLOY_MIGRATE_ADVISORY_RETRIES="${DEPLOY_MIGRATE_ADVISORY_RETRIES:-3}"
+DEPLOY_MIGRATE_RETRY_DELAY="${DEPLOY_MIGRATE_RETRY_DELAY:-2}"
+DEPLOY_ALLOW_BLANK_METRICS_TOKEN="${DEPLOY_ALLOW_BLANK_METRICS_TOKEN:-0}"
+
+require_uint STORAGE_PEAK_GIB "$STORAGE_PEAK_GIB" 1 1048576
+require_uint DEPLOY_HEALTH_TIMEOUT "$DEPLOY_HEALTH_TIMEOUT" 1 600
+require_uint DEPLOY_HEALTH_INTERVAL "$DEPLOY_HEALTH_INTERVAL" 0 30
+require_uint DEPLOY_VERIFY_RETRIES "$DEPLOY_VERIFY_RETRIES" 1 20
+require_uint DEPLOY_VERIFY_INTERVAL "$DEPLOY_VERIFY_INTERVAL" 0 30
+require_uint DEPLOY_DRAIN_DELAY "$DEPLOY_DRAIN_DELAY" 0 60
+require_uint DEPLOY_MIN_AVAIL_RAM_MIB "$DEPLOY_MIN_AVAIL_RAM_MIB" 0 65536
+require_uint DEPLOY_MIGRATE_LOCK_TIMEOUT_MS "$DEPLOY_MIGRATE_LOCK_TIMEOUT_MS" 100 60000
+require_uint DEPLOY_MIGRATE_STATEMENT_TIMEOUT_MS "$DEPLOY_MIGRATE_STATEMENT_TIMEOUT_MS" 1000 3600000
+require_uint DEPLOY_MIGRATE_IDLE_TX_TIMEOUT_MS "$DEPLOY_MIGRATE_IDLE_TX_TIMEOUT_MS" 1000 300000
+require_uint DEPLOY_MIGRATE_ADVISORY_RETRIES "$DEPLOY_MIGRATE_ADVISORY_RETRIES" 1 5
+require_uint DEPLOY_MIGRATE_RETRY_DELAY "$DEPLOY_MIGRATE_RETRY_DELAY" 0 30
+
+# Require a nonblank OPS_METRICS_TOKEN in production unless explicitly opted out:
+# Next.js 16 standalone populates x-forwarded-for on loopback sockets, causing
+# /api/internal/status to return 404 when OPS_METRICS_TOKEN is empty.
+if (( HAS_OPS_METRICS_TOKEN == 0 )) && [[ "$DEPLOY_ALLOW_BLANK_METRICS_TOKEN" != "1" ]]; then
+  if [[ -n "$OPS_METRICS_TOKEN_ERROR_REASON" ]]; then
+    echo "[deploy] OPS_METRICS_TOKEN in .env is invalid: ${OPS_METRICS_TOKEN_ERROR_REASON} (generate with: openssl rand -hex 32)." >&2
+  else
+    echo "[deploy] OPS_METRICS_TOKEN must be configured in .env for production readiness verification (generate with: openssl rand -hex 32)." >&2
+  fi
+  exit 1
+fi
+
+BOOT_ID="unknown"
+if [[ -r /proc/sys/kernel/random/boot_id ]]; then
+  IFS= read -r BOOT_ID < /proc/sys/kernel/random/boot_id || BOOT_ID="unknown"
+  BOOT_ID="${BOOT_ID%$'\r'}"
+fi
+START_EPOCH="$(date +%s 2>/dev/null || printf '0')"
+PROC_START_TICKS="unknown"
+if [[ -r "/proc/$$/stat" ]]; then
+  stat_line=""
+  IFS= read -r stat_line < "/proc/$$/stat" || stat_line=""
+  # Field 22 in /proc/<pid>/stat is process start time in clock ticks (after closing ')' of comm).
+  if [[ "$stat_line" == *") "* ]]; then
+    stat_rest="${stat_line##*) }"
+    read -r -a stat_fields <<< "$stat_rest"
+    if [[ "${#stat_fields[@]}" -ge 20 && "${stat_fields[19]}" =~ ^[0-9]+$ ]]; then
+      PROC_START_TICKS="${stat_fields[19]}"
+    fi
+  fi
+fi
+
+fsync_paths() {
+  if ! command -v sync >/dev/null 2>&1; then
+    echo "[deploy] Required 'sync' utility not found; refusing to proceed without durability flush." >&2
+    return 1
+  fi
+  if ! sync -- "$@" 2>/dev/null; then
+    echo "[deploy] Durability flush (sync) failed for: $*" >&2
+    return 1
+  fi
+  return 0
+}
+
+compute_file_sha256() {
+  local target="$1" out=""
+  if command -v sha256sum >/dev/null 2>&1; then
+    out="$(sha256sum -- "$target" 2>/dev/null || true)"
+    out="${out%%[[:space:]]*}"
+  elif command -v shasum >/dev/null 2>&1; then
+    out="$(shasum -a 256 -- "$target" 2>/dev/null || true)"
+    out="${out%%[[:space:]]*}"
+  else
+    return 1
+  fi
+  out="${out%$'\r'}"
+  if [[ "$out" =~ ^[0-9a-f]{64}$ ]]; then
+    printf '%s' "$out"
+    return 0
+  fi
+  return 1
+}
+
+write_deploy_lock_owner() {
+  local stage="$1"
+  if (( DEPLOY_LOCK_HELD == 1 )); then
+    local tmp="$DEPLOY_LOCK_DIR/owner.tmp.$$"
+    printf 'owner=deploy pid=%s boot_id=%s start_ticks=%s started_epoch=%s stage=%s image=%s\n' \
+      "$$" "$BOOT_ID" "$PROC_START_TICKS" "$START_EPOCH" "$stage" "${IMAGE_REF:-rollback}" > "$tmp" 2>/dev/null || return 0
+    mv -f -- "$tmp" "$DEPLOY_LOCK_DIR/owner" 2>/dev/null || rm -f -- "$tmp" 2>/dev/null || true
+  fi
+}
+
+read_sanitized_lock_owner() {
+  local owner_file="$1" raw=""
+  if [[ -f "$owner_file" && ! -L "$owner_file" && -r "$owner_file" ]]; then
+    IFS= read -r raw < "$owner_file" || raw=""
+    raw="${raw%$'\r'}"
+    raw="${raw//[^a-zA-Z0-9_.:\/=@ -]/}"
+    printf '%s' "${raw:0:200}"
+  fi
+}
 
 release_backup_lock() {
   if (( BACKUP_LOCK_HELD == 1 )); then
@@ -162,7 +359,7 @@ release_backup_lock() {
 
 release_deploy_lock() {
   if (( DEPLOY_LOCK_HELD == 1 )); then
-    rm -f -- "$DEPLOY_LOCK_DIR/owner" || true
+    rm -f -- "$DEPLOY_LOCK_DIR/owner" "$DEPLOY_LOCK_DIR/owner.tmp.$$" || true
     rmdir -- "$DEPLOY_LOCK_DIR" || true
     DEPLOY_LOCK_HELD=0
   fi
@@ -189,19 +386,56 @@ else
   VERIFY_URL="http://127.0.0.1/api/trpc/health"
 fi
 
-# 2. Acquire atomic deploy mutex across slot selection, DDL migration, and cutover.
+# 2. Acquire atomic fail-closed deploy mutex across slot selection, DDL migration, and cutover.
 if ! (umask 077 && mkdir -m 700 -- "$DEPLOY_LOCK_DIR") 2>/dev/null; then
-  echo "[deploy] Active or uninspected deploy lock found at ${DEPLOY_LOCK_DIR}; refusing concurrent deploy." >&2
+  owner_summary="$(read_sanitized_lock_owner "$DEPLOY_LOCK_DIR/owner")"
+  if [[ -n "$owner_summary" ]]; then
+    echo "[deploy] Active or uninspected deploy lock found at ${DEPLOY_LOCK_DIR} (${owner_summary}); refusing concurrent deploy." >&2
+  else
+    echo "[deploy] Active or uninspected deploy lock found at ${DEPLOY_LOCK_DIR}; refusing concurrent deploy." >&2
+  fi
   exit 1
 fi
 DEPLOY_LOCK_HELD=1
-printf 'pid=%s image=%s\n' "$$" "$IMAGE_REF" > "$DEPLOY_LOCK_DIR/owner"
+write_deploy_lock_owner "preflight"
 
 # 2b. Check $BACKUP_DIR/.backup.lock mutex — never run DDL while a backup dump is in flight.
 if [[ -e "$LOCK_DIR" || -L "$LOCK_DIR" ]]; then
-  echo "[deploy] Active or uninspected backup lock found at ${LOCK_DIR}; refusing to deploy while backup is in flight." >&2
+  backup_owner="$(read_sanitized_lock_owner "$LOCK_DIR/owner")"
+  if [[ -n "$backup_owner" ]]; then
+    echo "[deploy] Active or uninspected backup lock found at ${LOCK_DIR} (${backup_owner}); refusing to deploy while backup is in flight." >&2
+  else
+    echo "[deploy] Active or uninspected backup lock found at ${LOCK_DIR}; refusing to deploy while backup is in flight." >&2
+  fi
   exit 1
 fi
+
+check_host_memory_headroom() {
+  local phase="$1"
+  if (( SKIP_MEMORY_CHECK == 1 || 10#$DEPLOY_MIN_AVAIL_RAM_MIB == 0 )); then
+    return 0
+  fi
+  if [[ ! -r "$DEPLOY_MEMINFO_FILE" ]]; then
+    return 0
+  fi
+  local line mem_avail_kib=""
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line%$'\r'}"
+    if [[ "$line" =~ ^MemAvailable:[[:space:]]+([0-9]+)[[:space:]]+kB ]]; then
+      mem_avail_kib="${BASH_REMATCH[1]}"
+      break
+    fi
+  done < "$DEPLOY_MEMINFO_FILE"
+  if [[ ! "$mem_avail_kib" =~ ^[0-9]+$ ]]; then
+    return 0
+  fi
+  local mem_avail_mib=$(( 10#$mem_avail_kib / 1024 ))
+  if (( mem_avail_mib < 10#$DEPLOY_MIN_AVAIL_RAM_MIB )); then
+    echo "[deploy] Insufficient physical RAM before ${phase}: MemAvailable=${mem_avail_mib} MiB < required ${DEPLOY_MIN_AVAIL_RAM_MIB} MiB (pass --skip-memory-check or adjust DEPLOY_MIN_AVAIL_RAM_MIB)." >&2
+    return 1
+  fi
+  return 0
+}
 
 resolve_existing_path() {
   local target="$1"
@@ -242,7 +476,7 @@ print_bluegreen_transition_instructions() {
     "[deploy]   2. Recreate Caddy with docker-compose.bluegreen.yml (brief one-time proxy restart):" \
     "[deploy]        docker compose -f docker-compose.yml -f docker-compose.bluegreen.yml up -d --no-deps --force-recreate caddy" \
     "[deploy]   3. Re-run:" \
-    "[deploy]        bash scripts/deploy.sh ${IMAGE_REF}"
+    "[deploy]        bash scripts/deploy.sh ${IMAGE_REF:-<image-ref>}"
 }
 
 verify_caddy_bluegreen_mounts() {
@@ -308,9 +542,22 @@ verify_caddy_bluegreen_mounts() {
   return 0
 }
 
+validate_state_file_path() {
+  local target="$1"
+  if [[ -L "$CADDY_STATE_DIR" ]] || { [[ -e "$CADDY_STATE_DIR" ]] && [[ ! -d "$CADDY_STATE_DIR" ]]; }; then
+    echo "[deploy] Refusing symlink or non-directory state directory at ${CADDY_STATE_DIR}." >&2
+    return 1
+  fi
+  if [[ -L "$target" || -d "$target" ]]; then
+    echo "[deploy] Refusing directory or symlink state file destination at ${target}." >&2
+    return 1
+  fi
+  return 0
+}
+
 read_upstream_caddy_slot() {
   local line
-  if [[ -f "$UPSTREAM_CADDY" && -r "$UPSTREAM_CADDY" ]]; then
+  if [[ -f "$UPSTREAM_CADDY" && ! -L "$UPSTREAM_CADDY" && -r "$UPSTREAM_CADDY" ]]; then
     while IFS= read -r line || [[ -n "$line" ]]; do
       line="${line%$'\r'}"
       [[ "$line" =~ ^[[:space:]]*($|#) ]] && continue
@@ -377,13 +624,86 @@ verify_caddy_live_alignment() {
       "[deploy] Refusing to deploy until on-disk upstream state and Caddy's live config agree (reconcile Caddy before re-running deploy.sh)." \
       "[deploy]   1. Inspect on-disk file: cat \"${UPSTREAM_CADDY}\"" \
       "[deploy]   2. Inspect live config:  docker compose -f docker-compose.yml -f docker-compose.bluegreen.yml exec -T caddy wget -qO- http://127.0.0.1:2019/config/apps/http" \
-      "[deploy]   3. Align ${UPSTREAM_CADDY} with the intended live slot and run caddy reload, then re-run bash scripts/deploy.sh ${IMAGE_REF}."
+      "[deploy]   3. Align ${UPSTREAM_CADDY} with the intended live slot and run caddy reload, then re-run bash scripts/deploy.sh ${IMAGE_REF:-<image-ref>}."
     return 1
   fi
   return 0
 }
 
-# 2c. Fail closed before pull/migrations if Caddy lacks blue/green mounts, has an unreachable admin API, or is in split-brain routing state.
+# Read allowlisted release-state ledger keys without executing shell code.
+LEDGER_CURRENT_SLOT=""
+LEDGER_CURRENT_IMAGE=""
+LEDGER_CURRENT_IMAGE_ID=""
+LEDGER_PREVIOUS_SLOT=""
+LEDGER_PREVIOUS_IMAGE=""
+LEDGER_PREVIOUS_IMAGE_ID=""
+LEDGER_LAST_DEPLOY_APPLIED_MIGRATIONS="0"
+LEDGER_LAST_DEPLOY_BACKUP_HOLD=""
+
+read_release_ledger() {
+  local line key val
+  [[ -f "$RELEASE_STATE_FILE" && ! -L "$RELEASE_STATE_FILE" && -r "$RELEASE_STATE_FILE" ]] || return 1
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line%$'\r'}"
+    [[ "$line" =~ ^[[:space:]]*($|#) ]] && continue
+    if [[ "$line" =~ ^(CURRENT_SLOT|CURRENT_IMAGE|CURRENT_IMAGE_ID|PREVIOUS_SLOT|PREVIOUS_IMAGE|PREVIOUS_IMAGE_ID|LAST_DEPLOY_APPLIED_MIGRATIONS|LAST_DEPLOY_BACKUP_HOLD)=(.*)$ ]]; then
+      key="${BASH_REMATCH[1]}"
+      val="${BASH_REMATCH[2]}"
+      case "$key" in
+        CURRENT_SLOT) LEDGER_CURRENT_SLOT="$val" ;;
+        CURRENT_IMAGE) LEDGER_CURRENT_IMAGE="$val" ;;
+        CURRENT_IMAGE_ID) LEDGER_CURRENT_IMAGE_ID="$val" ;;
+        PREVIOUS_SLOT) LEDGER_PREVIOUS_SLOT="$val" ;;
+        PREVIOUS_IMAGE) LEDGER_PREVIOUS_IMAGE="$val" ;;
+        PREVIOUS_IMAGE_ID) LEDGER_PREVIOUS_IMAGE_ID="$val" ;;
+        LAST_DEPLOY_APPLIED_MIGRATIONS) LEDGER_LAST_DEPLOY_APPLIED_MIGRATIONS="$val" ;;
+        LAST_DEPLOY_BACKUP_HOLD) LEDGER_LAST_DEPLOY_BACKUP_HOLD="$val" ;;
+      esac
+    fi
+  done < "$RELEASE_STATE_FILE"
+  return 0
+}
+
+write_release_ledger() {
+  local cur_slot="$1" cur_img="$2" cur_id="$3" prev_slot="$4" prev_img="$5" prev_id="$6" applied_mig="$7" hold_path="$8"
+  if ! validate_state_file_path "$RELEASE_STATE_FILE"; then
+    return 1
+  fi
+  mkdir -p -m 755 -- "$CADDY_STATE_DIR" || return 1
+  local tmp="${RELEASE_STATE_FILE}.tmp.$$"
+  local ts
+  ts="$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || printf '%s' "$START_EPOCH")"
+  if ! printf '%s\n' \
+    "CURRENT_SLOT=${cur_slot}" \
+    "CURRENT_IMAGE=${cur_img}" \
+    "CURRENT_IMAGE_ID=${cur_id}" \
+    "PREVIOUS_SLOT=${prev_slot}" \
+    "PREVIOUS_IMAGE=${prev_img}" \
+    "PREVIOUS_IMAGE_ID=${prev_id}" \
+    "LAST_DEPLOY_APPLIED_MIGRATIONS=${applied_mig}" \
+    "LAST_DEPLOY_BACKUP_HOLD=${hold_path}" \
+    "DEPLOYED_AT_UTC=${ts}" \
+    > "$tmp"
+  then
+    rm -f -- "$tmp" 2>/dev/null || true
+    return 1
+  fi
+  chmod 644 -- "$tmp" || { rm -f -- "$tmp" 2>/dev/null || true; return 1; }
+  if ! fsync_paths "$tmp"; then
+    rm -f -- "$tmp" 2>/dev/null || true
+    return 1
+  fi
+  mv -fT -- "$tmp" "$RELEASE_STATE_FILE" || { rm -f -- "$tmp" 2>/dev/null || true; return 1; }
+  if ! fsync_paths "$CADDY_STATE_DIR"; then
+    return 1
+  fi
+  return 0
+}
+
+# 2c. Fail closed before pull/migrations if state file destinations are directories/symlinks, or if Caddy lacks blue/green mounts, has an unreachable admin API, or is in split-brain routing state.
+if ! validate_state_file_path "$UPSTREAM_CADDY" || ! validate_state_file_path "$RELEASE_STATE_FILE"; then
+  exit 1
+fi
 if ! verify_caddy_bluegreen_mounts; then
   exit 1
 fi
@@ -391,17 +711,6 @@ if ! verify_caddy_live_alignment; then
   exit 1
 fi
 
-# 3. Storage capacity preflight.
-if (( SKIP_STORAGE_CHECK == 0 )); then
-  echo "[deploy] Checking storage capacity (${STORAGE_PEAK_GIB} GiB peak budget)..."
-  bash "$PROJECT_DIR/scripts/check-storage-capacity.sh" "$DEPLOY_STORAGE_CHECK_DIR" "$STORAGE_PEAK_GIB"
-fi
-
-# 4. Pull target image.
-echo "[deploy] Pulling image ${IMAGE_REF}..."
-docker pull -- "$IMAGE_REF"
-
-# 5. Inspect active slot (app-blue, app-green, or legacy single-slot app) and choose inactive target slot.
 detect_active_slot() {
   if [[ -n "$CADDY_LIVE_SLOT" ]]; then
     printf '%s' "$CADDY_LIVE_SLOT"
@@ -430,8 +739,6 @@ detect_active_slot() {
   elif (( has_blue == 1 )); then
     printf 'app-blue'
   else
-    # docker-compose.bluegreen.yml places legacy `app` under profiles: [legacy-single-slot],
-    # so query docker-compose.yml directly to detect a running single-slot `app` container.
     if (( has_legacy_app == 0 )); then
       local legacy_running
       legacy_running="$(docker compose -f "$PROJECT_DIR/docker-compose.yml" ps --status running --services 2>/dev/null || true)"
@@ -449,28 +756,68 @@ detect_active_slot() {
 }
 
 ACTIVE_SLOT="$(detect_active_slot)"
-if [[ "$ACTIVE_SLOT" == "app-blue" ]]; then
-  TARGET_SLOT="app-green"
-  PREVIOUS_SLOT="app-blue"
-elif [[ "$ACTIVE_SLOT" == "app-green" ]]; then
-  TARGET_SLOT="app-blue"
-  PREVIOUS_SLOT="app-green"
-elif [[ "$ACTIVE_SLOT" == "app" ]]; then
-  TARGET_SLOT="app-blue"
-  PREVIOUS_SLOT="app"
-else
-  TARGET_SLOT="app-blue"
-  PREVIOUS_SLOT=""
-fi
 
-export APP_IMAGE="$IMAGE_REF"
-if [[ "$TARGET_SLOT" == "app-blue" ]]; then
-  export APP_BLUE_IMAGE="$IMAGE_REF"
-else
-  export APP_GREEN_IMAGE="$IMAGE_REF"
-fi
+# Inspect image ID locally (returns empty if unavailable).
+inspect_local_image_id() {
+  local ref="$1" out=""
+  out="$(docker image inspect --format '{{.Id}}' -- "$ref" 2>/dev/null || true)"
+  out="${out%$'\r'}"
+  if [[ "$out" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+    printf '%s' "$out"
+  fi
+}
+
+resolve_single_running_slot_cid() {
+  local slot="$1" cid_raw="" line="" cid="" count=0
+  if [[ "$slot" == "app" ]]; then
+    cid_raw="$(docker compose -f "$PROJECT_DIR/docker-compose.yml" ps --status running -q app 2>/dev/null || true)"
+  elif [[ -n "$slot" ]]; then
+    cid_raw="$(docker compose "${COMPOSE_ARGS[@]}" ps --status running -q "$slot" 2>/dev/null || true)"
+  else
+    return 1
+  fi
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line%$'\r'}"
+    [[ -n "$line" ]] || continue
+    count=$(( count + 1 ))
+    if (( count > 1 )); then
+      return 1
+    fi
+    cid="$line"
+  done <<< "$cid_raw"
+  if (( count == 1 )); then
+    printf '%s' "$cid"
+    return 0
+  fi
+  return 1
+}
 
 inspect_slot_image_id() {
+  local slot="$1" cid="" img_id=""
+  cid="$(resolve_single_running_slot_cid "$slot")" || return 0
+  img_id="$(docker inspect --format '{{.Image}}' "$cid" 2>/dev/null || true)"
+  img_id="${img_id%$'\r'}"
+  if [[ "$img_id" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+    printf '%s' "$img_id"
+  fi
+}
+
+inspect_slot_image_ref() {
+  local slot="$1" cid="" img_ref=""
+  cid="$(resolve_single_running_slot_cid "$slot")" || return 0
+  img_ref="$(docker inspect --format '{{.Config.Image}}' "$cid" 2>/dev/null || true)"
+  img_ref="${img_ref%$'\r'}"
+  if [[ -n "$img_ref" && ! "$img_ref" =~ [[:space:][:cntrl:]] ]]; then
+    printf '%s' "$img_ref"
+  fi
+}
+
+ACTUAL_ACTIVE_IMAGE_ID=""
+if [[ -n "$ACTIVE_SLOT" ]]; then
+  ACTUAL_ACTIVE_IMAGE_ID="$(inspect_slot_image_id "$ACTIVE_SLOT")"
+fi
+
+inspect_any_slot_image_id() {
   local slot="$1" cid_raw="" line="" cid="" cid_count=0 img_id=""
   if [[ "$slot" == "app" ]]; then
     if ! cid_raw="$(docker compose -f "$PROJECT_DIR/docker-compose.yml" ps -a -q app 2>/dev/null)"; then
@@ -504,86 +851,728 @@ inspect_slot_image_id() {
   return 0
 }
 
+PREVIOUS_IMAGE_REF=""
+PREVIOUS_IMAGE_ID=""
+if (( ROLLBACK_MODE == 0 )) && [[ -n "$ACTIVE_SLOT" ]]; then
+  if [[ ! "$ACTUAL_ACTIVE_IMAGE_ID" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+    echo "[deploy] Failed to inspect unambiguous immutable image ID for active slot ${ACTIVE_SLOT}; aborting fail-closed." >&2
+    exit 1
+  fi
+  if read_release_ledger && \
+     [[ "$LEDGER_CURRENT_SLOT" == "$ACTIVE_SLOT" ]] && \
+     [[ -n "$ACTUAL_ACTIVE_IMAGE_ID" && "$LEDGER_CURRENT_IMAGE_ID" == "$ACTUAL_ACTIVE_IMAGE_ID" ]]; then
+    PREVIOUS_IMAGE_REF="$LEDGER_CURRENT_IMAGE"
+    PREVIOUS_IMAGE_ID="$ACTUAL_ACTIVE_IMAGE_ID"
+  else
+    PREVIOUS_IMAGE_ID="$ACTUAL_ACTIVE_IMAGE_ID"
+    PREVIOUS_IMAGE_REF="$ACTUAL_ACTIVE_IMAGE_ID"
+    actual_active_ref="$(inspect_slot_image_ref "$ACTIVE_SLOT")"
+    if [[ -n "$actual_active_ref" ]]; then
+      PREVIOUS_IMAGE_REF="$actual_active_ref"
+    fi
+  fi
+  if [[ -z "$PREVIOUS_IMAGE_REF" && -n "$PREVIOUS_IMAGE_ID" ]]; then
+    PREVIOUS_IMAGE_REF="$PREVIOUS_IMAGE_ID"
+  fi
+fi
+
+if (( ROLLBACK_MODE == 1 )); then
+  if ! read_release_ledger; then
+    echo "[deploy] Cannot --rollback: missing or unreadable release ledger at ${RELEASE_STATE_FILE}." >&2
+    exit 1
+  fi
+  if [[ -z "$CADDY_LIVE_SLOT" ]]; then
+    echo "[deploy] Cannot --rollback: Caddy live config has no recognized active app upstream (expected ${LEDGER_CURRENT_SLOT:-<unknown>}; refusing to infer active slot from disk)." >&2
+    exit 1
+  fi
+  if [[ -z "$LEDGER_CURRENT_SLOT" || "$CADDY_LIVE_SLOT" != "$LEDGER_CURRENT_SLOT" ]]; then
+    echo "[deploy] Cannot --rollback: release ledger CURRENT_SLOT (${LEDGER_CURRENT_SLOT:-<empty>}) disagrees with live Caddy slot (${CADDY_LIVE_SLOT})." >&2
+    exit 1
+  fi
+  if [[ ! "$ACTUAL_ACTIVE_IMAGE_ID" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+    echo "[deploy] Cannot --rollback: failed to inspect unambiguous immutable image ID of live active slot ${ACTIVE_SLOT}." >&2
+    exit 1
+  fi
+  if [[ ! "$LEDGER_CURRENT_IMAGE_ID" =~ ^sha256:[0-9a-f]{64}$ || "$LEDGER_CURRENT_IMAGE_ID" != "$ACTUAL_ACTIVE_IMAGE_ID" ]]; then
+    echo "[deploy] Cannot --rollback: release ledger CURRENT_IMAGE_ID (${LEDGER_CURRENT_IMAGE_ID:-<empty>}) disagrees with live ${ACTIVE_SLOT} image ID (${ACTUAL_ACTIVE_IMAGE_ID})." >&2
+    exit 1
+  fi
+  if [[ -z "$LEDGER_PREVIOUS_SLOT" ]]; then
+    echo "[deploy] Cannot --rollback: release ledger does not record a previous slot." >&2
+    exit 1
+  fi
+  if [[ "$LEDGER_PREVIOUS_SLOT" != "app-blue" && "$LEDGER_PREVIOUS_SLOT" != "app-green" && "$LEDGER_PREVIOUS_SLOT" != "app" ]]; then
+    echo "[deploy] Cannot --rollback: unsupported previous slot '${LEDGER_PREVIOUS_SLOT}'." >&2
+    exit 1
+  fi
+  if [[ "$LEDGER_PREVIOUS_SLOT" == "$ACTIVE_SLOT" ]]; then
+    echo "[deploy] Cannot --rollback: release ledger PREVIOUS_SLOT (${LEDGER_PREVIOUS_SLOT}) equals active slot (${ACTIVE_SLOT})." >&2
+    exit 1
+  fi
+  if [[ ! "$LEDGER_PREVIOUS_IMAGE_ID" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+    echo "[deploy] Cannot --rollback: release ledger does not record a valid immutable PREVIOUS_IMAGE_ID (${LEDGER_PREVIOUS_IMAGE_ID:-<empty>})." >&2
+    exit 1
+  fi
+  if [[ "$LEDGER_LAST_DEPLOY_APPLIED_MIGRATIONS" == "1" && "$FORCE_ACROSS_MIGRATIONS" == "0" ]]; then
+    echo "[deploy] Refusing --rollback: last deploy applied Prisma migrations. Inspect database compatibility or restore backup hold (${LEDGER_LAST_DEPLOY_BACKUP_HOLD:-<none>}), or pass --force-across-migrations." >&2
+    exit 1
+  fi
+  # Verify local immutable image exists (never pulls, builds, or falls back to mutable tags during rollback).
+  ROLLBACK_LOCAL_ID="$(inspect_local_image_id "$LEDGER_PREVIOUS_IMAGE_ID")"
+  if [[ "$ROLLBACK_LOCAL_ID" != "$LEDGER_PREVIOUS_IMAGE_ID" ]]; then
+    echo "[deploy] Cannot --rollback: previous local image ID ${LEDGER_PREVIOUS_IMAGE_ID} is no longer present locally." >&2
+    exit 1
+  fi
+  IMAGE_REF="${LEDGER_PREVIOUS_IMAGE:-$LEDGER_PREVIOUS_IMAGE_ID}"
+  TARGET_IMAGE_PIN="$LEDGER_PREVIOUS_IMAGE_ID"
+  TARGET_SLOT="$LEDGER_PREVIOUS_SLOT"
+  PREVIOUS_SLOT="$ACTIVE_SLOT"
+  PREVIOUS_IMAGE_REF="${LEDGER_CURRENT_IMAGE:-$ACTUAL_ACTIVE_IMAGE_ID}"
+  PREVIOUS_IMAGE_ID="$ACTUAL_ACTIVE_IMAGE_ID"
+  echo "[deploy] Rollback target: slot=${TARGET_SLOT}, image=${IMAGE_REF} (${TARGET_IMAGE_PIN}); active slot=${PREVIOUS_SLOT}."
+else
+  # 3. Storage capacity preflight.
+  if (( SKIP_STORAGE_CHECK == 0 )); then
+    echo "[deploy] Checking storage capacity (${STORAGE_PEAK_GIB} GiB peak budget)..."
+    bash "$PROJECT_DIR/scripts/check-storage-capacity.sh" "$DEPLOY_STORAGE_CHECK_DIR" "$STORAGE_PEAK_GIB"
+  fi
+
+  # 4. Pull target image and resolve its local immutable image ID.
+  write_deploy_lock_owner "pull"
+  echo "[deploy] Pulling image ${IMAGE_REF}..."
+  docker pull -- "$IMAGE_REF"
+  TARGET_IMAGE_PIN="$(inspect_local_image_id "$IMAGE_REF")"
+  if [[ -z "$TARGET_IMAGE_PIN" ]]; then
+    echo "[deploy] Failed to resolve local immutable image ID for '${IMAGE_REF}' after pull; aborting fail-closed." >&2
+    exit 1
+  fi
+
+  # 5. Choose inactive target slot.
+  if [[ "$ACTIVE_SLOT" == "app-blue" ]]; then
+    TARGET_SLOT="app-green"
+    PREVIOUS_SLOT="app-blue"
+  elif [[ "$ACTIVE_SLOT" == "app-green" ]]; then
+    TARGET_SLOT="app-blue"
+    PREVIOUS_SLOT="app-green"
+  elif [[ "$ACTIVE_SLOT" == "app" ]]; then
+    TARGET_SLOT="app-blue"
+    PREVIOUS_SLOT="app"
+  else
+    TARGET_SLOT="app-blue"
+    PREVIOUS_SLOT=""
+  fi
+  echo "[deploy] Active slot: ${ACTIVE_SLOT:-none}; target slot: ${TARGET_SLOT}."
+fi
+
+# Defense-in-depth invariant: target slot must never equal the currently active previous slot.
+if [[ -n "$PREVIOUS_SLOT" && "$TARGET_SLOT" == "$PREVIOUS_SLOT" ]]; then
+  echo "[deploy] Refusing to deploy into active slot (${TARGET_SLOT} == ${PREVIOUS_SLOT})." >&2
+  exit 1
+fi
+
+export APP_IMAGE="$TARGET_IMAGE_PIN"
+if [[ "$TARGET_SLOT" == "app-blue" ]]; then
+  export APP_BLUE_IMAGE="$TARGET_IMAGE_PIN"
+elif [[ "$TARGET_SLOT" == "app-green" ]]; then
+  export APP_GREEN_IMAGE="$TARGET_IMAGE_PIN"
+fi
+
 ROLLBACK_INSPECT_OK=1
 PREVIOUS_ROLLBACK_IMAGE_ID=""
 TARGET_PRE_DEPLOY_IMAGE_ID=""
 LEGACY_APP_IMAGE_ID=""
-if [[ -n "$PREVIOUS_SLOT" ]]; then
-  # When PREVIOUS_SLOT identifies an active upstream, require a non-empty,
-  # validated image ID so an empty/unexpected lookup can never allow pruning
-  # the rollback image or bypassing the same-image redeployment guard.
-  if ! PREVIOUS_ROLLBACK_IMAGE_ID="$(inspect_slot_image_id "$PREVIOUS_SLOT")" || [[ -z "$PREVIOUS_ROLLBACK_IMAGE_ID" ]]; then
+if (( ROLLBACK_MODE == 0 )); then
+  if [[ -n "$PREVIOUS_SLOT" ]]; then
+    # When PREVIOUS_SLOT identifies an active upstream, require a non-empty,
+    # validated image ID so an empty/unexpected lookup can never allow pruning
+    # the rollback image or bypassing the same-image redeployment guard.
+    if ! PREVIOUS_ROLLBACK_IMAGE_ID="$(inspect_any_slot_image_id "$PREVIOUS_SLOT")" || [[ -z "$PREVIOUS_ROLLBACK_IMAGE_ID" ]]; then
+      ROLLBACK_INSPECT_OK=0
+      PREVIOUS_ROLLBACK_IMAGE_ID=""
+    fi
+  fi
+  if ! TARGET_PRE_DEPLOY_IMAGE_ID="$(inspect_any_slot_image_id "$TARGET_SLOT")"; then
     ROLLBACK_INSPECT_OK=0
-    PREVIOUS_ROLLBACK_IMAGE_ID=""
+    TARGET_PRE_DEPLOY_IMAGE_ID=""
+  fi
+  if ! LEGACY_APP_IMAGE_ID="$(inspect_any_slot_image_id "app")"; then
+    ROLLBACK_INSPECT_OK=0
+    LEGACY_APP_IMAGE_ID=""
   fi
 fi
-if ! TARGET_PRE_DEPLOY_IMAGE_ID="$(inspect_slot_image_id "$TARGET_SLOT")"; then
-  ROLLBACK_INSPECT_OK=0
-  TARGET_PRE_DEPLOY_IMAGE_ID=""
-fi
-if ! LEGACY_APP_IMAGE_ID="$(inspect_slot_image_id "app")"; then
-  ROLLBACK_INSPECT_OK=0
-  LEGACY_APP_IMAGE_ID=""
-fi
 
-echo "[deploy] Active slot: ${ACTIVE_SLOT:-none}; target slot: ${TARGET_SLOT}."
+# Pure-Bash strict RFC 8259 JSON parser used for both migration-state verification
+# and public /api/trpc/health envelope validation (zero jq/node/python host deps).
+DJ_JSON_SRC=""
+DJ_JSON_LEN=0
+DJ_JSON_POS=0
+DJ_JSON_DEPTH=0
+DJ_JSON_MAX_DEPTH=16
+DJ_JSON_MAX_BYTES=65536
+DJ_JSON_TOK_TYPE=""
+DJ_JSON_TOK_VAL=""
+DJ_JSON_MODE=""
+DJ_JSON_SCHEMA_INVALID=0
+DJ_MIG_HAS_STATUS=0
+DJ_MIG_STATUS=""
+DJ_MIG_HAS_STATE_HASH=0
+DJ_MIG_STATE_HASH=""
+DJ_HEALTH_HAS_OK=0
+DJ_HEALTH_OK=""
+
+dj_skip_ws() {
+  local ch
+  while (( DJ_JSON_POS < DJ_JSON_LEN )); do
+    ch="${DJ_JSON_SRC:DJ_JSON_POS:1}"
+    if [[ "$ch" == " " || "$ch" == $'\t' || "$ch" == $'\r' || "$ch" == $'\n' ]]; then
+      DJ_JSON_POS=$(( DJ_JSON_POS + 1 ))
+    else
+      break
+    fi
+  done
+}
+
+dj_is_delim() {
+  local ch="$1"
+  [[ -z "$ch" || "$ch" == " " || "$ch" == $'\t' || "$ch" == $'\r' || "$ch" == $'\n' || "$ch" == "," || "$ch" == "]" || "$ch" == "}" ]]
+}
+
+dj_parse_string() {
+  local out="" ch esc hex code oct dec chunk
+  local chunk_re='^([^[:cntrl:]\\"]+)'
+  if (( DJ_JSON_POS >= DJ_JSON_LEN )) || [[ "${DJ_JSON_SRC:DJ_JSON_POS:1}" != '"' ]]; then
+    return 1
+  fi
+  DJ_JSON_POS=$(( DJ_JSON_POS + 1 ))
+
+  while (( DJ_JSON_POS < DJ_JSON_LEN )); do
+    if [[ "${DJ_JSON_SRC:DJ_JSON_POS}" =~ $chunk_re ]]; then
+      chunk="${BASH_REMATCH[1]}"
+      out="${out}${chunk}"
+      DJ_JSON_POS=$(( DJ_JSON_POS + ${#chunk} ))
+      if (( DJ_JSON_POS >= DJ_JSON_LEN )); then
+        return 1
+      fi
+    fi
+
+    ch="${DJ_JSON_SRC:DJ_JSON_POS:1}"
+    if [[ "$ch" == '"' ]]; then
+      DJ_JSON_POS=$(( DJ_JSON_POS + 1 ))
+      DJ_JSON_TOK_TYPE="string"
+      DJ_JSON_TOK_VAL="$out"
+      return 0
+    elif [[ "$ch" == '\' ]]; then
+      DJ_JSON_POS=$(( DJ_JSON_POS + 1 ))
+      if (( DJ_JSON_POS >= DJ_JSON_LEN )); then
+        return 1
+      fi
+      esc="${DJ_JSON_SRC:DJ_JSON_POS:1}"
+      DJ_JSON_POS=$(( DJ_JSON_POS + 1 ))
+      case "$esc" in
+        '"') out="${out}\"" ;;
+        '\') out="${out}\\" ;;
+        '/') out="${out}/" ;;
+        'b') out="${out}"$'\b' ;;
+        'f') out="${out}"$'\f' ;;
+        'n') out="${out}"$'\n' ;;
+        'r') out="${out}"$'\r' ;;
+        't') out="${out}"$'\t' ;;
+        'u')
+          if (( DJ_JSON_POS + 4 > DJ_JSON_LEN )); then
+            return 1
+          fi
+          hex="${DJ_JSON_SRC:DJ_JSON_POS:4}"
+          if [[ ! "$hex" =~ ^[0-9a-fA-F]{4}$ ]]; then
+            return 1
+          fi
+          DJ_JSON_POS=$(( DJ_JSON_POS + 4 ))
+          code=$(( 16#$hex ))
+          if (( code >= 32 && code <= 126 )); then
+            printf -v oct '%03o' "$code"
+            printf -v dec '%b' "\\0${oct}"
+            out="${out}${dec}"
+          else
+            out="${out}\\u${hex}"
+          fi
+          ;;
+        *)
+          return 1
+          ;;
+      esac
+    else
+      return 1
+    fi
+  done
+  return 1
+}
+
+dj_parse_number() {
+  local num next_ch
+  if [[ "${DJ_JSON_SRC:DJ_JSON_POS}" =~ ^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)? ]]; then
+    num="${BASH_REMATCH[0]}"
+    DJ_JSON_POS=$(( DJ_JSON_POS + ${#num} ))
+    if (( DJ_JSON_POS < DJ_JSON_LEN )); then
+      next_ch="${DJ_JSON_SRC:DJ_JSON_POS:1}"
+      dj_is_delim "$next_ch" || return 1
+    fi
+    DJ_JSON_TOK_TYPE="number"
+    DJ_JSON_TOK_VAL="$num"
+    return 0
+  fi
+  return 1
+}
+
+dj_parse_literal() {
+  local next_ch
+  if [[ "${DJ_JSON_SRC:DJ_JSON_POS:4}" == "true" ]]; then
+    DJ_JSON_POS=$(( DJ_JSON_POS + 4 ))
+    if (( DJ_JSON_POS < DJ_JSON_LEN )); then
+      next_ch="${DJ_JSON_SRC:DJ_JSON_POS:1}"
+      dj_is_delim "$next_ch" || return 1
+    fi
+    DJ_JSON_TOK_TYPE="boolean"
+    DJ_JSON_TOK_VAL="true"
+    return 0
+  elif [[ "${DJ_JSON_SRC:DJ_JSON_POS:5}" == "false" ]]; then
+    DJ_JSON_POS=$(( DJ_JSON_POS + 5 ))
+    if (( DJ_JSON_POS < DJ_JSON_LEN )); then
+      next_ch="${DJ_JSON_SRC:DJ_JSON_POS:1}"
+      dj_is_delim "$next_ch" || return 1
+    fi
+    DJ_JSON_TOK_TYPE="boolean"
+    DJ_JSON_TOK_VAL="false"
+    return 0
+  elif [[ "${DJ_JSON_SRC:DJ_JSON_POS:4}" == "null" ]]; then
+    DJ_JSON_POS=$(( DJ_JSON_POS + 4 ))
+    if (( DJ_JSON_POS < DJ_JSON_LEN )); then
+      next_ch="${DJ_JSON_SRC:DJ_JSON_POS:1}"
+      dj_is_delim "$next_ch" || return 1
+    fi
+    DJ_JSON_TOK_TYPE="null"
+    DJ_JSON_TOK_VAL="null"
+    return 0
+  fi
+  return 1
+}
+
+dj_parse_array() {
+  local ch
+  if (( DJ_JSON_POS >= DJ_JSON_LEN )) || [[ "${DJ_JSON_SRC:DJ_JSON_POS:1}" != "[" ]]; then
+    return 1
+  fi
+  DJ_JSON_POS=$(( DJ_JSON_POS + 1 ))
+  dj_skip_ws
+  if (( DJ_JSON_POS < DJ_JSON_LEN )) && [[ "${DJ_JSON_SRC:DJ_JSON_POS:1}" == "]" ]]; then
+    DJ_JSON_POS=$(( DJ_JSON_POS + 1 ))
+    DJ_JSON_TOK_TYPE="array"
+    DJ_JSON_TOK_VAL=""
+    return 0
+  fi
+
+  while true; do
+    dj_skip_ws
+    dj_parse_value "" || return 1
+    dj_skip_ws
+    if (( DJ_JSON_POS >= DJ_JSON_LEN )); then
+      return 1
+    fi
+    ch="${DJ_JSON_SRC:DJ_JSON_POS:1}"
+    if [[ "$ch" == "]" ]]; then
+      DJ_JSON_POS=$(( DJ_JSON_POS + 1 ))
+      DJ_JSON_TOK_TYPE="array"
+      DJ_JSON_TOK_VAL=""
+      return 0
+    elif [[ "$ch" == "," ]]; then
+      DJ_JSON_POS=$(( DJ_JSON_POS + 1 ))
+    else
+      return 1
+    fi
+  done
+}
+
+dj_parse_object() {
+  local path="$1"
+  local ch key child_path seen_keys=" "
+  if (( DJ_JSON_POS >= DJ_JSON_LEN )) || [[ "${DJ_JSON_SRC:DJ_JSON_POS:1}" != "{" ]]; then
+    return 1
+  fi
+  DJ_JSON_POS=$(( DJ_JSON_POS + 1 ))
+  dj_skip_ws
+  if (( DJ_JSON_POS < DJ_JSON_LEN )) && [[ "${DJ_JSON_SRC:DJ_JSON_POS:1}" == "}" ]]; then
+    DJ_JSON_POS=$(( DJ_JSON_POS + 1 ))
+    DJ_JSON_TOK_TYPE="object"
+    DJ_JSON_TOK_VAL=""
+    return 0
+  fi
+
+  while true; do
+    dj_skip_ws
+    dj_parse_string || return 1
+    key="$DJ_JSON_TOK_VAL"
+    dj_skip_ws
+    if (( DJ_JSON_POS >= DJ_JSON_LEN )) || [[ "${DJ_JSON_SRC:DJ_JSON_POS:1}" != ":" ]]; then
+      return 1
+    fi
+    DJ_JSON_POS=$(( DJ_JSON_POS + 1 ))
+    dj_skip_ws
+
+    child_path=""
+    if [[ "$DJ_JSON_MODE" == "migration" && "$path" == '$' ]]; then
+      if [[ "$key" == "status" || "$key" == "stateHash" ]]; then
+        if [[ "$seen_keys" == *" ${key} "* ]]; then
+          DJ_JSON_SCHEMA_INVALID=1
+        else
+          seen_keys="${seen_keys}${key} "
+        fi
+      fi
+    elif [[ "$DJ_JSON_MODE" == "health" ]]; then
+      case "$path" in
+        '$')
+          if [[ "$key" == "result" ]]; then
+            if [[ "$seen_keys" == *" result "* ]]; then
+              DJ_JSON_SCHEMA_INVALID=1
+            else
+              seen_keys="${seen_keys}result "
+              child_path='$.result'
+            fi
+          fi
+          ;;
+        '$.result')
+          if [[ "$key" == "data" ]]; then
+            if [[ "$seen_keys" == *" data "* ]]; then
+              DJ_JSON_SCHEMA_INVALID=1
+            else
+              seen_keys="${seen_keys}data "
+              child_path='$.result.data'
+            fi
+          fi
+          ;;
+        '$.result.data')
+          if [[ "$key" == "json" ]]; then
+            if [[ "$seen_keys" == *" json "* ]]; then
+              DJ_JSON_SCHEMA_INVALID=1
+            else
+              seen_keys="${seen_keys}json "
+              child_path='$.result.data.json'
+            fi
+          fi
+          ;;
+        '$.result.data.json')
+          if [[ "$key" == "ok" ]]; then
+            if [[ "$seen_keys" == *" ok "* ]]; then
+              DJ_JSON_SCHEMA_INVALID=1
+            else
+              seen_keys="${seen_keys}ok "
+            fi
+          fi
+          ;;
+      esac
+    fi
+
+    dj_parse_value "$child_path" || return 1
+
+    if [[ "$DJ_JSON_MODE" == "migration" && "$path" == '$' ]]; then
+      if [[ "$key" == "status" ]]; then
+        if [[ "$DJ_JSON_TOK_TYPE" != "string" ]]; then
+          DJ_JSON_SCHEMA_INVALID=1
+        else
+          DJ_MIG_HAS_STATUS=1
+          DJ_MIG_STATUS="$DJ_JSON_TOK_VAL"
+        fi
+      elif [[ "$key" == "stateHash" ]]; then
+        if [[ "$DJ_JSON_TOK_TYPE" == "string" ]]; then
+          DJ_MIG_HAS_STATE_HASH=1
+          DJ_MIG_STATE_HASH="$DJ_JSON_TOK_VAL"
+        elif [[ "$DJ_JSON_TOK_TYPE" == "null" ]]; then
+          DJ_MIG_HAS_STATE_HASH=1
+          DJ_MIG_STATE_HASH=""
+        else
+          DJ_JSON_SCHEMA_INVALID=1
+        fi
+      fi
+    elif [[ "$DJ_JSON_MODE" == "health" ]]; then
+      case "$path" in
+        '$')
+          if [[ "$key" == "result" && "$DJ_JSON_TOK_TYPE" != "object" ]]; then
+            DJ_JSON_SCHEMA_INVALID=1
+          fi
+          ;;
+        '$.result')
+          if [[ "$key" == "data" && "$DJ_JSON_TOK_TYPE" != "object" ]]; then
+            DJ_JSON_SCHEMA_INVALID=1
+          fi
+          ;;
+        '$.result.data')
+          if [[ "$key" == "json" && "$DJ_JSON_TOK_TYPE" != "object" ]]; then
+            DJ_JSON_SCHEMA_INVALID=1
+          fi
+          ;;
+        '$.result.data.json')
+          if [[ "$key" == "ok" ]]; then
+            if [[ "$DJ_JSON_TOK_TYPE" != "boolean" ]]; then
+              DJ_JSON_SCHEMA_INVALID=1
+            else
+              DJ_HEALTH_HAS_OK=1
+              DJ_HEALTH_OK="$DJ_JSON_TOK_VAL"
+            fi
+          fi
+          ;;
+      esac
+    fi
+
+    dj_skip_ws
+    if (( DJ_JSON_POS >= DJ_JSON_LEN )); then
+      return 1
+    fi
+    ch="${DJ_JSON_SRC:DJ_JSON_POS:1}"
+    if [[ "$ch" == "}" ]]; then
+      DJ_JSON_POS=$(( DJ_JSON_POS + 1 ))
+      DJ_JSON_TOK_TYPE="object"
+      DJ_JSON_TOK_VAL=""
+      return 0
+    elif [[ "$ch" == "," ]]; then
+      DJ_JSON_POS=$(( DJ_JSON_POS + 1 ))
+    else
+      return 1
+    fi
+  done
+}
+
+dj_parse_value() {
+  local path="$1"
+  local ch rc=0
+  DJ_JSON_DEPTH=$(( DJ_JSON_DEPTH + 1 ))
+  if (( DJ_JSON_DEPTH > DJ_JSON_MAX_DEPTH || DJ_JSON_POS >= DJ_JSON_LEN )); then
+    DJ_JSON_DEPTH=$(( DJ_JSON_DEPTH - 1 ))
+    return 1
+  fi
+  ch="${DJ_JSON_SRC:DJ_JSON_POS:1}"
+  case "$ch" in
+    "{") dj_parse_object "$path" || rc=1 ;;
+    "[") dj_parse_array || rc=1 ;;
+    '"') dj_parse_string || rc=1 ;;
+    t|f|n) dj_parse_literal || rc=1 ;;
+    -|0|1|2|3|4|5|6|7|8|9) dj_parse_number || rc=1 ;;
+    *) rc=1 ;;
+  esac
+  DJ_JSON_DEPTH=$(( DJ_JSON_DEPTH - 1 ))
+  return "$rc"
+}
+
+parse_strict_json_object() {
+  local LC_ALL=C
+  DJ_JSON_MODE="$1"
+  DJ_JSON_SRC="$2"
+  DJ_JSON_LEN=${#DJ_JSON_SRC}
+  DJ_JSON_POS=0
+  DJ_JSON_DEPTH=0
+  DJ_JSON_TOK_TYPE=""
+  DJ_JSON_TOK_VAL=""
+  DJ_JSON_SCHEMA_INVALID=0
+  DJ_MIG_HAS_STATUS=0
+  DJ_MIG_STATUS=""
+  DJ_MIG_HAS_STATE_HASH=0
+  DJ_MIG_STATE_HASH=""
+  DJ_HEALTH_HAS_OK=0
+  DJ_HEALTH_OK=""
+
+  if (( DJ_JSON_LEN == 0 || DJ_JSON_LEN > DJ_JSON_MAX_BYTES )); then
+    return 1
+  fi
+  dj_skip_ws
+  if (( DJ_JSON_POS >= DJ_JSON_LEN )) || [[ "${DJ_JSON_SRC:DJ_JSON_POS:1}" != "{" ]]; then
+    return 1
+  fi
+  if ! dj_parse_object '$'; then
+    return 1
+  fi
+  dj_skip_ws
+  if (( DJ_JSON_POS != DJ_JSON_LEN )) || (( DJ_JSON_SCHEMA_INVALID != 0 )); then
+    return 1
+  fi
+  return 0
+}
+
+# Helper: run zero-engine migration state checker (scripts/check-migration-state.mjs)
+# inside the candidate image via stdin (no Prisma CLI / jiti / Rust schema-engine startup).
+MIGRATION_STATE_STATUS=""
+MIGRATION_STATE_HASH=""
+MIGRATION_STATE_JSON=""
+
+run_migration_state_check() {
+  local checker_file="$PROJECT_DIR/scripts/check-migration-state.mjs"
+  local service_for_check="$TARGET_SLOT"
+  local -a check_compose=("${COMPOSE_ARGS[@]}")
+  if [[ "$TARGET_SLOT" == "app" ]]; then
+    check_compose=(-f "$PROJECT_DIR/docker-compose.yml")
+  fi
+  MIGRATION_STATE_STATUS=""
+  MIGRATION_STATE_HASH=""
+  MIGRATION_STATE_JSON=""
+
+  if [[ ! -f "$checker_file" ]]; then
+    echo "[deploy] Missing required migration state checker at ${checker_file}." >&2
+    return 1
+  fi
+
+  local out="" rc=0
+  out="$(
+    docker compose "${check_compose[@]}" run --rm -T --pull never --no-deps --entrypoint node \
+      -e SKIP_MIGRATIONS=1 \
+      "$service_for_check" --input-type=module - < "$checker_file"
+  )" || rc=$?
+
+  MIGRATION_STATE_JSON="$out"
+  if ! parse_strict_json_object "migration" "$out" || (( DJ_MIG_HAS_STATUS == 0 )) || [[ -z "$DJ_MIG_STATUS" ]]; then
+    echo "[deploy] Migration state checker returned malformed or incomplete JSON (exit ${rc}); aborting fail-closed." >&2
+    return 1
+  fi
+
+  MIGRATION_STATE_STATUS="$DJ_MIG_STATUS"
+  MIGRATION_STATE_HASH="$DJ_MIG_STATE_HASH"
+
+  # Strictly enforce exact (status, exit_code) and 64-hex stateHash contracts.
+  case "$MIGRATION_STATE_STATUS" in
+    UP_TO_DATE)
+      if (( rc != 0 )); then
+        echo "[deploy] Migration state checker returned UP_TO_DATE with contradictory exit code ${rc}; aborting fail-closed." >&2
+        return 1
+      fi
+      if [[ ! "$MIGRATION_STATE_HASH" =~ ^[0-9a-f]{64}$ ]]; then
+        echo "[deploy] Migration state checker omitted valid 64-hex stateHash for UP_TO_DATE; aborting fail-closed." >&2
+        return 1
+      fi
+      ;;
+    PENDING|BOOTSTRAP)
+      if (( rc != 10 )); then
+        echo "[deploy] Migration state checker returned ${MIGRATION_STATE_STATUS} with contradictory exit code ${rc} (expected 10); aborting fail-closed." >&2
+        return 1
+      fi
+      if [[ ! "$MIGRATION_STATE_HASH" =~ ^[0-9a-f]{64}$ ]]; then
+        echo "[deploy] Migration state checker omitted valid 64-hex stateHash for ${MIGRATION_STATE_STATUS}; aborting fail-closed." >&2
+        return 1
+      fi
+      ;;
+    SCHEMA_AHEAD)
+      if (( rc != 20 )); then
+        echo "[deploy] Migration state checker returned SCHEMA_AHEAD with contradictory exit code ${rc} (expected 20); aborting fail-closed." >&2
+        return 1
+      fi
+      if [[ ! "$MIGRATION_STATE_HASH" =~ ^[0-9a-f]{64}$ ]]; then
+        echo "[deploy] Migration state checker omitted valid 64-hex stateHash for SCHEMA_AHEAD; aborting fail-closed." >&2
+        return 1
+      fi
+      ;;
+    BLOCKED_INVALID_MIGRATION_DIR|BLOCKED_UNTRACKED_SCHEMA|BLOCKED_FAILED|BLOCKED_ANOMALOUS|BLOCKED_CHECKSUM|BLOCKED_DIVERGED|BLOCKED_ERROR)
+      if (( rc != 1 )); then
+        echo "[deploy] Migration state checker returned ${MIGRATION_STATE_STATUS} with contradictory exit code ${rc} (expected 1); aborting fail-closed." >&2
+        return 1
+      fi
+      ;;
+    *)
+      echo "[deploy] Migration state checker returned unrecognized status '${MIGRATION_STATE_STATUS}' (exit ${rc}); aborting fail-closed." >&2
+      return 1
+      ;;
+  esac
+  return 0
+}
+
+collect_sanitized_ddl_diagnostics() {
+  echo "[deploy] Collecting sanitized post-failure DB lock & invalid-index diagnostics..." >&2
+  docker compose "${COMPOSE_ARGS[@]}" exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -At -F "|" -c "
+    SELECT '\''invalid_index'\'', n.nspname, c.relname, i.indisunique
+    FROM pg_index i
+    JOIN pg_class c ON c.oid = i.indexrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE NOT i.indisvalid
+    ORDER BY 2, 3
+    LIMIT 20;
+    SELECT '\''lock_wait'\'', a.pid, COALESCE(a.state, '\''unknown'\''), COALESCE(a.wait_event_type, '\''none'\''), COALESCE(a.wait_event, '\''none'\''),
+           EXTRACT(EPOCH FROM (now() - COALESCE(a.xact_start, a.query_start, now())))::int,
+           array_to_string(pg_blocking_pids(a.pid), '\'','\'')
+    FROM pg_stat_activity a
+    WHERE a.datname = current_database() AND cardinality(pg_blocking_pids(a.pid)) > 0
+    ORDER BY 6 DESC
+    LIMIT 10;
+  "' >&2 2>/dev/null || true
+}
+
+APPLIED_MIGRATIONS_THIS_DEPLOY=0
+DEPLOY_BACKUP_HOLD_PATH=""
 
 # 6. Pre-cutover migration check, pre-deploy backup + .hold, and bounded-lock migrate deploy.
-echo "[deploy] Checking Prisma migration status against ${IMAGE_REF}..."
-MIGRATE_STATUS_RC=0
-MIGRATE_STATUS_OUT="$(
-  docker compose "${COMPOSE_ARGS[@]}" run --rm --no-deps --entrypoint "" \
-    -e SKIP_MIGRATIONS=1 \
-    "$TARGET_SLOT" node node_modules/prisma/build/index.js migrate status 2>&1
-)" || MIGRATE_STATUS_RC=$?
+write_deploy_lock_owner "migration-check"
+if ! check_host_memory_headroom "migration check"; then
+  exit 1
+fi
 
-if (( MIGRATE_STATUS_RC != 0 )); then
-  if [[ "$MIGRATE_STATUS_OUT" == *"have failed:"* || "$MIGRATE_STATUS_OUT" == *"not found locally"* ]]; then
-    printf '%s\n' "$MIGRATE_STATUS_OUT" >&2
-    echo "[deploy] Failed or diverged Prisma migration history detected; resolve manually before deploying." >&2
-    exit 1
-  fi
-  if [[ "$MIGRATE_STATUS_OUT" == *"have not yet been applied"* ]]; then
-    echo "[deploy] Pending Prisma migrations detected."
+echo "[deploy] Checking database migration state against ${IMAGE_REF}..."
+if ! run_migration_state_check; then
+  exit 1
+fi
+
+case "$MIGRATION_STATE_STATUS" in
+  UP_TO_DATE)
+    echo "[deploy] Database schema is up to date; no pending migrations."
+    ;;
+  SCHEMA_AHEAD)
+    if (( ROLLBACK_MODE == 1 && FORCE_ACROSS_MIGRATIONS == 1 )) || (( ROLLBACK_MODE == 0 && ALLOW_SCHEMA_AHEAD == 1 )); then
+      echo "[deploy] Database schema is ahead of ${IMAGE_REF}; continuing per explicit override (skipping DDL)."
+    else
+      echo "[deploy] Database schema is ahead of ${IMAGE_REF} (SCHEMA_AHEAD); refusing deploy without --allow-schema-ahead (or --force-across-migrations for --rollback)." >&2
+      printf '%s\n' "$MIGRATION_STATE_JSON" >&2
+      exit 1
+    fi
+    ;;
+  PENDING|BOOTSTRAP)
+    if (( ROLLBACK_MODE == 1 )); then
+      echo "[deploy] Refusing --rollback: candidate image has unapplied migrations (${MIGRATION_STATE_STATUS}); rollbacks never run DDL." >&2
+      exit 1
+    fi
+    echo "[deploy] Pending Prisma migrations detected (${MIGRATION_STATE_STATUS})."
+    PRE_BACKUP_STATE_HASH="$MIGRATION_STATE_HASH"
+
     if [[ -e "$LOCK_DIR" || -L "$LOCK_DIR" ]]; then
       echo "[deploy] Backup lock appeared at ${LOCK_DIR} before pre-deploy migration; aborting." >&2
       exit 1
     fi
 
+    PUBLISHED_ARCHIVE=""
+    PUBLISHED_SHA256=""
     if (( SKIP_BACKUP == 0 )); then
+      write_deploy_lock_owner "backup"
       echo "[deploy] Taking pre-deploy backup before applying migrations..."
       BACKUP_OUT="$(bash "$PROJECT_DIR/scripts/backup.sh")"
       printf '%s\n' "$BACKUP_OUT"
 
-      PUBLISHED_ARCHIVE=""
       while IFS= read -r line; do
         line="${line%$'\r'}"
         if [[ "$line" == "[backup] Published validated local backup: "* ]]; then
           candidate_archive="${line#"[backup] Published validated local backup: "}"
-          if [[ "$candidate_archive" =~ ^(.*)[[:space:]]\(sha256:[0-9a-f]{64}\)$ ]]; then
+          if [[ "$candidate_archive" =~ ^(.+)[[:space:]]\(sha256:([0-9a-f]{64})\)$ ]]; then
             PUBLISHED_ARCHIVE="${BASH_REMATCH[1]}"
+            PUBLISHED_SHA256="${BASH_REMATCH[2]}"
           else
-            PUBLISHED_ARCHIVE="$candidate_archive"
+            PUBLISHED_ARCHIVE=""
+            PUBLISHED_SHA256=""
           fi
         fi
       done <<< "$BACKUP_OUT"
 
-      if [[ -z "$PUBLISHED_ARCHIVE" || ! -f "$PUBLISHED_ARCHIVE" ]]; then
-        newest=""
-        for candidate in "$BACKUP_DIR"/*.sql.gz; do
-          [[ -f "$candidate" ]] || continue
-          if [[ -z "$newest" || "$candidate" -nt "$newest" ]]; then
-            newest="$candidate"
-          fi
-        done
-        PUBLISHED_ARCHIVE="$newest"
-      fi
-
-      if [[ -n "$PUBLISHED_ARCHIVE" && -f "$PUBLISHED_ARCHIVE" ]]; then
-        printf 'Pre-deploy migration hold for %s\n' "$IMAGE_REF" > "${PUBLISHED_ARCHIVE}.hold"
-        echo "[deploy] Placed recovery hold marker: ${PUBLISHED_ARCHIVE}.hold"
+      # Fail closed: require exact published archive path and 64-hex SHA-256 digest.
+      if [[ -n "$PUBLISHED_ARCHIVE" && -n "$PUBLISHED_SHA256" && -f "$PUBLISHED_ARCHIVE" && ! -L "$PUBLISHED_ARCHIVE" ]]; then
+        if ! printf 'Pre-deploy migration hold for %s\n' "$IMAGE_REF" > "${PUBLISHED_ARCHIVE}.hold"; then
+          echo "[deploy] Failed to write recovery hold marker ${PUBLISHED_ARCHIVE}.hold; aborting before DDL." >&2
+          exit 1
+        fi
+        if ! fsync_paths "${PUBLISHED_ARCHIVE}.hold" "$(dirname -- "$PUBLISHED_ARCHIVE")"; then
+          echo "[deploy] Failed to fsync recovery hold marker ${PUBLISHED_ARCHIVE}.hold; aborting before DDL." >&2
+          exit 1
+        fi
+        DEPLOY_BACKUP_HOLD_PATH="${PUBLISHED_ARCHIVE}.hold"
+        echo "[deploy] Placed recovery hold marker: ${DEPLOY_BACKUP_HOLD_PATH}"
       else
-        echo "[deploy] Pre-deploy backup did not produce a verifiable .sql.gz archive; aborting before DDL." >&2
+        echo "[deploy] Pre-deploy backup did not emit a verifiable published archive path and sha256 digest; aborting before DDL." >&2
         exit 1
       fi
     else
@@ -597,50 +1586,206 @@ if (( MIGRATE_STATUS_RC != 0 )); then
       exit 1
     fi
     BACKUP_LOCK_HELD=1
-    printf 'owner=deploy pid=%s image=%s\n' "$$" "$IMAGE_REF" > "$LOCK_DIR/owner"
+    printf 'owner=deploy pid=%s boot_id=%s started_epoch=%s image=%s\n' "$$" "$BOOT_ID" "$START_EPOCH" "$IMAGE_REF" > "$LOCK_DIR/owner"
 
-    echo "[deploy] Applying Prisma migrations in one-shot container (lock_timeout=5s, statement_timeout=60s)..."
-    if ! docker compose "${COMPOSE_ARGS[@]}" run --rm --no-deps --entrypoint "" \
-      -e SKIP_MIGRATIONS=1 \
-      -e "PRISMA_MIGRATE_PGOPTIONS=-c lock_timeout=5000 -c statement_timeout=60000" \
-      -e "PGOPTIONS=-c lock_timeout=5000 -c statement_timeout=60000" \
-      "$TARGET_SLOT" node node_modules/prisma/build/index.js migrate deploy
-    then
-      echo "[deploy] Migration failed before cutover; active slot (${PREVIOUS_SLOT:-none}) was not touched (0s downtime)." >&2
+    # Re-verify published backup archive, hold marker, and SHA-256 digest under .backup.lock before DDL.
+    if (( SKIP_BACKUP == 0 )); then
+      if [[ ! -f "$PUBLISHED_ARCHIVE" || -L "$PUBLISHED_ARCHIVE" || ! -f "$DEPLOY_BACKUP_HOLD_PATH" || -L "$DEPLOY_BACKUP_HOLD_PATH" ]]; then
+        echo "[deploy] Pre-deploy backup archive or hold marker disappeared before DDL; aborting." >&2
+        exit 1
+      fi
+      actual_backup_sha="$(compute_file_sha256 "$PUBLISHED_ARCHIVE" || true)"
+      if [[ -z "$actual_backup_sha" || "$actual_backup_sha" != "$PUBLISHED_SHA256" ]]; then
+        echo "[deploy] Pre-deploy backup archive SHA-256 mismatch under .backup.lock (expected=${PUBLISHED_SHA256}, actual=${actual_backup_sha:-<unavailable>}); aborting before DDL." >&2
+        exit 1
+      fi
+    fi
+
+    # Re-verify migration state under .backup.lock to catch out-of-band migrations during backup.
+    if ! run_migration_state_check; then
       exit 1
     fi
+    if [[ "$MIGRATION_STATE_STATUS" != "PENDING" && "$MIGRATION_STATE_STATUS" != "BOOTSTRAP" ]]; then
+      echo "[deploy] Migration state changed unexpectedly during backup (${MIGRATION_STATE_STATUS}); aborting before DDL." >&2
+      exit 1
+    fi
+    if [[ "$MIGRATION_STATE_HASH" != "$PRE_BACKUP_STATE_HASH" ]]; then
+      echo "[deploy] _prisma_migrations changed during pre-deploy backup; aborting before DDL." >&2
+      exit 1
+    fi
+
+    if ! check_host_memory_headroom "prisma migrate deploy"; then
+      exit 1
+    fi
+
+    write_deploy_lock_owner "migrate-deploy"
+    MIGRATE_PGOPTIONS="-c lock_timeout=${DEPLOY_MIGRATE_LOCK_TIMEOUT_MS} -c statement_timeout=${DEPLOY_MIGRATE_STATEMENT_TIMEOUT_MS} -c idle_in_transaction_session_timeout=${DEPLOY_MIGRATE_IDLE_TX_TIMEOUT_MS}"
+    echo "[deploy] Applying Prisma migrations in one-shot container (${MIGRATE_PGOPTIONS})..."
+
+    MIGRATE_OK=0
+    PRE_DDL_HASH="$MIGRATION_STATE_HASH"
+    for (( attempt = 1; attempt <= DEPLOY_MIGRATE_ADVISORY_RETRIES; attempt++ )); do
+      MIGRATE_OUT=""
+      MIGRATE_RC=0
+      MIGRATE_OUT="$(
+        docker compose "${COMPOSE_ARGS[@]}" run --rm --pull never --no-deps --entrypoint "" \
+          -e SKIP_MIGRATIONS=1 \
+          -e "PRISMA_MIGRATE_PGOPTIONS=${MIGRATE_PGOPTIONS}" \
+          -e "PRISMA_MIGRATE_APPLICATION_NAME=shbs-deploy-migrate" \
+          "$TARGET_SLOT" node node_modules/prisma/build/index.js migrate deploy 2>&1
+      )" || MIGRATE_RC=$?
+      printf '%s\n' "$MIGRATE_OUT"
+
+      if (( MIGRATE_RC == 0 )); then
+        MIGRATE_OK=1
+        break
+      fi
+
+      # Retry strictly on explicit Prisma pre-migration advisory lock contention (never bare P1002).
+      is_advisory_lock_err=0
+      if [[ "$MIGRATE_OUT" == *"pg_advisory_lock"* || "$MIGRATE_OUT" == *"advisory lock"* ]]; then
+        is_advisory_lock_err=1
+      fi
+
+      if (( is_advisory_lock_err == 1 && attempt < DEPLOY_MIGRATE_ADVISORY_RETRIES )); then
+        retry_wait=$(( DEPLOY_MIGRATE_RETRY_DELAY * attempt ))
+        echo "[deploy] Advisory lock contention on attempt ${attempt}/${DEPLOY_MIGRATE_ADVISORY_RETRIES}; waiting ${retry_wait}s before verifying _prisma_migrations and retrying..." >&2
+        if (( retry_wait > 0 )); then
+          sleep "$retry_wait"
+        fi
+        # Verify _prisma_migrations immediately BEFORE the next retry attempt (post-backoff).
+        if run_migration_state_check && \
+           [[ "$MIGRATION_STATE_STATUS" == "PENDING" || "$MIGRATION_STATE_STATUS" == "BOOTSTRAP" ]] && \
+           [[ "$MIGRATION_STATE_HASH" =~ ^[0-9a-f]{64}$ && "$MIGRATION_STATE_HASH" == "$PRE_DDL_HASH" ]]; then
+          continue
+        fi
+        echo "[deploy] _prisma_migrations changed or became non-retryable during advisory-lock backoff (status=${MIGRATION_STATE_STATUS:-<empty>}); aborting retry fail-closed." >&2
+      fi
+      break
+    done
+
+    if (( MIGRATE_OK == 0 )); then
+      echo "[deploy] Migration failed before cutover; active slot (${PREVIOUS_SLOT:-none}) was not switched." >&2
+      if [[ -n "$DEPLOY_BACKUP_HOLD_PATH" ]]; then
+        echo "[deploy] Pre-deploy backup hold preserved at: ${DEPLOY_BACKUP_HOLD_PATH}" >&2
+      fi
+      collect_sanitized_ddl_diagnostics
+      echo "[deploy] Inspect _prisma_migrations and catalog state before running prisma migrate resolve (--rolled-back or --applied)." >&2
+      exit 1
+    fi
+
+    # Verify post-DDL convergence before releasing backup lock or starting new slot.
+    if ! run_migration_state_check || [[ "$MIGRATION_STATE_STATUS" != "UP_TO_DATE" ]]; then
+      echo "[deploy] Post-DDL migration verification did not confirm UP_TO_DATE (got ${MIGRATION_STATE_STATUS:-<empty>}); aborting before cutover." >&2
+      exit 1
+    fi
+    APPLIED_MIGRATIONS_THIS_DEPLOY=1
     release_backup_lock
-  else
-    printf '%s\n' "$MIGRATE_STATUS_OUT" >&2
-    echo "[deploy] prisma migrate status failed without reporting pending migrations; aborting before cutover." >&2
+    ;;
+  BLOCKED_FAILED|BLOCKED_DIVERGED|BLOCKED_CHECKSUM|BLOCKED_ANOMALOUS|BLOCKED_UNTRACKED_SCHEMA|BLOCKED_INVALID_MIGRATION_DIR|BLOCKED_ERROR|*)
+    printf '%s\n' "$MIGRATION_STATE_JSON" >&2
+    echo "[deploy] Failed, checksum-mismatched, or diverged Prisma migration history detected (${MIGRATION_STATE_STATUS}); resolve manually before deploying." >&2
     exit 1
-  fi
-else
-  echo "[deploy] Database schema is up to date; no pending migrations."
+    ;;
+esac
+
+# 7. Start inactive target slot (SKIP_MIGRATIONS=1, --pull never) and poll readiness.
+if [[ -n "$PREVIOUS_SLOT" && "$TARGET_SLOT" == "$PREVIOUS_SLOT" ]]; then
+  echo "[deploy] Refusing to start target slot ${TARGET_SLOT}: matches active previous slot ${PREVIOUS_SLOT}." >&2
+  exit 1
 fi
 
-# 7. Start inactive target slot (SKIP_MIGRATIONS=1) and poll readiness.
+if ! check_host_memory_headroom "starting ${TARGET_SLOT}"; then
+  exit 1
+fi
+
+write_deploy_lock_owner "start-slot"
 echo "[deploy] Starting target slot ${TARGET_SLOT} (SKIP_MIGRATIONS=1)..."
-SKIP_MIGRATIONS=1 docker compose "${COMPOSE_ARGS[@]}" up -d --no-deps --force-recreate "$TARGET_SLOT"
+if [[ "$TARGET_SLOT" == "app" ]]; then
+  SKIP_MIGRATIONS=1 docker compose -f "$PROJECT_DIR/docker-compose.yml" up -d --pull never --no-deps --no-build --force-recreate app
+else
+  SKIP_MIGRATIONS=1 docker compose "${COMPOSE_ARGS[@]}" up -d --pull never --no-deps --no-build --force-recreate "$TARGET_SLOT"
+fi
+
+stop_slot() {
+  local slot="$1"
+  if [[ "$slot" == "app" ]]; then
+    docker compose -f "$PROJECT_DIR/docker-compose.yml" stop --timeout 20 app
+  else
+    docker compose "${COMPOSE_ARGS[@]}" stop --timeout 20 "$slot"
+  fi
+}
+
+check_slot_container_alive() {
+  local slot="$1" cid_raw="" cid="" extra_cid="" state_line=""
+  local -a c_args=("${COMPOSE_ARGS[@]}")
+  if [[ "$slot" == "app" ]]; then
+    c_args=(-f "$PROJECT_DIR/docker-compose.yml")
+  fi
+  cid_raw="$(docker compose "${c_args[@]}" ps --all -q "$slot" 2>/dev/null || true)"
+  cid_raw="${cid_raw//$'\r'/}"
+  {
+    IFS= read -r cid || true
+    IFS= read -r extra_cid || true
+  } <<< "$cid_raw"
+  if [[ -z "$cid" ]]; then
+    echo "[deploy] Target slot ${slot} container is missing (docker compose ps --all -q returned empty); aborting immediately." >&2
+    return 1
+  fi
+  if [[ -n "$extra_cid" ]]; then
+    echo "[deploy] Target slot ${slot} matched multiple containers; aborting immediately." >&2
+    return 1
+  fi
+  if ! state_line="$(docker inspect --format '{{.State.Running}} {{.State.Restarting}} {{.State.OOMKilled}} {{.State.ExitCode}} {{.RestartCount}}' "$cid" 2>/dev/null)"; then
+    echo "[deploy] Failed to inspect target slot ${slot} container (${cid}); aborting immediately." >&2
+    return 1
+  fi
+  state_line="${state_line%$'\r'}"
+  if [[ -z "$state_line" ]]; then
+    echo "[deploy] Empty container state returned for target slot ${slot} (${cid}); aborting immediately." >&2
+    return 1
+  fi
+  local is_running is_restarting is_oom exit_code restart_count
+  read -r is_running is_restarting is_oom exit_code restart_count <<< "$state_line"
+  if [[ "$is_oom" == "true" ]]; then
+    echo "[deploy] Target slot ${slot} was OOM-killed (exit=${exit_code}, restarts=${restart_count}); aborting immediately." >&2
+    return 1
+  fi
+  if [[ "$is_restarting" == "true" ]] || [[ "$is_running" == "false" ]] || [[ "$restart_count" =~ ^[1-9][0-9]*$ ]]; then
+    echo "[deploy] Target slot ${slot} exited or is crash-looping (running=${is_running}, restarting=${is_restarting}, exit=${exit_code}, restarts=${restart_count}); aborting immediately." >&2
+    return 1
+  fi
+  return 0
+}
 
 check_slot_health() {
   local slot="$1"
-  if ! docker compose "${COMPOSE_ARGS[@]}" exec -T "$slot" \
+  local -a c_args=("${COMPOSE_ARGS[@]}")
+  if [[ "$slot" == "app" ]]; then
+    c_args=(-f "$PROJECT_DIR/docker-compose.yml")
+  fi
+  # Phase A: lightweight proxy-safe BusyBox wget liveness check (0 V8 spawns during cold boot).
+  if ! docker compose "${c_args[@]}" exec -T "$slot" \
+    env -u http_proxy -u HTTP_PROXY -u all_proxy -u ALL_PROXY \
     wget -q -T 4 -O /dev/null http://127.0.0.1:3000/api/trpc/health >/dev/null 2>&1
   then
     return 1
   fi
-  # Read OPS_METRICS_TOKEN from inside the container environment (loaded via env_file)
-  # rather than passing secrets on host docker CLI argv. Gate cutover on slot readiness
-  # (ready === true and not shutting down), falling back to ok && !degraded for older payloads.
-  docker compose "${COMPOSE_ARGS[@]}" exec -T "$slot" \
-    node -e "const t = (process.env.OPS_METRICS_TOKEN || '').trim(); const h = t ? { Authorization: 'Bearer ' + t } : {}; fetch('http://127.0.0.1:3000/api/internal/status', { headers: h, signal: AbortSignal.timeout(10000) }).then(async (r) => { if (r.status !== 200) process.exit(1); const d = await r.json(); const ready = d && (typeof d.ready === 'boolean' ? d.ready === true : (d.ok === true && d.degraded !== true)); process.exit(ready && d.shuttingDown !== true ? 0 : 1); }).catch(() => process.exit(1))" >/dev/null 2>&1
+  # Phase B: single capped Node process validates /api/internal/status readiness (reading
+  # OPS_METRICS_TOKEN strictly inside container env — never on host argv) and warms /signin SSR
+  # by consuming its full response body.
+  docker compose "${c_args[@]}" exec -T "$slot" \
+    env NODE_OPTIONS=--max-old-space-size=64 \
+    node -e "const t = (process.env.OPS_METRICS_TOKEN || '').trim(); const h = t ? { Authorization: 'Bearer ' + t } : {}; (async () => { const r = await fetch('http://127.0.0.1:3000/api/internal/status', { headers: h, signal: AbortSignal.timeout(10000) }); if (r.status !== 200) process.exit(1); const d = await r.json(); const ready = d && (typeof d.ready === 'boolean' ? d.ready === true : (d.ok === true && d.degraded !== true)); if (!(ready && d.shuttingDown !== true)) process.exit(1); const w = await fetch('http://127.0.0.1:3000/signin', { redirect: 'manual', signal: AbortSignal.timeout(10000) }); await w.text(); if (w.status >= 500) process.exit(1); process.exit(0); })().catch(() => process.exit(1))" >/dev/null 2>&1
 }
 
 echo "[deploy] Polling ${TARGET_SLOT} health (timeout: ${DEPLOY_HEALTH_TIMEOUT}s)..."
 DEADLINE=$(( $(date +%s) + DEPLOY_HEALTH_TIMEOUT ))
 SLOT_READY=0
 while true; do
+  if ! check_slot_container_alive "$TARGET_SLOT"; then
+    break
+  fi
   if check_slot_health "$TARGET_SLOT"; then
     SLOT_READY=1
     break
@@ -653,25 +1798,19 @@ while true; do
   fi
 done
 
-stop_slot() {
-  local slot="$1"
-  if [[ "$slot" == "app" ]]; then
-    docker compose -f "$PROJECT_DIR/docker-compose.yml" stop --timeout 20 app
-  else
-    docker compose "${COMPOSE_ARGS[@]}" stop --timeout 20 "$slot"
-  fi
-}
-
 if (( SLOT_READY == 0 )); then
   echo "[deploy] Target slot ${TARGET_SLOT} did not become healthy within ${DEPLOY_HEALTH_TIMEOUT}s; stopping ${TARGET_SLOT} (active slot ${PREVIOUS_SLOT:-none} untouched)." >&2
   stop_slot "$TARGET_SLOT" >/dev/null 2>&1 || true
   exit 1
 fi
 
-# 8. Atomically persist ./.caddy-state/upstream.caddy, reload Caddy, verify Caddy's live
-# upstream and public health, and roll back safely without stopping a live backend on error.
+# 8. Atomically persist ./.caddy-state/upstream.caddy (with fsync), reload Caddy, verify
+# Caddy's live upstream and strict public health envelope, and roll back safely on error.
 write_upstream_caddy() {
   local slot="$1"
+  if ! validate_state_file_path "$UPSTREAM_CADDY"; then
+    return 1
+  fi
   mkdir -p -m 755 -- "$CADDY_STATE_DIR" || return 1
   local tmp="${UPSTREAM_CADDY}.tmp.$$"
   if ! printf 'reverse_proxy %s:3000 {\n\timport proxy_common\n}\n' "$slot" > "$tmp"; then
@@ -682,8 +1821,15 @@ write_upstream_caddy() {
     rm -f -- "$tmp" 2>/dev/null || true
     return 1
   fi
-  if ! mv -f -- "$tmp" "$UPSTREAM_CADDY"; then
+  if ! fsync_paths "$tmp"; then
     rm -f -- "$tmp" 2>/dev/null || true
+    return 1
+  fi
+  if ! mv -fT -- "$tmp" "$UPSTREAM_CADDY"; then
+    rm -f -- "$tmp" 2>/dev/null || true
+    return 1
+  fi
+  if ! fsync_paths "$CADDY_STATE_DIR"; then
     return 1
   fi
   return 0
@@ -714,16 +1860,37 @@ verify_caddy_upstream() {
 }
 
 verify_live_health() {
-  local attempt
+  local attempt raw http_code body
   for (( attempt = 1; attempt <= DEPLOY_VERIFY_RETRIES; attempt++ )); do
-    if curl -fsS --max-time 10 -- "$VERIFY_URL" >/dev/null 2>&1; then
-      return 0
+    raw=""
+    if raw="$(curl -sS --max-time 10 -w '\n%{http_code}' -- "$VERIFY_URL" 2>/dev/null)"; then
+      http_code="${raw##*$'\n'}"
+      http_code="${http_code%$'\r'}"
+      if [[ "$raw" == *$'\n'* ]]; then
+        body="${raw%$'\n'*}"
+      else
+        body=""
+      fi
+      # Require exact HTTP 200 (rejecting 3xx redirects) and strict RFC 8259 JSON
+      # validation matching result.data.json.ok === true (no truncated or nested false positives).
+      if [[ "$http_code" == "200" ]] && parse_strict_json_object "health" "$body" && \
+         (( DJ_HEALTH_HAS_OK == 1 )) && [[ "$DJ_HEALTH_OK" == "true" ]]; then
+        return 0
+      fi
     fi
     if (( attempt < DEPLOY_VERIFY_RETRIES )) && [[ "$DEPLOY_VERIFY_INTERVAL" != "0" ]]; then
       sleep "$DEPLOY_VERIFY_INTERVAL"
     fi
   done
   return 1
+}
+
+wait_drain_settle() {
+  local label="$1"
+  if (( 10#$DEPLOY_DRAIN_DELAY > 0 )); then
+    echo "[deploy] Waiting ${DEPLOY_DRAIN_DELAY}s drain settle before stopping ${label}..."
+    sleep "$DEPLOY_DRAIN_DELAY"
+  fi
 }
 
 report_uncertain_routing_state() {
@@ -744,6 +1911,7 @@ report_uncertain_routing_state() {
 
 rollback_cutover() {
   local failure_context="$1"
+  write_deploy_lock_owner "rollback"
   echo "[deploy] ${failure_context} Rolling back Caddy to ${PREVIOUS_SLOT:-none}." >&2
   if [[ -z "$PREVIOUS_SLOT" ]]; then
     stop_slot "$TARGET_SLOT" >/dev/null 2>&1 || true
@@ -770,19 +1938,22 @@ rollback_cutover() {
     exit 1
   fi
 
-  echo "[deploy] Rollback to ${PREVIOUS_SLOT}:3000 confirmed; stopping ${TARGET_SLOT} (--timeout 20)." >&2
+  echo "[deploy] Rollback to ${PREVIOUS_SLOT}:3000 confirmed; settling before stopping ${TARGET_SLOT} (--timeout 20)." >&2
+  wait_drain_settle "$TARGET_SLOT" >&2
   stop_slot "$TARGET_SLOT" >/dev/null 2>&1 || true
   exit 1
 }
 
+write_deploy_lock_owner "cutover"
 echo "[deploy] Cutting Caddy upstream over to ${TARGET_SLOT}:3000..."
 if ! write_upstream_caddy "$TARGET_SLOT"; then
-  echo "[deploy] Failed to write ${UPSTREAM_CADDY} for ${TARGET_SLOT}:3000!" >&2
+  echo "[deploy] Failed to durably write ${UPSTREAM_CADDY} for ${TARGET_SLOT}:3000!" >&2
   if [[ -n "$PREVIOUS_SLOT" ]]; then
-    if verify_caddy_upstream "$PREVIOUS_SLOT"; then
+    file_after_write_fail="$(read_upstream_caddy_slot)"
+    if [[ "$file_after_write_fail" == "$PREVIOUS_SLOT" ]] && verify_caddy_upstream "$PREVIOUS_SLOT"; then
       stop_slot "$TARGET_SLOT" >/dev/null 2>&1 || true
     else
-      report_uncertain_routing_state "failed to write ${UPSTREAM_CADDY} and could not confirm Caddy remains on ${PREVIOUS_SLOT}:3000"
+      report_uncertain_routing_state "failed to durably persist ${UPSTREAM_CADDY} (on-disk slot=${file_after_write_fail:-<empty>})"
     fi
   else
     stop_slot "$TARGET_SLOT" >/dev/null 2>&1 || true
@@ -804,8 +1975,31 @@ if ! verify_live_health; then
   rollback_cutover "Post-cutover health verification failed!"
 fi
 
-# 9. Gracefully stop the previous slot.
-if [[ -n "$PREVIOUS_SLOT" ]]; then
+# Persist release ledger for future --rollback before stopping previous slot.
+if ! write_release_ledger \
+  "$TARGET_SLOT" \
+  "$IMAGE_REF" \
+  "$TARGET_IMAGE_PIN" \
+  "$PREVIOUS_SLOT" \
+  "$PREVIOUS_IMAGE_REF" \
+  "$PREVIOUS_IMAGE_ID" \
+  "$APPLIED_MIGRATIONS_THIS_DEPLOY" \
+  "$DEPLOY_BACKUP_HOLD_PATH"
+then
+  printf '%s\n' >&2 \
+    "[deploy] ERROR: Cutover to ${TARGET_SLOT} succeeded and passed live health verification, but persisting release ledger ${RELEASE_STATE_FILE} failed." \
+    "[deploy] Keeping both ${PREVIOUS_SLOT:-none} and ${TARGET_SLOT} running so live traffic and manual rollback state remain safe." \
+    "[deploy] Reconciliation steps:" \
+    "[deploy]   1. Check filesystem health and free space for ${CADDY_STATE_DIR}." \
+    "[deploy]   2. Confirm Caddy is serving ${TARGET_SLOT}:3000 (cat \"${UPSTREAM_CADDY}\")." \
+    "[deploy]   3. Re-create ${RELEASE_STATE_FILE} with CURRENT_SLOT=${TARGET_SLOT}, CURRENT_IMAGE=${IMAGE_REF}, CURRENT_IMAGE_ID=${TARGET_IMAGE_PIN}, PREVIOUS_SLOT=${PREVIOUS_SLOT}, PREVIOUS_IMAGE=${PREVIOUS_IMAGE_REF}, PREVIOUS_IMAGE_ID=${PREVIOUS_IMAGE_ID}." \
+    "[deploy]   4. After reconciling the ledger, stop ${PREVIOUS_SLOT:-none} manually or run a subsequent deploy."
+  exit 1
+fi
+
+# 9. Settle in-flight SSR/keep-alive responses, then gracefully stop the previous slot.
+if [[ -n "$PREVIOUS_SLOT" && "$PREVIOUS_SLOT" != "$TARGET_SLOT" ]]; then
+  wait_drain_settle "$PREVIOUS_SLOT"
   echo "[deploy] Gracefully stopping previous slot ${PREVIOUS_SLOT} (--timeout 20)..."
   stop_slot "$PREVIOUS_SLOT"
 fi
@@ -844,6 +2038,9 @@ normalize_utc_rfc3339() {
 
 prune_old_repo_images() {
   local repo current_id current_created_raw current_created cids_raw cid img_id candidates_raw candidate_id candidate_created_raw candidate_created
+  if (( ROLLBACK_MODE == 1 )); then
+    return 0
+  fi
   if (( ROLLBACK_INSPECT_OK != 1 )); then
     echo "[deploy] Warning: pre-cutover rollback image inspection was incomplete or ambiguous; skipping old image cleanup." >&2
     return 0
@@ -855,7 +2052,7 @@ prune_old_repo_images() {
     return 0
   fi
 
-  if ! current_id="$(docker image inspect --format '{{.Id}}' -- "$IMAGE_REF" 2>/dev/null)"; then
+  if ! current_id="$(docker image inspect --format '{{.Id}}' -- "$TARGET_IMAGE_PIN" 2>/dev/null)"; then
     echo "[deploy] Warning: unable to inspect deployed image ID for '${IMAGE_REF}'; skipping old image cleanup." >&2
     return 0
   fi
@@ -873,7 +2070,8 @@ prune_old_repo_images() {
 
   # Same-image redeployment (e.g. .env/config refresh): keep the prior distinct
   # tested release intact instead of pruning when active and incoming IDs match.
-  if [[ -n "$PREVIOUS_ROLLBACK_IMAGE_ID" && "$current_id" == "$PREVIOUS_ROLLBACK_IMAGE_ID" ]]; then
+  if [[ -n "$PREVIOUS_ROLLBACK_IMAGE_ID" && "$current_id" == "$PREVIOUS_ROLLBACK_IMAGE_ID" ]] || \
+     [[ -n "$PREVIOUS_IMAGE_ID" && "$current_id" == "$PREVIOUS_IMAGE_ID" ]]; then
     echo "[deploy] Redeployed identical image ID; skipping old image cleanup to preserve previous distinct release."
     return 0
   fi
@@ -881,13 +2079,19 @@ prune_old_repo_images() {
   # Preserve current release, pre-cutover slot/legacy rollback image IDs, and
   # every image referenced by any running or stopped container on this host.
   local preserved=" ${current_id} "
-  if [[ -n "$PREVIOUS_ROLLBACK_IMAGE_ID" ]]; then
+  if [[ -n "$TARGET_IMAGE_PIN" && "$preserved" != *" ${TARGET_IMAGE_PIN} "* ]]; then
+    preserved="${preserved}${TARGET_IMAGE_PIN} "
+  fi
+  if [[ -n "$PREVIOUS_IMAGE_ID" && "$preserved" != *" ${PREVIOUS_IMAGE_ID} "* ]]; then
+    preserved="${preserved}${PREVIOUS_IMAGE_ID} "
+  fi
+  if [[ -n "$PREVIOUS_ROLLBACK_IMAGE_ID" && "$preserved" != *" ${PREVIOUS_ROLLBACK_IMAGE_ID} "* ]]; then
     preserved="${preserved}${PREVIOUS_ROLLBACK_IMAGE_ID} "
   fi
-  if [[ -n "$TARGET_PRE_DEPLOY_IMAGE_ID" ]]; then
+  if [[ -n "$TARGET_PRE_DEPLOY_IMAGE_ID" && "$preserved" != *" ${TARGET_PRE_DEPLOY_IMAGE_ID} "* ]]; then
     preserved="${preserved}${TARGET_PRE_DEPLOY_IMAGE_ID} "
   fi
-  if [[ -n "$LEGACY_APP_IMAGE_ID" ]]; then
+  if [[ -n "$LEGACY_APP_IMAGE_ID" && "$preserved" != *" ${LEGACY_APP_IMAGE_ID} "* ]]; then
     preserved="${preserved}${LEGACY_APP_IMAGE_ID} "
   fi
 

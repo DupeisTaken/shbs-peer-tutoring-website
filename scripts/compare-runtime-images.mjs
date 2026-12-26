@@ -69,62 +69,6 @@ export function pinBase(source, digest) {
 const NEXT_BUILD_LINE_RE =
   /^RUN (?:--mount=type=cache,\S+ )?(?:NODE_OPTIONS=--max-old-space-size=\d+ )?npm run build$/gm;
 const SHARED_NEXT_LINE = "COPY --from=shared-next /.next /app/.next";
-const ASSEMBLE_RUNTIME_LINE_RE =
-  /^RUN node scripts\/assemble-runtime\.mjs\b[^\n]*$/m;
-const BASELINE_RUNTIME_SCRIPT_CANDIDATES = [
-  "scripts/assemble-runtime.mjs",
-  "scripts/runtime-cli-graph.mjs",
-];
-
-export function withBaselineRuntimeScripts(source, scriptFiles) {
-  source = source.replaceAll("\r\n", "\n");
-  const invokesAssembler = ASSEMBLE_RUNTIME_LINE_RE.test(source);
-  if (!invokesAssembler) return source;
-  assert.ok(
-    Array.isArray(scriptFiles) &&
-      scriptFiles.includes("scripts/assemble-runtime.mjs"),
-    "Baseline Dockerfile invokes scripts/assemble-runtime.mjs; historical baseline assembler script must be supplied",
-  );
-  const copyLines = scriptFiles
-    .map((file) => `COPY --from=baseline-scripts /${file} /app/${file}`)
-    .join("\n");
-  return source.replace(ASSEMBLE_RUNTIME_LINE_RE, `${copyLines}\n$&`);
-}
-
-export function materializeBaselineRuntimeScripts({
-  revision,
-  baselineScriptsDir,
-  baselineDockerfile,
-  git = (args) => run("git", args),
-}) {
-  const listed = git([
-    "ls-tree",
-    "-r",
-    "--name-only",
-    revision,
-    "--",
-    ...BASELINE_RUNTIME_SCRIPT_CANDIDATES,
-  ])
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean);
-  const present = BASELINE_RUNTIME_SCRIPT_CANDIDATES.filter((rel) =>
-    listed.includes(rel),
-  );
-  if (ASSEMBLE_RUNTIME_LINE_RE.test(baselineDockerfile.replaceAll("\r\n", "\n"))) {
-    assert.ok(
-      present.includes("scripts/assemble-runtime.mjs"),
-      `Baseline revision ${revision} is missing scripts/assemble-runtime.mjs required by its Dockerfile`,
-    );
-  }
-  for (const rel of present) {
-    const content = git(["show", `${revision}:${rel}`]);
-    const target = path.join(baselineScriptsDir, rel);
-    mkdirSync(path.dirname(target), { recursive: true });
-    writeFileSync(target, content);
-  }
-  return present;
-}
 
 export function withExportNextStage(source) {
   source = source.replaceAll("\r\n", "\n");
@@ -173,6 +117,91 @@ export function withAppProbe(source) {
 
 const AUTOMATED_OPERATOR_ASSEMBLY =
   "RUN node scripts/assemble-runtime.mjs .next/standalone /runtime-production/node_modules /runtime-output --include-operator-cli /app";
+const LEGACY_CONSOLIDATED_ASSEMBLY_RE =
+  /^RUN node scripts\/assemble-runtime\.mjs \.next\/standalone \/runtime-production\/node_modules \/runtime-output --app-root \/app$/;
+const MOUNTED_CONSOLIDATED_ASSEMBLY_RE =
+  /^RUN --mount=type=bind,from=prod-deps,source=\/app\/node_modules,target=\/runtime-production\/node_modules node scripts\/assemble-runtime\.mjs \.next\/standalone \/runtime-production\/node_modules \/runtime-output --app-root \/app$/;
+const BASELINE_ASSEMBLER_FILES = [
+  "scripts/assemble-runtime.mjs",
+  "scripts/runtime-cli-graph.mjs",
+];
+const STORAGE_CACHE_REF_RE =
+  /^ghcr\.io\/[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?(?:\/[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?)+:buildcache$/;
+
+export function storageCacheArgs(rawRef = process.env.STORAGE_CACHE_REF) {
+  const trimmed = typeof rawRef === "string" ? rawRef.trim() : "";
+  if (!trimmed) return [];
+  assert.ok(
+    STORAGE_CACHE_REF_RE.test(trimmed) && !trimmed.includes(".."),
+    `Invalid STORAGE_CACHE_REF (expected lowercase ghcr.io/<repo>:buildcache): ${trimmed}`,
+  );
+  return ["--cache-from", `type=registry,ref=${trimmed}`];
+}
+
+export function withBaselineAssembler(source, files) {
+  source = source.replaceAll("\r\n", "\n");
+  if (!files || files.length === 0) return source;
+  for (const file of files) {
+    assert.ok(
+      BASELINE_ASSEMBLER_FILES.includes(file),
+      `Unsupported baseline assembler override file: ${file}`,
+    );
+  }
+  const stages = [...source.matchAll(/^FROM .+ AS runtime-files[ \t]*$/gm)];
+  assert.equal(stages.length, 1, "Expected one explicit runtime-files stage");
+  const insertAt = stages[0].index + stages[0][0].length;
+  const copies = files
+    .map(
+      (file) => `COPY --from=baseline-assembler /${file} /app/${file}`,
+    )
+    .join("\n");
+  return (
+    source.slice(0, insertAt) +
+    "\n# Controlled comparison: execute the baseline revision's own runtime assembler.\n" +
+    copies +
+    source.slice(insertAt)
+  );
+}
+
+export function extractBaselineAssembler(
+  revision,
+  destination,
+  git = (args) => run("git", args),
+) {
+  const listed = git([
+    "ls-tree",
+    "-r",
+    "--name-only",
+    revision,
+    "--",
+    ...BASELINE_ASSEMBLER_FILES,
+  ])
+    .trim()
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .sort();
+  if (listed.length === 0) {
+    return { dir: null, files: [] };
+  }
+  const dir = path.join(destination, "baseline-assembler");
+  const files = [];
+  for (const file of listed) {
+    assert.ok(
+      BASELINE_ASSEMBLER_FILES.includes(file),
+      `Unexpected baseline assembler file: ${file}`,
+    );
+    const content = git(["show", `${revision}:${file}`]);
+    const target = path.join(dir, ...file.split("/"));
+    mkdirSync(path.dirname(target), { recursive: true });
+    writeFileSync(target, content, "utf8");
+    files.push({
+      path: file,
+      sha256: createHash("sha256").update(content).digest("hex"),
+    });
+  }
+  return { dir, files };
+}
 
 // A historical Dockerfile can omit newly required operator files. Compare its
 // layout with the current explicit payload, without masking runtime differences
@@ -190,17 +219,33 @@ export function withCommonOperatorPayload(baseline, candidate, requiredFiles) {
     const end = start + next.index;
     assert.match(source.slice(end), /^COPY --from=runtime-files --chown=nextjs:nodejs \/runtime-output\/app \.\/\s*$/m,
       "Prepared operator payload must reach the final application layer");
+    const stageBody = source.slice(start, end);
     const files = new Set();
     let automatedAssembly = false;
-    const consolidatedPattern =
-      /^RUN node scripts\/assemble-runtime\.mjs \.next\/standalone \/runtime-production\/node_modules \/runtime-output --app-root \/app\s*$/m;
-    const isConsolidated = consolidatedPattern.test(source.slice(start, end));
-    for (const raw of source.slice(start, end).split("\n")) {
-      const line = raw.trim();
-      if (line === AUTOMATED_OPERATOR_ASSEMBLY) {
+    let isConsolidated = false;
+    for (const { collapsed } of collectRunInstructions(stageBody)) {
+      if (collapsed === AUTOMATED_OPERATOR_ASSEMBLY) {
         automatedAssembly = true;
         continue;
       }
+      if (
+        LEGACY_CONSOLIDATED_ASSEMBLY_RE.test(collapsed) ||
+        MOUNTED_CONSOLIDATED_ASSEMBLY_RE.test(collapsed)
+      ) {
+        isConsolidated = true;
+        continue;
+      }
+      if (
+        /--mount=/i.test(collapsed) &&
+        /\bassemble-runtime\.mjs\b/.test(collapsed)
+      ) {
+        assert.fail(
+          "Runtime assembly bind mount must be the exact read-only prod-deps mount",
+        );
+      }
+    }
+    for (const raw of stageBody.split("\n")) {
+      const line = raw.trim();
       if (!/^COPY\b/i.test(line)) continue;
       if (/^COPY --from=(?:runtime-deps|prod-deps) \/app\/node_modules \/runtime-production\/node_modules$/.test(line)) continue;
       const match = /^COPY --from=build \/app\/(\S+) \/runtime-output\/app\/(\S+)\s*$/.exec(line);
@@ -295,7 +340,6 @@ function collectRunInstructions(body) {
       offset = nextOffset;
       continue;
     }
-    const isRun = /^RUN\s+/i.test(trimmed);
     const spanStart = offset + (/^\s*/.exec(line)?.[0].length ?? 0);
     let spanEnd = lineEnd === -1 ? body.length : lineEnd;
     let curNext = nextOffset;
@@ -319,9 +363,9 @@ function collectRunInstructions(body) {
       pushLogical(contLine);
       curLine = contLine;
     }
-    if (isRun) {
+    const collapsed = logicalParts.join("").trim().replace(/\s+/g, " ");
+    if (/^RUN\s+/i.test(collapsed)) {
       const raw = body.slice(spanStart, spanEnd);
-      const collapsed = logicalParts.join("").trim().replace(/\s+/g, " ");
       instructions.push({ spanStart, spanEnd, raw, collapsed });
     }
     offset = curNext;
@@ -627,12 +671,15 @@ function compare(output) {
   const candidateDockerfile = readFileSync(path.join(root, "Dockerfile"), "utf8");
   const commonPayload = withCommonOperatorPayload(baselineDockerfile, candidateDockerfile, requiredOperatorFiles(root));
   const commonRuntimeOs = withCommonRuntimeOsUpgrades(commonPayload.source, candidateDockerfile);
+  const baselineAssembler = extractBaselineAssembler(revision, destination);
+  const cacheArgs = storageCacheArgs(process.env.STORAGE_CACHE_REF);
   const payloadNormalization = {
     scope: "Historical layout with current explicit operator source additions and matching runner OS security upgrades; not the historical released image. Final runtime file/configuration equality and storage gates remain mandatory.",
     baselineDockerfileRevision: revision,
     baselineDockerfileSha256: createHash("sha256").update(baselineDockerfile).digest("hex"),
     candidateDockerfileSha256: createHash("sha256").update(candidateDockerfile).digest("hex"),
     normalizedRuntimeOsUpgrade: commonRuntimeOs.normalizedRuntimeOsUpgrade,
+    baselineAssemblerFiles: baselineAssembler.files,
     addedFiles: commonPayload.addedFiles.map((file) => ({
       path: file,
       sha256: createHash("sha256").update(readFileSync(regularRuntimeSource(root, file))).digest("hex"),
@@ -642,15 +689,17 @@ function compare(output) {
   json(path.join(destination, "payload-normalization.json"), payloadNormalization);
   const original = pinBase(commonRuntimeOs.source, base.digest);
   const candidate = pinBase(candidateDockerfile, base.digest);
-  const baselineScriptsDir = path.join(destination, "baseline-scripts");
-  const baselineScriptFiles = materializeBaselineRuntimeScripts({
-    revision,
-    baselineScriptsDir,
-    baselineDockerfile: original,
-  });
-  const sharedBaseline = withBaselineRuntimeScripts(
+  if (/\bassemble-runtime\.mjs\b/.test(original)) {
+    assert.ok(
+      baselineAssembler.files.some(
+        (entry) => entry.path === "scripts/assemble-runtime.mjs",
+      ),
+      `Baseline revision ${revision} is missing scripts/assemble-runtime.mjs required by its Dockerfile`,
+    );
+  }
+  const sharedBaseline = withBaselineAssembler(
     withSharedNextBuild(original),
-    baselineScriptFiles,
+    baselineAssembler.files.map((entry) => entry.path),
   );
   const sharedNextDir = path.join(destination, "shared-next");
   // Build candidate unmodified first so its real Next.js standalone/static build
@@ -661,8 +710,8 @@ function compare(output) {
   const layouts = [
     { role: "candidate", tag: "shbs-storage-candidate:a", source: candidate, exportNext: true },
     { role: "candidateProbe", tag: "shbs-storage-candidate:b", source: withAppProbe(candidate) },
-    { role: "baseline", tag: "shbs-storage-baseline:a", source: sharedBaseline, useSharedNext: true, useBaselineScripts: true },
-    { role: "baselineProbe", tag: "shbs-storage-baseline:b", source: withAppProbe(sharedBaseline), useSharedNext: true, useBaselineScripts: true },
+    { role: "baseline", tag: "shbs-storage-baseline:a", source: sharedBaseline, useSharedNext: true, useBaselineAssembler: Boolean(baselineAssembler.dir) },
+    { role: "baselineProbe", tag: "shbs-storage-baseline:b", source: withAppProbe(sharedBaseline), useSharedNext: true, useBaselineAssembler: Boolean(baselineAssembler.dir) },
   ];
   for (const layout of layouts) {
     const file = path.join(destination, `${layout.role}.Dockerfile`);
@@ -683,14 +732,13 @@ function compare(output) {
       layout.tag,
       "--metadata-file",
       metadataFile,
-      "--cache-from",
-      "type=gha",
+      ...cacheArgs,
     ];
     if (layout.useSharedNext) {
       buildArgs.push("--build-context", `shared-next=${sharedNextDir}`);
     }
-    if (layout.useBaselineScripts && baselineScriptFiles.length > 0) {
-      buildArgs.push("--build-context", `baseline-scripts=${baselineScriptsDir}`);
+    if (layout.useBaselineAssembler && baselineAssembler.dir) {
+      buildArgs.push("--build-context", `baseline-assembler=${baselineAssembler.dir}`);
     }
     buildArgs.push(".");
     run("docker", buildArgs, { stdio: "inherit", timeout: 420_000 });
@@ -711,8 +759,7 @@ function compare(output) {
           "export-next",
           "--output",
           `type=local,dest=${sharedNextDir}`,
-          "--cache-from",
-          "type=gha",
+          ...cacheArgs,
           ".",
         ],
         { stdio: "inherit", timeout: 420_000 },

@@ -20,6 +20,7 @@ import {
 
 const state = globalThis as typeof globalThis & {
   studentDeadlineWorker?: ReturnType<typeof setInterval>;
+  studentDeadlineWorkerToken?: symbol;
   studentDeadlineShutdown?: boolean;
   studentDeadlineActiveTick?: Promise<void>;
   studentDeadlineRunning?: boolean;
@@ -30,6 +31,7 @@ const state = globalThis as typeof globalThis & {
   studentDeadlineWakeGeneration?: number;
   studentDeadlineWakePending?: boolean;
   studentDeadlineFollowUpTimer?: ReturnType<typeof setTimeout>;
+  studentDeadlineInitialTimer?: ReturnType<typeof setTimeout>;
   studentDeadlineRunNow?: () => void;
 };
 
@@ -84,7 +86,7 @@ export function wakeStudentDeadlineWorker(options?: { immediate?: boolean }) {
   recordWorkerNextWake("student-deadlines", Date.now());
   if (
     options?.immediate &&
-    state.studentDeadlineWorker &&
+    (state.studentDeadlineWorker || state.studentDeadlineInitialTimer) &&
     !state.studentDeadlineShutdown
   ) {
     if (state.studentDeadlineRunning) {
@@ -96,8 +98,12 @@ export function wakeStudentDeadlineWorker(options?: { immediate?: boolean }) {
 }
 
 /** One lightweight worker per process; database locks make multiple instances safe. */
-export function startStudentDeadlineWorker() {
-  if (state.studentDeadlineWorker) return;
+export function startStudentDeadlineWorker(options?: {
+  initialDelayMs?: number;
+}) {
+  if (state.studentDeadlineWorker || state.studentDeadlineInitialTimer) return;
+  const workerToken = Symbol("student-deadline-worker");
+  state.studentDeadlineWorkerToken = workerToken;
   state.studentDeadlineShutdown = false;
   state.studentDeadlineRunning = false;
   state.studentDeadlineNextFastProbeAt = 0;
@@ -110,14 +116,30 @@ export function startStudentDeadlineWorker() {
     clearTimeout(state.studentDeadlineFollowUpTimer);
     state.studentDeadlineFollowUpTimer = undefined;
   }
+  if (state.studentDeadlineInitialTimer) {
+    clearTimeout(state.studentDeadlineInitialTimer);
+    state.studentDeadlineInitialTimer = undefined;
+  }
   state.studentDeadlineNextRetentionAt =
     Date.now() + STORAGE_RETENTION_INITIAL_DELAY_MS;
   recordWorkerStart("student-deadlines", 60_000);
   let running = false;
   const isCurrentWorker = () =>
-    state.studentDeadlineWorker === worker && !state.studentDeadlineShutdown;
+    state.studentDeadlineWorkerToken === workerToken &&
+    !state.studentDeadlineShutdown;
+  const ensureRecurringInterval = () => {
+    if (state.studentDeadlineWorker || !isCurrentWorker()) return;
+    const worker = setInterval(() => void run(), 60_000);
+    state.studentDeadlineWorker = worker;
+    worker.unref();
+  };
   const run = async () => {
     if (running || !isCurrentWorker()) return;
+    if (state.studentDeadlineInitialTimer) {
+      clearTimeout(state.studentDeadlineInitialTimer);
+      state.studentDeadlineInitialTimer = undefined;
+    }
+    ensureRecurringInterval();
     running = true;
     state.studentDeadlineRunning = true;
     const tickWakeGeneration = state.studentDeadlineWakeGeneration ?? 0;
@@ -134,7 +156,7 @@ export function startStudentDeadlineWorker() {
         currentWakeGeneration: state.studentDeadlineWakeGeneration ?? 0,
         wakePending: Boolean(state.studentDeadlineWakePending),
         shutdown: Boolean(state.studentDeadlineShutdown),
-        hasWorker: state.studentDeadlineWorker === worker,
+        hasWorker: state.studentDeadlineWorkerToken === workerToken,
         tickFailed: false,
         computedNextAllowedAt,
       });
@@ -262,10 +284,10 @@ export function startStudentDeadlineWorker() {
                       ? NOTIFY_SAFETY_CAP_MS
                       : IDLE_PROBE_BACKOFF_MS;
                     const untilDue = probe.nextWakeAt
-                      ? Math.max(60_000, probe.nextWakeAt.getTime() - Date.now())
+                      ? Math.max(0, probe.nextWakeAt.getTime() - now)
                       : cap;
                     const wakeResolution = canApplyBackoff(
-                      Date.now() + Math.min(cap, untilDue),
+                      now + Math.min(cap, untilDue),
                     );
                     if (wakeResolution.applyComputedBackoff && isCurrentWorker()) {
                       state.studentDeadlineNextFastProbeAt =
@@ -396,7 +418,7 @@ export function startStudentDeadlineWorker() {
           state.studentDeadlineRunning = false;
           state.studentDeadlineActiveTick = undefined;
         }
-        if (state.studentDeadlineWorker === worker) {
+        if (state.studentDeadlineWorkerToken === workerToken) {
           const wakeResolution = resolveStudentDeadlineWakeAfterTick({
             tickWakeGeneration,
             currentWakeGeneration: state.studentDeadlineWakeGeneration ?? 0,
@@ -425,16 +447,36 @@ export function startStudentDeadlineWorker() {
     await tick;
   };
   state.studentDeadlineRunNow = () => void run();
-  const worker = setInterval(() => void run(), 60_000);
-  state.studentDeadlineWorker = worker;
-  worker.unref();
-  void run();
+  const initialDelayMs =
+    typeof options?.initialDelayMs === "number" &&
+    Number.isFinite(options.initialDelayMs) &&
+    options.initialDelayMs > 0
+      ? options.initialDelayMs
+      : 0;
+  if (initialDelayMs > 0) {
+    const initialTimer = setTimeout(() => {
+      if (state.studentDeadlineInitialTimer === initialTimer) {
+        state.studentDeadlineInitialTimer = undefined;
+      }
+      void run();
+    }, initialDelayMs);
+    state.studentDeadlineInitialTimer = initialTimer;
+    initialTimer.unref?.();
+  } else {
+    ensureRecurringInterval();
+    void run();
+  }
 }
 
 export function stopStudentDeadlineWorker(): Promise<void> {
   state.studentDeadlineShutdown = true;
+  state.studentDeadlineWorkerToken = undefined;
   state.studentDeadlineWakePending = false;
   state.studentDeadlineRunNow = undefined;
+  if (state.studentDeadlineInitialTimer) {
+    clearTimeout(state.studentDeadlineInitialTimer);
+    state.studentDeadlineInitialTimer = undefined;
+  }
   if (state.studentDeadlineFollowUpTimer) {
     clearTimeout(state.studentDeadlineFollowUpTimer);
     state.studentDeadlineFollowUpTimer = undefined;

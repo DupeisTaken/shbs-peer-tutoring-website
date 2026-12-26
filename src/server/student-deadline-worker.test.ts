@@ -47,6 +47,7 @@ import {
 
 const state = globalThis as typeof globalThis & {
   studentDeadlineWorker?: ReturnType<typeof setInterval>;
+  studentDeadlineWorkerToken?: symbol;
   studentDeadlineShutdown?: boolean;
   studentDeadlineActiveTick?: Promise<void>;
   studentDeadlineRunning?: boolean;
@@ -56,6 +57,7 @@ const state = globalThis as typeof globalThis & {
   studentDeadlineNextRetentionAt?: number;
   studentDeadlineWakeGeneration?: number;
   studentDeadlineWakePending?: boolean;
+  studentDeadlineInitialTimer?: ReturnType<typeof setTimeout>;
   studentDeadlineFollowUpTimer?: ReturnType<typeof setTimeout>;
   studentDeadlineRunNow?: () => void;
 };
@@ -71,10 +73,14 @@ beforeEach(() => {
 afterEach(async () => {
   await stopStudentDeadlineWorker();
   if (state.studentDeadlineWorker) clearInterval(state.studentDeadlineWorker);
+  if (state.studentDeadlineInitialTimer) {
+    clearTimeout(state.studentDeadlineInitialTimer);
+  }
   if (state.studentDeadlineFollowUpTimer) {
     clearTimeout(state.studentDeadlineFollowUpTimer);
   }
   delete state.studentDeadlineWorker;
+  delete state.studentDeadlineWorkerToken;
   delete state.studentDeadlineShutdown;
   delete state.studentDeadlineActiveTick;
   delete state.studentDeadlineRunning;
@@ -84,6 +90,7 @@ afterEach(async () => {
   delete state.studentDeadlineNextRetentionAt;
   delete state.studentDeadlineWakeGeneration;
   delete state.studentDeadlineWakePending;
+  delete state.studentDeadlineInitialTimer;
   delete state.studentDeadlineFollowUpTimer;
   delete state.studentDeadlineRunNow;
   delete (db as { $queryRaw?: unknown }).$queryRaw;
@@ -561,4 +568,74 @@ it("does not let a draining pre-stop tick clobber a restarted worker's running s
     resolveProbe1?.();
     resolveProbe2?.();
   }
+});
+
+it("anchors recurring cadence to staggered startup so deadlines inside the first window are not skipped", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-10-29T04:00:00Z"));
+  setPgListenerConnectedForTest(true);
+  const dueInsideFirstCadence = new Date(Date.now() + 20_000);
+  const queryRaw = vi
+    .fn()
+    .mockResolvedValueOnce([
+      {
+        openingDue: false,
+        expiryDue: false,
+        noticesDue: false,
+        pruneDue: false,
+        hasAssignedContinuations: false,
+        nextWakeAt: dueInsideFirstCadence,
+      },
+    ])
+    .mockResolvedValue([
+      {
+        openingDue: false,
+        expiryDue: false,
+        noticesDue: false,
+        pruneDue: false,
+        hasAssignedContinuations: false,
+        nextWakeAt: null,
+      },
+    ]);
+  (db as { $queryRaw?: unknown }).$queryRaw = queryRaw;
+
+  // 1. Staggered start is idempotent and anchors 60s cadence to t=3500ms.
+  startStudentDeadlineWorker({ initialDelayMs: 3_500 });
+  startStudentDeadlineWorker({ initialDelayMs: 3_500 });
+  expect(queryRaw).not.toHaveBeenCalled();
+
+  await vi.advanceTimersByTimeAsync(3_499);
+  expect(queryRaw).not.toHaveBeenCalled();
+
+  await vi.advanceTimersByTimeAsync(1);
+  expect(queryRaw).toHaveBeenCalledTimes(1);
+
+  // Next tick fires at t=63_500ms (3_500 + 60_000), NOT skipped until t=120_000ms.
+  await vi.advanceTimersByTimeAsync(59_999);
+  expect(queryRaw).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(queryRaw).toHaveBeenCalledTimes(2);
+  await stopStudentDeadlineWorker();
+  expect(vi.getTimerCount()).toBe(0);
+
+  // 2. Early immediate wake cancels initialTimer without double-firing.
+  queryRaw.mockClear();
+  startStudentDeadlineWorker({ initialDelayMs: 3_500 });
+  await vi.advanceTimersByTimeAsync(500);
+  expect(queryRaw).not.toHaveBeenCalled();
+  wakeStudentDeadlineWorker({ immediate: true });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(queryRaw).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(3_500);
+  expect(queryRaw).toHaveBeenCalledTimes(1);
+  await stopStudentDeadlineWorker();
+  expect(vi.getTimerCount()).toBe(0);
+
+  // 3. Stopping before initialDelayMs fires leaves zero timers.
+  queryRaw.mockClear();
+  startStudentDeadlineWorker({ initialDelayMs: 3_500 });
+  await stopStudentDeadlineWorker();
+  expect(vi.getTimerCount()).toBe(0);
+  await vi.advanceTimersByTimeAsync(70_000);
+  expect(queryRaw).not.toHaveBeenCalled();
 });

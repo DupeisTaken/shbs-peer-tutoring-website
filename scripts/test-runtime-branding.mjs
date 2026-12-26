@@ -18,6 +18,7 @@ const secrets = [
   "DATABASE_URL",
   "EMAIL_FROM",
   "EMAIL_FROM_NAME",
+  "OPS_METRICS_TOKEN",
 ]
   .map((key) => process.env[key])
   .filter(Boolean);

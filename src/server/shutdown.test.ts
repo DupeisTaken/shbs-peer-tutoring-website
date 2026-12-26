@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  ShutdownAdmissionClosedError,
+  closeShutdownAdmission,
   getInFlightRequestCount,
+  isShutdownAdmissionClosed,
   isShuttingDown,
   markShuttingDown,
   resetShutdownStateForTest,
@@ -149,5 +152,51 @@ describe("shutdown barrier and in-flight HTTP request tracking", () => {
     } finally {
       release();
     }
+  });
+
+  it("rejects new top-level withInFlightRequest calls once admission closes while allowing nested calls in active requests", async () => {
+    expect(isShutdownAdmissionClosed()).toBe(false);
+
+    let continueOuter!: () => void;
+    let enteredOuter!: () => void;
+    const outerEntered = new Promise<void>((resolve) => {
+      enteredOuter = resolve;
+    });
+
+    const outer = withInFlightRequest(async () => {
+      enteredOuter();
+      await new Promise<void>((resolve) => {
+        continueOuter = resolve;
+      });
+      // Nested call inside an already-admitted request must still succeed.
+      return withInFlightRequest(() => "nested-still-allowed");
+    });
+
+    await outerEntered;
+    expect(getInFlightRequestCount()).toBe(1);
+
+    closeShutdownAdmission();
+    expect(isShutdownAdmissionClosed()).toBe(true);
+
+    // New top-level request must reject immediately without running fn or incrementing count.
+    const lateFn = vi.fn(() => "should-not-run");
+    const rejection = withInFlightRequest(lateFn);
+    await expect(rejection).rejects.toThrow(ShutdownAdmissionClosedError);
+    await expect(withInFlightRequest(lateFn)).rejects.toMatchObject({
+      statusCode: 503,
+      name: "ShutdownAdmissionClosedError",
+    });
+    expect(lateFn).not.toHaveBeenCalled();
+    expect(getInFlightRequestCount()).toBe(1);
+
+    continueOuter();
+    await expect(outer).resolves.toBe("nested-still-allowed");
+    expect(getInFlightRequestCount()).toBe(0);
+
+    resetShutdownStateForTest();
+    expect(isShutdownAdmissionClosed()).toBe(false);
+    await expect(withInFlightRequest(() => "reopened")).resolves.toBe(
+      "reopened",
+    );
   });
 });
