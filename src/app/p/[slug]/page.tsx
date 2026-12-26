@@ -8,7 +8,7 @@ import { getSectionBySlug } from "~/server/home/sections";
 import { getCustomPageBySlug, pageOwnerKey } from "~/server/home/pages";
 import { getLayout } from "~/server/home/blocks";
 import { authorizeHomeEditor } from "~/server/home/images";
-import { APP_TITLE } from "~/lib/branding";
+import { APP_TITLE } from "~/server/branding";
 import type { LandingEditorView } from "~/lib/landing-editor-view";
 import { ServerMarkdown } from "~/app/_components/server-markdown";
 import { PageBlocks } from "~/app/_components/page-blocks";

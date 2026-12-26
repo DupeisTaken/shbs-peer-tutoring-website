@@ -13,7 +13,7 @@ import nodemailer from "nodemailer";
 import { connect, type Socket } from "node:net";
 
 import { env } from "~/env";
-import { APP_TITLE } from "~/lib/branding";
+import { APP_TITLE } from "~/server/branding";
 import { renderEmail, type EmailPresentation } from "./template";
 import { deferUntilCommit } from "~/server/db-scope";
 import { safeErrorMeta } from "~/server/transactions";

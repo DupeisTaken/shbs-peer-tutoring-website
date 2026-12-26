@@ -1,7 +1,7 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import en from "../../../../messages/en.json";
 import zh from "../../../../messages/zh.json";
-import { APP_TITLE } from "~/lib/branding";
+import { APP_TITLE } from "~/server/branding";
 
 const state = vi.hoisted((): { locale: "en" | "zh" } => ({
   locale: "en",

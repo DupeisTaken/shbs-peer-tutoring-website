@@ -29,7 +29,8 @@ import {
   pickClientMessages,
   pickSignedInClientMessages,
 } from "~/i18n/public-namespaces";
-import { getAccountErrorsForLocale } from "~/lib/account-error-catalog";
+import { deepMerge, UNSAFE_KEYS } from "~/lib/deep-merge";
+import { getAccountErrorsForLocale } from "~/server/i18n/account-error-catalog";
 import { getAccountErrorRegistry } from "~/lib/account-error-message";
 
 export type ClientI18nTier =
@@ -38,38 +39,8 @@ export type ClientI18nTier =
   | "admin"
   | "account-review";
 
-const UNSAFE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const BUNDLE_ASSIGN_PREFIX =
   "(globalThis.__SHBS_I18N__=globalThis.__SHBS_I18N__||{})[";
-
-function deepMerge(
-  base: Record<string, unknown>,
-  override: Record<string, unknown>,
-): Record<string, unknown> {
-  const out: Record<string, unknown> = { ...base };
-  for (const [k, v] of Object.entries(override)) {
-    if (UNSAFE_KEYS.has(k)) continue;
-    const existing = out[k];
-    if (
-      existing &&
-      typeof existing === "object" &&
-      !Array.isArray(existing) &&
-      v &&
-      typeof v === "object" &&
-      !Array.isArray(v)
-    ) {
-      out[k] = deepMerge(
-        existing as Record<string, unknown>,
-        v as Record<string, unknown>,
-      );
-    } else if (v && typeof v === "object" && !Array.isArray(v)) {
-      out[k] = deepMerge({}, v as Record<string, unknown>);
-    } else {
-      out[k] = v;
-    }
-  }
-  return out;
-}
 
 function loadEnvOverride(): Record<string, unknown> | null {
   const raw = process.env.MESSAGES_OVERRIDE;

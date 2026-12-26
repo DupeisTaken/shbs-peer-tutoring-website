@@ -81,7 +81,19 @@ vi.mock("~/server/approval-reference-capture", () => ({
   captureReviewReferences: vi.fn().mockResolvedValue({}),
 }));
 
+import {
+  registerAppRouterDispatch,
+  type RegisteredAppRouter,
+} from "./api/dispatch";
+import { departureRouter } from "./api/routers/departure";
+import { createTRPCRouter } from "./api/trpc";
 import { queueProposal } from "./approvals";
+
+const testRouter = createTRPCRouter({ departure: departureRouter });
+registerAppRouterDispatch({
+  appRouter: testRouter as unknown as RegisteredAppRouter,
+  createCaller: testRouter.createCaller,
+});
 
 const sessionFor = (id: string, role: Session["role"]): Session => ({
   user: { id, name: "Synthetic Participant" },

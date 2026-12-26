@@ -3,6 +3,7 @@ import {
   normalizeEmailLocale,
   type EmailLocale,
 } from "~/lib/email-locale";
+import { escapeHtml } from "./copy-primitives";
 
 export type EmailScheduleRow = {
   time: string;
@@ -51,14 +52,7 @@ export interface EmailPresentation {
   unsubscribeLabel?: string;
 }
 
-const escape = (value: string) =>
-  value.replace(
-    /[&<>"']/g,
-    (c) =>
-      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
-        c
-      ]!,
-  );
+const escape = (value: string) => escapeHtml(value);
 
 function renderEmailBlocks(blocks: readonly EmailBlock[]): string {
   return blocks

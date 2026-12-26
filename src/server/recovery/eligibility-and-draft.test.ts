@@ -69,6 +69,10 @@ vi.mock("~/server/school-departure", () => ({
   requireSchoolParticipation: mockRequireSchoolParticipation,
 }));
 
+vi.mock("~/server/school-departure-guards", () => ({
+  requireSchoolParticipation: mockRequireSchoolParticipation,
+}));
+
 vi.mock("~/server/academics", () => ({
   requireAcademicConfirmation: mockRequireAcademicConfirmation,
 }));

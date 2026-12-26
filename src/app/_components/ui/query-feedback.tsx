@@ -8,6 +8,7 @@ import {
   localizeClientError,
 } from "~/lib/account-error-message";
 import { errorRecoveryKey } from "~/lib/client-error-message";
+import { useSafeLocale } from "../use-safe-locale";
 import { Button } from "./button";
 import { InlineNotice, StatePanel } from "./patterns";
 
@@ -21,16 +22,6 @@ const NETWORK_ERROR_TITLES: Record<string, string> = {
   ko: "서버에 연결할 수 없습니다. 연결 상태를 확인한 후 다시 시도하세요.",
   el: "Δεν ήταν δυνατή η σύνδεση με τον διακομιστή. Ελέγξτε τη σύνδεσή σας και προσπαθήστε ξανά.",
 };
-
-const readLocale: () => string = (() => {
-  try {
-    return typeof nextIntl.useLocale === "function"
-      ? nextIntl.useLocale
-      : () => "en";
-  } catch {
-    return () => "en";
-  }
-})();
 
 type OptionalTranslator = {
   (key: string): string;
@@ -46,14 +37,6 @@ const readErrorRecoveryTranslations: () => OptionalTranslator | null = (() => {
     return () => null;
   }
 })();
-
-function useSafeLocale(): string {
-  try {
-    return readLocale();
-  } catch {
-    return "en";
-  }
-}
 
 function useSafeNetworkErrorCopy(locale: string): string {
   try {

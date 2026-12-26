@@ -1,4 +1,5 @@
 import { LOCALES, type Locale } from "~/i18n/config";
+import { isTransportNetworkMessage } from "./transport-error";
 
 type UploadErrorKind =
   | "forbidden"
@@ -231,10 +232,7 @@ export function formatHomeImageUploadError(
   ) {
     return COPY.badRequest[loc];
   }
-  if (
-    status === null &&
-    /failed to fetch|networkerror|load failed|network request failed/i.test(raw)
-  ) {
+  if (status === null && isTransportNetworkMessage(raw)) {
     return COPY.network[loc];
   }
   return fallback;

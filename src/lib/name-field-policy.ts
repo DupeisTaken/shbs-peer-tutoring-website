@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { fieldStateSchema, type FieldState } from "./signup-fields";
+import { fieldStateSchema } from "./signup-fields";
 import type { PersonNameDraft } from "./person-name";
 export const NAME_ACCOUNT_TYPES = [
   "STUDENT",
@@ -95,7 +95,6 @@ export function nameAccountType(
   const parsed = nameAccountTypeSchema.safeParse(role);
   return parsed.success ? parsed.data : fallback;
 }
-export type NameFieldState = FieldState;
 
 /** Live label decisions never modify originals; unsplit legacy text is omitted if it may contain a hidden part. */
 export function hasDisplayableName(

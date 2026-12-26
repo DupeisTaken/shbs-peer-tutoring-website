@@ -56,7 +56,6 @@ export const optionalPersonNameFields = {
     .optional(),
   alternativeNames: personNameFields.alternativeNames,
 };
-export type PersonNameInput = z.infer<typeof personNameSchema>;
 export type PersonNameDraft = {
   firstName: string;
   lastName: string;

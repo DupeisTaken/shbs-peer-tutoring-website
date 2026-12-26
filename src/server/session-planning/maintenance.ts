@@ -1,5 +1,8 @@
 import { inTransaction, type DomainDb, type TransactionDb } from "~/server/transactions";
 import { databaseScope } from "~/server/db-scope";
+import { findDatabaseErrorCode } from "~/server/pg-errors";
+
+const SCHEDULING_ABORT_CODES = new Set(["40P01", "P2034"]);
 
 /** This is an accelerator version, never a version of scheduling authority. */
 // Revisit cached publication windows created with zone-shifted term bounds.
@@ -10,24 +13,11 @@ export const SCHEDULING_INVALIDATION_PAGE_SIZE = 200;
 /** Driver-adapter errors can wrap SQLSTATE in cause/meta. Inspect only bounded
  * known containers; arbitrary/cyclic provider objects cannot loop this classifier.
  */
-function abortedSchedulingTransaction(error: unknown) {
-  const visited = new Set<object>();
-  function inspect(value: unknown, depth: number): boolean {
-    if (!value || typeof value !== "object" || depth > 8 || visited.has(value))
-      return false;
-    visited.add(value);
-    const item = value as {
-      code?: unknown;
-      originalCode?: unknown;
-      cause?: unknown;
-      meta?: unknown;
-      driverAdapterError?: unknown;
-    };
-    return item.code === "40P01" || item.code === "P2034" ||
-      item.originalCode === "40P01" || inspect(item.cause, depth + 1) ||
-      inspect(item.meta, depth + 1) || inspect(item.driverAdapterError, depth + 1);
-  }
-  return inspect(error, 0);
+function abortedSchedulingTransaction(error: unknown): boolean {
+  return (
+    findDatabaseErrorCode(error, SCHEDULING_ABORT_CODES, { maxDepth: 8 }) !==
+    null
+  );
 }
 
 /** Only for these DB-only maintenance decisions and transactional notice writes.

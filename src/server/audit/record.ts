@@ -6,6 +6,7 @@ import {
   type TransactionDb,
 } from "~/server/transactions";
 import { approvalScope, auditActorScope } from "~/server/db-scope";
+import { isDeadlockError } from "~/server/pg-errors";
 import { safeAuditSnapshot } from "./evidence";
 
 /** Discriminated union of revert operations. Each is validated again at undo time. */
@@ -69,33 +70,8 @@ export const undoSchema = z.discriminatedUnion("kind", [
 
 /** Detect PostgreSQL serialization (P2034 / 40001), deadlock (40P01), or username
  * snapshot conflicts so undo error handling never masks them as BAD_REQUEST. */
-export function isUndoSerializationOrDeadlockError(
-  error: unknown,
-  depth = 0,
-): boolean {
-  if (depth > 10 || !error || typeof error !== "object") return false;
-  if (depth === 0 && isSerializationOrSnapshotConflict(error)) return true;
-  const value = error as {
-    code?: unknown;
-    originalCode?: unknown;
-    cause?: unknown;
-    meta?: unknown;
-    driverAdapterError?: unknown;
-  };
-  if (
-    value.code === "P2034" ||
-    value.code === "40001" ||
-    value.code === "40P01" ||
-    value.originalCode === "40001" ||
-    value.originalCode === "40P01"
-  ) {
-    return true;
-  }
-  return (
-    isUndoSerializationOrDeadlockError(value.cause, depth + 1) ||
-    isUndoSerializationOrDeadlockError(value.meta, depth + 1) ||
-    isUndoSerializationOrDeadlockError(value.driverAdapterError, depth + 1)
-  );
+export function isUndoSerializationOrDeadlockError(error: unknown): boolean {
+  return isSerializationOrSnapshotConflict(error) || isDeadlockError(error);
 }
 
 export type UndoData = z.infer<typeof undoSchema>;

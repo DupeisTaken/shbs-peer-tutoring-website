@@ -36,6 +36,10 @@ vi.mock("~/server/recovery/checkpoint", () => ({
   withAutomaticRecoveryCheckpoint: withAutomaticRecoveryCheckpointMock,
 }));
 
+vi.mock("~/server/recovery/checkpoint-context", () => ({
+  withAutomaticRecoveryCheckpoint: withAutomaticRecoveryCheckpointMock,
+}));
+
 import { correctCardReview, reviewCard } from "./card";
 
 const expectedUpdatedAt = new Date("2026-10-10T10:00:00.000Z");

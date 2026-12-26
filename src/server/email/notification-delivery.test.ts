@@ -35,7 +35,7 @@ import { DEFAULT_PROGRAM_TIMING_SETTINGS } from "~/lib/program-timing";
 import {
   WEEKLY_SCHEDULE_CATEGORY,
   WEEKLY_SCHEDULE_EVENT,
-} from "~/lib/weekly-schedule-reminder";
+} from "./weekly-schedule-reminder";
 import { weeklyScheduleReminderKey } from "./weekly-schedule-reminders";
 
 const uid = "email192-synthetic";

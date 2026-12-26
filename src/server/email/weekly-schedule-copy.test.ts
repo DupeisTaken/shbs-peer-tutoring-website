@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { renderEmail } from "./template";
 import { weeklyScheduleEmailCopy } from "./weekly-schedule-copy";
-import type { WeeklyScheduleItem } from "~/lib/weekly-schedule-reminder";
+import type { WeeklyScheduleItem } from "./weekly-schedule-reminder";
 
 const link = "https://school.example/signin?callbackUrl=%2Fschedule%23sessions";
 const tuteeLink =

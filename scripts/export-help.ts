@@ -19,7 +19,7 @@ import {
 import type { HelpArticle, HelpLocale, HelpStep } from "../src/lib/help/types";
 import type { HelpScreenshot } from "../src/lib/help/screenshots";
 import { getStepFocus } from "../src/lib/help/screenshot-copy";
-import { layoutHelpCallouts } from "../src/app/help/screenshot-annotations";
+import { layoutHelpCallouts } from "../src/lib/help/screenshot-annotations";
 import {
   annotationOverlaySvg,
   annotationRecipeHash,

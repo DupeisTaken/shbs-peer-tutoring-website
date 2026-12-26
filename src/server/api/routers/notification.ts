@@ -2,7 +2,7 @@ import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { inTransaction } from "~/server/transactions";
 import { lockUsernameNamespace } from "~/server/auth/username-namespace";
-import { reconcileManagementReviewNotifications } from "~/server/notifications/create";
+import { reconcileManagementReviewNotifications } from "~/server/notifications/management-reconcile";
 
 import {
   createTRPCRouter,

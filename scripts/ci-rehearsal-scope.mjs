@@ -17,6 +17,7 @@ export const RECOVERY_REHEARSAL_PATHS = Object.freeze([
   "scripts/recovery.ts",
   "src/server/person-participation.ts",
   "src/server/recovery/**",
+  "src/server/school-hours/accounting.ts",
   "prisma/migrations/**",
   "prisma/schema.prisma",
 ]);

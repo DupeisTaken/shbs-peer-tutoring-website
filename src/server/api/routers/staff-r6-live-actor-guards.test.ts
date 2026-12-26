@@ -91,6 +91,7 @@ vi.mock("~/server/notifications/create", async (importOriginal) => {
   };
 });
 
+import "~/server/api/root";
 import { createTRPCRouter } from "~/server/api/trpc";
 import { assignmentRouter } from "~/server/api/routers/assignment";
 import { studentWorkflowRouter } from "~/server/api/routers/student-workflow";

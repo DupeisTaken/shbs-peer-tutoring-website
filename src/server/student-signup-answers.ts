@@ -1,5 +1,15 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
+import { surveyInput } from "~/lib/student-signup";
+
+// Identity email, original signature and policy evidence are deliberately absent from edits.
+export const studentSignupAnswersInput = surveyInput.omit({
+  email: true,
+  preferredLatinName: true,
+  signatureName: true,
+  agreed: true,
+  policyRevision: true,
+});
 
 /** Only request-local answers participate in the current projection. Account identity,
  * original consent and server-captured academic concurrency evidence remain source-owned. */

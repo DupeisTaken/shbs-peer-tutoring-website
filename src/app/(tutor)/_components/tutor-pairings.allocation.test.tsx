@@ -11,7 +11,6 @@ import { afterEach, expect, it, vi } from "vitest";
 import { NextIntlClientProvider } from "next-intl";
 import messages from "../../../../messages/en.json";
 import { TutorPairings } from "./tutor-pairings";
-import { MergeProvider } from "./merge-context";
 const state = vi.hoisted(() => ({
   confirm: vi.fn(async (_options: { message: string }) => false),
   setSlot: vi.fn(),
@@ -151,9 +150,7 @@ const element = (active = true) => (
     timeZone="Asia/Shanghai"
     messages={messages}
   >
-    <MergeProvider>
-      <TutorPairings active={active} />
-    </MergeProvider>
+    <TutorPairings active={active} />
   </NextIntlClientProvider>
 );
 it("accepted allocation survives failed refresh and Retry performs reads only", async () => {

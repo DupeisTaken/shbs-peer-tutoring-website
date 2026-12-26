@@ -14,7 +14,7 @@ import {
   assertRequestProcessable,
   lockApplicationReview,
   lockStudentRequestReview,
-} from "~/server/request-invalidity";
+} from "~/server/request-review";
 import { lockUsernameNamespace } from "~/server/auth/username";
 import { assertMutableProgramRecords } from "~/server/imported-records";
 import {

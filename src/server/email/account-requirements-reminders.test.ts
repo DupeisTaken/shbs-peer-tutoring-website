@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   ACCOUNT_REQUIREMENTS_CATEGORY,
   ACCOUNT_REQUIREMENTS_EVENT,
-} from "~/lib/account-requirements-reminder";
+} from "./account-requirements-reminder";
 import {
   accountRequirementsReminderKey,
   admitAccountRequirementsDelivery,

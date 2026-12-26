@@ -16,6 +16,11 @@ import {
   createTRPCRouter,
   publicProcedure,
 } from "~/server/api/trpc";
+import {
+  registerAppRouterDispatch,
+  type RegisteredAppRouter,
+} from "./dispatch";
+import { databaseScope } from "~/server/db-scope";
 import { isShuttingDown } from "~/server/shutdown";
 import { tutorRouter } from "~/server/api/routers/tutor";
 import { sessionPlanningRouter } from "~/server/api/routers/session-planning";
@@ -211,3 +216,11 @@ export type AppRouter = typeof appRouter;
  * const trpc = createCaller(createContext);
  */
 export const createCaller = createCallerFactory(appRouter);
+
+registerAppRouterDispatch(
+  {
+    appRouter: appRouter as unknown as RegisteredAppRouter,
+    createCaller,
+  },
+  databaseScope,
+);

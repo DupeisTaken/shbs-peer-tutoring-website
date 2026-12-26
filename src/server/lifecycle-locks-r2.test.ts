@@ -62,9 +62,11 @@ vi.mock("./notifications/create", async (importOriginal) => {
   const original = await importOriginal<typeof NotificationsMod>();
   return {
     ...original,
-    reconcileManagementReviewNotifications: async () => undefined,
   };
 });
+vi.mock("./notifications/management-reconcile", () => ({
+  reconcileManagementReviewNotifications: async () => undefined,
+}));
 
 import {
   collectRetiredOwnershipChangedReaders,

@@ -26,6 +26,7 @@ const mocks = vi.hoisted(() => ({
   invalidateFeaturesCache: vi.fn(),
 }));
 
+vi.mock("./server/api/root", () => ({}));
 vi.mock("./server/student-deadline-worker", () => ({
   startStudentDeadlineWorker: mocks.startStudentDeadlineWorker,
   stopStudentDeadlineWorker: mocks.stopStudentDeadlineWorker,

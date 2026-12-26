@@ -1,7 +1,9 @@
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import type { Role } from "../../generated/prisma";
-import { fingerprint } from "./approvals";
+import { fingerprint } from "./approvals/fingerprint";
+import { isActiveAccountState } from "./auth/active-account";
+import { TRANSLATION_DESTINATIONS_LOCK } from "./lock-keys";
 import {
   inTransaction,
   lockEntity,
@@ -68,7 +70,7 @@ export function withTranslationWrite<T>(
     if (beforeDestinations) {
       await beforeDestinations(tx);
     }
-    await lockEntity(tx, "translation:destinations");
+    await lockEntity(tx, TRANSLATION_DESTINATIONS_LOCK);
     let verifiedActor: TranslationWriteActor | undefined;
     if (actor) {
       await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${actor.id} FOR SHARE`;
@@ -87,10 +89,7 @@ export function withTranslationWrite<T>(
       });
       const allowedRoles = actor.allowedRoles ?? ["HEAD", "ADMIN"];
       const authorized =
-        !!liveActor &&
-        !liveActor.suspendedAt &&
-        !liveActor.mergedIntoId &&
-        !liveActor.recoveryVoidedAt &&
+        isActiveAccountState(liveActor) &&
         (allowedRoles.includes(liveActor.role) ||
           (Boolean(actor.allowTranslator) &&
             liveActor.canTranslate &&

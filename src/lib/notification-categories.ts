@@ -41,8 +41,6 @@ export const notificationCategoryGroups = [
   id: string;
   categories: readonly NotificationCategory[];
 }[];
-export type NotificationCategoryGroupId =
-  (typeof notificationCategoryGroups)[number]["id"];
 export function isNotificationCategory(
   value: unknown,
 ): value is NotificationCategory {

@@ -6,16 +6,19 @@ vi.mock("~/server/auth", () => ({ auth: async () => null }));
 import { db } from "~/server/db";
 import { createCaller } from "~/server/api/root";
 import * as passwords from "./password";
-import { assertCallerPassword } from "./reauth";
 import { authenticateEmailAction } from "./account-emails";
 import { verifySigninPassword } from "./credentials";
-import { PASSWORD_CONFIRMATION_WINDOW_MS } from "./password-confirmation";
+import {
+  PASSWORD_CONFIRMATION_WINDOW_MS,
+  verifyPasswordConfirmationAsync,
+} from "./password-confirmation";
 import { hashCode } from "./registration";
 import { securityStepUpScope } from "./step-up";
 
 const prefix = `confirmation239-${randomUUID()}-`;
 const password = "SyntheticConfirmation239!";
 let userId: string;
+let passwordHash: string;
 let serial = 0;
 function guardDatabase() {
   assertIsolatedShippingTestDatabase(process.env.DATABASE_URL);
@@ -29,9 +32,10 @@ const caller = (id = userId) => createCaller({
 beforeEach(async () => {
   guardDatabase();
   userId = `${prefix}${++serial}`;
+  passwordHash = passwords.hashPassword(password);
   await db.user.create({ data: { emailVerifiedAt: new Date(),
     id: userId, email: `${userId}@example.test`, username: userId,
-    role: "VIEWER", passwordHash: passwords.hashPassword(password), twoFactorEnabled: true,
+    role: "VIEWER", passwordHash, twoFactorEnabled: true,
   } });
 });
 afterEach(() => vi.restoreAllMocks());
@@ -53,7 +57,7 @@ it("cuts off real cross-action hashes, leaves state unchanged, and recovers with
   for (let i = 0; i < 5; i++) {
     await expect(caller().account.setTwoFactorEnabled({ enabled: false, currentPassword: "wrong" }))
       .rejects.toThrow(/incorrect/);
-    await expect(assertCallerPassword(userId, "wrong")).rejects.toThrow(/incorrect/);
+    expect(await verifyPasswordConfirmationAsync(userId, "wrong", passwordHash)).toBe(false);
   }
   time.mockReturnValue(now + PASSWORD_CONFIRMATION_WINDOW_MS - 1);
   await expect(caller().account.setTwoFactorEnabled({ enabled: false, currentPassword: password }))
@@ -116,7 +120,8 @@ it("does not refund a successful password check when its enclosing transaction r
 });
 
 it("keeps the same account budget after handle changes while preserving sign-in and another network peer", async () => {
-  for (let i = 0; i < 10; i++) await expect(assertCallerPassword(userId, "wrong")).rejects.toThrow(/incorrect/);
+  for (let i = 0; i < 10; i++)
+    expect(await verifyPasswordConfirmationAsync(userId, "wrong", passwordHash)).toBe(false);
   const renamed = `${userId}-renamed`;
   await db.user.update({ where: { id: userId }, data: { username: renamed } });
   await expect(caller().account.requestPasswordChangeCode({ currentPassword: password }))

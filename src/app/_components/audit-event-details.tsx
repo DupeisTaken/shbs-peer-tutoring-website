@@ -32,38 +32,11 @@ import {
   auditReferenceEntity,
 } from "~/lib/review-vocabulary";
 import { reviewInstant } from "~/lib/review-instant";
-import { minToHm } from "~/lib/time";
+import {
+  formatWallClockMinutes,
+  formatWeekdayField,
+} from "./review-field-formatters";
 import { InlineNotice, StatePanel } from "./ui/patterns";
-
-function formatWallClockMinutes(key: string, value: number): string | null {
-  if (!Number.isInteger(value) || value < 0) return null;
-  if (key === "endMin") {
-    return value <= 1440 ? minToHm(value) : null;
-  }
-  if (key === "startMin" || key === "tuteeSessionExcuseCutoffMinutes") {
-    return value <= 1439 ? minToHm(value) : null;
-  }
-  return null;
-}
-
-function formatWeekdayField(
-  key: string,
-  value: number,
-  format: ReturnType<typeof useFormatter>,
-): string | null {
-  if (
-    (key !== "dayOfWeek" && key !== "timetableWeekday") ||
-    !Number.isInteger(value) ||
-    value < 1 ||
-    value > 7
-  ) {
-    return null;
-  }
-  return format.dateTime(new Date(Date.UTC(2026, 0, 4 + value)), {
-    weekday: "long",
-    timeZone: "UTC",
-  });
-}
 
 /** Preserve JSON types and escaping on demand; never serialize the event's
  * executable undo payload alongside its historical details. */

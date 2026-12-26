@@ -61,7 +61,7 @@ export async function runScenario(name: ScenarioName, ctx: ScenarioContext) {
     // JSON fingerprint. Retain the exact parsed input, not the caller's order.
     const raw = input as Record<string, unknown>;
     const order = tag === "propose"
-      ? ["date", "startMin", "roomId", "online", "cohortId", "expectedVersion", "clientKey", "scope", "tuteeId", "kind", "suggestionId"]
+      ? ["date", "startMin", "roomId", "online", "clientKey", "cohortId", "expectedVersion", "pairingId", "expectedTuteeIds", "scope", "tuteeId", "kind", "suggestionId", "pausedOnly"]
       : tag === "respond"
         ? ["expectedVersion", "clientKey", "requestId", "offerId", "decision", "alternative"]
         : ["expectedVersion", "clientKey", "requestId"];

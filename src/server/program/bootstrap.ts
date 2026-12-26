@@ -1,4 +1,6 @@
 import type { Prisma } from "../../../generated/prisma";
+import { PROGRAM_PERIOD_LOCK } from "../lock-keys";
+import { lockEntity } from "../transactions";
 import {
   newContinuationOpening,
   settleContinuationOpening,
@@ -18,7 +20,7 @@ export async function initializeProgram(
     throw new Error(
       "School year must be consecutive years, for example 26-27.",
     );
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended('program:period', 0))`;
+  await lockEntity(tx, PROGRAM_PERIOD_LOCK);
   const active = await tx.term.findFirst({ where: { active: true } });
   if (active) return active;
   const existing = await tx.term.findUnique({

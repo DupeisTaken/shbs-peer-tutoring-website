@@ -266,5 +266,4 @@ export function auditReferenceEntity(
     ? references[field]
     : undefined;
 }
-export const supportedReviewEntities = Object.keys(schemas);
 export { reviewSchema, reviewEnumValues, reviewFieldKeys };

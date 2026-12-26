@@ -1,6 +1,6 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import type { Prisma } from "../../../../generated/prisma";
-import type { QuarterWithdrawalEvidence } from "~/server/student-quarter-withdrawal";
+import type { QuarterWithdrawalEvidence } from "~/server/student-quarter-withdrawal-evidence";
 import type { TransactionDb } from "~/server/transactions";
 import { UnsupportedCheckpointSnapshot } from "../checkpoint-contract";
 import {
@@ -11,7 +11,7 @@ import {
 const mocks = vi.hoisted(() => ({ read: vi.fn(), lock: vi.fn() }));
 // The domain's strict evidence schema and database reader have integration
 // coverage. This fixture isolates root projection and never imports that runtime.
-vi.mock("~/server/student-quarter-withdrawal", async () => {
+vi.mock("~/server/student-quarter-withdrawal-evidence", async () => {
   const { z } = await import("zod");
   return {
     quarterWithdrawalEvidenceSchema: z.custom<QuarterWithdrawalEvidence>(),

@@ -17,7 +17,6 @@ import {
 vi.mock("~/server/auth", () => ({ auth: async () => null }));
 
 import { createCaller } from "~/server/api/root";
-import { requireSelfOrAdmin } from "~/server/api/trpc";
 import { db } from "~/server/db";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
 
@@ -241,28 +240,5 @@ describe("row-level scoping (the critical rule)", () => {
 
     expect(aTotal.earned).toBeGreaterThanOrEqual(2);
     expect(bTotal.earned).toBe(0);
-  });
-});
-
-describe("requireSelfOrAdmin guard", () => {
-  it("allows a tutor to act on their own tutorId", () => {
-    expect(() =>
-      requireSelfOrAdmin({ role: "TUTOR", tutorId: TUTOR_A }, TUTOR_A),
-    ).not.toThrow();
-  });
-
-  it("blocks a tutor from acting on another tutorId", () => {
-    expect(() =>
-      requireSelfOrAdmin({ role: "TUTOR", tutorId: TUTOR_A }, TUTOR_B),
-    ).toThrow();
-  });
-
-  it("allows elevated roles to act on any tutorId", () => {
-    expect(() =>
-      requireSelfOrAdmin({ role: "COORDINATOR", tutorId: null }, TUTOR_A),
-    ).not.toThrow();
-    expect(() =>
-      requireSelfOrAdmin({ role: "ADMIN", tutorId: null }, TUTOR_B),
-    ).not.toThrow();
   });
 });

@@ -1,6 +1,6 @@
 import { notificationOwnershipWhere } from "../history-row-ownership";
 import type { EmailDelivery } from "../../../generated/prisma";
-import { inTransaction, type DomainDb } from "../transactions";
+import type { DomainDb } from "../transactions";
 import { validateEventReminder } from "./event-reminders";
 import {
   canReceiveAnnouncementNotice,
@@ -9,10 +9,13 @@ import {
   isTutorInterviewEvent,
 } from "./notification-policy";
 import {
-  isReminderSourceBusy,
   lockEventReminderSource,
   type LockedReminderSourceContext,
 } from "./reminder-source-locks";
+import {
+  runBoundedReminderAdmission,
+  type ReminderAdmissionOutcome,
+} from "./reminder-admission";
 import {
   admitRecoveryGenericDelivery,
   finishRecoveryGenericDelivery,
@@ -111,10 +114,7 @@ function reminderSelection(row: ReminderSelection) {
     row.context,
   ]);
 }
-export type ReminderAdmissionOutcome = {
-  terminal?: boolean;
-  deferred?: boolean;
-};
+export type { ReminderAdmissionOutcome };
 export async function admitReminderNotice(
   db: DomainDb,
   id: string,
@@ -123,16 +123,16 @@ export async function admitReminderNotice(
   expected?: ReminderSelection,
   outcome?: ReminderAdmissionOutcome,
 ) {
-  return inTransaction(db, async (tx) => {
-    // DomainDb also accepts a caller-owned transaction. A failed NOWAIT statement
-    // aborts its current subtransaction; rollback must precede lease recovery.
-    // The savepoint also releases a partial source-lock prefix and restores the
-    // caller's lock_timeout when a try-lock reports ordinary contention.
-    await tx.$executeRaw`SAVEPOINT reminder_admission_scope`;
-    try {
-      const [previous] = await tx.$queryRaw<Array<{ timeout: string }>>`
-        SELECT current_setting('lock_timeout') AS timeout`;
-      await tx.$executeRaw`SET LOCAL lock_timeout = '250ms'`;
+  return runBoundedReminderAdmission(
+    db,
+    {
+      id,
+      leaseUntil,
+      priorAttemptId,
+      savepoint: "reminder_admission_scope",
+      outcome,
+    },
+    async (tx) => {
       let preparedSelection: string | undefined;
       let sourcePresent = false;
       const lockedContext: LockedReminderSourceContext = {};
@@ -177,29 +177,9 @@ export async function admitReminderNotice(
           },
         },
       );
-      await tx.$queryRaw`SELECT set_config('lock_timeout', ${previous?.timeout ?? "0"}, true)`;
-      await tx.$executeRaw`RELEASE SAVEPOINT reminder_admission_scope`;
       return admitted && !admitted.independent ? admitted.attemptId : null;
-    } catch (error) {
-      await tx.$executeRaw`ROLLBACK TO SAVEPOINT reminder_admission_scope`;
-      await tx.$executeRaw`RELEASE SAVEPOINT reminder_admission_scope`;
-      if (!isReminderSourceBusy(error)) throw error;
-      if (outcome) outcome.deferred = true;
-      // A source writer won the fence. Release only this worker's unchanged lease;
-      // the next poll revalidates current state without spending an SMTP attempt.
-      await tx.emailDelivery.updateMany({
-        where: {
-          id,
-          status: "PENDING",
-          leaseUntil,
-          attemptId: priorAttemptId,
-          attemptStartedAt: null,
-        },
-        data: { leaseUntil: null, availableAt: new Date(Date.now() + 30_000) },
-      });
-      return null;
-    }
-  });
+    },
+  );
 }
 
 /** Exact late acceptance can settle uncertainty after ownership changed; no

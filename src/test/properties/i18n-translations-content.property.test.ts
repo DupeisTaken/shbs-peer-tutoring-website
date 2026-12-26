@@ -118,7 +118,7 @@ import {
 import { shortSignupHref } from "~/lib/public-signup-links";
 import { portalAccess } from "~/lib/portal-access";
 import { programDateKey } from "~/lib/program-time";
-import { APP_TITLE } from "~/lib/branding";
+import { APP_TITLE } from "~/server/branding";
 import {
   buildStarterAboutBlocks,
   buildStarterAboutTitle,

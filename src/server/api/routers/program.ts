@@ -1,98 +1,81 @@
+import { z } from "zod";
 import { captchaAction } from "~/lib/captcha";
-import { updateContinuationOpening } from "~/server/program/continuation-opening";
+import {
+  nameAccountTypeSchema,
+  nameFieldStatesSchema,
+} from "~/lib/name-field-policy";
+import { prepareNextRecruitmentSchema } from "~/lib/next-recruitment";
+import { notificationLockCategories } from "~/lib/notification-categories";
+import { setPeriodEndDateInputSchema } from "~/lib/period-end-date";
+import { profilePolicySchema } from "~/lib/profile-policy";
+import {
+  programCalendarDate,
+  programCalendarRemove,
+  programCalendarWrite,
+} from "~/lib/program-calendar";
+import { isProgramTimeZone } from "~/lib/program-time";
+import { programTimeZoneOptions } from "~/lib/program-time-zone-options";
+import { setProgramTimingSettingsInputSchema } from "~/lib/program-timing";
+import { tuteeContactConfigInputSchema } from "~/lib/signup-contact-config";
+import { fieldStateSchema, signupFormSchema } from "~/lib/signup-fields";
+import {
+  adminOnlyProcedure,
+  adminProcedure,
+  createTRPCRouter,
+  protectedProcedure,
+  publicProcedure,
+} from "~/server/api/trpc";
 import {
   captchaStatus,
   publicCaptcha,
   verifySignupCaptcha,
 } from "~/server/captcha";
 import { aliyunProvider } from "~/server/captcha/aliyun";
-import { withSignupAdmission } from "~/server/signup-admission";
-import { TRPCError } from "@trpc/server";
-import { z } from "zod";
-
-import {
-  createTRPCRouter,
-  publicProcedure,
-  protectedProcedure,
-  adminProcedure,
-  adminOnlyProcedure,
-} from "~/server/api/trpc";
-import {
-  getFeatures,
-  FEATURE_KEYS,
-  DEFAULT_FEATURES,
-} from "~/server/program/features";
-import { recordAudit } from "~/server/audit/log";
-import { isEmailDeliveryAvailable } from "~/server/email/sender";
 import { getEmailDeliveryStatus } from "~/server/email/delivery-status";
-import { resendStuckEmails } from "~/server/email/resend-stuck";
-import { notificationLockCategories } from "~/lib/notification-categories";
+import { isEmailDeliveryAvailable } from "~/server/email/sender";
+import { getFeatures } from "~/server/program/features";
+import {
+  getNameFieldPolicy,
+  saveNameFieldPolicy,
+} from "~/server/program/name-fields";
+import {
+  readNextRecruitment,
+  saveNextRecruitment,
+} from "~/server/program/next-recruitment";
 import {
   notificationLocksInput,
   saveNotificationLocks,
 } from "~/server/program/notification-locks";
-
-import {
-  getProgramTimeZone,
-  invalidateProgramTimeZoneCache,
-} from "~/server/program/time-zone";
-import { isProgramTimeZone } from "~/lib/program-time";
-import { programTimeZoneOptions } from "~/lib/program-time-zone-options";
-import {
-  databaseScope,
-  deferUntilCommit,
-  runWithAfterCommitScope,
-} from "~/server/db-scope";
-import { inTransaction, lockEntity } from "~/server/transactions";
-import { staleConflict } from "~/server/concurrency";
-import { prepareNextRecruitmentSchema } from "~/lib/next-recruitment";
-import {
-  advanceNextRecruitmentFence,
-  assertNextRecruitmentActor,
-  lockNextRecruitment,
-  readNextRecruitment,
-  saveNextRecruitment,
-} from "~/server/program/next-recruitment";
-
-import {
-  SIGNUP_FIELDS,
-  signupFormSchema,
-  fieldStateSchema,
-} from "~/lib/signup-fields";
-import { tuteeContactConfigInputSchema } from "~/lib/signup-contact-config";
-import { getSignupSettingsBundle } from "~/server/program/signup-fields";
-import { profilePolicySchema } from "~/lib/profile-policy";
-import { getProfilePolicy } from "~/server/program/profile-policy";
-import { lockUsernameNamespace } from "~/server/auth/username";
-import {
-  programCalendarDate,
-  programCalendarWrite,
-  programCalendarRemove,
-} from "~/lib/program-calendar";
-import {
-  saveProgramCalendar,
-  removeProgramCalendar,
-} from "~/server/program/calendar";
-import { previewProgramCalendarImpact } from "~/server/session-planning";
-import {
-  nameAccountTypeSchema,
-  nameFieldStatesSchema,
-} from "~/lib/name-field-policy";
-import {
-  getNameFieldPolicy,
-  saveNameFieldPolicy,
-  allocateNameFallbacks,
-} from "~/server/program/name-fields";
-import { setPeriodEndDateInputSchema } from "~/lib/period-end-date";
 import {
   getPeriodEndDateSettings,
   savePeriodEndDate,
 } from "~/server/program/period-end-date";
-import { setProgramTimingSettingsInputSchema } from "~/lib/program-timing";
+import { getProfilePolicy } from "~/server/program/profile-policy";
+import {
+  deleteCalendarDay,
+  getEmailNotificationSettings,
+  getFeatureSettings,
+  previewCalendarImpactWithCheck,
+  resolveNameFieldsForProfile,
+  triggerResendStuckEmails,
+  writeCalendarDay,
+  writeCaptchaSetting,
+  writeEmailNotifications,
+  writeFeaturePending,
+  writeProfilePolicy,
+  writeProgramTimeZone,
+  writeSecondaryEmailBinding,
+  writeSignupContactOptions,
+  writeSignupField,
+  writeSignupWindow,
+} from "~/server/program/settings-writers";
+import { getSignupSettingsBundle } from "~/server/program/signup-fields";
+import { getProgramTimeZone } from "~/server/program/time-zone";
 import {
   getProgramTimingSettings,
   saveProgramTimingSettings,
 } from "~/server/program/timing-settings";
+import { withSignupAdmission } from "~/server/signup-admission";
 
 const featureKey = z.enum([
   "CREW",
@@ -144,32 +127,13 @@ export const programRouter = createTRPCRouter({
             ).length <= 1,
         ),
     )
-    .query(async ({ ctx, input }) => {
-      const targeted = input.userId ?? input.tutorId ?? input.tuteeId;
-      if (
-        targeted &&
-        input.userId !== ctx.session.user.id &&
-        !["HEAD", "ADMIN", "COORDINATOR"].includes(ctx.session.role)
-      )
-        throw new TRPCError({ code: "FORBIDDEN" });
-      const user = await ctx.db.user.findFirst({
-        where: input.userId
-          ? { id: input.userId }
-          : input.tutorId
-            ? { tutorId: input.tutorId }
-            : input.tuteeId
-              ? { studentId: input.tuteeId }
-              : { id: ctx.session.user.id },
-        select: { role: true },
-      });
-      const accountType = user?.role ?? (input.tuteeId ? "STUDENT" : "TUTOR");
-      const policy = await getNameFieldPolicy(ctx.db);
-      return {
-        accountType,
-        states: policy.policies[accountType],
-        version: policy.version,
-      };
-    }),
+    .query(({ ctx, input }) =>
+      resolveNameFieldsForProfile(
+        ctx.db,
+        { userId: ctx.session.user.id, role: ctx.session.role },
+        input,
+      ),
+    ),
   setNameFields: adminOnlyProcedure
     .input(
       z
@@ -244,45 +208,16 @@ export const programRouter = createTRPCRouter({
           "Choose an inclusive date range.",
         ),
     )
-    .query(async ({ ctx, input }) => {
-      const current = await ctx.db.programCalendarDay.findUnique({
-        where: { date: input.date },
-      });
-      if (
-        (current?.version ?? 0) !== input.expectedVersion ||
-        (input.remove && !current?.active)
-      )
-        throw new TRPCError({
-          code: "CONFLICT",
-          message: "The tutoring notice changed. Reload before reviewing.",
-        });
-      return previewProgramCalendarImpact(ctx.db, input);
-    }),
+    .query(({ ctx, input }) => previewCalendarImpactWithCheck(ctx.db, input)),
   setCalendarDay: adminOnlyProcedure
     .input(programCalendarWrite)
     .mutation(({ ctx, input }) =>
-      inTransaction(ctx.db, async (tx) => {
-        await lockEntity(tx, "program:period");
-        await lockUsernameNamespace(tx);
-        await assertNextRecruitmentActor(tx, ctx.session.user.id, [
-          "ADMIN",
-          "HEAD",
-        ]);
-        return saveProgramCalendar(tx, input);
-      }),
+      writeCalendarDay(ctx.db, ctx.session.user.id, input),
     ),
   removeCalendarDay: adminOnlyProcedure
     .input(programCalendarRemove)
     .mutation(({ ctx, input }) =>
-      inTransaction(ctx.db, async (tx) => {
-        await lockEntity(tx, "program:period");
-        await lockUsernameNamespace(tx);
-        await assertNextRecruitmentActor(tx, ctx.session.user.id, [
-          "ADMIN",
-          "HEAD",
-        ]);
-        return removeProgramCalendar(tx, input);
-      }),
+      deleteCalendarDay(ctx.db, ctx.session.user.id, input),
     ),
   captchaPublic: publicProcedure.query(({ ctx }) =>
     withSignupAdmission(ctx.db, ctx.headers, "read", undefined, () =>
@@ -316,50 +251,7 @@ export const programRouter = createTRPCRouter({
         .strict(),
     )
     .mutation(({ ctx, input }) =>
-      inTransaction(ctx.db, async (tx) => {
-        await lockUsernameNamespace(tx);
-        await lockEntity(tx, "program:captcha");
-        await assertNextRecruitmentActor(tx, ctx.session.user.id, [
-          "ADMIN",
-          "HEAD",
-        ]);
-        const before = await captchaStatus(tx);
-        if (before.version !== input.expectedVersion)
-          throw new TRPCError({ code: "CONFLICT", message: "CAPTCHA_CHANGED" });
-        // Local validation only. Disabling never calls or depends on provider availability.
-        if (input.enabled && !aliyunProvider())
-          throw new TRPCError({
-            code: "PRECONDITION_FAILED",
-            message: "CAPTCHA_CONFIG",
-          });
-        await tx.programSettings.upsert({
-          where: { id: "program" },
-          create: {
-            id: "program",
-            captchaEnabled: input.enabled,
-            captchaVersion: 1,
-          },
-          update: {
-            captchaEnabled: input.enabled,
-            captchaVersion: { increment: 1 },
-          },
-        });
-        await tx.auditLog.create({
-          data: {
-            userId: ctx.session.user.id,
-            userName: ctx.session.user.name,
-            entity: "ProgramSettings",
-            entityId: "program",
-            operation: "program.setCaptcha",
-            action: "Changed public signup CAPTCHA verification",
-            details: {
-              before,
-              after: { enabled: input.enabled, version: before.version + 1 },
-            },
-          },
-        });
-        return { enabled: input.enabled, version: before.version + 1 };
-      }),
+      writeCaptchaSetting(ctx.db, ctx.session.user, input),
     ),
   profilePolicy: publicProcedure.query(async ({ ctx }) => ({
     ...(await getProfilePolicy(ctx.db)),
@@ -379,54 +271,7 @@ export const programRouter = createTRPCRouter({
   setProfilePolicy: adminOnlyProcedure
     .input(profilePolicySchema.extend({ expectedPolicy: profilePolicySchema }))
     .mutation(({ ctx, input }) =>
-      inTransaction(ctx.db, async (tx) => {
-        // Match canonical replay lock order (approval.ts): username-namespace ->
-        // program:profile-policy -> EXCLUSIVE table locks before any User/Tutor/Tutee access.
-        await lockUsernameNamespace(tx);
-        await lockEntity(tx, "program:profile-policy");
-        // EXCLUSIVE also fences SELECT FOR UPDATE profile locks. Take it before checking
-        // the live actor's User row to avoid a ROW SHARE -> EXCLUSIVE lock upgrade.
-        await tx.$executeRaw`LOCK TABLE "User", "Tutor", "Tutee" IN EXCLUSIVE MODE`;
-        await assertNextRecruitmentActor(tx, ctx.session.user.id, [
-          "ADMIN",
-          "HEAD",
-        ]);
-        const before = await getProfilePolicy(tx);
-        if (JSON.stringify(before) !== JSON.stringify(input.expectedPolicy))
-          throw new TRPCError({
-            code: "CONFLICT",
-            message: "PROFILE_POLICY_CHANGED",
-          });
-        const after = {
-          requireLatinNames: true,
-          requireLatinLegalNames: false,
-          usePreferredNames: input.usePreferredNames,
-          showAlternateNames: input.showAlternateNames,
-          offeredGrades: input.offeredGrades,
-        };
-        await allocateNameFallbacks(
-          tx,
-          (await getNameFieldPolicy(tx)).policies,
-          after,
-        );
-        await tx.programSettings.upsert({
-          where: { id: "program" },
-          create: { id: "program", ...after },
-          update: after,
-        });
-        await tx.auditLog.create({
-          data: {
-            userId: ctx.session.user.id,
-            userName: ctx.session.user.name,
-            entity: "ProgramSettings",
-            entityId: "program",
-            operation: "program.setProfilePolicy",
-            action: "Changed name display and grade settings",
-            details: { before, after, existingRecordsPreserved: true },
-          },
-        });
-        return after;
-      }),
+      writeProfilePolicy(ctx.db, ctx.session.user, input),
     ),
   // Coordinators propose changes; Admin/Head apply them directly.
   signupFieldSettings: adminProcedure.query(async ({ ctx }) => {
@@ -450,55 +295,8 @@ export const programRouter = createTRPCRouter({
         })
         .strict(),
     )
-    .mutation(async ({ ctx, input }) =>
-      inTransaction(ctx.db, async (tx) => {
-        const field = SIGNUP_FIELDS[input.form].find(
-          (field) => field.key === input.field,
-        );
-        if (!field || field.locked)
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message: "This field is locked or does not exist.",
-          });
-        await lockUsernameNamespace(tx);
-        await lockEntity(tx, "signup-fields");
-        await assertNextRecruitmentActor(tx, ctx.session.user.id, [
-          "ADMIN",
-          "HEAD",
-        ]);
-        const bundle = await getSignupSettingsBundle(tx);
-        const fields = bundle.fields;
-        const before = fields[input.form][input.field];
-        if (before !== input.expectedState)
-          throw new TRPCError({
-            code: "CONFLICT",
-            message: "The field changed. Reload settings and try again.",
-          });
-        fields[input.form][input.field] = input.state;
-        const stored = {
-          ...fields,
-          ...(bundle.hasStoredContactConfig
-            ? { tuteeContact: bundle.contactConfig }
-            : {}),
-        };
-        await tx.programSettings.upsert({
-          where: { id: "program" },
-          create: { id: "program", signupFields: stored },
-          update: { signupFields: stored },
-        });
-        await tx.auditLog.create({
-          data: {
-            userId: ctx.session.user.id,
-            userName: ctx.session.user.name,
-            entity: "ProgramSettings",
-            entityId: "program",
-            operation: "program.setSignupField",
-            action: "Changed signup field",
-            details: { ...input, before, existingSubmissionsPreserved: true },
-          },
-        });
-        return { ok: true };
-      }),
+    .mutation(({ ctx, input }) =>
+      writeSignupField(ctx.db, ctx.session.user, input),
     ),
   setSignupContactOptions: adminOnlyProcedure
     .input(
@@ -508,86 +306,19 @@ export const programRouter = createTRPCRouter({
         })
         .strict(),
     )
-    .mutation(async ({ ctx, input }) =>
-      inTransaction(ctx.db, async (tx) => {
-        await lockUsernameNamespace(tx);
-        await lockEntity(tx, "signup-fields");
-        await assertNextRecruitmentActor(tx, ctx.session.user.id, [
-          "ADMIN",
-          "HEAD",
-        ]);
-        const bundle = await getSignupSettingsBundle(tx);
-        const before = bundle.contactConfig;
-        if (before.version !== input.expectedVersion)
-          throw new TRPCError({
-            code: "CONFLICT",
-            message: "Contact options changed. Reload settings and try again.",
-          });
-        const nextConfig = {
-          version: before.version + 1,
-          methods: input.methods,
-          phoneSample: input.phoneSample,
-          contactSample: input.contactSample,
-        };
-        const stored = {
-          ...bundle.fields,
-          tuteeContact: nextConfig,
-        };
-        await tx.programSettings.upsert({
-          where: { id: "program" },
-          create: { id: "program", signupFields: stored },
-          update: { signupFields: stored },
-        });
-        await tx.auditLog.create({
-          data: {
-            userId: ctx.session.user.id,
-            userName: ctx.session.user.name,
-            entity: "ProgramSettings",
-            entityId: "program",
-            operation: "program.setSignupContactOptions",
-            action: "Changed signup contact methods and samples",
-            details: {
-              before,
-              after: nextConfig,
-              existingSubmissionsPreserved: true,
-            },
-          },
-        });
-        return { ok: true, contactConfig: nextConfig };
-      }),
+    .mutation(({ ctx, input }) =>
+      writeSignupContactOptions(ctx.db, ctx.session.user, input),
     ),
   // Separate diagnostics keep slow SMTP authentication out of immediate settings reads.
   emailDeliveryStatus: adminProcedure.query(({ ctx }) =>
     getEmailDeliveryStatus(ctx.db),
   ),
   resendStuckEmails: adminOnlyProcedure.mutation(({ ctx }) =>
-    inTransaction(ctx.db, async (tx) => {
-      await lockUsernameNamespace(tx);
-      await lockEntity(tx, "email-notifications-setting");
-      await assertNextRecruitmentActor(tx, ctx.session.user.id, [
-        "ADMIN",
-        "HEAD",
-      ]);
-      return resendStuckEmails(tx, ctx.session.user);
-    }),
+    triggerResendStuckEmails(ctx.db, ctx.session.user),
   ),
-  emailNotificationSettings: adminProcedure.query(async ({ ctx }) => {
-    const settings = await ctx.db.programSettings.findUnique({
-      where: { id: "program" },
-    });
-    const failed = await ctx.db.emailDelivery.count({
-      where: { status: "FAILED" },
-    });
-    return {
-      enabled: settings?.emailNotificationsEnabled ?? false,
-      secondaryEmailBindingEnabled:
-        settings?.secondaryEmailBindingEnabled ?? true,
-      canEdit: ["HEAD", "ADMIN", "COORDINATOR"].includes(ctx.session.role),
-      canApply: ["HEAD", "ADMIN"].includes(ctx.session.role),
-      deliveryAvailable: isEmailDeliveryAvailable("PROGRAM"),
-      failed,
-    };
-  }),
+  emailNotificationSettings: adminProcedure.query(({ ctx }) =>
+    getEmailNotificationSettings(ctx.db, ctx.session.role),
+  ),
   notificationLockSettings: adminProcedure.query(async ({ ctx }) => {
     const settings = await ctx.db.programSettings.findUnique({
       where: { id: "program" },
@@ -607,94 +338,14 @@ export const programRouter = createTRPCRouter({
     ),
   setEmailNotifications: adminOnlyProcedure
     .input(z.object({ enabled: z.boolean(), expectedEnabled: z.boolean() }))
-    .mutation(async ({ ctx, input }) =>
-      inTransaction(ctx.db, async (tx) => {
-        await lockUsernameNamespace(tx);
-        await lockEntity(tx, "email-notifications-setting");
-        await assertNextRecruitmentActor(tx, ctx.session.user.id, [
-          "ADMIN",
-          "HEAD",
-        ]);
-        const settings = await tx.programSettings.findUnique({
-          where: { id: "program" },
-        });
-        if (
-          (settings?.emailNotificationsEnabled ?? false) !==
-          input.expectedEnabled
-        )
-          throw new TRPCError({
-            code: "CONFLICT",
-            message: "The setting changed. Reload and try again.",
-          });
-        if (input.enabled && !isEmailDeliveryAvailable("PROGRAM"))
-          throw new TRPCError({
-            code: "PRECONDITION_FAILED",
-            message: "Configure email delivery before enabling notifications.",
-          });
-        await tx.programSettings.upsert({
-          where: { id: "program" },
-          create: { id: "program", emailNotificationsEnabled: input.enabled },
-          update: { emailNotificationsEnabled: input.enabled },
-        });
-        // Drop only optional backlog on disable; mandatory security alerts must still be delivered.
-        if (!input.enabled) {
-          await tx.emailDelivery.updateMany({
-            where: {
-              status: "PENDING",
-              category: {
-                notIn: ["security", "request_service", "school_hours"],
-              },
-            },
-            data: { status: "SKIPPED", completedAt: new Date() },
-          });
-          // Issued school instructions retain their baseline and receipt. Mail
-          // availability may block delivery, but must not discard that evidence.
-          await tx.emailDelivery.updateMany({
-            where: { status: "PENDING", category: "school_hours" },
-            data: {
-              status: "BLOCKED",
-              completedAt: new Date(),
-              leaseUntil: null,
-              lastError: "EMAIL_OFF",
-            },
-          });
-        }
-        return { ok: true };
-      }),
+    .mutation(({ ctx, input }) =>
+      writeEmailNotifications(ctx.db, ctx.session.user.id, input),
     ),
   // Independent immediate availability setting; Coordinator changes require review.
   setSecondaryEmailBinding: adminOnlyProcedure
     .input(z.object({ enabled: z.boolean(), expectedEnabled: z.boolean() }))
-    .mutation(async ({ ctx, input }) =>
-      inTransaction(ctx.db, async (tx) => {
-        await lockUsernameNamespace(tx);
-        await lockEntity(tx, "secondary-email-binding-setting");
-        await assertNextRecruitmentActor(tx, ctx.session.user.id, [
-          "ADMIN",
-          "HEAD",
-        ]);
-        const settings = await tx.programSettings.findUnique({
-          where: { id: "program" },
-        });
-        if (
-          (settings?.secondaryEmailBindingEnabled ?? true) !==
-          input.expectedEnabled
-        )
-          throw new TRPCError({
-            code: "CONFLICT",
-            message: "The setting changed. Reload and try again.",
-          });
-        await tx.programSettings.upsert({
-          where: { id: "program" },
-          create: {
-            id: "program",
-            secondaryEmailBindingEnabled: input.enabled,
-          },
-          update: { secondaryEmailBindingEnabled: input.enabled },
-        });
-        // Disabling preserves owned addresses, pending state and all authentication flows.
-        return { ok: true };
-      }),
+    .mutation(({ ctx, input }) =>
+      writeSecondaryEmailBinding(ctx.db, ctx.session.user.id, input),
     ),
   timeZoneSettings: adminProcedure.query(async ({ ctx }) => {
     const timeZone = await getProgramTimeZone(ctx.db);
@@ -734,65 +385,9 @@ export const programRouter = createTRPCRouter({
         expectedTimeZone: z.string(),
       }),
     )
-    .mutation(async ({ ctx, input }) => {
-      return runWithAfterCommitScope(ctx.db, async () => {
-        let changed = false;
-        let deferred = false;
-        const result = await inTransaction(ctx.db, async (tx) => {
-          // Period first matches preparation/refresh; changing the display zone never
-          // rewrites saved instants, but an older entered-time review must be reloaded.
-          await lockNextRecruitment(tx);
-          await assertNextRecruitmentActor(tx, ctx.session.user.id, [
-            "ADMIN",
-            "HEAD",
-          ]);
-          const previous = await getProgramTimeZone(tx);
-          if (previous !== input.expectedTimeZone)
-            throw new TRPCError({
-              code: "CONFLICT",
-              message:
-                "The program time zone changed. Reload and review the latest setting.",
-            });
-          if (previous === input.timeZone) return { timeZone: previous };
-          await tx.programSettings.upsert({
-            where: { id: "program" },
-            create: { id: "program", timeZone: input.timeZone },
-            update: { timeZone: input.timeZone },
-          });
-          await advanceNextRecruitmentFence(tx);
-          await tx.auditLog.create({
-            data: {
-              userId: ctx.session.user.id,
-              userName: ctx.session.user.name,
-              entity: "ProgramSettings",
-              entityId: "program",
-              operation: "program.setTimeZone",
-              action: "Changed program time zone",
-              details: {
-                before: previous,
-                after: input.timeZone,
-                weeklyClockTimesPreserved: true,
-                storedTimestampsPreserved: true,
-              },
-            },
-          });
-          changed = true;
-          deferred = deferUntilCommit(async () => {
-            invalidateProgramTimeZoneCache();
-          });
-          return { timeZone: input.timeZone };
-        });
-        if (
-          changed &&
-          !deferred &&
-          "$connect" in ctx.db &&
-          !databaseScope.getStore()
-        ) {
-          invalidateProgramTimeZoneCache();
-        }
-        return result;
-      });
-    }),
+    .mutation(({ ctx, input }) =>
+      writeProgramTimeZone(ctx.db, ctx.session.user, input),
+    ),
   /** Effective on/off for every optional module (missing row = on). Public so the landing page and
    *  public signup forms can hide a disabled module. */
   features: publicProcedure.query(async ({ ctx }) => ({
@@ -838,95 +433,13 @@ export const programRouter = createTRPCRouter({
         }),
     )
     .mutation(({ ctx, input }) =>
-      inTransaction(ctx.db, async (tx) => {
-        // Canonical lock order: program:period -> username-namespace -> User FOR SHARE
-        // (matching approval.ts replay and program calendar mutations).
-        await lockEntity(tx, "program:period");
-        await lockUsernameNamespace(tx);
-        const actor = await assertNextRecruitmentActor(
-          tx,
-          ctx.session.user.id,
-          ["ADMIN", "HEAD"],
-        );
-        const actorName =
-          actor.name !== undefined || actor.username !== undefined
-            ? (actor.name ?? actor.username ?? null)
-            : (ctx.session.user.name ?? null);
-        const active = await tx.term.findFirst({
-          where: { active: true },
-          orderBy: { createdAt: "desc" },
-        });
-        if (!active)
-          throw new TRPCError({
-            code: "PRECONDITION_FAILED",
-            message: "Create an active program period first.",
-          });
-        if (input.expectedTermId && active.id !== input.expectedTermId)
-          throw new TRPCError({
-            code: "CONFLICT",
-            message: "The program period changed. Reload before saving.",
-          });
-        const tutor = input.audience === "tutor";
-        const closesAt =
-          input.closesAt === undefined
-            ? tutor
-              ? active.tutorSignupClosesAt
-              : active.signupClosesAt
-            : input.closesAt;
-        if (input.opensAt && closesAt && closesAt <= input.opensAt)
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message: "Closing time must be after opening time.",
-          });
-        const updated = !tutor
-          ? await updateContinuationOpening(tx, active.id, {
-              signupEnabled: input.enabled,
-              signupOpensAt: input.opensAt,
-              signupClosesAt: input.closesAt,
-              signupPreviewUrl: input.previewUrl,
-            })
-          : await tx.term.update({
-              where: { id: active.id },
-              data: {
-                tutorSignupEnabled: input.enabled,
-                tutorSignupOpensAt: input.opensAt,
-                tutorSignupClosesAt: input.closesAt,
-                tutorSignupPreviewUrl: input.previewUrl,
-              },
-            });
-        await recordAudit(
-          {
-            userId: ctx.session.user.id,
-            userName: actorName,
-            role: actor.role,
-            action: `Updated ${input.audience} recruitment window`,
-            entity: "Term",
-            entityId: updated.id,
-          },
-          tx,
-        );
-        return updated;
-      }),
+      writeSignupWindow(ctx.db, ctx.session.user, input),
     ),
 
   /** Current + staged state and separate proposal/direct capabilities for the Program UI. */
-  featureSettings: adminProcedure.query(async ({ ctx }) => {
-    const rows = await ctx.db.programFeature.findMany();
-    const byKey = new Map(rows.map((r) => [r.key, r]));
-    return {
-      canEdit: ["ADMIN", "HEAD", "COORDINATOR"].includes(ctx.session.role),
-      canApply: ["HEAD", "ADMIN"].includes(ctx.session.role),
-      features: FEATURE_KEYS.map((key) => {
-        const row = byKey.get(key);
-        return {
-          key,
-          enabled: row?.enabled ?? DEFAULT_FEATURES[key],
-          pending: row?.pendingEnabled ?? null,
-          revision: row?.revision ?? 0,
-        };
-      }),
-    };
-  }),
+  featureSettings: adminProcedure.query(({ ctx }) =>
+    getFeatureSettings(ctx.db, ctx.session.role),
+  ),
 
   /** Admin/Head stage a feature change. It activates at the next program refresh. Setting the
    *  target back to the current effective value clears any pending change. */
@@ -938,67 +451,7 @@ export const programRouter = createTRPCRouter({
         expectedRevision: z.number().int().nonnegative().optional(),
       }),
     )
-    .mutation(async ({ ctx, input }) =>
-      inTransaction(ctx.db, async (tx) => {
-        if (
-          input.key === "EMAIL_2FA" &&
-          input.enabled &&
-          !isEmailDeliveryAvailable("SECURITY")
-        ) {
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message:
-              "Configure SMTP before enabling email two-factor authentication.",
-          });
-        }
-        // Every staged module shares refresh's barrier and durable source fence, so
-        // an approval's older Serializable snapshot cannot silently miss a new toggle.
-        if (input.key === "QUARTER_SYSTEM") await lockNextRecruitment(tx);
-        else await lockEntity(tx, "program:period");
-        await assertNextRecruitmentActor(tx, ctx.session.user.id, [
-          "ADMIN",
-          "HEAD",
-        ]);
-        const existing = await tx.programFeature.findUnique({
-          where: { key: input.key },
-          select: { enabled: true, pendingEnabled: true, revision: true },
-        });
-        if (
-          input.expectedRevision !== undefined &&
-          (existing?.revision ?? 0) !== input.expectedRevision
-        ) {
-          staleConflict();
-        }
-        const current = existing?.enabled ?? DEFAULT_FEATURES[input.key];
-        const pendingEnabled = input.enabled === current ? null : input.enabled;
-        const changed = (existing?.pendingEnabled ?? null) !== pendingEnabled;
-        await tx.programFeature.upsert({
-          where: { key: input.key },
-          update: {
-            pendingEnabled,
-            updatedByName: ctx.session.user.name,
-            ...(changed ? { revision: { increment: 1 } } : {}),
-          },
-          create: {
-            key: input.key,
-            enabled: current,
-            pendingEnabled,
-            revision: changed ? 1 : 0,
-            updatedByName: ctx.session.user.name,
-          },
-        });
-        if (changed) await advanceNextRecruitmentFence(tx);
-        await recordAudit(
-          {
-            userId: ctx.session.user.id,
-            userName: ctx.session.user.name,
-            action: `Staged ${input.key} ${input.enabled ? "on" : "off"} for next refresh`,
-            entity: "ProgramFeature",
-            entityId: input.key,
-          },
-          tx,
-        );
-        return { ok: true };
-      }),
+    .mutation(({ ctx, input }) =>
+      writeFeaturePending(ctx.db, ctx.session.user, input),
     ),
 });

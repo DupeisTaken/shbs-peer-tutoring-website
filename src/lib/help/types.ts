@@ -2,17 +2,20 @@ export type HelpLocale = "en" | "zh";
 export type HelpText = { en: string; zh: string };
 export type HelpCategory =
   "start" | "account" | "sessions" | "operations" | "administration";
-export type HelpAudience =
-  | "public"
-  | "account"
-  | "student"
-  | "tutor"
-  | "crew"
-  | "observer"
-  | "staff"
-  | "admin"
-  | "head"
-  | "translator";
+export const HELP_AUDIENCES = [
+  "public",
+  "account",
+  "student",
+  "tutor",
+  "crew",
+  "observer",
+  "staff",
+  "admin",
+  "head",
+  "translator",
+] as const;
+
+export type HelpAudience = (typeof HELP_AUDIENCES)[number];
 
 /** Bounds are fractions of the untouched full capture, never CSS viewport pixels. */
 export type HelpBounds = {

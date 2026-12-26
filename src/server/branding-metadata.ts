@@ -3,7 +3,7 @@ import "server-only";
 import { type Metadata } from "next";
 import { connection } from "next/server";
 import { getTranslations } from "next-intl/server";
-import { APP_TITLE } from "~/lib/branding";
+import { APP_TITLE } from "~/server/branding";
 
 /** Defer metadata to a request so a single image can serve each deployment's runtime title. */
 export async function brandingMetadata(pageTitle?: string): Promise<Metadata> {

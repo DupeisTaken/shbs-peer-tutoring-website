@@ -34,7 +34,9 @@ vi.mock("~/server/session-planning", () => ({
 
 import {
   lockEventReminderSource,
+  lockSharedReminderAccountPrefix,
   ReminderSourceBusy,
+  trySharedProtocol,
 } from "./reminder-source-locks";
 
 function validContext(
@@ -69,6 +71,13 @@ function createMockTx(options?: {
       async (strings: TemplateStringsArray, ...values: unknown[]) => {
         const sql = strings.join("?").replace(/\s+/g, " ").trim();
         const key = values[0];
+        if (sql.includes("pg_try_advisory_xact_lock_shared")) {
+          events.push(`trySharedLock:${String(key)}`);
+          if (options?.busyKey && key === options.busyKey) {
+            return [{ locked: false }];
+          }
+          return [{ locked: true }];
+        }
         if (sql.includes("pg_try_advisory_xact_lock")) {
           events.push(`tryLock:${String(key)}`);
           if (options?.busyKey && key === options.busyKey) {
@@ -204,6 +213,40 @@ describe("reminder-source-locks canonical lock sequence", () => {
       `queryRaw:SELECT "userId" FROM "SchoolDeparture" WHERE "userId"=? FOR SHARE NOWAIT:user-1`,
       `queryRaw:SELECT id FROM "TutorMeeting" WHERE id=? FOR UPDATE NOWAIT:meeting-5`,
       `queryRaw:SELECT id FROM "MeetingAttendance" WHERE "meetingId"=? ORDER BY id FOR SHARE NOWAIT:meeting-5`,
+    ]);
+  });
+
+  it("acquires shared protocol try-locks and User FOR SHARE NOWAIT in canonical order for periodic reminders", async () => {
+    const tx = createMockTx({ tutorId: "tutor-9" });
+
+    await lockSharedReminderAccountPrefix(tx, "user-9", "CREW");
+    await trySharedProtocol(tx, "planned-room-schedule");
+
+    expect(events).toEqual([
+      "trySharedLock:program:period",
+      "trySharedLock:identity:username-namespace",
+      "trySharedLock:email-notifications-setting",
+      `queryRaw:SELECT id FROM "ProgramSettings" WHERE id='program' FOR SHARE NOWAIT:`,
+      `queryRaw:SELECT key FROM "ProgramFeature" WHERE key = 'CREW' FOR SHARE NOWAIT:`,
+      `queryRaw:SELECT id FROM "User" WHERE id=? FOR SHARE NOWAIT:user-9`,
+      `queryRaw:SELECT email FROM "AccountEmail" WHERE "userId"=? ORDER BY email FOR SHARE NOWAIT:user-9`,
+      `queryRaw:SELECT "userId" FROM "SchoolDeparture" WHERE "userId"=? FOR SHARE NOWAIT:user-9`,
+      `queryRaw:SELECT id FROM "Tutor" WHERE id=? FOR SHARE NOWAIT:tutor-9`,
+      "trySharedLock:planned-room-schedule",
+    ]);
+  });
+
+  it("throws ReminderSourceBusy when a shared protocol try-lock is contested", async () => {
+    const tx = createMockTx({ busyKey: "email-notifications-setting" });
+
+    await expect(
+      lockSharedReminderAccountPrefix(tx, "user-9", "MEETINGS_INTERVIEWS"),
+    ).rejects.toBeInstanceOf(ReminderSourceBusy);
+
+    expect(events).toEqual([
+      "trySharedLock:program:period",
+      "trySharedLock:identity:username-namespace",
+      "trySharedLock:email-notifications-setting",
     ]);
   });
 });

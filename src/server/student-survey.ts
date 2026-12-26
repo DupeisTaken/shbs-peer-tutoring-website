@@ -9,7 +9,7 @@ import {
   configuredLegacyIntakeName,
   ensureNameFallbackForRole,
 } from "~/server/program/name-fields";
-import { requestInvalidity } from "~/server/request-invalidity";
+import { requestInvalidity } from "~/server/request-invalidity-core";
 import {
   currentStudentSignupPayload,
   STUDENT_SIGNUP_INTENT_TTL_MS,

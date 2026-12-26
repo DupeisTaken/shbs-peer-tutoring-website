@@ -32,6 +32,10 @@ vi.mock("~/server/school-departure", () => ({
   requireSchoolParticipation: mocks.requireSchoolParticipation,
 }));
 
+vi.mock("~/server/school-departure-guards", () => ({
+  requireSchoolParticipation: mocks.requireSchoolParticipation,
+}));
+
 vi.mock("~/server/participant-source-restrictions", () => ({
   requireParticipantSourceParticipation: vi.fn().mockResolvedValue(undefined),
   participantSourceRestrictions: vi.fn().mockResolvedValue({ restricted: false }),
@@ -1838,8 +1842,14 @@ describe("finishAgreement executionPairingId resolution (#1063) & suggestSession
       plan: autoPlan,
     };
     const sweepTx: Record<string, unknown> = {
-      $queryRaw: vi.fn().mockImplementation(async (strings: TemplateStringsArray) => {
-        const sql = strings.join("?");
+      $queryRaw: vi.fn().mockImplementation(
+        async (
+          strings: TemplateStringsArray | { strings: readonly string[] },
+        ) => {
+          const sql =
+            "strings" in strings
+              ? strings.strings.join("?")
+              : strings.join("?");
         if (sql.includes("scheduling_verify_maintenance_triggers")) {
           return [
             {

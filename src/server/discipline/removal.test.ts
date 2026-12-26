@@ -20,6 +20,14 @@ vi.mock("~/server/recovery/checkpoint", () => ({
     work: () => Promise<unknown>,
   ) => work(),
 }));
+vi.mock("~/server/recovery/checkpoint-context", () => ({
+  withAutomaticRecoveryCheckpoint: async (
+    _tx: unknown,
+    _source: unknown,
+    _actor: unknown,
+    work: () => Promise<unknown>,
+  ) => work(),
+}));
 vi.mock("~/server/audit/evidence", () => ({
   recordDomainAudit: async () => {
     if (audit.fail) throw new Error("Synthetic audit failure");

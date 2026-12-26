@@ -37,6 +37,7 @@ vi.mock("~/server/audit/evidence", async (importOriginal) => {
   };
 });
 
+import "~/server/api/root";
 import { proposalTargets, queueProposal } from "./approvals";
 import { createTRPCRouter, protectedProcedure } from "./api/trpc";
 
