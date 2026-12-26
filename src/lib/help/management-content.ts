@@ -2087,8 +2087,8 @@ export const managementArticles: HelpArticle[] = [
       [
         t("Review and issue once", "审核后发放一次"),
         t(
-          "Read the issuance review, then issue the report. If a refresh fails, retry the read. Repeating the same issue request returns its original queued count, even if zero. Check Delivery history for current status.",
-          "阅读发放审阅后发放报表。刷新失败时请重试读取。重复同一发放请求会返回最初的排队邮件数，即使为零。请在投递历史中查看当前状态。",
+          "Read the issuance review, then issue the report. If a refresh fails, retry the read. Retrying the same issue request replays the saved edition without queuing duplicate emails. Check Report History or School Delivery Status for current status.",
+          "阅读发放审阅后发放报表。刷新失败时请重试读取。重试同一发放请求会直接重放已保存版本，不会重复加入邮件队列。请在“报告历史”或“学校投递状态”中查看当前状态。",
         ),
       ],
       [

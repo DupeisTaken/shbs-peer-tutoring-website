@@ -63,6 +63,14 @@ function settingsDraft(config: Config) {
   return { draft, original: draft };
 }
 
+function isSchoolHoursConflict(error: unknown) {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    (error as { data?: { code?: string } | null }).data?.code === "CONFLICT"
+  );
+}
+
 export function SchoolHoursPanel() {
   const readOnly = useReadOnly();
   return readOnly ? null : <SchoolHoursController />;
@@ -99,6 +107,7 @@ function SchoolHoursController() {
   const [month, setMonth] = useState("");
   const [initialized, setInitialized] = useState(false);
   const [requested, setRequested] = useState("");
+  const [previewRejected, setPreviewRejected] = useState(false);
   const [reason, setReason] = useState("");
   const [overrideMonth, setOverrideMonth] = useState("");
   const settings = api.schoolHours.settings.useQuery(undefined, {
@@ -136,6 +145,7 @@ function SchoolHoursController() {
     setEditingRecipient(false);
     setForm(null);
     setRequested("");
+    setPreviewRejected(false);
     setReason("");
     resetSettingsValidation();
     resetIssueValidation();
@@ -186,17 +196,20 @@ function SchoolHoursController() {
   const previewChanged =
     !!data &&
     !!requestedPreview &&
-    schoolHoursPreviewChanged(requestedPreview, data, baseline.data);
+    (previewRejected ||
+      schoolHoursPreviewChanged(requestedPreview, data, baseline.data));
   const snapshot =
     data && !dirty && !previewChanged ? requestedPreview : undefined;
   // A background read can invalidate an open confirmation. Once admitted,
   // the mutation owns its receipt and any read-only recovery.
-  const reviewingIssue = useRef<string | null>(null);
+  const reviewingIssue = useRef<{ hash: string; requestId: string } | null>(
+    null,
+  );
   useLayoutEffect(() => {
     if (
       reviewingIssue.current &&
       !review.busy &&
-      reviewingIssue.current !== snapshot?.contentHash
+      reviewingIssue.current.hash !== snapshot?.contentHash
     ) {
       reviewingIssue.current = null;
       revoke();
@@ -209,6 +222,7 @@ function SchoolHoursController() {
         : previous,
     );
     setRequested("");
+    setPreviewRejected(false);
     resetIssueValidation();
   };
   async function reloadBaseline() {
@@ -257,6 +271,7 @@ function SchoolHoursController() {
     }
     // The preview has its own Retry. A failure here must not hold a saved
     // opening review in recovery or replace its freshly loaded balances.
+    setPreviewRejected(false);
     if (keepPreview && requested && fresh.data.serviceHoursEnabled)
       void preview.refetch();
     else setRequested("");
@@ -354,24 +369,32 @@ function SchoolHoursController() {
       markIssueAttempted();
       return;
     }
+    const issueKey = `school-issue:${snapshot.month}:${snapshot.contentHash}:${snapshot.revision}`;
+    if (review.blocked(issueKey)) return;
     resetIssueValidation();
+    const requestId = crypto.randomUUID();
     const input = {
       month: snapshot.month,
       expectedVersion: snapshot.configVersion,
       expectedBaselineVersion: snapshot.baselineVersion,
       expectedHeadId: snapshot.expectedHeadId,
       expectedContentHash: snapshot.contentHash,
-      requestId: crypto.randomUUID(),
+      requestId,
       ...(snapshot.revision > 1 ? { reason: reason.trim() } : {}),
     };
-    reviewingIssue.current = snapshot.contentHash;
+    reviewingIssue.current = { hash: snapshot.contentHash, requestId };
+    let conflict = false;
     review.open({
-      key: `school-issue:${snapshot.month}:${snapshot.contentHash}:${snapshot.revision}`,
+      key: issueKey,
       title: t(snapshot.revision > 1 ? "revise" : "issue"),
       description: t("issueHelp"),
       confirmLabel: t("confirmIssue"),
       confirmVariant: "primary",
       successMessage: t("issued"),
+      // Only an authoritative CONFLICT proves requestId did not commit and the
+      // captured snapshot can never succeed. Keep exact requestId replay for
+      // transport errors, timeouts, and non-CONFLICT server failures.
+      allowRetry: (error) => !isSchoolHoursConflict(error),
       details: (
         <p>
           {t("issueReview", {
@@ -382,16 +405,25 @@ function SchoolHoursController() {
         </p>
       ),
       onCancel: () => {
-        reviewingIssue.current = null;
+        if (reviewingIssue.current?.requestId === requestId)
+          reviewingIssue.current = null;
       },
-      commit: () => {
+      commit: async () => {
         // A lost response may mean the new head is our own report. Keep the
         // original request ID available for exact replay once submitted.
         reviewingIssue.current = null;
-        return generate.mutateAsync(input);
+        try {
+          return await generate.mutateAsync(input);
+        } catch (error) {
+          if (isSchoolHoursConflict(error)) {
+            conflict = true;
+            setPreviewRejected(true);
+          }
+          throw error;
+        }
       },
       refresh: () => refresh(),
-      renderError: () => t("writeFailed"),
+      renderError: () => t(conflict ? "previewChanged" : "writeFailed"),
     });
   }
   const date = (value: Date | null | undefined, zone: string) =>
@@ -737,10 +769,11 @@ function SchoolHoursController() {
                       type="month"
                       className="input control-compact max-w-full lg:min-h-8 lg:py-1"
                       value={month}
-                      disabled={review.busy}
+                      disabled={review.blocked("controls")}
                       onChange={(event) => {
                         setMonth(event.target.value);
                         setRequested("");
+                        setPreviewRejected(false);
                         setReason("");
                         resetIssueValidation();
                       }}
@@ -758,6 +791,7 @@ function SchoolHoursController() {
                     }
                     onClick={() => {
                       resetIssueValidation();
+                      setPreviewRejected(false);
                       setRequested(month);
                       if (requested === month) void preview.refetch();
                     }}
@@ -777,7 +811,11 @@ function SchoolHoursController() {
                     loadingTitle={t("loading")}
                     errorTitle={t("previewFailed")}
                     retryLabel={t("retryRead")}
-                    onRetry={() => void preview.refetch()}
+                    onRetry={() =>
+                      void preview.refetch().then((result) => {
+                        if (result.isSuccess) setPreviewRejected(false);
+                      })
+                    }
                   />
                 )}
                 {previewChanged && !preview.isFetching && !preview.error && (
@@ -811,7 +849,7 @@ function SchoolHoursController() {
                                 : undefined
                             }
                             value={reason}
-                            disabled={review.busy}
+                            disabled={review.blocked("controls")}
                             onChange={(event) => setReason(event.target.value)}
                           />
                         </label>
