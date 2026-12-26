@@ -5,13 +5,18 @@ vi.mock("~/server/auth", () => ({ auth: async () => null }));
 let useFastPasswordHash = false;
 vi.mock("./auth/password", async (importOriginal) => {
   const actual = await importOriginal<typeof PasswordModule>();
-  const { hashPasswordForTest } = await import("~/test/password-fixture");
+  const fastHashCache = new Map<string, string>();
   return {
     ...actual,
-    hashPasswordAsync: async (password: string) =>
-      useFastPasswordHash
-        ? hashPasswordForTest(password)
-        : actual.hashPasswordAsync(password),
+    hashPasswordAsync: async (password: string) => {
+      if (!useFastPasswordHash) return actual.hashPasswordAsync(password);
+      let cached = fastHashCache.get(password);
+      if (!cached) {
+        cached = actual.hashPassword(password);
+        fastHashCache.set(password, cached);
+      }
+      return cached;
+    },
   };
 });
 vi.mock("~/server/email/sender", () => ({
