@@ -746,3 +746,86 @@ it("displays minLength hint and inline FieldError instead of silently disabling 
   );
   expect(onCancel).toHaveBeenCalledOnce();
 });
+
+it("supports per-error allowRetry predicates to keep transient errors retryable while blocking fatal failures", async () => {
+  const onCancel = vi.fn();
+  commit
+    .mockRejectedValueOnce(new Error("Temporary network timeout"))
+    .mockRejectedValueOnce(
+      Object.assign(new Error("Stale version"), {
+        data: { code: "CONFLICT" },
+      }),
+    )
+    .mockResolvedValueOnce(undefined);
+  function PredicateExample() {
+    const review = useActionReview();
+    return (
+      <>
+        <button
+          disabled={review.blocked("predicate-retry")}
+          onClick={() =>
+            review.open({
+              key: "predicate-retry",
+              title: "Confirm action",
+              description: "Test description",
+              confirmLabel: "Apply",
+              allowRetry: (error) =>
+                (error as { data?: { code?: string } } | null)?.data?.code !==
+                "CONFLICT",
+              onCancel,
+              commit,
+              refresh,
+            })
+          }
+        >
+          Open
+        </button>
+        {review.dialog}
+      </>
+    );
+  }
+  render(
+    <NextIntlClientProvider locale="en" timeZone="UTC" messages={en}>
+      <PredicateExample />
+    </NextIntlClientProvider>,
+  );
+  const opener = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Open",
+  });
+  fireEvent.click(opener);
+  const dialog = screen.getByRole("dialog");
+
+  fireEvent.click(within(dialog).getByRole("button", { name: "Apply" }));
+  await within(dialog).findByRole("alert");
+  expect(within(dialog).getByRole("alert").textContent).toBe(
+    "Temporary network timeout",
+  );
+  // Transient failure remains retryable.
+  const retryButton = within(dialog).getByRole<HTMLButtonElement>("button", {
+    name: "Apply",
+  });
+  expect(retryButton.disabled).toBe(false);
+
+  fireEvent.click(retryButton);
+  await waitFor(() =>
+    expect(within(dialog).getByRole("alert").textContent).toBe("Stale version"),
+  );
+  // Authoritative CONFLICT removes retry while keeping Cancel available.
+  expect(within(dialog).queryByRole("button", { name: "Apply" })).toBeNull();
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: en.actionReview.cancel }),
+  );
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(onCancel).toHaveBeenCalledOnce();
+  expect(opener.disabled).toBe(false);
+  expect(commit).toHaveBeenCalledTimes(2);
+  expect(refresh).not.toHaveBeenCalled();
+
+  // Reopening the same review key resets retryBlocked and allows a fresh commit.
+  fireEvent.click(opener);
+  const reopened = screen.getByRole("dialog");
+  fireEvent.click(within(reopened).getByRole("button", { name: "Apply" }));
+  await within(reopened).findByText(en.actionReview.applied);
+  expect(commit).toHaveBeenCalledTimes(3);
+  expect(refresh).toHaveBeenCalledOnce();
+});
