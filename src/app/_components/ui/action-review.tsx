@@ -64,8 +64,9 @@ export type ReviewedAction = {
   repeatAfterRefresh?: boolean;
   /** Optional cleanup invoked once when the review closes, revokes, or unmounts without acceptance. */
   onCancel?: () => void;
-  /** Set false for one-shot server confirmation tickets that cannot be replayed after a failed commit. */
-  allowRetry?: boolean;
+  /** Set false for one-shot server confirmation tickets that cannot be replayed
+   * after a failed commit, or pass a predicate that decides per failure. */
+  allowRetry?: boolean | ((error: unknown) => boolean);
 };
 
 /** Compose the existing modal around a named consequence. Features retain all
@@ -201,9 +202,11 @@ function ActionReview({
   const [writeResult, setWriteResult] = useState<unknown>();
   const [approvalId, setApprovalId] = useState<string>();
   const [error, setError] = useState<string>();
+  const [retryBlocked, setRetryBlocked] = useState(false);
   const [refreshFailed, setRefreshFailed] = useState(false);
   const [closed, setClosed] = useState(false);
   const admitted = useRef(false);
+  const retryBlockedNow = useRef(false);
   const acceptedNow = useRef(false);
   const cancelledNow = useRef(false);
   const pendingNow = useRef(false);
@@ -278,15 +281,22 @@ function ActionReview({
       ? validationText("enterReason")
       : validationText("minCharacters", { min: reasonMinLength })
     : null;
-  const retryBlocked = action.allowRetry === false && Boolean(error);
   const commit = async () => {
     // React disabled state arrives on the next render. This guard also excludes
     // two submissions in the same event turn and all replays after acceptance.
-    if (admitted.current || !delay.ready() || reasonInvalid || retryBlocked)
+    if (
+      admitted.current ||
+      retryBlockedNow.current ||
+      !delay.ready() ||
+      reasonInvalid ||
+      retryBlocked
+    )
       return;
     admitted.current = true;
     pending(true);
     setError(undefined);
+    retryBlockedNow.current = false;
+    setRetryBlocked(false);
     try {
       const result = await action.commit(
         action.reason
@@ -306,8 +316,22 @@ function ActionReview({
         }
         onAccepted();
       } else {
+        let canRetry = action.allowRetry !== false;
+        if (typeof action.allowRetry === "function") {
+          try {
+            canRetry = action.allowRetry(failure);
+          } catch {
+            canRetry = false;
+          }
+        }
+        retryBlockedNow.current = !canRetry;
         if (!unmounted.current) {
-          setError(failure instanceof Error ? failure.message : t("failed"));
+          setError(
+            failure instanceof Error && failure.message
+              ? failure.message
+              : t("failed"),
+          );
+          setRetryBlocked(!canRetry);
         }
         admitted.current = false;
       }
@@ -440,7 +464,7 @@ function ActionReview({
                 .join(" ") || undefined
             }
             value={reasonValue}
-            disabled={busy}
+            disabled={busy || retryBlocked}
             onBlur={() => setReasonTouched(true)}
             onChange={(event) => setReasonValue(event.target.value)}
           />

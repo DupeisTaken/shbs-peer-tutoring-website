@@ -674,9 +674,10 @@ it("maintains consistent vertical spacing contracts across FormSection, InlineNo
   const legendWithDescription = group.querySelector("legend")!;
   expect(group.className).toContain("space-y-4");
   expect(legendWithDescription.className).toContain("mb-1.5");
+  expect(legendWithDescription.hasAttribute("tabindex")).toBe(false);
 
   view.rerender(
-    <FormSection title="Section without description">
+    <FormSection id="jumpable-section" title="Section without description">
       <input aria-label="First field" />
     </FormSection>,
   );
@@ -684,6 +685,7 @@ it("maintains consistent vertical spacing contracts across FormSection, InlineNo
     .getByRole("group", { name: "Section without description" })
     .querySelector("legend")!;
   expect(legendWithoutDescription.className).not.toContain("mb-1.5");
+  expect(legendWithoutDescription.tabIndex).toBe(-1);
 
   view.rerender(
     <>

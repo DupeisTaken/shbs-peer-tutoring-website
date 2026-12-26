@@ -101,7 +101,7 @@ Open: `/admin/service-hours`
 
 1. **Choose month and preview** Open School reports, choose the month and inspect each person's posting instructions plus the HTML/plain-text school email preview. A preview sends nothing and has no live report link.
 
-2. **Review and issue once** Read the issuance review, then issue the report. If a refresh fails, retry the read. Repeating the same issue request returns its original queued count, even if zero. Check Delivery history for current status.
+2. **Review and issue once** Read the issuance review, then issue the report. If a refresh fails, retry the read. Retrying the same issue request replays the saved edition without queuing duplicate emails. Check Report History or School Delivery Status for current status.
 
 3. **Inspect exact posting amounts** The highlighted Hours amount is what to enter once. Open Details for school-account references, separate tutoring/Crew values and carry explanations. Do not separately post Carry In, Raw Change or Carry Out.
 

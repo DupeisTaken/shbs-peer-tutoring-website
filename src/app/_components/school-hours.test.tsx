@@ -2623,3 +2623,311 @@ it("keeps an accepted issue blocked after its refresh is denied and explicit Ret
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(remote.generate).toHaveBeenCalledTimes(1);
 });
+
+it("recovers authoritatively from an issue CONFLICT by disabling retry and surfacing reload after close", async () => {
+  remote.generate.mockRejectedValueOnce(
+    Object.assign(new Error("Snapshot changed"), {
+      data: { code: "CONFLICT" },
+    }),
+  );
+  render(show());
+  await openPanel();
+  await loadPreview();
+  fireEvent.click(screen.getByRole("button", { name: en.schoolHours.issue }));
+  const dialog = within(await screen.findByRole("dialog"));
+  fireEvent.click(
+    dialog.getByRole("button", { name: en.schoolHours.confirmIssue }),
+  );
+  await dialog.findByText(en.schoolHours.previewChanged);
+  expect(dialog.queryByText(en.schoolHours.writeFailed)).toBeNull();
+  expect(
+    dialog.queryByRole("button", { name: en.schoolHours.confirmIssue }),
+  ).toBeNull();
+  expect(remote.generate).toHaveBeenCalledTimes(1);
+
+  fireEvent.click(dialog.getByRole("button", { name: en.actionReview.cancel }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  const previewSection = within(
+    screen.getByRole("region", { name: en.schoolHours.previewTitle }),
+  );
+  await previewSection.findByText(en.schoolHours.previewChanged);
+  expect(
+    previewSection.queryByRole("table", {
+      name: en.schoolHours.individualAmounts,
+    }),
+  ).toBeNull();
+  expect(
+    previewSection.queryByRole("button", { name: en.schoolHours.issue }),
+  ).toBeNull();
+  expect(
+    previewSection.getByRole<HTMLButtonElement>("button", {
+      name: en.schoolHours.preview,
+    }).disabled,
+  ).toBe(true);
+
+  remote.preview.mockResolvedValue({
+    ...preview(),
+    contentHash: "e".repeat(64),
+  });
+  remote.settings.mockClear();
+  remote.baselinePreview.mockClear();
+  fireEvent.click(
+    previewSection.getByRole("button", { name: en.schoolHours.reload }),
+  );
+  await waitFor(() => {
+    expect(remote.settings).toHaveBeenCalledTimes(1);
+    expect(remote.baselinePreview).toHaveBeenCalledTimes(1);
+    expect(client.isFetching()).toBe(0);
+    expect(
+      previewSection.queryByText(en.schoolHours.previewChanged),
+    ).toBeNull();
+  });
+  expect(
+    previewSection.getByRole<HTMLButtonElement>("button", {
+      name: en.schoolHours.preview,
+    }).disabled,
+  ).toBe(false);
+
+  await loadPreview();
+  // Cached rows can render while the fresh preview read still blocks issuance.
+  await waitFor(() =>
+    expect(
+      previewSection.getByRole<HTMLButtonElement>("button", {
+        name: en.schoolHours.issue,
+      }).disabled,
+    ).toBe(false),
+  );
+  expect(remote.preview).toHaveBeenCalledTimes(2);
+  expect(remote.generate).toHaveBeenCalledTimes(1);
+
+  // Issuing the reloaded snapshot starts a fresh requestId with the new hash.
+  fireEvent.click(
+    previewSection.getByRole("button", { name: en.schoolHours.issue }),
+  );
+  await confirm(en.schoolHours.confirmIssue);
+  await screen.findByText(en.schoolHours.issued);
+  expect(remote.generate).toHaveBeenCalledTimes(2);
+  const firstCall = remote.generate.mock.calls[0]?.[0] as {
+    expectedContentHash: string;
+    requestId: string;
+  };
+  const secondCall = remote.generate.mock.calls[1]?.[0] as {
+    expectedContentHash: string;
+    requestId: string;
+  };
+  expect(firstCall.expectedContentHash).toBe("a".repeat(64));
+  expect(secondCall.expectedContentHash).toBe("e".repeat(64));
+  expect(secondCall.requestId).not.toBe(firstCall.requestId);
+});
+
+it("clears a CONFLICT-rejected preview state when switching the report month", async () => {
+  remote.generate.mockRejectedValueOnce(
+    Object.assign(new Error("Snapshot changed"), {
+      data: { code: "CONFLICT" },
+    }),
+  );
+  render(show());
+  await openPanel();
+  await loadPreview("2026-10");
+  fireEvent.click(screen.getByRole("button", { name: en.schoolHours.issue }));
+  const dialog = within(await screen.findByRole("dialog"));
+  fireEvent.click(
+    dialog.getByRole("button", { name: en.schoolHours.confirmIssue }),
+  );
+  await dialog.findByText(en.schoolHours.previewChanged);
+  fireEvent.click(dialog.getByRole("button", { name: en.actionReview.cancel }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  const previewSection = within(
+    screen.getByRole("region", { name: en.schoolHours.previewTitle }),
+  );
+  await previewSection.findByText(en.schoolHours.previewChanged);
+  fireEvent.change(
+    previewSection.getByLabelText(en.schoolHours.reportMonth),
+    { target: { value: "2026-11" } },
+  );
+  expect(
+    previewSection.queryByText(en.schoolHours.previewChanged),
+  ).toBeNull();
+  expect(
+    previewSection.getByRole<HTMLButtonElement>("button", {
+      name: en.schoolHours.preview,
+    }).disabled,
+  ).toBe(false);
+  await loadPreview("2026-11");
+  expect(
+    previewSection.getByRole<HTMLButtonElement>("button", {
+      name: en.schoolHours.issue,
+    }).disabled,
+  ).toBe(false);
+  expect(remote.preview).toHaveBeenLastCalledWith({ month: "2026-11" });
+  expect(remote.generate).toHaveBeenCalledTimes(1);
+});
+
+it("preserves exact requestId retry on non-CONFLICT issue errors", async () => {
+  remote.generate
+    .mockRejectedValueOnce(
+      Object.assign(new Error("Upstream timeout"), {
+        data: { code: "INTERNAL_SERVER_ERROR" },
+      }),
+    )
+    .mockResolvedValueOnce({ reportId: "new", revision: 1, queued: 1 });
+  render(show());
+  await openPanel();
+  await loadPreview();
+  fireEvent.click(screen.getByRole("button", { name: en.schoolHours.issue }));
+  const dialogElement = await screen.findByRole("dialog");
+  const dialog = within(dialogElement);
+  fireEvent.click(
+    dialog.getByRole("button", { name: en.schoolHours.confirmIssue }),
+  );
+  await dialog.findByText(en.schoolHours.writeFailed);
+  expect(dialog.queryByText(en.schoolHours.previewChanged)).toBeNull();
+  const retryButton = dialog.getByRole<HTMLButtonElement>("button", {
+    name: en.schoolHours.confirmIssue,
+  });
+  expect(retryButton.disabled).toBe(false);
+
+  fireEvent.click(retryButton);
+  await dialog.findByText(en.schoolHours.issued);
+  await waitFor(() => {
+    expect(client.isFetching()).toBe(0);
+    expect(dialogElement.getAttribute("aria-busy")).not.toBe("true");
+  });
+  expect(screen.queryByText(en.schoolHours.previewChanged)).toBeNull();
+  expect(remote.generate).toHaveBeenCalledTimes(2);
+  expect(remote.generate.mock.calls[0]?.[0]).toEqual(
+    expect.objectContaining({
+      requestId: expect.any(String) as unknown,
+      expectedContentHash: "a".repeat(64),
+    }),
+  );
+  expect(remote.generate.mock.calls[1]).toEqual(remote.generate.mock.calls[0]);
+});
+
+it("disables retry and marks preview changed if a retry after a transient failure receives CONFLICT", async () => {
+  remote.generate
+    .mockRejectedValueOnce(new Error("Temporary network error"))
+    .mockRejectedValueOnce(
+      Object.assign(new Error("Snapshot changed"), {
+        data: { code: "CONFLICT" },
+      }),
+    );
+  render(show());
+  await openPanel();
+  await loadPreview();
+  fireEvent.click(screen.getByRole("button", { name: en.schoolHours.issue }));
+  const dialog = within(await screen.findByRole("dialog"));
+  fireEvent.click(
+    dialog.getByRole("button", { name: en.schoolHours.confirmIssue }),
+  );
+  await dialog.findByText(en.schoolHours.writeFailed);
+  const retryButton = dialog.getByRole<HTMLButtonElement>("button", {
+    name: en.schoolHours.confirmIssue,
+  });
+  fireEvent.click(retryButton);
+  await dialog.findByText(en.schoolHours.previewChanged);
+  expect(
+    dialog.queryByRole("button", { name: en.schoolHours.confirmIssue }),
+  ).toBeNull();
+  expect(remote.generate).toHaveBeenCalledTimes(2);
+  expect(remote.generate.mock.calls[1]).toEqual(remote.generate.mock.calls[0]);
+
+  fireEvent.click(dialog.getByRole("button", { name: en.actionReview.cancel }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  const previewSection = within(
+    screen.getByRole("region", { name: en.schoolHours.previewTitle }),
+  );
+  await previewSection.findByText(en.schoolHours.previewChanged);
+});
+
+it("disables report month and revision reason controls during ActionReview inline recovery", async () => {
+  const opening = basis();
+  opening.participants[0]!.conflictingSchoolAccountKeys = ["S001", "S002"];
+  remote.baselinePreview.mockResolvedValue(opening);
+  remote.preview.mockResolvedValue({ ...preview(), revision: 2 });
+  render(show());
+  await openPanel();
+  await loadPreview();
+  await openBaseline();
+
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: `${en.schoolHours.resolveMapping}: Alex`,
+    }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "S002" }));
+  const reviewDialog = within(
+    screen.getByRole("dialog", { name: en.schoolHours.confirmMapping }),
+  );
+  fireEvent.change(reviewDialog.getByRole("textbox"), {
+    target: { value: "Confirmed by school" },
+  });
+
+  // Fail refresh after the mapping write succeeds so ActionReview enters
+  // inline recovery (needsRefresh = true, review.busy = false) while the
+  // revision-2 preview remains rendered.
+  remote.settings.mockRejectedValueOnce(new Error("Temporary read failure"));
+  fireEvent.click(
+    reviewDialog.getByRole("button", { name: en.schoolHours.confirmMapping }),
+  );
+  await reviewDialog.findByText(en.actionReview.refreshFailed);
+  fireEvent.click(
+    reviewDialog.getByRole("button", { name: en.actionReview.close }),
+  );
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("dialog", { name: en.schoolHours.confirmMapping }),
+    ).toBeNull(),
+  );
+  // Close the person detail dialog to interact cleanly with the panel.
+  const detail = screen.queryByRole("dialog");
+  if (detail) {
+    fireEvent.click(
+      within(detail).getByRole("button", { name: en.tablePatterns.close }),
+    );
+  }
+
+  expect(screen.getByText(en.actionReview.refreshFailed)).toBeTruthy();
+  const monthInput = screen.getByLabelText<HTMLInputElement>(
+    en.schoolHours.reportMonth,
+  );
+  const reasonInput = screen.getByLabelText<HTMLTextAreaElement>(
+    en.schoolHours.revisionReason,
+  );
+  expect(monthInput.disabled).toBe(true);
+  expect(reasonInput.disabled).toBe(true);
+
+  const resolved = basis();
+  resolved.participants[0]!.schoolAccountKey = "S002";
+  remote.settings.mockResolvedValue({
+    ...settings(),
+    config: { ...config, baselineVersion: 2 },
+  });
+  remote.baselinePreview.mockResolvedValue({
+    ...resolved,
+    baselineVersion: 2,
+    contentHash: "d".repeat(64),
+  });
+  remote.preview.mockResolvedValue({
+    ...preview(),
+    revision: 2,
+    baselineVersion: 2,
+  });
+  fireEvent.click(
+    screen.getByRole("button", { name: en.actionReview.retry }),
+  );
+  await screen.findByText(en.actionReview.applied);
+  await waitFor(() => {
+    expect(
+      screen.getByLabelText<HTMLInputElement>(en.schoolHours.reportMonth)
+        .disabled,
+    ).toBe(false);
+    expect(
+      screen.getByLabelText<HTMLTextAreaElement>(en.schoolHours.revisionReason)
+        .disabled,
+    ).toBe(false);
+  });
+  expect(remote.reconcileAccountMapping).toHaveBeenCalledTimes(1);
+});

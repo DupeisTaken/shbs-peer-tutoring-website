@@ -85,6 +85,33 @@ function resolveImport(fromFile: string, spec: string): string | null {
   return null;
 }
 
+/** Strips line and block comments while preserving string literals so scanner
+ * regexes never match example `useTranslations(...)` snippets inside comments. */
+function stripJsComments(source: string): string {
+  return source.replace(
+    /("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)|\/\/[^\r\n]*|\/\*[\s\S]*?\*\//g,
+    (match, literal: string | undefined) => literal ?? "",
+  );
+}
+
+const USE_TRANSLATIONS_RE =
+  /(?:(\w+)\s*=\s*)?(?:\b\w+\.)?\buseTranslations\(([^)]*)\)/g;
+
+function parseTranslationNamespaceArg(raw: string): {
+  arg: string;
+  isStaticLiteral: boolean;
+} {
+  const trimmed = raw.trim().replace(/,\s*$/, "").trim();
+  const literalMatch = /^["']([^"']+)["']$/.exec(trimmed);
+  if (literalMatch) {
+    return { arg: literalMatch[1]!, isStaticLiteral: true };
+  }
+  return {
+    arg: trimmed.replace(/^["']|["']$/g, ""),
+    isStaticLiteral: false,
+  };
+}
+
 it("includes every client translation namespace reachable from unauthenticated public routes", () => {
   const topKeys = new Set(Object.keys(en));
   const required = new Set<string>();
@@ -101,12 +128,16 @@ it("includes every client translation namespace reachable from unauthenticated p
     const isClient = /^["']use client["']/m.test(src.slice(0, 200));
 
     if (isClient) {
-      for (const match of src.matchAll(
-        /(\w+)\s*=\s*useTranslations\(([^)]*)\)/g,
-      )) {
-        const varName = match[1]!;
-        const arg = match[2]!.trim().replace(/^["']|["']$/g, "");
+      const code = stripJsComments(src);
+      for (const match of code.matchAll(USE_TRANSLATIONS_RE)) {
+        const varName = match[1];
+        const { arg, isStaticLiteral } = parseTranslationNamespaceArg(
+          match[2]!,
+        );
         if (arg) {
+          // For standalone calls like `nextIntl.useTranslations("formPosition")`,
+          // accept only quoted static namespace literals.
+          if (!varName && !isStaticLiteral) continue;
           // academic-profile.tsx exports both AcademicDetails (public) and AcademicPanel (signed-in).
           if (
             file === "src/app/_components/academic-profile.tsx" &&
@@ -114,12 +145,12 @@ it("includes every client translation namespace reachable from unauthenticated p
           )
             continue;
           required.add(arg.split(".")[0]!);
-        } else {
+        } else if (varName) {
           const literalRe = new RegExp(
             `\\b${varName}(?:\\.\\w+)?\\(\\s*["'\`]([^"'\`]+)["'\`]`,
             "g",
           );
-          for (const call of src.matchAll(literalRe)) {
+          for (const call of code.matchAll(literalRe)) {
             const top = call[1]!.split(".")[0]!;
             if (topKeys.has(top)) required.add(top);
           }
@@ -127,7 +158,7 @@ it("includes every client translation namespace reachable from unauthenticated p
             `\\b${varName}(?:\\.\\w+)?\\(([^)"'\`][^)]*)\\)`,
             "g",
           );
-          for (const call of src.matchAll(dynamicRe)) {
+          for (const call of code.matchAll(dynamicRe)) {
             for (const lit of call[1]!.matchAll(
               /["'`]([a-zA-Z0-9_.-]+)["'`]/g,
             )) {
@@ -147,6 +178,7 @@ it("includes every client translation namespace reachable from unauthenticated p
     }
   }
 
+  expect(required.has("formPosition")).toBe(true);
   const configured = new Set<string>(PUBLIC_CLIENT_MESSAGE_NAMESPACES);
   const missing = [...required].filter((ns) => !configured.has(ns)).sort();
   expect(missing).toEqual([]);
@@ -212,19 +244,21 @@ function collectClientNamespaces(
     const isClient = /^["']use client["']/m.test(src.slice(0, 200));
 
     if (isClient) {
-      for (const match of src.matchAll(
-        /(\w+)\s*=\s*useTranslations\(([^)]*)\)/g,
-      )) {
-        const varName = match[1]!;
-        const arg = match[2]!.trim().replace(/^["']|["']$/g, "");
+      const code = stripJsComments(src);
+      for (const match of code.matchAll(USE_TRANSLATIONS_RE)) {
+        const varName = match[1];
+        const { arg, isStaticLiteral } = parseTranslationNamespaceArg(
+          match[2]!,
+        );
         if (arg) {
+          if (!varName && !isStaticLiteral) continue;
           required.add(arg.split(".")[0]!);
-        } else {
+        } else if (varName) {
           const literalRe = new RegExp(
             `\\b${varName}(?:\\.\\w+)?\\(\\s*["'\`]([^"'\`]+)["'\`]`,
             "g",
           );
-          for (const call of src.matchAll(literalRe)) {
+          for (const call of code.matchAll(literalRe)) {
             const top = call[1]!.split(".")[0]!;
             if (topKeys.has(top)) required.add(top);
           }
@@ -232,7 +266,7 @@ function collectClientNamespaces(
             `\\b${varName}(?:\\.\\w+)?\\(([^)"'\`][^)]*)\\)`,
             "g",
           );
-          for (const call of src.matchAll(dynamicRe)) {
+          for (const call of code.matchAll(dynamicRe)) {
             for (const lit of call[1]!.matchAll(
               /["'`]([a-zA-Z0-9_.-]+)["'`]/g,
             )) {
@@ -283,6 +317,7 @@ it("includes every client translation namespace reachable from signed-in non-adm
     ]),
   );
 
+  expect(required.has("formPosition")).toBe(true);
   const signedIn = pickSignedInClientMessages(en);
   const missing = [...required]
     .filter((ns) => !Object.hasOwn(signedIn, ns))
@@ -401,33 +436,37 @@ it("retains all admin.meetings and sibling non-admin signed-in admin.* leaves ac
     const isClient = /^["']use client["']/m.test(src.slice(0, 200));
 
     if (isClient) {
-      for (const match of src.matchAll(
-        /(\w+)\s*=\s*useTranslations\(([^)]*)\)/g,
-      )) {
-        const varName = match[1]!;
-        const arg = match[2]!.trim().replace(/^["']|["']$/g, "");
+      const code = stripJsComments(src);
+      for (const match of code.matchAll(USE_TRANSLATIONS_RE)) {
+        const varName = match[1];
+        const { arg, isStaticLiteral } = parseTranslationNamespaceArg(
+          match[2]!,
+        );
         if (arg === "admin" || arg.startsWith("admin.")) {
+          if (!varName && !isStaticLiteral) continue;
           referencedAdminPaths.add(arg);
-          const callRe = new RegExp(
-            `\\b${varName}(?:\\.\\w+)?\\(\\s*([^)]+)\\)`,
-            "g",
-          );
-          for (const call of src.matchAll(callRe)) {
-            for (const lit of call[1]!.matchAll(
-              /["'`]([a-zA-Z0-9_.-]+)["'`]/g,
-            )) {
-              const candidate = `${arg}.${lit[1]!}`;
-              if (getNestedMessage(en, candidate) !== undefined) {
-                referencedAdminPaths.add(candidate);
+          if (varName) {
+            const callRe = new RegExp(
+              `\\b${varName}(?:\\.\\w+)?\\(\\s*([^)]+)\\)`,
+              "g",
+            );
+            for (const call of code.matchAll(callRe)) {
+              for (const lit of call[1]!.matchAll(
+                /["'`]([a-zA-Z0-9_.-]+)["'`]/g,
+              )) {
+                const candidate = `${arg}.${lit[1]!}`;
+                if (getNestedMessage(en, candidate) !== undefined) {
+                  referencedAdminPaths.add(candidate);
+                }
               }
             }
           }
-        } else if (!arg) {
+        } else if (!arg && varName) {
           const callRe = new RegExp(
             `\\b${varName}(?:\\.\\w+)?\\(\\s*([^)]+)\\)`,
             "g",
           );
-          for (const call of src.matchAll(callRe)) {
+          for (const call of code.matchAll(callRe)) {
             for (const lit of call[1]!.matchAll(
               /["'`](admin\.[a-zA-Z0-9_.-]+)["'`]/g,
             )) {

@@ -24,9 +24,12 @@ export function FormSection({
       id={id}
       disabled={busy || disabled}
       aria-busy={busy}
-      className="min-w-0 space-y-4 scroll-mt-24"
+      className="min-w-0 space-y-4 scroll-mt-24 focus:outline-hidden focus-visible:rounded-lg focus-visible:ring-2 focus-visible:ring-accent-500 focus-visible:ring-offset-4"
     >
-      <legend className={description ? "section-title mb-1.5" : "section-title"}>
+      <legend
+        tabIndex={id ? -1 : undefined}
+        className={`section-title focus:outline-hidden focus-visible:rounded-lg focus-visible:ring-2 focus-visible:ring-accent-500 focus-visible:ring-offset-4 ${description ? "mb-1.5" : ""}`.trim()}
+      >
         {title}
       </legend>
       {description && <p className="muted">{description}</p>}

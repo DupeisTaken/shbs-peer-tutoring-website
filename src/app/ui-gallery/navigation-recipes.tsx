@@ -382,7 +382,7 @@ export function NavigationRecipes({ locale }: { locale: "en" | "zh" }) {
           <div className="space-y-2.5">
             <div
               id="ui-gallery-form-identity"
-              className="rounded-lg border border-slate-200 bg-white p-3 text-xs text-slate-600"
+              className="rounded-lg border border-slate-200 bg-white p-3 text-xs text-slate-600 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500 focus-visible:ring-offset-4"
             >
               <p className="font-semibold text-slate-900">
                 {zh ? "基本信息" : "Identity"}
@@ -398,7 +398,7 @@ export function NavigationRecipes({ locale }: { locale: "en" | "zh" }) {
             </div>
             <div
               id="ui-gallery-form-subjects"
-              className="rounded-lg border border-slate-200 bg-white p-3 text-xs text-slate-600"
+              className="rounded-lg border border-slate-200 bg-white p-3 text-xs text-slate-600 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500 focus-visible:ring-offset-4"
             >
               <p className="font-semibold text-slate-900">
                 {zh ? "科目选择" : "Subjects"}
@@ -411,7 +411,7 @@ export function NavigationRecipes({ locale }: { locale: "en" | "zh" }) {
             </div>
             <div
               id="ui-gallery-form-agreement"
-              className="rounded-lg border border-slate-200 bg-white p-3 text-xs text-slate-600"
+              className="rounded-lg border border-slate-200 bg-white p-3 text-xs text-slate-600 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500 focus-visible:ring-offset-4"
             >
               <p className="font-semibold text-slate-900">
                 {zh ? "政策同意" : "Agreement"}
@@ -420,8 +420,8 @@ export function NavigationRecipes({ locale }: { locale: "en" | "zh" }) {
                 data-invalid={demoInvalid ? "true" : undefined}
                 className={
                   demoInvalid
-                    ? "field-group-invalid mt-2"
-                    : "mt-2 text-slate-600"
+                    ? "field-group-invalid mt-2 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500 focus-visible:ring-offset-4"
+                    : "mt-2 text-slate-600 focus:outline-hidden focus-visible:rounded-lg focus-visible:ring-2 focus-visible:ring-accent-500 focus-visible:ring-offset-4"
                 }
               >
                 {zh ? "政策确认状态" : "Policy consent status"}
