@@ -1059,18 +1059,29 @@ it.each([
       rejectSibling = reject;
     });
     sibling.mockImplementationOnce(() => held);
-    // The canonical list succeeds and drops this row before the other reader
+    // The canonical fetch succeeds and drops this row before the other reader
     // fails. Recovery must survive both the card's removal and closing the dialog.
-    primary.mockImplementation(async () => {
+    fetch.mockImplementation(async () => {
       mocks.invalid = !clearing;
       view.rerender(content(legacy));
+      return [
+        {
+          id: legacy ? "legacy-1" : "survey-1",
+          isInvalid: mocks.invalid,
+          invalidReason: mocks.invalid ? "Reviewed signup evidence" : null,
+          invalidatedAt: mocks.invalid ? new Date("2026-10-12") : null,
+          invalidatedByName: mocks.invalid ? "Admin" : null,
+          invalidityVersion: clearing ? 2 : 1,
+        },
+      ];
     });
     fireEvent.click(
       within(screen.getByRole("dialog")).getByRole("button", {
         name: clearing ? "Clear invalid flag" : "Flag invalid",
       }),
     );
-    await waitFor(() => expect(primary).toHaveBeenCalledOnce());
+    await waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+    expect(primary).not.toHaveBeenCalled();
     expect(
       within(screen.getByRole("tabpanel")).queryByText(new RegExp(name)),
     ).toBeNull();
@@ -1099,7 +1110,8 @@ it.each([
       expect(screen.getByText(en.requestInvalidity.saved)).toBeTruthy(),
     );
     expect(screen.queryByText(en.requestInvalidity.refreshFailed)).toBeNull();
-    expect(fetch).toHaveBeenCalledOnce();
+    expect(primary).not.toHaveBeenCalled();
+    expect(fetch).toHaveBeenCalledTimes(2);
     expect(mutation).toHaveBeenCalledExactlyOnceWith({
       id: legacy ? "legacy-1" : "survey-1",
       invalid: !clearing,

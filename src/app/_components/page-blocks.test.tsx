@@ -300,3 +300,75 @@ it("drops unsafe button hrefs and unsafe imageIds at render time in both top-lev
   expect(validImg.getAttribute("src")).toBe("/api/images/valid_image-123");
   expect(container.querySelectorAll("img")).toHaveLength(1);
 });
+
+it("lazy-loads below-the-fold CMS images while keeping a leading first-visible custom-page image eager", () => {
+  // 1. Custom page starting with an IMAGE block: first image is eager + high priority, second is lazy.
+  const firstRun = render(
+    <PageBlocks
+      locale="en"
+      blocks={[
+        { id: "empty-rt", type: "RICH_TEXT", text: { en: "   " } },
+        {
+          id: "hero-img",
+          type: "IMAGE",
+          imageId: "lead-img",
+          caption: { en: "Lead image" },
+        },
+        {
+          id: "lower-img",
+          type: "IMAGE",
+          imageId: "below-img",
+          caption: { en: "Below-the-fold image" },
+        },
+        {
+          id: "cols",
+          type: "COLUMNS",
+          columns: [
+            [
+              {
+                id: "col-img",
+                type: "IMAGE",
+                imageId: "column-img",
+                caption: { en: "Column image" },
+              },
+            ],
+          ],
+        },
+      ]}
+    />,
+  );
+  const lead = screen.getByRole("img", { name: "Lead image" });
+  expect(lead.getAttribute("loading")).toBeNull();
+  expect(lead.getAttribute("decoding")).toBe("async");
+  expect(lead.getAttribute("fetchpriority")).toBe("high");
+
+  const below = screen.getByRole("img", { name: "Below-the-fold image" });
+  expect(below.getAttribute("loading")).toBe("lazy");
+  expect(below.getAttribute("decoding")).toBe("async");
+  expect(below.getAttribute("fetchpriority")).toBeNull();
+
+  const colImg = screen.getByRole("img", { name: "Column image" });
+  expect(colImg.getAttribute("loading")).toBe("lazy");
+  expect(colImg.getAttribute("decoding")).toBe("async");
+  firstRun.unmount();
+
+  // 2. Custom page starting with text: all following images are lazy.
+  render(
+    <PageBlocks
+      locale="en"
+      blocks={[
+        { id: "intro", type: "RICH_TEXT", text: { en: "Intro paragraph" } },
+        {
+          id: "after-text",
+          type: "IMAGE",
+          imageId: "second-img",
+          caption: { en: "After text image" },
+        },
+      ]}
+    />,
+  );
+  const afterText = screen.getByRole("img", { name: "After text image" });
+  expect(afterText.getAttribute("loading")).toBe("lazy");
+  expect(afterText.getAttribute("decoding")).toBe("async");
+  expect(afterText.getAttribute("fetchpriority")).toBeNull();
+});

@@ -3,6 +3,7 @@ import { cookies } from "next/headers";
 
 import { getProgramTimeZone } from "~/server/program/time-zone";
 import { db } from "~/server/db";
+import { loadMessageCatalog } from "~/server/i18n/catalog-loader";
 import { listLanguages } from "~/server/i18n/languages";
 import {
   readCachedMessageOverrides,
@@ -19,23 +20,10 @@ import { getMessageFallback, onIntlError } from "./fallback";
 /**
  * Request-scoped i18n config (no locale routing — the active locale comes from the
  * `NEXT_LOCALE` cookie, so the auth middleware matcher is untouched). Messages live in
- * /messages/<locale>.json. An optional `MESSAGES_OVERRIDE` env (deep-merged JSON) lets an
- * org white-label any string without editing the locale files.
+ * /messages/<locale>.json and are loaded through the shared bounded on-disk LRU cache.
+ * An optional `MESSAGES_OVERRIDE` env (deep-merged JSON) lets an org white-label any
+ * string without editing the locale files.
  */
-const LOADERS: Record<
-  Locale,
-  () => Promise<{ default: Record<string, unknown> }>
-> = {
-  en: () => import("../../messages/en.json"),
-  zh: () => import("../../messages/zh.json"),
-  es: () => import("../../messages/es.json"),
-  ja: () => import("../../messages/ja.json"),
-  ko: () => import("../../messages/ko.json"),
-  el: () => import("../../messages/el.json"),
-  de: () => import("../../messages/de.json"),
-  fr: () => import("../../messages/fr.json"),
-};
-
 const COOKIE = "NEXT_LOCALE";
 
 const UNSAFE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
@@ -159,10 +147,10 @@ export default getRequestConfig(async () => {
   const known = new Set(languages.map((l) => l.code));
   const locale: string = resolveActiveLocale(cookieLocale, known);
 
-  // Built-ins load their bundled JSON; added languages use English as the base (then DB overrides).
-  const loader = isLocale(locale) ? LOADERS[locale] : LOADERS[DEFAULT_LOCALE];
-  const [{ default: base }, dbOverrides] = await Promise.all([
-    loader(),
+  // Built-ins load their on-disk JSON via the shared LRU cache; added languages use English as the base (then DB overrides).
+  const baseLocale: Locale = isLocale(locale) ? locale : DEFAULT_LOCALE;
+  const [base, dbOverrides] = await Promise.all([
+    loadMessageCatalog(baseLocale),
     loadDbOverrides(locale),
   ]);
   const envOverride = loadOverride();

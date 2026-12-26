@@ -23,7 +23,11 @@ import {
   useRef,
   useState,
 } from "react";
-import { invalidateAndReport } from "~/lib/invalidate-refresh";
+import {
+  invalidateAndReport,
+  refreshAndRead,
+  resolveTrpcQueryKey,
+} from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -1009,10 +1013,15 @@ export default function PoliciesPage() {
     }
   };
   const reloadPolicies = async (): Promise<PolicyDoc[]> => {
-    const latest = await utils.admin.policies.fetch(undefined, {
-      staleTime: 0,
-    });
-    void utils.admin.policyArchives.invalidate();
+    const latest = await refreshAndRead(
+      utils.admin.policies,
+      undefined,
+      [() => utils.admin.policyArchives.invalidate()],
+      {
+        queryClient,
+        queryKey: resolveTrpcQueryKey(api.admin.policies, undefined),
+      },
+    );
     return latest;
   };
   const accessState = (query: {

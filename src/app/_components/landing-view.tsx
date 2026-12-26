@@ -27,6 +27,7 @@ import {
   ImageBlock,
   ButtonsBlock,
   ColumnsBlock,
+  isRenderableContentBlock,
 } from "~/app/_components/page-blocks";
 import { HeaderMenu, HeaderMenuGroup } from "~/app/_components/header-menu";
 import { BookOpenIcon, LayersIcon, UsersIcon } from "~/app/_components/icons";
@@ -133,6 +134,21 @@ export async function LandingView({
 
   // The page owns one primary heading even when editors remove or repeat a hero.
   const primaryHero = layout.find((block) => block.type === "HERO");
+  // Identify the first actually visible block so hero-less landing layouts do not
+  // lazy-load an above-the-fold leading image or leading column image.
+  const firstVisibleBlock = layout.find((block) => {
+    switch (block.type) {
+      case "HERO":
+      case "FEATURES":
+        return true;
+      case "SECTIONS":
+        return sections.length > 0;
+      case "NEWS":
+        return news.length > 0;
+      default:
+        return isRenderableContentBlock(block, locale);
+    }
+  });
   const renderBlock = (block: Block) => {
     switch (block.type) {
       case "HERO":
@@ -186,6 +202,8 @@ export async function LandingView({
                     <img
                       src={`/api/images/${heroImageId}`}
                       alt=""
+                      fetchPriority="high"
+                      decoding="async"
                       className="h-auto max-h-88 w-full rounded-2xl border border-slate-200 object-cover shadow-md"
                     />
                   </div>
@@ -313,7 +331,13 @@ export async function LandingView({
           />
         );
       case "IMAGE":
-        return <ImageBlock block={block} locale={locale} />;
+        return (
+          <ImageBlock
+            block={block}
+            locale={locale}
+            priority={block === firstVisibleBlock}
+          />
+        );
       case "BUTTONS":
         return (
           <ButtonsBlock
@@ -328,6 +352,7 @@ export async function LandingView({
             block={block}
             locale={locale}
             signedInLinks={activeSignedInLinks}
+            priorityFirstImage={block === firstVisibleBlock}
           />
         );
     }

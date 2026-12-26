@@ -35,6 +35,65 @@ export const SSE_SERVER_HEARTBEAT_TIMEOUT_MS = 125_000;
  */
 export const SSE_FOLLOWER_LEASE_MS = 130_000;
 const SSE_IDENTITY_VERIFIED_BASE_MS = SSE_SERVER_HEARTBEAT_TIMEOUT_MS - 15_000;
+/** Bounded randomized jitter range (ms) applied to broadcast SSE `change` frames to flatten thundering herds. */
+export const SSE_CHANGE_JITTER_MIN_MS = 200;
+export const SSE_CHANGE_JITTER_MAX_MS = 1_200;
+
+const INTERVIEW_ONLY_SSE_MODELS = new Set([
+  "tutorApplication",
+  "interviewAssignment",
+  "interviewVote",
+  "approvalRequest",
+]);
+
+const MEETING_ONLY_SSE_MODELS = new Set([
+  "tutorMeeting",
+  "meetingAttendance",
+]);
+
+const RECURRING_ONLY_SSE_MODELS = new Set([
+  "pairing",
+  "pairingGroup",
+  "pairingTutee",
+]);
+
+/**
+ * Decide whether an SSE `change` frame's comma-separated model payload can affect
+ * this hook's fingerprint buckets. Always returns true for `*` overflow tokens,
+ * empty/unknown payloads, or any agenda/calendar/account model (fail-open).
+ */
+export function isSseChangeRelevant(
+  data: unknown,
+  flags: {
+    includeInterviews: boolean;
+    includeMeetings: boolean;
+    includeRecurringSchedule?: boolean;
+  },
+): boolean {
+  if (typeof data !== "string") return true;
+  const models = data
+    .split(",")
+    .map((token) => token.trim())
+    .filter(Boolean);
+  if (models.length === 0) return true;
+  for (const model of models) {
+    if (model === "*") return true;
+    if (MEETING_ONLY_SSE_MODELS.has(model)) {
+      if (flags.includeMeetings) return true;
+      continue;
+    }
+    if (INTERVIEW_ONLY_SSE_MODELS.has(model)) {
+      if (flags.includeInterviews) return true;
+      continue;
+    }
+    if (RECURRING_ONLY_SSE_MODELS.has(model)) {
+      if (flags.includeRecurringSchedule) return true;
+      continue;
+    }
+    return true;
+  }
+  return false;
+}
 
 const WorkspacePanelVisibilityContext = createContext(true);
 
@@ -73,7 +132,7 @@ type BroadcastPayload =
       at: number;
     }
   | { type: "sse-status"; live: boolean; leaseMs?: number }
-  | { type: "sse-change"; key?: string }
+  | { type: "sse-change"; key?: string; data?: string; immediate?: boolean }
   | { type: "sse-auth-revoked" };
 
 function buildFingerprintUrl({
@@ -148,10 +207,12 @@ export function useSchedulePollSync({
   const idleStepRef = useRef<number>(0);
   const activeUrlRef = useRef<string | null>(null);
 
+  const effectiveIncludeRecurring = role === "tutor" && includeRecurringSchedule;
   const flagsRef = useRef({
     utils,
     includeInterviews,
     includeMeetings,
+    includeRecurringSchedule: effectiveIncludeRecurring,
     suppressAgenda,
     suppressInterviews,
     suppressMeetings,
@@ -161,6 +222,7 @@ export function useSchedulePollSync({
       utils,
       includeInterviews,
       includeMeetings,
+      includeRecurringSchedule: effectiveIncludeRecurring,
       suppressAgenda,
       suppressInterviews,
       suppressMeetings,
@@ -169,6 +231,7 @@ export function useSchedulePollSync({
     utils,
     includeInterviews,
     includeMeetings,
+    effectiveIncludeRecurring,
     suppressAgenda,
     suppressInterviews,
     suppressMeetings,
@@ -199,9 +262,18 @@ export function useSchedulePollSync({
     let inFlight = false;
     let pendingResync = false;
     let needsCatchUpPoll = false;
+    // Track monotonic change generations separately from blind-gap catch-up so:
+    // 1. Routine `sse-status: live=true` broadcasts never cancel jitter or cause
+    //    redundant same-URL follower polls awaiting the leader's `fp`.
+    // 2. A poll that started BEFORE a newer `change` frame never marks that newer
+    //    change covered when it completes, preserving recovery on SSE disconnect.
+    let changeGeneration = 0;
+    let coveredChangeGeneration = 0;
+    let lastChangeReceivedAt = 0;
     let sseReconnecting = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let pollRetryTimer: ReturnType<typeof setTimeout> | undefined;
+    let changeJitterTimer: ReturnType<typeof setTimeout> | undefined;
     let sseRetryTimer: ReturnType<typeof setTimeout> | undefined;
     let sseLivenessTimer: ReturnType<typeof setTimeout> | undefined;
     let followerLeaseTimer: ReturnType<typeof setTimeout> | undefined;
@@ -218,6 +290,33 @@ export function useSchedulePollSync({
       clearTimeout(pollRetryTimer);
       pollRetryTimer = undefined;
       pollRetryStep = 0;
+    };
+
+    const clearChangeJitter = () => {
+      clearTimeout(changeJitterTimer);
+      changeJitterTimer = undefined;
+    };
+
+    const scheduleJitteredChangePoll = () => {
+      if (
+        disposed ||
+        document.visibilityState === "hidden" ||
+        changeJitterTimer !== undefined
+      ) {
+        return;
+      }
+      const jitterMs =
+        SSE_CHANGE_JITTER_MIN_MS +
+        Math.floor(
+          Math.random() *
+            (SSE_CHANGE_JITTER_MAX_MS - SSE_CHANGE_JITTER_MIN_MS + 1),
+        );
+      changeJitterTimer = setTimeout(() => {
+        changeJitterTimer = undefined;
+        if (!disposed && document.visibilityState !== "hidden") {
+          void pollNow(true);
+        }
+      }, jitterMs);
     };
 
     const isSseLive = () => leaderSseLive || followerSseLive;
@@ -358,7 +457,10 @@ export function useSchedulePollSync({
       }
       clearTimeout(pollRetryTimer);
       pollRetryTimer = undefined;
+      clearChangeJitter();
       inFlight = true;
+      const pollStartedAt = Date.now();
+      const pollStartChangeGen = changeGeneration;
       const localController = new AbortController();
       controller = localController;
       let verifiedLive = false;
@@ -376,6 +478,8 @@ export function useSchedulePollSync({
         if (response.status === 401) {
           unauthorized = true;
           needsCatchUpPoll = false;
+          coveredChangeGeneration = changeGeneration;
+          clearChangeJitter();
           clearPollRetry();
           window.dispatchEvent(new Event("session-identity-invalidated"));
           return;
@@ -383,7 +487,13 @@ export function useSchedulePollSync({
         if (response.status === 304) {
           lastPollAtRef.current = Date.now();
           verifiedLive = true;
-          needsCatchUpPoll = false;
+          coveredChangeGeneration = Math.max(
+            coveredChangeGeneration,
+            pollStartChangeGen,
+          );
+          if (changeGeneration <= coveredChangeGeneration) {
+            needsCatchUpPoll = false;
+          }
           clearPollRetry();
           if (channel && previousRef.current) {
             try {
@@ -392,7 +502,7 @@ export function useSchedulePollSync({
                 key: url,
                 fp: previousRef.current,
                 etag: etagRef.current,
-                at: lastPollAtRef.current,
+                at: pollStartedAt,
               };
               channel.postMessage(payload);
             } catch {
@@ -415,7 +525,13 @@ export function useSchedulePollSync({
         if (etag) etagRef.current = etag;
         lastPollAtRef.current = Date.now();
         verifiedLive = true;
-        needsCatchUpPoll = false;
+        coveredChangeGeneration = Math.max(
+          coveredChangeGeneration,
+          pollStartChangeGen,
+        );
+        if (changeGeneration <= coveredChangeGeneration) {
+          needsCatchUpPoll = false;
+        }
         clearPollRetry();
         applyFingerprint(parsed);
         if (channel) {
@@ -425,7 +541,7 @@ export function useSchedulePollSync({
               key: url,
               fp: parsed,
               etag: etagRef.current,
-              at: lastPollAtRef.current,
+              at: pollStartedAt,
             };
             channel.postMessage(payload);
           } catch {
@@ -498,6 +614,7 @@ export function useSchedulePollSync({
     };
 
     const stopSse = (broadcastOffline = true) => {
+      clearChangeJitter();
       clearTimeout(sseRetryTimer);
       sseRetryTimer = undefined;
       clearTimeout(sseLivenessTimer);
@@ -601,15 +718,35 @@ export function useSchedulePollSync({
         }
       });
       es.addEventListener("heartbeat", onVerifiedServerFrame);
-      const onServerPush = () => {
+      es.addEventListener("change", (event: Event) => {
         if (disposed || eventSource !== es) return;
         onVerifiedServerFrame();
+        const data = (event as MessageEvent<unknown> | undefined)?.data;
+        postChannel({
+          type: "sse-change",
+          key: url,
+          ...(typeof data === "string" ? { data } : {}),
+        });
+        if (!isSseChangeRelevant(data, flagsRef.current)) return;
+        changeGeneration += 1;
+        lastChangeReceivedAt = Date.now();
+        scheduleJitteredChangePoll();
+      });
+      es.addEventListener("resync", () => {
+        if (disposed || eventSource !== es) return;
+        onVerifiedServerFrame();
+        clearChangeJitter();
+        changeGeneration += 1;
+        lastChangeReceivedAt = Date.now();
         needsCatchUpPoll = true;
-        postChannel({ type: "sse-change", key: url });
+        postChannel({
+          type: "sse-change",
+          key: url,
+          data: "*",
+          immediate: true,
+        });
         void pollNow(true);
-      };
-      es.addEventListener("change", onServerPush);
-      es.addEventListener("resync", onServerPush);
+      });
       es.addEventListener("auth-revoked", () => {
         if (disposed || eventSource !== es) return;
         postChannel({ type: "sse-auth-revoked" });
@@ -618,13 +755,18 @@ export function useSchedulePollSync({
       });
       es.onerror = () => {
         if (disposed || eventSource !== es) return;
+        if (changeGeneration > coveredChangeGeneration) {
+          needsCatchUpPoll = true;
+        }
         const alreadyNeededCatchUp = needsCatchUpPoll;
         // Mark an interrupted stream so reconnecting (`ready`) reconciles any
         // server changes missed while SSE was offline, even if a fallback poll
         // ran earlier during the outage or before the 60s poll interval elapsed.
         sseReconnecting = true;
         stopSse();
-        if (alreadyNeededCatchUp && !inFlight && !pollRetryTimer) {
+        if (alreadyNeededCatchUp && inFlight) {
+          pendingResync = true;
+        } else if (alreadyNeededCatchUp && !inFlight && !pollRetryTimer) {
           void pollNow(true);
         } else if (!timer) {
           scheduleNext();
@@ -698,6 +840,9 @@ export function useSchedulePollSync({
                 // (e.g. crashed tab or dead SSE): resume polling immediately and re-elect.
                 followerSseLive = false;
                 followerLeaseTimer = undefined;
+                if (changeGeneration > coveredChangeGeneration) {
+                  needsCatchUpPoll = true;
+                }
                 sseReconnecting = true;
                 void pollNow(true);
                 startSseIfLeader();
@@ -717,11 +862,14 @@ export function useSchedulePollSync({
             } else {
               const wasFollowerLive = followerSseLive;
               clearFollowerLease();
+              if (wasFollowerLive) sseReconnecting = true;
+              if (changeGeneration > coveredChangeGeneration) {
+                needsCatchUpPoll = true;
+              }
               if (needsCatchUpPoll) {
                 // Leader closed/failed before broadcasting the changed fingerprint.
                 void pollNow(true);
               } else {
-                if (wasFollowerLive) sseReconnecting = true;
                 scheduleNext();
               }
               startSseIfLeader();
@@ -729,15 +877,34 @@ export function useSchedulePollSync({
             return;
           }
           if (msg.type === "sse-change") {
-            // Mark catch-up pending so hidden tabs returning to foreground and
-            // same-URL followers whose leader closes mid-poll never drop updates.
-            needsCatchUpPoll = true;
+            if (
+              !msg.immediate &&
+              !isSseChangeRelevant(msg.data, flagsRef.current)
+            ) {
+              return;
+            }
+            if (msg.immediate) {
+              changeGeneration += 1;
+              lastChangeReceivedAt = Date.now();
+              needsCatchUpPoll = true;
+              if (msg.key && msg.key === url) return;
+              clearChangeJitter();
+              void pollNow(true);
+              return;
+            }
+            // Mark an ordinary pending change generation so hidden tabs returning
+            // to foreground or followers whose leader closes mid-poll still reconcile,
+            // without causing routine `sse-status: live=true` broadcasts to cancel jitter.
+            changeGeneration += 1;
+            lastChangeReceivedAt = Date.now();
             if (msg.key && msg.key === url) return;
-            void pollNow(true);
+            scheduleJitteredChangePoll();
             return;
           }
           if (msg.type !== "fp" || msg.key !== url || !msg.fp) return;
-          clearPollRetry();
+          if (typeof msg.at === "number" && msg.at < lastPollAtRef.current) {
+            return;
+          }
           if (typeof msg.at === "number" && msg.at > lastPollAtRef.current) {
             lastPollAtRef.current = msg.at;
           }
@@ -746,8 +913,16 @@ export function useSchedulePollSync({
           // Do not clear blind-interval flags while hidden: if the leader closes
           // before this tab becomes visible, returning visible must still reconcile.
           if (document.visibilityState === "hidden") return;
-          needsCatchUpPoll = false;
-          sseReconnecting = false;
+          const coversPendingChange =
+            changeGeneration <= coveredChangeGeneration ||
+            (typeof msg.at === "number" && msg.at >= lastChangeReceivedAt);
+          if (coversPendingChange) {
+            clearPollRetry();
+            coveredChangeGeneration = changeGeneration;
+            clearChangeJitter();
+            needsCatchUpPoll = false;
+            sseReconnecting = false;
+          }
           const nextDelay = scheduleNext();
           emitIdentityVerified(
             nextDelay > 0 ? nextDelay : SSE_IDENTITY_VERIFIED_BASE_MS,
@@ -778,6 +953,7 @@ export function useSchedulePollSync({
         timer = undefined;
         clearTimeout(pollRetryTimer);
         pollRetryTimer = undefined;
+        clearChangeJitter();
         pendingResync = false;
         // Abort any in-flight poll from before hiding so its stale response
         // cannot clear `needsCatchUpPoll` after the stream was closed.
@@ -793,6 +969,7 @@ export function useSchedulePollSync({
         // catch-up fingerprint poll upon returning visible even if reconnect
         // delivers `ready` before the 60s polling interval.
         needsCatchUpPoll = true;
+        coveredChangeGeneration = changeGeneration;
         sseReconnecting = false;
         return;
       }
@@ -823,8 +1000,10 @@ export function useSchedulePollSync({
       disposed = true;
       pendingResync = false;
       needsCatchUpPoll = false;
+      coveredChangeGeneration = changeGeneration;
       clearTimeout(timer);
       clearPollRetry();
+      clearChangeJitter();
       clearFollowerLease();
       stopSse();
       controller?.abort();

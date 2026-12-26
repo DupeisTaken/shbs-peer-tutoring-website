@@ -42,6 +42,9 @@ type InterviewPanelEditorProps = InterviewPanelSnapshot & {
   onChanged: () => Promise<unknown> | void;
   /** Read the exact current, still-editable application before replacing a draft. */
   onReload?: () => Promise<InterviewPanelSnapshot>;
+  /** Optional single-fetch refresh after an accepted save that invalidates distinct
+   * sibling caches while reading the updated snapshot in one primary fetch. */
+  onSavedRefresh?: () => Promise<InterviewPanelSnapshot>;
 };
 
 const panelDraft = (snapshot: InterviewPanelSnapshot) => ({
@@ -74,6 +77,7 @@ function PanelEditorDraft({
   tutors,
   onChanged,
   onReload,
+  onSavedRefresh,
 }: InterviewPanelEditorProps) {
   const t = useTranslations("admin.applications");
   const workflow = useTranslations("workflows");
@@ -110,8 +114,12 @@ function PanelEditorDraft({
     reading.current = true;
     setRefreshing(true);
     try {
-      await onChanged();
-      if (onReload) adoptSnapshot(await onReload());
+      if (onSavedRefresh) {
+        adoptSnapshot(await onSavedRefresh());
+      } else {
+        await onChanged();
+        if (onReload) adoptSnapshot(await onReload());
+      }
       submitted.current = false;
       setAccepted(false);
       setRecoveryError(null);

@@ -182,19 +182,32 @@ vi.mock("next/link", () => ({
     children,
     onNavigate: _onNavigate,
     scroll,
+    prefetch,
     ...props
   }: React.ComponentProps<"a"> & {
     onNavigate?: unknown;
     scroll?: boolean;
+    prefetch?: boolean;
   }) => (
     <a
       {...props}
       data-default-scroll={scroll === false ? "disabled" : "normal"}
+      data-prefetch={prefetch === false ? "false" : "default"}
     >
       {children}
     </a>
   ),
 }));
+function openBell(container: HTMLElement) {
+  const details = container.querySelector("details")!;
+  details.open = true;
+  fireEvent(details, new Event("toggle"));
+}
+function closeBell(container: HTMLElement) {
+  const details = container.querySelector("details")!;
+  details.open = false;
+  fireEvent(details, new Event("toggle"));
+}
 let activeQueryClient: ReturnType<typeof createQueryClient> | null = null;
 beforeEach(() => {
   vi.resetAllMocks();
@@ -243,6 +256,7 @@ it("blocks writes when the total unread read fails and hides cached notices on i
   mocks.totalError = { message: "Read failed" };
   const wrap = () => <NextIntlClientProvider locale="en" messages={en} timeZone="Asia/Shanghai"><NotificationBell /></NextIntlClientProvider>;
   const view = render(wrap());
+  openBell(view.container);
   expect(screen.getByRole<HTMLButtonElement>("button", { name: en.components.notifications.markAllRead }).disabled).toBe(true);
   mocks.totalError = { message: "Denied", data: { code: "FORBIDDEN" } };
   view.rerender(wrap());
@@ -482,6 +496,16 @@ it.each(["list", "unread", "totalUnread"] as const)(
       </QueryClientProvider>
     );
     const view = render(wrap(0));
+    await waitFor(() => expect(mocks.unreadFetches).toHaveBeenCalledTimes(1));
+    expect(mocks.listFetches).not.toHaveBeenCalled();
+    expect(mocks.totalUnreadFetches).not.toHaveBeenCalled();
+    expect(mocks.listOptions).toHaveBeenLastCalledWith({ enabled: false });
+    expect(mocks.totalUnreadOptions).toHaveBeenLastCalledWith({
+      enabled: false,
+    });
+    expect(mocks.unreadOptions).toHaveBeenLastCalledWith({ enabled: true });
+
+    openBell(view.container);
     await screen.findByText("Private notification heading");
     expect(mocks.listFetches).toHaveBeenCalledTimes(1);
     expect(mocks.unreadFetches).toHaveBeenCalledTimes(1);
@@ -673,7 +697,7 @@ it("blocks same-turn double-clicks on denied Retry and re-evicts notification ca
     queries: { ...defaults.queries, retry: false },
   });
 
-  render(
+  const { container } = render(
     <QueryClientProvider client={queryClient}>
       <NextIntlClientProvider locale="en" messages={en} timeZone="Asia/Shanghai">
         <NotificationBell />
@@ -681,6 +705,7 @@ it("blocks same-turn double-clicks on denied Retry and re-evicts notification ca
     </QueryClientProvider>,
   );
 
+  openBell(container);
   await screen.findByText("Private notification heading");
 
   mocks.unreadError = { message: "Denied", data: { code: "FORBIDDEN" } };
@@ -789,6 +814,7 @@ it("emits zero heading elements (h1-h6) in loading, read-error, and access-denie
   expect(screen.queryAllByRole("heading")).toHaveLength(0);
 
   // 4. Access-denied state (StatePanel directly).
+  openBell(view.container);
   mocks.list.mockReturnValue({
     data: undefined,
     error: { message: "Denied", data: { code: "FORBIDDEN" } },
@@ -803,3 +829,129 @@ it("emits zero heading elements (h1-h6) in loading, read-error, and access-denie
   );
   expect(screen.queryAllByRole("heading")).toHaveLength(0);
 });
+
+it("disables Link prefetch on settings and notification items and defers list/totalUnread until opened", async () => {
+  mocks.realQueries = true;
+  const queryClient = createQueryClient();
+  activeQueryClient = queryClient;
+  const defaults = queryClient.getDefaultOptions();
+  queryClient.setDefaultOptions({
+    ...defaults,
+    queries: { ...defaults.queries, retry: false },
+  });
+
+  const { container } = render(
+    <QueryClientProvider client={queryClient}>
+      <NextIntlClientProvider locale="en" messages={en} timeZone="Asia/Shanghai">
+        <NotificationBell />
+      </NextIntlClientProvider>
+    </QueryClientProvider>,
+  );
+
+  // While closed, only unreadCount() runs for badge freshness.
+  await waitFor(() => expect(mocks.unreadFetches).toHaveBeenCalledTimes(1));
+  expect(mocks.listFetches).not.toHaveBeenCalled();
+  expect(mocks.totalUnreadFetches).not.toHaveBeenCalled();
+
+  const settingsLink = screen.getByRole("link", {
+    name: en.notificationPreferences.manage,
+  });
+  expect(settingsLink.getAttribute("data-prefetch")).toBe("false");
+
+  // Opening triggers list and includeMuted totalUnread.
+  openBell(container);
+  await screen.findByText("Private notification heading");
+  expect(mocks.listFetches).toHaveBeenCalledTimes(1);
+  expect(mocks.totalUnreadFetches).toHaveBeenCalledTimes(1);
+
+  // Closing re-gates list and totalUnread while unread stays enabled.
+  closeBell(container);
+  expect(mocks.listOptions).toHaveBeenLastCalledWith({ enabled: false });
+  expect(mocks.totalUnreadOptions).toHaveBeenLastCalledWith({ enabled: false });
+  expect(mocks.unreadOptions).toHaveBeenLastCalledWith({ enabled: true });
+});
+
+it("sets prefetch=false on linked notification items while preserving fragment nav and mark-read", () => {
+  render(
+    <NextIntlClientProvider locale="en" messages={en} timeZone="Asia/Shanghai">
+      <NotificationBell />
+    </NextIntlClientProvider>,
+  );
+  const settingsLink = screen.getByRole("link", {
+    name: en.notificationPreferences.manage,
+  });
+  expect(settingsLink.getAttribute("data-prefetch")).toBe("false");
+  const itemLink = screen
+    .getByText("Fiona Example submitted a tutor application.")
+    .closest("a")!;
+  expect(itemLink.getAttribute("data-prefetch")).toBe("false");
+});
+
+it.each(["list", "totalUnread"] as const)(
+  "keeps %s denial latched across close/reopen without auto-refetching and re-evicts on partial retry",
+  async (deniedSource) => {
+    mocks.realQueries = true;
+    const queryClient = createQueryClient();
+    activeQueryClient = queryClient;
+    const defaults = queryClient.getDefaultOptions();
+    queryClient.setDefaultOptions({
+      ...defaults,
+      queries: { ...defaults.queries, retry: false },
+    });
+
+    const { container } = render(
+      <QueryClientProvider client={queryClient}>
+        <NextIntlClientProvider
+          locale="en"
+          messages={en}
+          timeZone="Asia/Shanghai"
+        >
+          <NotificationBell />
+        </NextIntlClientProvider>
+      </QueryClientProvider>,
+    );
+
+    openBell(container);
+    await screen.findByText("Private notification heading");
+
+    const denial = { message: "Denied", data: { code: "FORBIDDEN" } };
+    if (deniedSource === "list") mocks.listError = denial;
+    else mocks.totalError = denial;
+
+    await act(async () => {
+      await queryClient.refetchQueries({
+        queryKey:
+          deniedSource === "list"
+            ? [["notification", "list"]]
+            : [["notification", "unreadCount"]],
+        exact: false,
+      });
+    });
+
+    await screen.findByText(en.participantRecovery.accessDenied);
+    const listCountAtDenial = mocks.listFetches.mock.calls.length;
+    const totalCountAtDenial = mocks.totalUnreadFetches.mock.calls.length;
+
+    // Close and reopen while denied: must NOT auto-refetch and must stay latched.
+    mocks.listError = null;
+    mocks.totalError = null;
+    closeBell(container);
+    openBell(container);
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    expect(mocks.listFetches).toHaveBeenCalledTimes(listCountAtDenial);
+    expect(mocks.totalUnreadFetches).toHaveBeenCalledTimes(totalCountAtDenial);
+    expect(screen.getByText(en.participantRecovery.accessDenied)).toBeTruthy();
+
+    // Partial retry after reopening: list succeeds while unread rejects -> caches re-evicted, denial stays latched.
+    mocks.rejectUnreadRefetchOnce = true;
+    fireEvent.click(screen.getByRole("button", { name: en.uiPatterns.retry }));
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    expect(screen.getByText(en.participantRecovery.accessDenied)).toBeTruthy();
+    expect(
+      queryClient
+        .getQueryCache()
+        .findAll({ queryKey: [["notification", "list"]], exact: false })
+        .filter((entry) => entry.state.data !== undefined),
+    ).toHaveLength(0);
+  },
+);

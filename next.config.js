@@ -144,6 +144,11 @@ const config = {
   // QR text uses the website's Geist package plus its portable Chinese fallback.
   // Include both explicitly for standalone deployments as well as Docker.
   outputFileTracingIncludes: {
+    "/*": ["./messages/*.json"],
+    "/help": ["./docs/guides/help/captures.json"],
+    "/help/**": ["./docs/guides/help/captures.json"],
+    "/admin/help": ["./docs/guides/help/captures.json"],
+    "/api/help/**": ["./docs/guides/help/captures.json"],
     "/api/help/images/*": ["./docs/guides/help/assets/*.jpg"],
     "/api/help/pdf/*": [
       "./docs/guides/help/assets/*.jpg",

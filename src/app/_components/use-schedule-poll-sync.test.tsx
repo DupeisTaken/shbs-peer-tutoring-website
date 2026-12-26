@@ -4,10 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   SCHEDULE_POLL_FINGERPRINT_INTERVAL_MS,
   SCHEDULE_POLL_IDLE_MAX_INTERVAL_MS,
+  SSE_CHANGE_JITTER_MAX_MS,
+  SSE_CHANGE_JITTER_MIN_MS,
   SSE_FOLLOWER_LEASE_MS,
   SSE_POLL_RETRY_BASE_MS,
   SSE_SERVER_HEARTBEAT_TIMEOUT_MS,
   WorkspacePanelVisibilityProvider,
+  isSseChangeRelevant,
   useSchedulePollSync,
 } from "./use-schedule-poll-sync";
 
@@ -314,10 +317,10 @@ describe("useSchedulePollSync (ETag 304, adaptive backoff, cross-tab sync)", () 
     }
     window.removeEventListener("session-identity-verified", verifiedEvents);
 
-    // Server pushes `change` -> immediate fingerprint check invalidates ONLY agenda!
+    // Server pushes `change` -> jittered fingerprint check invalidates ONLY agenda!
     await act(async () => {
       for (const cb of listeners.get("change") ?? []) cb();
-      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(SSE_CHANGE_JITTER_MAX_MS);
     });
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(mocks.invalidateAgenda).toHaveBeenCalledTimes(1);
@@ -583,7 +586,8 @@ describe("useSchedulePollSync (ETag 304, adaptive backoff, cross-tab sync)", () 
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(jsonResponse({ a: "a1", c: "c1" }, '"etag-1"'))
-      .mockResolvedValueOnce(jsonResponse({ a: "a2", c: "c1" }, '"etag-2"'));
+      .mockResolvedValueOnce(jsonResponse({ a: "a2", c: "c1" }, '"etag-2"'))
+      .mockResolvedValueOnce(notModifiedResponse('"etag-2"'));
     vi.stubGlobal("fetch", fetchMock);
 
     const channels: FakeBroadcastChannel[] = [];
@@ -676,7 +680,8 @@ describe("useSchedulePollSync (ETag 304, adaptive backoff, cross-tab sync)", () 
         await vi.advanceTimersByTimeAsync(0);
       });
       expect(sources).toHaveLength(1);
-      expect(fetchMock).toHaveBeenCalledTimes(2);
+      // Baseline (a1), immediate leader-loss catch-up (a2), and post-ready reconciliation (304).
+      expect(fetchMock).toHaveBeenCalledTimes(3);
       expect(mocks.invalidateAgenda).toHaveBeenCalledTimes(1);
     } finally {
       Object.defineProperty(navigator, "locks", {
@@ -724,11 +729,11 @@ describe("useSchedulePollSync (ETag 304, adaptive backoff, cross-tab sync)", () 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(sources).toHaveLength(1);
 
-    // Server sends ready + change while SSE is live; first poll hits transient 503.
+    // Server sends ready + change while SSE is live; jittered poll hits transient 503.
     await act(async () => {
       sources[0]!.emit("ready");
       sources[0]!.emit("change");
-      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(SSE_CHANGE_JITTER_MAX_MS);
     });
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(mocks.invalidateAgenda).not.toHaveBeenCalled();
@@ -1212,5 +1217,737 @@ describe("useSchedulePollSync (ETag 304, adaptive backoff, cross-tab sync)", () 
     });
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(mocks.invalidateAgenda).toHaveBeenCalledTimes(1);
+  });
+
+  it("filters irrelevant SSE change models, always polls on '*', jitters change frames, and never delays resync or auth-revoked", async () => {
+    expect(
+      isSseChangeRelevant("tutorMeeting,meetingAttendance", {
+        includeInterviews: false,
+        includeMeetings: false,
+      }),
+    ).toBe(false);
+    expect(
+      isSseChangeRelevant("tutorApplication,interviewVote,approvalRequest", {
+        includeInterviews: false,
+        includeMeetings: false,
+      }),
+    ).toBe(false);
+    expect(
+      isSseChangeRelevant("tutorMeeting", {
+        includeInterviews: false,
+        includeMeetings: true,
+      }),
+    ).toBe(true);
+    expect(
+      isSseChangeRelevant("interviewVote", {
+        includeInterviews: true,
+        includeMeetings: false,
+      }),
+    ).toBe(true);
+    expect(
+      isSseChangeRelevant("*", {
+        includeInterviews: false,
+        includeMeetings: false,
+      }),
+    ).toBe(true);
+    expect(
+      isSseChangeRelevant("tutorMeeting,sessionPlan", {
+        includeInterviews: false,
+        includeMeetings: false,
+      }),
+    ).toBe(true);
+
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ a: "a1", c: "c1" }, '"etag-1"'))
+      .mockResolvedValueOnce(jsonResponse({ a: "a2", c: "c1" }, '"etag-2"'))
+      .mockResolvedValueOnce(jsonResponse({ a: "a3", c: "c1" }, '"etag-3"'));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const sources: FakeEventSource[] = [];
+    class FakeEventSource {
+      onerror: (() => void) | null = null;
+      listeners = new Map<string, Array<(event?: Event) => void>>();
+      constructor(public url: string) {
+        sources.push(this);
+      }
+      addEventListener = vi.fn(
+        (type: string, cb: (event?: Event) => void) => {
+          const list = this.listeners.get(type) ?? [];
+          list.push(cb);
+          this.listeners.set(type, list);
+        },
+      );
+      emit(type: string, data?: string) {
+        const evt =
+          data !== undefined ? new MessageEvent(type, { data }) : new Event(type);
+        for (const cb of this.listeners.get(type) ?? []) cb(evt);
+      }
+      close = vi.fn();
+    }
+    vi.stubGlobal("EventSource", FakeEventSource);
+
+    const invalidated = vi.fn();
+    window.addEventListener("session-identity-invalidated", invalidated);
+
+    render(<Harness role="tutee" />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      sources[0]!.emit("ready");
+      // Irrelevant meeting & interview models must NOT trigger any HTTP poll.
+      sources[0]!.emit("change", "tutorMeeting,meetingAttendance");
+      sources[0]!.emit("change", "tutorApplication,interviewVote");
+      await vi.advanceTimersByTimeAsync(SSE_CHANGE_JITTER_MAX_MS * 2);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Wildcard '*' overflow token MUST poll, delayed by bounded randomized jitter [200..1200] ms.
+    await act(async () => {
+      sources[0]!.emit("change", "*");
+      await vi.advanceTimersByTimeAsync(SSE_CHANGE_JITTER_MIN_MS - 1);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(
+        SSE_CHANGE_JITTER_MAX_MS - SSE_CHANGE_JITTER_MIN_MS + 1,
+      );
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(mocks.invalidateAgenda).toHaveBeenCalledTimes(1);
+
+    // `resync` must poll immediately at t=0 without jitter.
+    await act(async () => {
+      sources[0]!.emit("resync");
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(mocks.invalidateAgenda).toHaveBeenCalledTimes(2);
+
+    // `auth-revoked` must fire immediately at t=0 without jitter.
+    await act(async () => {
+      sources[0]!.emit("auth-revoked");
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(invalidated).toHaveBeenCalledTimes(1);
+    window.removeEventListener("session-identity-invalidated", invalidated);
+  });
+
+  it("keeps cross-tab jitter and coalescing intact across successive sse-status + sse-change pairs (<200ms apart) for same-URL and different-URL followers", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ a: "a1", c: "c1" }, '"etag-1"'))
+      .mockResolvedValueOnce(jsonResponse({ a: "a2", c: "c1" }, '"etag-2"'));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const channels: FakeBroadcastChannel[] = [];
+    class FakeBroadcastChannel {
+      onmessage: ((event: MessageEvent<unknown>) => void) | null = null;
+      constructor(public name: string) {
+        channels.push(this);
+      }
+      postMessage = vi.fn();
+      close = vi.fn();
+    }
+    vi.stubGlobal("BroadcastChannel", FakeBroadcastChannel);
+
+    const originalLocks = navigator.locks;
+    Object.defineProperty(navigator, "locks", {
+      configurable: true,
+      value: {
+        request: vi.fn(
+          (
+            _name: string,
+            _opts: unknown,
+            cb: (lock: object | null) => unknown,
+          ) => Promise.resolve(cb(null)),
+        ),
+      },
+    });
+    class FakeEventSource {
+      onerror: (() => void) | null = null;
+      addEventListener = vi.fn();
+      close = vi.fn();
+    }
+    vi.stubGlobal("EventSource", FakeEventSource);
+
+    try {
+      // 1. Same-URL follower: successive sse-status + sse-change pairs must NOT trigger redundant polls.
+      const sameUrlView = render(<Harness role="tutee" />);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const sameChannel = channels[0]!;
+      await act(async () => {
+        sameChannel.onmessage?.(
+          new MessageEvent("message", {
+            data: { type: "sse-status", live: true, leaseMs: SSE_FOLLOWER_LEASE_MS },
+          }),
+        );
+        sameChannel.onmessage?.(
+          new MessageEvent("message", {
+            data: {
+              type: "sse-change",
+              key: "/api/schedule-fingerprint?role=tutee",
+              data: "sessionPlan",
+            },
+          }),
+        );
+        await vi.advanceTimersByTimeAsync(50);
+        sameChannel.onmessage?.(
+          new MessageEvent("message", {
+            data: { type: "sse-status", live: true, leaseMs: SSE_FOLLOWER_LEASE_MS },
+          }),
+        );
+        sameChannel.onmessage?.(
+          new MessageEvent("message", {
+            data: {
+              type: "sse-change",
+              key: "/api/schedule-fingerprint?role=tutee",
+              data: "pairing",
+            },
+          }),
+        );
+        await vi.advanceTimersByTimeAsync(SSE_CHANGE_JITTER_MAX_MS * 2);
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      sameUrlView.unmount();
+
+      // 2. Different-URL follower: second sse-status + sse-change <200ms later must NOT bypass jitter.
+      fetchMock.mockClear();
+      fetchMock
+        .mockResolvedValueOnce(jsonResponse({ a: "a1", c: "c1" }, '"etag-1"'))
+        .mockResolvedValueOnce(jsonResponse({ a: "a2", c: "c1" }, '"etag-2"'));
+      render(<Harness role="tutee" />);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const diffChannel = channels[1]!;
+
+      await act(async () => {
+        diffChannel.onmessage?.(
+          new MessageEvent("message", {
+            data: { type: "sse-status", live: true, leaseMs: SSE_FOLLOWER_LEASE_MS },
+          }),
+        );
+        diffChannel.onmessage?.(
+          new MessageEvent("message", {
+            data: {
+              type: "sse-change",
+              key: "/api/schedule-fingerprint?role=tutor&m=1",
+              data: "sessionPlan",
+            },
+          }),
+        );
+        await vi.advanceTimersByTimeAsync(50);
+        // Second burst arrives 50ms later with sse-status: live=true -> must NOT fire immediately!
+        diffChannel.onmessage?.(
+          new MessageEvent("message", {
+            data: { type: "sse-status", live: true, leaseMs: SSE_FOLLOWER_LEASE_MS },
+          }),
+        );
+        diffChannel.onmessage?.(
+          new MessageEvent("message", {
+            data: {
+              type: "sse-change",
+              key: "/api/schedule-fingerprint?role=tutor&m=1",
+              data: "pairing",
+            },
+          }),
+        );
+        await vi.advanceTimersByTimeAsync(SSE_CHANGE_JITTER_MIN_MS - 51);
+      });
+      // Still within the 200ms jitter floor -> zero poll yet!
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      // Advancing past jitter ceiling fires ONE coalesced poll.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(SSE_CHANGE_JITTER_MAX_MS);
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    } finally {
+      Object.defineProperty(navigator, "locks", {
+        configurable: true,
+        value: originalLocks,
+      });
+    }
+  });
+
+  it("filters recurring-only SSE models (pairing/pairingGroup/pairingTutee) when includeRecurringSchedule is false", async () => {
+    expect(
+      isSseChangeRelevant("pairing,pairingGroup,pairingTutee", {
+        includeInterviews: false,
+        includeMeetings: false,
+        includeRecurringSchedule: false,
+      }),
+    ).toBe(false);
+    expect(
+      isSseChangeRelevant("pairing", {
+        includeInterviews: false,
+        includeMeetings: false,
+        includeRecurringSchedule: true,
+      }),
+    ).toBe(true);
+    expect(
+      isSseChangeRelevant("pairing,sessionPlan", {
+        includeInterviews: false,
+        includeMeetings: false,
+        includeRecurringSchedule: false,
+      }),
+    ).toBe(true);
+
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(jsonResponse({ a: "a1", c: "c1" }, '"etag-1"'));
+    vi.stubGlobal("fetch", fetchMock);
+    const sources: LocalFakeES[] = [];
+    class LocalFakeES {
+      listeners = new Map<string, Set<(event: Event) => void>>();
+      onerror: (() => void) | null = null;
+      constructor(public url: string) {
+        sources.push(this);
+      }
+      addEventListener(type: string, fn: (event: Event) => void) {
+        let set = this.listeners.get(type);
+        if (!set) {
+          set = new Set();
+          this.listeners.set(type, set);
+        }
+        set.add(fn);
+      }
+      emit(type: string, data?: string) {
+        const evt =
+          data === undefined
+            ? new Event(type)
+            : new MessageEvent(type, { data });
+        for (const fn of this.listeners.get(type) ?? []) fn(evt);
+      }
+      triggerError() {
+        this.onerror?.();
+      }
+      close = vi.fn();
+    }
+    vi.stubGlobal("EventSource", LocalFakeES);
+
+    // Tutee hook ignores standalone pairing frames (poll-fingerprint SQL restricts pairing_agg to recurring tutors).
+    const tuteeView = render(<Harness role="tutee" />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      sources[0]?.emit("ready");
+      sources[0]?.emit("change", "pairing,pairingGroup,pairingTutee");
+      await vi.advanceTimersByTimeAsync(SSE_CHANGE_JITTER_MAX_MS * 2);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    tuteeView.unmount();
+
+    // Tutor hook with includeRecurringSchedule=true polls on pairing frames.
+    fetchMock.mockClear();
+    render(<Harness role="tutor" includeRecurringSchedule />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      sources[1]?.emit("ready");
+      sources[1]?.emit("change", "pairing");
+      await vi.advanceTimersByTimeAsync(SSE_CHANGE_JITTER_MAX_MS);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("preserves a pending change across SSE disconnect even when an older baseline poll resolves after the change arrived", async () => {
+    let resolveBaseline!: (value: ReturnType<typeof jsonResponse>) => void;
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise<ReturnType<typeof jsonResponse>>((resolve) => {
+            resolveBaseline = resolve;
+          }),
+      )
+      .mockResolvedValueOnce(jsonResponse({ a: "a2", c: "c1" }, '"etag-2"'));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const sources: LocalFakeES[] = [];
+    class LocalFakeES {
+      listeners = new Map<string, Set<(event: Event) => void>>();
+      onerror: (() => void) | null = null;
+      constructor(public url: string) {
+        sources.push(this);
+      }
+      addEventListener(type: string, fn: (event: Event) => void) {
+        let set = this.listeners.get(type);
+        if (!set) {
+          set = new Set();
+          this.listeners.set(type, set);
+        }
+        set.add(fn);
+      }
+      emit(type: string, data?: string) {
+        const evt =
+          data === undefined
+            ? new Event(type)
+            : new MessageEvent(type, { data });
+        for (const fn of this.listeners.get(type) ?? []) fn(evt);
+      }
+      triggerError() {
+        this.onerror?.();
+      }
+      close = vi.fn();
+    }
+    vi.stubGlobal("EventSource", LocalFakeES);
+
+    render(<Harness role="tutee" />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // 1. SSE is ready and delivers a relevant change while the baseline poll is STILL in flight.
+    await act(async () => {
+      sources[0]?.emit("ready");
+      sources[0]?.emit("change", "sessionPlan");
+      await vi.advanceTimersByTimeAsync(20);
+    });
+
+    // 2. Old baseline poll resolves with pre-change data (must NOT mark the newer change covered!).
+    await act(async () => {
+      resolveBaseline(jsonResponse({ a: "a1", c: "c1" }, '"etag-1"'));
+      await vi.advanceTimersByTimeAsync(20);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // 3. SSE disconnects before jitter expires -> must immediately run catch-up poll instead of waiting 30s/60s!
+    await act(async () => {
+      sources[0]?.triggerError();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(mocks.invalidateAgenda).toHaveBeenCalledTimes(1);
+  });
+
+  it("cancels a follower's pending jittered poll when a faster peer on the same URL broadcasts a fresh fp, but keeps jitter on stale fp", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ a: "a1", c: "c1" }, '"etag-1"'))
+      .mockResolvedValueOnce(jsonResponse({ a: "a1", c: "c1" }, '"etag-1"'))
+      .mockResolvedValueOnce(jsonResponse({ a: "a2", c: "c1" }, '"etag-2"'))
+      .mockResolvedValueOnce(jsonResponse({ a: "a3", c: "c1" }, '"etag-3"'));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const channels: SharedBroadcastChannel[] = [];
+    class SharedBroadcastChannel {
+      onmessage: ((event: MessageEvent<unknown>) => void) | null = null;
+      constructor(public name: string) {
+        channels.push(this);
+      }
+      postMessage(data: unknown) {
+        for (const peer of channels) {
+          if (peer !== this) {
+            peer.onmessage?.(new MessageEvent("message", { data }));
+          }
+        }
+      }
+      close = vi.fn();
+    }
+    vi.stubGlobal("BroadcastChannel", SharedBroadcastChannel);
+
+    const originalLocks = navigator.locks;
+    Object.defineProperty(navigator, "locks", {
+      configurable: true,
+      value: {
+        request: vi.fn((_name: string, _opts: unknown, cb: (lock: null) => void) => {
+          cb(null);
+          return Promise.resolve();
+        }),
+      },
+    });
+    // First follower gets minimum jitter (200ms); second follower gets maximum jitter (1200ms).
+    const randomSpy = vi
+      .spyOn(Math, "random")
+      .mockReturnValueOnce(0)
+      .mockReturnValueOnce(0.999)
+      .mockReturnValueOnce(0.999);
+
+    try {
+      // Two followers share URL B (`/api/schedule-fingerprint?role=tutee`), distinct from remote leader URL A.
+      const follower1 = render(<Harness role="tutee" />);
+      const follower2 = render(<Harness role="tutee" />);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+
+      const changeEvent = {
+        type: "sse-change",
+        key: "/api/schedule-fingerprint?role=tutor&m=1",
+        data: "sessionPlan",
+      };
+      const statusEvent = {
+        type: "sse-status",
+        live: true,
+        leaseMs: SSE_FOLLOWER_LEASE_MS,
+      };
+      await act(async () => {
+        for (const ch of channels) {
+          ch.onmessage?.(new MessageEvent("message", { data: statusEvent }));
+          ch.onmessage?.(new MessageEvent("message", { data: changeEvent }));
+        }
+        // Advance past follower 1's 200ms jitter so follower 1 fetches and broadcasts fresh fp to follower 2.
+        await vi.advanceTimersByTimeAsync(SSE_CHANGE_JITTER_MIN_MS + 50);
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+
+      // Advance past follower 2's 1200ms jitter -> follower 2 must NOT make a redundant 4th fetch!
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(SSE_CHANGE_JITTER_MAX_MS * 2);
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+
+      // Now test that a STALE fp (timestamp predating the change) does NOT cancel follower 2's jitter!
+      follower1.unmount();
+      const staleAt = Date.now() - 500;
+      await act(async () => {
+        channels[1]?.onmessage?.(new MessageEvent("message", { data: changeEvent }));
+        await vi.advanceTimersByTimeAsync(50);
+        channels[1]?.onmessage?.(
+          new MessageEvent("message", {
+            data: {
+              type: "fp",
+              key: "/api/schedule-fingerprint?role=tutee",
+              fp: { a: "a2", c: "c1" },
+              etag: '"etag-2"',
+              at: staleAt,
+            },
+          }),
+        );
+        await vi.advanceTimersByTimeAsync(SSE_CHANGE_JITTER_MAX_MS + 100);
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(4);
+      follower2.unmount();
+    } finally {
+      randomSpy.mockRestore();
+      Object.defineProperty(navigator, "locks", {
+        configurable: true,
+        value: originalLocks,
+      });
+    }
+  });
+
+  it("does not let a stale cross-tab fp cancel pollRetryTimer after a failed jittered poll", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ a: "a1", c: "c1" }, '"etag-1"'))
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 503,
+        headers: new Headers(),
+        json: async () => ({}),
+      })
+      .mockResolvedValueOnce(jsonResponse({ a: "a2", c: "c1" }, '"etag-2"'));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const channels: LocalBroadcastChannel[] = [];
+    class LocalBroadcastChannel {
+      onmessage: ((event: MessageEvent<unknown>) => void) | null = null;
+      constructor(public name: string) {
+        channels.push(this);
+      }
+      postMessage = vi.fn();
+      close = vi.fn();
+    }
+    vi.stubGlobal("BroadcastChannel", LocalBroadcastChannel);
+
+    const originalLocks = navigator.locks;
+    Object.defineProperty(navigator, "locks", {
+      configurable: true,
+      value: {
+        request: vi.fn((_name: string, _opts: unknown, cb: (lock: null) => void) => {
+          cb(null);
+          return Promise.resolve();
+        }),
+      },
+    });
+    vi.stubGlobal(
+      "EventSource",
+      class MockES {
+        onerror: (() => void) | null = null;
+        addEventListener = vi.fn();
+        close = vi.fn();
+      },
+    );
+
+    try {
+      render(<Harness role="tutee" />);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const ch = channels[0]!;
+      const staleAt = Date.now() - 500;
+
+      // Leader is live and broadcasts a relevant change from another URL -> jittered poll fails with 503.
+      await act(async () => {
+        ch.onmessage?.(
+          new MessageEvent("message", {
+            data: { type: "sse-status", live: true, leaseMs: SSE_FOLLOWER_LEASE_MS },
+          }),
+        );
+        ch.onmessage?.(
+          new MessageEvent("message", {
+            data: {
+              type: "sse-change",
+              key: "/api/schedule-fingerprint?role=tutor&m=1",
+              data: "sessionPlan",
+            },
+          }),
+        );
+        await vi.advanceTimersByTimeAsync(SSE_CHANGE_JITTER_MAX_MS + 10);
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+
+      // A stale peer fp (predating the change) arrives while pollRetryTimer is armed -> must NOT cancel retry!
+      await act(async () => {
+        ch.onmessage?.(
+          new MessageEvent("message", {
+            data: {
+              type: "fp",
+              key: "/api/schedule-fingerprint?role=tutee",
+              fp: { agenda: "a1", calendar: "c1" },
+              etag: '"etag-1"',
+              at: staleAt,
+            },
+          }),
+        );
+        await vi.advanceTimersByTimeAsync(SSE_POLL_RETRY_BASE_MS + 50);
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      expect(mocks.invalidateAgenda).toHaveBeenCalledTimes(1);
+    } finally {
+      Object.defineProperty(navigator, "locks", {
+        configurable: true,
+        value: originalLocks,
+      });
+    }
+  });
+
+  it("preserves sseReconnecting across leader promotion when a catch-up poll runs immediately on leader loss", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ a: "a0", c: "c1" }, '"etag-0"'))
+      .mockResolvedValueOnce(jsonResponse({ a: "a1", c: "c1" }, '"etag-1"'))
+      .mockResolvedValueOnce(jsonResponse({ a: "a2", c: "c1" }, '"etag-2"'));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const channels: LocalBroadcastChannel[] = [];
+    class LocalBroadcastChannel {
+      onmessage: ((event: MessageEvent<unknown>) => void) | null = null;
+      constructor(public name: string) {
+        channels.push(this);
+      }
+      postMessage = vi.fn();
+      close = vi.fn();
+    }
+    vi.stubGlobal("BroadcastChannel", LocalBroadcastChannel);
+
+    const sources: LocalFakeES[] = [];
+    class LocalFakeES {
+      listeners = new Map<string, Set<(event: Event) => void>>();
+      onerror: (() => void) | null = null;
+      constructor(public url: string) {
+        sources.push(this);
+      }
+      addEventListener(type: string, fn: (event: Event) => void) {
+        let set = this.listeners.get(type);
+        if (!set) {
+          set = new Set();
+          this.listeners.set(type, set);
+        }
+        set.add(fn);
+      }
+      emit(type: string, data?: string) {
+        const evt =
+          data === undefined
+            ? new Event(type)
+            : new MessageEvent(type, { data });
+        for (const fn of this.listeners.get(type) ?? []) fn(evt);
+      }
+      close = vi.fn();
+    }
+    vi.stubGlobal("EventSource", LocalFakeES);
+
+    let grantLock = false;
+    const originalLocks = navigator.locks;
+    Object.defineProperty(navigator, "locks", {
+      configurable: true,
+      value: {
+        request: vi.fn(
+          (
+            _name: string,
+            _opts: unknown,
+            cb: (lock: object | null) => unknown,
+          ) => Promise.resolve(cb(grantLock ? {} : null)),
+        ),
+      },
+    });
+
+    try {
+      render(<Harness role="tutee" />);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const ch = channels[0]!;
+
+      // Follower receives live status + pending same-URL change, then leader disconnects.
+      grantLock = true;
+      await act(async () => {
+        ch.onmessage?.(
+          new MessageEvent("message", {
+            data: { type: "sse-status", live: true, leaseMs: SSE_FOLLOWER_LEASE_MS },
+          }),
+        );
+        ch.onmessage?.(
+          new MessageEvent("message", {
+            data: {
+              type: "sse-change",
+              key: "/api/schedule-fingerprint?role=tutee",
+              data: "sessionPlan",
+            },
+          }),
+        );
+        ch.onmessage?.(
+          new MessageEvent("message", {
+            data: { type: "sse-status", live: false },
+          }),
+        );
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      // Immediate catch-up poll fetched a1 and replacement leader EventSource opened.
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(sources).toHaveLength(1);
+
+      // Replacement leader stream reaches `ready` after gap -> must still reconcile a2!
+      await act(async () => {
+        sources[0]!.emit("ready");
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      expect(mocks.invalidateAgenda).toHaveBeenCalledTimes(2);
+    } finally {
+      Object.defineProperty(navigator, "locks", {
+        configurable: true,
+        value: originalLocks,
+      });
+    }
   });
 });

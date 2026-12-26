@@ -1,26 +1,20 @@
 import { TRPCError } from "@trpc/server";
-import { LOCALES } from "~/i18n/config";
+import { DEFAULT_LOCALE, isLocale, type Locale } from "~/i18n/config";
 import { translationMessageCompatibility } from "~/lib/translation-message-contract";
-import enMessages from "../../../messages/en.json";
-import zhMessages from "../../../messages/zh.json";
-import esMessages from "../../../messages/es.json";
-import jaMessages from "../../../messages/ja.json";
-import koMessages from "../../../messages/ko.json";
-import elMessages from "../../../messages/el.json";
-import deMessages from "../../../messages/de.json";
-import frMessages from "../../../messages/fr.json";
+import { loadMessageCatalogSync } from "~/server/i18n/catalog-loader";
 
-/** The writer and review-request admission share the same trusted message bases. */
-const messages: Record<string, Record<string, unknown>> = {
-  en: enMessages,
-  zh: zhMessages,
-  es: esMessages,
-  ja: jaMessages,
-  ko: koMessages,
-  el: elMessages,
-  de: deMessages,
-  fr: frMessages,
+/** Bounded LRU cache of flattened interface message catalogs (avoids re-flattening ~8,400 keys per call). */
+export const MAX_FLATTENED_MESSAGE_CACHE_ENTRIES = 4;
+
+type FlattenedMessageCacheGlobalState = typeof globalThis & {
+  shbsFlattenedMessagesLru?: Map<Locale, Readonly<Record<string, string>>>;
 };
+
+function getFlattenedCache(): Map<Locale, Readonly<Record<string, string>>> {
+  const g = globalThis as FlattenedMessageCacheGlobalState;
+  g.shbsFlattenedMessagesLru ??= new Map();
+  return g.shbsFlattenedMessagesLru;
+}
 
 function flatten(
   obj: Record<string, unknown>,
@@ -36,11 +30,38 @@ function flatten(
   return out;
 }
 
+function getFlattenedLocale(locale: Locale): Readonly<Record<string, string>> {
+  const cache = getFlattenedCache();
+  const cached = cache.get(locale);
+  if (cached) {
+    cache.delete(locale);
+    cache.set(locale, cached);
+    return cached;
+  }
+  const flattened = flatten(loadMessageCatalogSync(locale));
+  while (cache.size >= MAX_FLATTENED_MESSAGE_CACHE_ENTRIES) {
+    const oldest = cache.keys().next().value;
+    if (oldest === undefined) break;
+    cache.delete(oldest);
+  }
+  cache.set(locale, flattened);
+  return flattened;
+}
+
+/** Clear cached flattened maps (for isolated unit/property tests). */
+export function resetFlattenedMessageCacheForTest(): void {
+  getFlattenedCache().clear();
+}
+
+/** Return the active flattened map cache size (for isolated unit/property tests). */
+export function flattenedMessageCacheSizeForTest(): number {
+  return getFlattenedCache().size;
+}
+
+/** The writer and review-request admission share the same trusted message bases. */
 export function interfaceMessageBases(locale: string) {
-  const english = flatten(messages.en ?? {});
-  const local = (LOCALES as readonly string[]).includes(locale)
-    ? flatten(messages[locale] ?? {})
-    : english;
+  const english = getFlattenedLocale(DEFAULT_LOCALE);
+  const local = isLocale(locale) ? getFlattenedLocale(locale) : english;
   return { english, local };
 }
 
@@ -52,8 +73,8 @@ export function validateInterfaceMessage(
   value: string,
 ) {
   const { english, local } = interfaceMessageBases(locale);
-  const source = english[key];
-  const base = local[key] ?? source;
+  const source = Object.hasOwn(english, key) ? english[key] : undefined;
+  const base = (Object.hasOwn(local, key) ? local[key] : undefined) ?? source;
   if (!source)
     throw new TRPCError({
       code: "BAD_REQUEST",

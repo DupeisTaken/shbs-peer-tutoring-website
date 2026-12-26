@@ -30,17 +30,22 @@ import {
   OfferedGradeSelect,
 } from "./profile-policy";
 import {
+  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
   useState,
   type ComponentProps,
 } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
 import { useDialogPending } from "./ui/modal";
 import { TuteeHistoryLinkForm } from "./tutee-history";
 import { invalidateTuteeViews } from "~/lib/tutee-cache";
-import { settleRefreshes } from "~/lib/settle-refreshes";
-import { invalidateAndReport } from "~/lib/invalidate-refresh";
+import {
+  invalidateAndReport,
+  refreshAndRead,
+  resolveTrpcQueryKey,
+} from "~/lib/invalidate-refresh";
 import { GRADUATED_GRADE } from "~/lib/academics";
 import { CombineRecords } from "./combine-records";
 import { DisclosureSection } from "./ui/disclosure-section";
@@ -151,24 +156,37 @@ function TuteeProfileForm({
     setValidationAttempted(false);
   };
   /** Recover committed saves with reads only, preserving independent sibling drafts. */
+  const queryClient = useContext(QueryClientContext);
   const refreshProfile = async (afterSave = true) => {
     reloadPending.current = true;
     setReloading(true);
     setReloadError(null);
     try {
-      if (afterSave) {
-        await settleRefreshes([
-          async () => {
-            await invalidateTuteeViews(utils, { reportErrors: true });
-          },
-          () => invalidateAndReport(utils.admin.tutors),
-          ...(utils.admin?.accountAcademics
-            ? [() => invalidateAndReport(utils.admin.accountAcademics)]
-            : []),
-        ]);
-      }
-      // Adopt the final authorized roster fence, including linked-account mirrors.
-      const rows = await utils.admin.tutees.fetch(undefined, { staleTime: 0 });
+      // Adopt the final authorized roster fence in a single fetch while
+      // invalidating distinct sibling views in parallel (no duplicate tutees fetch
+      // and no spreading of tRPC Proxy objects).
+      const rows = await refreshAndRead(
+        utils.admin.tutees,
+        undefined,
+        afterSave
+          ? [
+              async () => {
+                await invalidateTuteeViews(utils, {
+                  reportErrors: true,
+                  skipTutees: true,
+                });
+              },
+              () => invalidateAndReport(utils.admin.tutors),
+              ...(utils.admin?.accountAcademics
+                ? [() => invalidateAndReport(utils.admin.accountAcademics)]
+                : []),
+            ]
+          : [],
+        {
+          queryClient,
+          queryKey: resolveTrpcQueryKey(api.admin.tutees, undefined),
+        },
+      );
       const latest = rows.find((item) => item.id === row.id);
       if (!latest) throw new Error(common("uiPatterns.loadFailed"));
       applySnapshot(latest);
@@ -218,10 +236,20 @@ function TuteeProfileForm({
     )
       return false;
     if (!formRef.current) return true;
-    const data = new FormData(formRef.current);
+    // Read DOM control values directly rather than `new FormData(form)` because
+    // HTML FormData omits disabled controls while AcademicPanel's dialog busy
+    // state disables the sibling profile fieldset during `onSuccess`.
+    const form = formRef.current;
     const str = (key: string) => {
-      const value = data.get(key);
-      return typeof value === "string" ? value : "";
+      const control = form.elements.namedItem(key);
+      if (
+        control instanceof HTMLInputElement ||
+        control instanceof HTMLTextAreaElement ||
+        control instanceof HTMLSelectElement
+      ) {
+        return control.value;
+      }
+      return "";
     };
     if (str("phone") !== (row.phone ?? "")) return false;
     if (str("preferredContact") !== (row.preferredContact ?? "")) return false;
@@ -235,7 +263,12 @@ function TuteeProfileForm({
       .map((a) => a.slot.id)
       .filter((id) => activeSlotIds.has(id))
       .sort();
-    const currentSlots = data.getAll("slot").map(String).sort();
+    const currentSlots = Array.from(
+      form.querySelectorAll<HTMLInputElement>('input[name="slot"]'),
+    )
+      .filter((input) => input.checked)
+      .map((input) => input.value)
+      .sort();
     if (
       initialSlots.length !== currentSlots.length ||
       initialSlots.some((id, index) => id !== currentSlots[index])
@@ -246,7 +279,9 @@ function TuteeProfileForm({
   const liveSyncRef = useRef({
     rowId: row.id,
     expectedUpdatedAt,
-    busy,
+    // Track independent profile-save activity rather than dialog-wide `busy`,
+    // which stays true while AcademicPanel awaits `onSaved` inside its own `onSuccess`.
+    profileBusy: save.isPending,
     needsRefresh,
     hasSaveError: Boolean(save.error),
     isFormClean: isTuteeFormClean,
@@ -255,7 +290,7 @@ function TuteeProfileForm({
     liveSyncRef.current = {
       rowId: row.id,
       expectedUpdatedAt,
-      busy,
+      profileBusy: save.isPending,
       needsRefresh,
       hasSaveError: Boolean(save.error),
       isFormClean: isTuteeFormClean,
@@ -264,7 +299,7 @@ function TuteeProfileForm({
   const syncAfterAcademicSave = async () => {
     const before = liveSyncRef.current;
     if (
-      before.busy ||
+      before.profileBusy ||
       submitting.current ||
       committed.current ||
       reloadPending.current ||
@@ -272,18 +307,25 @@ function TuteeProfileForm({
       before.hasSaveError ||
       !before.isFormClean() ||
       !utils.admin?.tutees?.fetch
-    )
+    ) {
+      // AcademicPanel skipped duplicate tutees invalidation because we own it here;
+      // when adopting into this form is skipped, still await the roster invalidation once.
+      await utils.admin?.tutees?.invalidate?.();
       return;
+    }
     const generationBeforeFetch = editGenerationRef.current;
     try {
-      const rows = await utils.admin.tutees.fetch(undefined, { staleTime: 0 });
+      const rows = await refreshAndRead(utils.admin.tutees, undefined, [], {
+        queryClient,
+        queryKey: resolveTrpcQueryKey(api.admin.tutees, undefined),
+      });
       if (!mountedRef.current) return;
       const after = liveSyncRef.current;
       const latest = rows.find((item) => item.id === after.rowId);
       if (
         !latest ||
         latest.updatedAt.getTime() < after.expectedUpdatedAt.getTime() ||
-        after.busy ||
+        after.profileBusy ||
         after.needsRefresh ||
         after.hasSaveError ||
         submitting.current ||
@@ -647,7 +689,8 @@ function TuteeProfileForm({
           <AcademicPanel
             userId={siblingRow.user.id}
             canApply={canApply}
-            onSaved={() => void syncAfterAcademicSave()}
+            skipRosterInvalidation="tutees"
+            onSaved={syncAfterAcademicSave}
           />
         </div>
       )}

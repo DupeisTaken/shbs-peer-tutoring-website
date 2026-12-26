@@ -61,6 +61,7 @@ export const PUBLIC_CLIENT_MESSAGE_NAMESPACES = [
  * `pickSignedInClientMessages` retains their tiny non-admin leaves (~1 KB total).
  */
 export const ADMIN_ONLY_CLIENT_MESSAGE_NAMESPACES = [
+  "accountDeletion",
   "admin",
   "adminNavigation",
   "applicationAccountSetup",
@@ -92,6 +93,8 @@ export const ADMIN_ONLY_CLIENT_MESSAGE_NAMESPACES = [
   "programTiming",
   "recordInspector",
   "recordTransfer",
+  "recovery",
+  "requestAccount",
   "roomOrder",
   "rosterSearch",
   "saveErrors",
@@ -100,6 +103,7 @@ export const ADMIN_ONLY_CLIENT_MESSAGE_NAMESPACES = [
   "schoolHours",
   "tuteeDetails",
   "tutorDetails",
+  "tutorHistory",
   "userMultiFilters",
   "usersDirectory",
 ] as const;

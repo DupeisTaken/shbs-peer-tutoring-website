@@ -45,21 +45,16 @@ export function NotificationBell({
   const queryClient = useContext(QueryClientContext);
   const [accessDenied, setAccessDenied] = useState(false);
   const list = api.notification.list.useQuery(undefined, {
-    enabled: !accessDenied,
+    enabled: !accessDenied && open,
   });
   const unread = api.notification.unreadCount.useQuery(undefined, {
     enabled: !accessDenied,
   });
   const totalUnreadInput = { includeMuted: true };
   const totalUnread = api.notification.unreadCount.useQuery(totalUnreadInput, {
-    enabled: !accessDenied,
+    enabled: !accessDenied && open,
   });
   const denied = useSessionAccessDenied(
-    {
-      ...list,
-      queryKey: trpcQueryKey(api.notification.list, ["notification", "list"]),
-      denialKey: "notification-bell-list",
-    },
     {
       ...unread,
       queryKey: trpcQueryKey(api.notification.unreadCount, [
@@ -68,15 +63,27 @@ export function NotificationBell({
       ]),
       denialKey: "notification-bell-unread",
     },
-    {
-      ...totalUnread,
-      queryKey: trpcQueryKey(
-        api.notification.unreadCount,
-        ["notification", "unreadCount"],
-        totalUnreadInput,
-      ),
-      denialKey: "notification-bell-total-unread",
-    },
+    ...(open
+      ? [
+          {
+            ...list,
+            queryKey: trpcQueryKey(api.notification.list, [
+              "notification",
+              "list",
+            ]),
+            denialKey: "notification-bell-list",
+          },
+          {
+            ...totalUnread,
+            queryKey: trpcQueryKey(
+              api.notification.unreadCount,
+              ["notification", "unreadCount"],
+              totalUnreadInput,
+            ),
+            denialKey: "notification-bell-total-unread",
+          },
+        ]
+      : []),
   );
   // Reconcile authority before committing children so cache eviction does not
   // trigger immediate auto-refetching and denial stays latched until explicit Retry.
@@ -241,6 +248,7 @@ export function NotificationBell({
         <div className="border-b border-slate-100 px-3">
           <Link
             href={resolvedSettingsHref}
+            prefetch={false}
             className="link inline-flex min-h-11 items-center text-xs lg:min-h-8"
           >
             {t("notificationPreferences.manage")}
@@ -382,6 +390,7 @@ export function NotificationBell({
                 {n.link ? (
                   <Link
                     href={n.link}
+                    prefetch={false}
                     scroll={
                       isNotificationRecordDestination(n.link)
                         ? false

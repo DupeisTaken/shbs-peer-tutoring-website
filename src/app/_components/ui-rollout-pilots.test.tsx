@@ -119,6 +119,7 @@ vi.mock("~/server/home/images", () => ({
   authorizeHomeEditor: mocks.authorize,
 }));
 vi.mock("next-intl/server", () => ({
+  getLocale: async () => "en",
   getTranslations: async () => (key: string) => key,
   getMessages: async () => ({}),
 }));

@@ -34,6 +34,7 @@ export function NavLink({
   return (
     <Link
       href={href}
+      prefetch={false}
       aria-current={active ? "page" : undefined}
       aria-label={
         showBadge && badgeLabel ? `${label} (${badgeLabel})` : undefined

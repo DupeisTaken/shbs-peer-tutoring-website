@@ -16,15 +16,19 @@ import {
   personNameEdit,
   unsplitLegacyName,
 } from "~/lib/person-name";
-import { settleRefreshes } from "~/lib/settle-refreshes";
-import { invalidateAndReport } from "~/lib/invalidate-refresh";
+import {
+  invalidateAndReport,
+  refreshAndRead,
+  resolveTrpcQueryKey,
+} from "~/lib/invalidate-refresh";
 
 import { SchoolDeparturePanel } from "./school-departure";
 import { MembershipEditor } from "./membership-editor";
 import { AcademicPanel } from "./academic-profile";
 import { AccountUsernameEditor } from "./account-username-editor";
 import type { AccountMembership } from "~/lib/account-membership";
-import { useRef, useState, type ComponentProps } from "react";
+import { useContext, useRef, useState, type ComponentProps } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
 import { useVersionedDraft } from "./use-versioned-snapshot";
 import { useDialogPending } from "./ui/modal";
 import { useTranslations } from "next-intl";
@@ -102,6 +106,7 @@ function AccountProfileForm({
   const nameFields = useNameFieldPresentation();
   const [validationAttempted, setValidationAttempted] = useState(false);
 
+  const queryClient = useContext(QueryClientContext);
   const utils = api.useUtils();
   // Guard the interval before mutation state renders, so one request owns this draft.
   const submitting = useRef(false);
@@ -153,29 +158,40 @@ function AccountProfileForm({
     setReloading(true);
     setReloadError(null);
     try {
-      if (afterSave) {
-        await settleRefreshes([
-          () => invalidateAndReport(utils.admin.accounts),
-          () => invalidateAndReport(utils.admin.tutors),
-          () => invalidateAndReport(utils.admin.tutees),
-          () => invalidateAndReport(utils.tuteeHistory),
-          () => invalidateAndReport(utils.account.me),
-          ...(utils.admin?.accountAcademics
-            ? [() => invalidateAndReport(utils.admin.accountAcademics)]
-            : []),
-          ...(utils.admin?.accountDetails
-            ? [() => invalidateAndReport(utils.admin.accountDetails)]
-            : []),
-        ]);
-      }
-      const accounts = await utils.admin.accounts.fetch(undefined, {
-        staleTime: 0,
-      });
+      const accounts = await refreshAndRead(
+        utils.admin.accounts,
+        undefined,
+        afterSave
+          ? [
+              () => invalidateAndReport(utils.admin.tutors),
+              () => invalidateAndReport(utils.admin.tutees),
+              () => invalidateAndReport(utils.tuteeHistory),
+              () => invalidateAndReport(utils.account.me),
+              ...(utils.admin?.accountAcademics
+                ? [() => invalidateAndReport(utils.admin.accountAcademics)]
+                : []),
+              ...(utils.admin?.accountDetails
+                ? [() => invalidateAndReport(utils.admin.accountDetails)]
+                : []),
+            ]
+          : [],
+        {
+          queryClient,
+          queryKey: resolveTrpcQueryKey(api.admin.accounts, undefined),
+        },
+      );
       const latest =
         accounts.rows.find((row) => row.userId === profile.userId) ??
-        (await utils.admin.accountProfile.fetch(
+        (await refreshAndRead(
+          utils.admin.accountProfile,
           { userId: profile.userId },
-          { staleTime: 0 },
+          [],
+          {
+            queryClient,
+            queryKey: resolveTrpcQueryKey(api.admin.accountProfile, {
+              userId: profile.userId,
+            }),
+          },
         ));
       if (latest?.profileVersion == null) throw new Error(common("loadFailed"));
       // Adopt only a complete, matching read; failed reads never replace the draft.

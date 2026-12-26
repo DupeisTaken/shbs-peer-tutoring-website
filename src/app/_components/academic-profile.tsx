@@ -327,12 +327,16 @@ export function AcademicPanel({
   canApply = true,
   actions,
   onSaved,
+  skipRosterInvalidation,
 }: {
   userId?: string;
   canApply?: boolean;
   /** The account owner may compose related actions without changing staff editors. */
   actions?: ReactNode;
-  onSaved?: () => void;
+  onSaved?: () => void | Promise<unknown>;
+  /** When a parent editor owns fetching its own roster after `onSaved`, skip
+   * invalidating that specific roster here to avoid a duplicate network fetch. */
+  skipRosterInvalidation?: "tutees" | "tutors";
 }) {
   const t = useTranslations("academics");
   const errorRecovery = useTranslations("errorRecovery");
@@ -378,16 +382,20 @@ export function AcademicPanel({
       utils.admin.accountAcademics.invalidate(),
       utils.admin.accounts.invalidate(),
       utils.admin.accountDetails?.invalidate(),
-      utils.admin.tutors.invalidate(),
-      utils.admin.tutees.invalidate(),
+      ...(skipRosterInvalidation === "tutors"
+        ? []
+        : [utils.admin.tutors.invalidate()]),
+      ...(skipRosterInvalidation === "tutees"
+        ? []
+        : [utils.admin.tutees.invalidate()]),
       utils.tuteeHistory.invalidate(),
       utils.tutor.me.invalidate(),
       utils.tutor.myProfile.invalidate(),
       utils.tutorDetails.invalidate(),
+      ...(onSaved ? [Promise.resolve().then(() => onSaved())] : []),
     ]);
     setSnapshot(null);
     setSaved(true);
-    onSaved?.();
     router.refresh();
   };
   const ownSave = api.account.updateAcademics.useMutation({

@@ -183,9 +183,10 @@ it("requires a non-blank reason and lets an Admin directly flag an application w
   expect(
     await within(dialog).findByText(en.requestInvalidity.saved),
   ).toBeTruthy();
-  expect(mocks.invalidateApplications).toHaveBeenCalledTimes(1);
+  expect(mocks.invalidateApplications).not.toHaveBeenCalled();
   expect(mocks.invalidateInterviewOptions).toHaveBeenCalledTimes(1);
   expect(mocks.invalidateMyInterviews).toHaveBeenCalledTimes(1);
+  expect(mocks.fetchApplications).toHaveBeenCalledTimes(1);
   expect(mocks.fetchApplications).toHaveBeenCalledWith(undefined, {
     staleTime: 0,
   });
@@ -292,8 +293,9 @@ it("clears an existing invalid flag on a legacy signup and refreshes tutee/reque
   expect(
     await within(dialog).findByText(en.requestInvalidity.saved),
   ).toBeTruthy();
-  expect(mocks.invalidateTutees).toHaveBeenCalledTimes(1);
+  expect(mocks.invalidateTutees).not.toHaveBeenCalled();
   expect(mocks.invalidateAdminRequests).toHaveBeenCalledTimes(1);
+  expect(mocks.fetchTutees).toHaveBeenCalledTimes(1);
   expect(mocks.fetchTutees).toHaveBeenCalledWith(undefined, { staleTime: 0 });
   expect(mocks.emailStatusQuery).toHaveBeenCalledWith({
     kind: "signup",
@@ -339,7 +341,7 @@ it("retains draft on write error, supports explicit reload, and recovers refresh
 
   // 2. Successful write followed by refresh failure offers read-only Retry refresh.
   mocks.setRequestInvalidity.mockResolvedValueOnce({ ok: true });
-  mocks.invalidateAdminRequests.mockRejectedValueOnce(
+  mocks.fetchAdminRequests.mockRejectedValueOnce(
     new Error("Refresh timed out"),
   );
   fireEvent.click(
@@ -351,8 +353,8 @@ it("retains draft on write error, supports explicit reload, and recovers refresh
   ).toBeTruthy();
   expect(within(dialog).getByText("Refresh timed out")).toBeTruthy();
   expect(mocks.setRequestInvalidity).toHaveBeenCalledTimes(2);
+  expect(mocks.invalidateAdminRequests).not.toHaveBeenCalled();
 
-  mocks.invalidateAdminRequests.mockResolvedValueOnce(undefined);
   mocks.fetchAdminRequests.mockResolvedValueOnce([
     makeRecord({ id: "survey-1", isInvalid: true, invalidityVersion: 2 }),
   ]);

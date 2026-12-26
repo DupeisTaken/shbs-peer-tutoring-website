@@ -108,9 +108,12 @@ export function RichTextBlock({
 export function ImageBlock({
   block,
   locale,
+  priority = false,
 }: {
   block: Extract<Block, { type: "IMAGE" }>;
   locale: string;
+  /** True only when this image is the first visible above-the-fold content on a page. */
+  priority?: boolean;
 }) {
   if (!isSafeImageId(block.imageId)) return null;
   const maxW =
@@ -130,6 +133,9 @@ export function ImageBlock({
         <img
           src={`/api/images/${block.imageId}`}
           alt={caption.value}
+          loading={priority ? undefined : "lazy"}
+          decoding="async"
+          fetchPriority={priority ? "high" : undefined}
           className="h-auto w-full rounded-xl border border-slate-200"
         />
         {caption.value && (
@@ -163,10 +169,12 @@ export function ColumnLeaf({
   block,
   locale,
   signedInLinks,
+  priority = false,
 }: {
   block: LeafBlock;
   locale: string;
   signedInLinks?: SignedInLinkMap;
+  priority?: boolean;
 }) {
   switch (block.type) {
     case "RICH_TEXT": {
@@ -192,6 +200,9 @@ export function ColumnLeaf({
           <img
             src={`/api/images/${block.imageId}`}
             alt={caption.value}
+            loading={priority ? undefined : "lazy"}
+            decoding="async"
+            fetchPriority={priority ? "high" : undefined}
             className="h-auto w-full rounded-lg border border-slate-200"
           />
           {caption.value && (
@@ -216,17 +227,64 @@ const COLUMN_GRID: Record<number, string> = {
   4: "sm:grid-cols-2 lg:grid-cols-4",
 };
 
+function isRenderableLeaf(leaf: LeafBlock, locale: string): boolean {
+  switch (leaf.type) {
+    case "RICH_TEXT":
+      return Boolean(resolveLocalized(leaf.text, locale).value.trim());
+    case "IMAGE":
+      return isSafeImageId(leaf.imageId);
+    case "BUTTONS":
+      return leaf.buttons.some(
+        (b) =>
+          Boolean(resolveLocalized(b.label, locale).value.trim()) &&
+          isSafeBlockHref(b.href),
+      );
+  }
+}
+
+export function isRenderableContentBlock(block: Block, locale: string): boolean {
+  switch (block.type) {
+    case "RICH_TEXT":
+      return Boolean(resolveLocalized(block.text, locale).value.trim());
+    case "IMAGE":
+      return isSafeImageId(block.imageId);
+    case "BUTTONS":
+      return block.buttons.some(
+        (b) =>
+          Boolean(resolveLocalized(b.label, locale).value.trim()) &&
+          isSafeBlockHref(b.href),
+      );
+    case "COLUMNS":
+      return block.columns.some((col) =>
+        col.some((leaf) => isRenderableLeaf(leaf, locale)),
+      );
+    default:
+      return false;
+  }
+}
+
 export function ColumnsBlock({
   block,
   locale,
   signedInLinks,
+  priorityFirstImage = false,
 }: {
   block: Extract<Block, { type: "COLUMNS" }>;
   locale: string;
   signedInLinks?: SignedInLinkMap;
+  priorityFirstImage?: boolean;
 }) {
   const cols = block.columns.filter((c) => c.length > 0);
   if (cols.length === 0) return null;
+  const firstVisibleColIndex = priorityFirstImage
+    ? cols.findIndex((col) => col.some((leaf) => isRenderableLeaf(leaf, locale)))
+    : -1;
+  const firstVisibleLeaf =
+    firstVisibleColIndex >= 0
+      ? cols[firstVisibleColIndex]?.find((leaf) => isRenderableLeaf(leaf, locale))
+      : undefined;
+  const priorityLeafId =
+    firstVisibleLeaf?.type === "IMAGE" ? firstVisibleLeaf.id : null;
   return (
     <section className="mx-auto max-w-5xl px-4 py-8">
       <div className={`grid grid-cols-1 gap-5 ${COLUMN_GRID[cols.length] ?? "sm:grid-cols-2"}`}>
@@ -238,6 +296,7 @@ export function ColumnsBlock({
                 block={leaf}
                 locale={locale}
                 signedInLinks={signedInLinks}
+                priority={ci === firstVisibleColIndex && leaf.id === priorityLeafId}
               />
             ))}
           </div>
@@ -257,9 +316,13 @@ export function PageBlocks({
   locale: string;
   signedInLinks?: SignedInLinkMap;
 }) {
+  const firstVisibleBlock = blocks.find((block) =>
+    isRenderableContentBlock(block, locale),
+  );
   return (
     <>
       {blocks.map((block) => {
+        const isFirstVisible = block === firstVisibleBlock;
         switch (block.type) {
           case "RICH_TEXT":
             return (
@@ -271,7 +334,14 @@ export function PageBlocks({
               />
             );
           case "IMAGE":
-            return <ImageBlock key={block.id} block={block} locale={locale} />;
+            return (
+              <ImageBlock
+                key={block.id}
+                block={block}
+                locale={locale}
+                priority={isFirstVisible}
+              />
+            );
           case "BUTTONS":
             return (
               <ButtonsBlock
@@ -288,6 +358,7 @@ export function PageBlocks({
                 block={block}
                 locale={locale}
                 signedInLinks={signedInLinks}
+                priorityFirstImage={isFirstVisible}
               />
             );
           default:

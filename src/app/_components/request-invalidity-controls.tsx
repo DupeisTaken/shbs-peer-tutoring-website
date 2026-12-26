@@ -1,9 +1,14 @@
 "use client";
 
+import { useContext } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
-import { invalidateAndReport } from "~/lib/invalidate-refresh";
-import { settleRefreshes } from "~/lib/settle-refreshes";
+import {
+  invalidateAndReport,
+  refreshAndRead,
+  resolveTrpcQueryKey,
+} from "~/lib/invalidate-refresh";
 import { useReadOnly } from "./read-only";
 import {
   RequestInvalidity,
@@ -18,10 +23,11 @@ type Props = {
   coordinator?: boolean;
 };
 
-/** Mount these adapters only for staff. Refreshes synchronize related readers,
- * then fetch the exact row before an explicit draft reload adopts its version. */
+/** Mount these adapters only for staff. Refreshes fetch the exact row once while
+ * invalidating distinct sibling caches in parallel before adopting its version. */
 export function ApplicationInvalidityControls(props: Props) {
   const t = useTranslations("requestInvalidity");
+  const queryClient = useContext(QueryClientContext);
   const utils = api.useUtils();
   const mutation = api.admin.setApplicationInvalidity.useMutation();
   return (
@@ -30,15 +36,22 @@ export function ApplicationInvalidityControls(props: Props) {
       reviewKey={`application:${props.record.id}`}
       onCommit={mutation.mutateAsync}
       onRefresh={async () => {
-        await settleRefreshes([
-          () => invalidateAndReport(utils.admin.tutorApplications),
-          () => invalidateAndReport(utils.interviewManagement.options),
-          // Invalid interview rows must leave the tutor's shared task/list cache.
-          () => invalidateAndReport(utils.tutor.myInterviews),
-        ]);
-        const rows = await utils.admin.tutorApplications.fetch(undefined, {
-          staleTime: 0,
-        });
+        const rows = await refreshAndRead(
+          utils.admin.tutorApplications,
+          undefined,
+          [
+            () => invalidateAndReport(utils.interviewManagement.options),
+            // Invalid interview rows must leave the tutor's shared task/list cache.
+            () => invalidateAndReport(utils.tutor.myInterviews),
+          ],
+          {
+            queryClient,
+            queryKey: resolveTrpcQueryKey(
+              api.admin.tutorApplications,
+              undefined,
+            ),
+          },
+        );
         const fresh = rows.find((row) => row.id === props.record.id);
         if (!fresh) throw new Error(t("missing"));
         return fresh;
@@ -49,6 +62,7 @@ export function ApplicationInvalidityControls(props: Props) {
 
 export function useStudentRequestInvalidity(props: Props) {
   const t = useTranslations("requestInvalidity");
+  const queryClient = useContext(QueryClientContext);
   const utils = api.useUtils();
   const readOnly = useReadOnly();
   const openReview = useRequestInvalidityOpener();
@@ -62,13 +76,17 @@ export function useStudentRequestInvalidity(props: Props) {
         reviewKey: `survey:${props.record.id}`,
         onCommit: mutation.mutateAsync,
         onRefresh: async () => {
-          await settleRefreshes([
-            () => invalidateAndReport(utils.studentWorkflow.adminRequests),
-            () => invalidateAndReport(utils.admin.tutees),
-          ]);
-          const rows = await utils.studentWorkflow.adminRequests.fetch(
+          const rows = await refreshAndRead(
+            utils.studentWorkflow.adminRequests,
             undefined,
-            { staleTime: 0 },
+            [() => invalidateAndReport(utils.admin.tutees)],
+            {
+              queryClient,
+              queryKey: resolveTrpcQueryKey(
+                api.studentWorkflow.adminRequests,
+                undefined,
+              ),
+            },
           );
           const fresh = rows.find((row) => row.id === props.record.id);
           if (!fresh) throw new Error(t("missing"));
@@ -80,6 +98,7 @@ export function useStudentRequestInvalidity(props: Props) {
 
 export function StudentRequestInvalidityControls(props: Props) {
   const t = useTranslations("requestInvalidity");
+  const queryClient = useContext(QueryClientContext);
   const utils = api.useUtils();
   const mutation = api.studentWorkflow.setRequestInvalidity.useMutation();
   return (
@@ -88,13 +107,17 @@ export function StudentRequestInvalidityControls(props: Props) {
       reviewKey={`survey:${props.record.id}`}
       onCommit={mutation.mutateAsync}
       onRefresh={async () => {
-        await settleRefreshes([
-          () => invalidateAndReport(utils.studentWorkflow.adminRequests),
-          () => invalidateAndReport(utils.admin.tutees),
-        ]);
-        const rows = await utils.studentWorkflow.adminRequests.fetch(
+        const rows = await refreshAndRead(
+          utils.studentWorkflow.adminRequests,
           undefined,
-          { staleTime: 0 },
+          [() => invalidateAndReport(utils.admin.tutees)],
+          {
+            queryClient,
+            queryKey: resolveTrpcQueryKey(
+              api.studentWorkflow.adminRequests,
+              undefined,
+            ),
+          },
         );
         const fresh = rows.find((row) => row.id === props.record.id);
         if (!fresh) throw new Error(t("missing"));
@@ -106,6 +129,7 @@ export function StudentRequestInvalidityControls(props: Props) {
 
 export function useSignupInvalidity(props: Props) {
   const t = useTranslations("requestInvalidity");
+  const queryClient = useContext(QueryClientContext);
   const utils = api.useUtils();
   const readOnly = useReadOnly();
   const openReview = useRequestInvalidityOpener();
@@ -119,13 +143,15 @@ export function useSignupInvalidity(props: Props) {
         reviewKey: `signup:${props.record.id}`,
         onCommit: mutation.mutateAsync,
         onRefresh: async () => {
-          await settleRefreshes([
-            () => invalidateAndReport(utils.admin.tutees),
-            () => invalidateAndReport(utils.studentWorkflow.adminRequests),
-          ]);
-          const rows = await utils.admin.tutees.fetch(undefined, {
-            staleTime: 0,
-          });
+          const rows = await refreshAndRead(
+            utils.admin.tutees,
+            undefined,
+            [() => invalidateAndReport(utils.studentWorkflow.adminRequests)],
+            {
+              queryClient,
+              queryKey: resolveTrpcQueryKey(api.admin.tutees, undefined),
+            },
+          );
           const fresh = rows.find((row) => row.id === props.record.id);
           if (!fresh) throw new Error(t("missing"));
           return fresh;
@@ -136,6 +162,7 @@ export function useSignupInvalidity(props: Props) {
 
 export function SignupInvalidityControls(props: Props) {
   const t = useTranslations("requestInvalidity");
+  const queryClient = useContext(QueryClientContext);
   const utils = api.useUtils();
   const mutation = api.admin.setSignupInvalidity.useMutation();
   return (
@@ -144,13 +171,15 @@ export function SignupInvalidityControls(props: Props) {
       reviewKey={`signup:${props.record.id}`}
       onCommit={mutation.mutateAsync}
       onRefresh={async () => {
-        await settleRefreshes([
-          () => invalidateAndReport(utils.admin.tutees),
-          () => invalidateAndReport(utils.studentWorkflow.adminRequests),
-        ]);
-        const rows = await utils.admin.tutees.fetch(undefined, {
-          staleTime: 0,
-        });
+        const rows = await refreshAndRead(
+          utils.admin.tutees,
+          undefined,
+          [() => invalidateAndReport(utils.studentWorkflow.adminRequests)],
+          {
+            queryClient,
+            queryKey: resolveTrpcQueryKey(api.admin.tutees, undefined),
+          },
+        );
         const fresh = rows.find((row) => row.id === props.record.id);
         if (!fresh) throw new Error(t("missing"));
         return fresh;

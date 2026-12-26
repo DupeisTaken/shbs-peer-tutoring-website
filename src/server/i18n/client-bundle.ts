@@ -1,6 +1,11 @@
 import { createHash } from "node:crypto";
 import type { AbstractIntlMessages } from "next-intl";
 import { db } from "~/server/db";
+import {
+  loadMessageCatalog,
+  loadMessageCatalogSync,
+  onMessageCatalogEvicted,
+} from "~/server/i18n/catalog-loader";
 import { listLanguages } from "~/server/i18n/languages";
 import {
   readCachedMessageOverrides,
@@ -12,9 +17,14 @@ import {
   isValidCustomLocaleCode,
   type Locale,
 } from "~/i18n/config";
-import { registerI18nBundle } from "~/i18n/apply-overrides";
+import {
+  evictI18nBundlesWhere,
+  registerI18nBundle,
+  setSsrI18nBundleResolver,
+} from "~/i18n/apply-overrides";
 import {
   PUBLIC_CLIENT_MESSAGE_NAMESPACES,
+  pickAccountReviewClientMessages,
   pickAdminClientMessages,
   pickClientMessages,
   pickSignedInClientMessages,
@@ -22,23 +32,15 @@ import {
 import { getAccountErrorsForLocale } from "~/lib/account-error-catalog";
 import { getAccountErrorRegistry } from "~/lib/account-error-message";
 
-export type ClientI18nTier = "public" | "signed-in" | "admin";
-
-const LOADERS: Record<
-  Locale,
-  () => Promise<{ default: Record<string, unknown> }>
-> = {
-  en: () => import("../../../messages/en.json"),
-  zh: () => import("../../../messages/zh.json"),
-  es: () => import("../../../messages/es.json"),
-  ja: () => import("../../../messages/ja.json"),
-  ko: () => import("../../../messages/ko.json"),
-  el: () => import("../../../messages/el.json"),
-  de: () => import("../../../messages/de.json"),
-  fr: () => import("../../../messages/fr.json"),
-};
+export type ClientI18nTier =
+  | "public"
+  | "signed-in"
+  | "admin"
+  | "account-review";
 
 const UNSAFE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const BUNDLE_ASSIGN_PREFIX =
+  "(globalThis.__SHBS_I18N__=globalThis.__SHBS_I18N__||{})[";
 
 function deepMerge(
   base: Record<string, unknown>,
@@ -96,7 +98,7 @@ function serializeBundleScript(
   accountErrorLocale?: string | null,
   accountErrorsJson?: string | null,
 ): string {
-  const base = `(globalThis.__SHBS_I18N__=globalThis.__SHBS_I18N__||{})[${JSON.stringify(bundleId)}]=${escapeScriptJson(json)};`;
+  const base = `${BUNDLE_ASSIGN_PREFIX}${JSON.stringify(bundleId)}]=${escapeScriptJson(json)};`;
   if (!accountErrorLocale || !accountErrorsJson) return base;
   return `${base}(globalThis.__SHBS_ACCOUNT_ERRORS__=globalThis.__SHBS_ACCOUNT_ERRORS__||{})[${JSON.stringify(accountErrorLocale)}]=${escapeScriptJson(accountErrorsJson)};`;
 }
@@ -108,9 +110,7 @@ export type CompiledClientI18nBundle = {
   bundleId: string;
   scriptUrl: string;
   scriptBody: string;
-  json: string;
   accountErrorLocale: string | null;
-  accountErrorsJson: string | null;
   messages: AbstractIntlMessages;
 };
 
@@ -118,7 +118,6 @@ type BaseCompiledBundle = {
   baseLocale: Locale;
   tier: ClientI18nTier;
   hash: string;
-  json: string;
   messages: AbstractIntlMessages;
 };
 
@@ -126,10 +125,85 @@ type BundleCacheState = typeof globalThis & {
   shbsCompiledI18nBaseBundles?: Map<string, BaseCompiledBundle>;
   shbsCompiledI18nBundles?: Map<string, CompiledClientI18nBundle>;
   shbsCompiledI18nEnvKey?: string;
+  shbsCompiledI18nHooksInstalled?: boolean;
 };
 
-/** Hard cap on per-locale derived bundle wrappers (8 built-in locales * 3 tiers = 24, plus headroom for configured custom locales). */
-export const MAX_COMPILED_LOCALE_CACHE_ENTRIES = 64;
+const CLIENT_I18N_TIERS = new Set<ClientI18nTier>([
+  "public",
+  "signed-in",
+  "admin",
+  "account-review",
+]);
+
+function purgeEvictedBaseLocaleFromBundleCaches(evictedLocale: Locale): void {
+  const { baseCache, localeCache } = getBundleCacheState();
+  for (const [key, entry] of baseCache) {
+    if (entry.baseLocale === evictedLocale) {
+      baseCache.delete(key);
+    }
+  }
+  const evictedBundleIds = new Set<string>();
+  for (const [key, entry] of localeCache) {
+    const entryBase: Locale = isLocale(entry.locale)
+      ? entry.locale
+      : DEFAULT_LOCALE;
+    if (entryBase === evictedLocale) {
+      evictedBundleIds.add(entry.bundleId);
+      localeCache.delete(key);
+    }
+  }
+  evictI18nBundlesWhere((bundleId) => {
+    if (evictedBundleIds.has(bundleId)) return true;
+    const firstDot = bundleId.indexOf(".");
+    if (firstDot <= 0) return false;
+    const bundleLocale = bundleId.slice(0, firstDot);
+    const bundleBase: Locale = isLocale(bundleLocale)
+      ? bundleLocale
+      : DEFAULT_LOCALE;
+    return bundleBase === evictedLocale;
+  });
+}
+
+function resolveEvictedSsrBundleSync(
+  bundleId: string,
+): AbstractIntlMessages | undefined {
+  const lastDot = bundleId.lastIndexOf(".");
+  if (lastDot <= 0) return undefined;
+  const hash = bundleId.slice(lastDot + 1);
+  if (!/^[0-9a-f]{16}$/.test(hash)) return undefined;
+  const beforeHash = bundleId.slice(0, lastDot);
+  const tierDot = beforeHash.lastIndexOf(".");
+  if (tierDot <= 0) return undefined;
+  const tier = beforeHash.slice(tierDot + 1) as ClientI18nTier;
+  if (!CLIENT_I18N_TIERS.has(tier)) return undefined;
+  const locale = beforeHash.slice(0, tierDot);
+  if (!isLocale(locale) && !isValidCustomLocaleCode(locale)) return undefined;
+  const baseLocale: Locale = isLocale(locale) ? locale : DEFAULT_LOCALE;
+  const rawCatalog = loadMessageCatalogSync(baseLocale);
+  const envOverride = loadEnvOverride();
+  const mergedBase = (
+    envOverride ? deepMerge(rawCatalog, envOverride) : rawCatalog
+  ) as AbstractIntlMessages;
+  const tierMessages = pickTierMessages(mergedBase, tier);
+  registerI18nBundle(bundleId, tierMessages);
+  return tierMessages;
+}
+
+function ensureBundleCacheHooks(): void {
+  const g = globalThis as BundleCacheState;
+  if (g.shbsCompiledI18nHooksInstalled) return;
+  g.shbsCompiledI18nHooksInstalled = true;
+  onMessageCatalogEvicted(purgeEvictedBaseLocaleFromBundleCaches);
+  setSsrI18nBundleResolver(resolveEvictedSsrBundleSync);
+}
+
+/** Bounded LRU cap on compiled base tier slices (4 active locales * 4 tiers = 16). */
+export const MAX_COMPILED_BASE_CACHE_ENTRIES = 16;
+
+/** Bounded LRU cap on per-locale derived bundle wrappers (4 active locales * 4 tiers = 16),
+ * aligned with `MAX_LOADED_MESSAGE_CATALOGS` and `MAX_SSR_I18N_REGISTRY_ENTRIES` so evicted
+ * rare locales release all parsed catalog subtrees for GC. */
+export const MAX_COMPILED_LOCALE_CACHE_ENTRIES = 16;
 
 function getBundleCacheState(): {
   baseCache: Map<string, BaseCompiledBundle>;
@@ -144,10 +218,24 @@ function getBundleCacheState(): {
   }
   g.shbsCompiledI18nBaseBundles ??= new Map();
   g.shbsCompiledI18nBundles ??= new Map();
+  ensureBundleCacheHooks();
   return {
     baseCache: g.shbsCompiledI18nBaseBundles,
     localeCache: g.shbsCompiledI18nBundles,
   };
+}
+
+function touchLru<K, V>(map: Map<K, V>, key: K, value: V, maxSize: number): void {
+  if (map.has(key)) {
+    map.delete(key);
+  } else {
+    while (map.size >= maxSize) {
+      const oldest = map.keys().next().value;
+      if (oldest === undefined) break;
+      map.delete(oldest);
+    }
+  }
+  map.set(key, value);
 }
 
 /**
@@ -189,6 +277,9 @@ function pickTierMessages(
   if (tier === "admin") {
     return pickAdminClientMessages(full);
   }
+  if (tier === "account-review") {
+    return pickAccountReviewClientMessages(full);
+  }
   return pickSignedInClientMessages(full);
 }
 
@@ -201,17 +292,20 @@ function shouldBypassCompiledBundleCache(): boolean {
 async function getBaseCompiledBundle(
   baseLocale: Locale,
   tier: ClientI18nTier,
-): Promise<BaseCompiledBundle> {
+): Promise<{ base: BaseCompiledBundle; json?: string }> {
   const bypassCache = shouldBypassCompiledBundleCache();
   const { baseCache } = getBundleCacheState();
   const baseKey = `${baseLocale}:${tier}`;
   const existing = bypassCache ? undefined : baseCache.get(baseKey);
-  if (existing) return existing;
+  if (existing) {
+    touchLru(baseCache, baseKey, existing, MAX_COMPILED_BASE_CACHE_ENTRIES);
+    return { base: existing };
+  }
 
-  const base = (await LOADERS[baseLocale]()).default;
+  const rawCatalog = await loadMessageCatalog(baseLocale);
   const envOverride = loadEnvOverride();
   const mergedBase = (
-    envOverride ? deepMerge(base, envOverride) : base
+    envOverride ? deepMerge(rawCatalog, envOverride) : rawCatalog
   ) as AbstractIntlMessages;
   const tierMessages = pickTierMessages(mergedBase, tier);
   const json = JSON.stringify(tierMessages);
@@ -220,18 +314,18 @@ async function getBaseCompiledBundle(
     baseLocale,
     tier,
     hash,
-    json,
     messages: tierMessages,
   };
   if (!bypassCache) {
-    baseCache.set(baseKey, compiledBase);
+    touchLru(baseCache, baseKey, compiledBase, MAX_COMPILED_BASE_CACHE_ENTRIES);
   }
-  return compiledBase;
+  return { base: compiledBase, json };
 }
 
 /**
  * Compile and cache the immutable deployment-time base locale catalog for `(locale, tier)`.
- * Heavy message parsing/JSON serialization is strictly keyed by `(baseLocale, tier)` (<= 24 entries).
+ * Heavy message parsing is bounded via shared LRU caches and stores only `scriptBody`
+ * (eliminating redundant long-term `json` + `accountErrorsJson` string duplication).
  * Registers on `globalThis.__SHBS_I18N__[bundleId]` (and `globalThis.__SHBS_ACCOUNT_ERRORS__`)
  * only when `registerForSsr` is true (default).
  */
@@ -247,9 +341,10 @@ export async function getCompiledClientI18nBundle(
   const { localeCache } = getBundleCacheState();
   const existing = bypassCache ? undefined : localeCache.get(cacheKey);
   if (existing) {
+    touchLru(localeCache, cacheKey, existing, MAX_COMPILED_LOCALE_CACHE_ENTRIES);
     if (registerForSsr) {
       registerI18nBundle(existing.bundleId, existing.messages);
-      if (existing.accountErrorLocale && existing.accountErrorsJson) {
+      if (existing.accountErrorLocale) {
         const registry = getAccountErrorRegistry();
         if (!Object.hasOwn(registry, existing.accountErrorLocale)) {
           const localeErrors = getAccountErrorsForLocale(
@@ -262,24 +357,31 @@ export async function getCompiledClientI18nBundle(
     return existing;
   }
 
-  const baseCompiled = await getBaseCompiledBundle(baseLocale, tier);
-  // Root bundles (public / signed-in) also carry the single active non-English locale's
+  const { base: baseCompiled, json: freshJson } = await getBaseCompiledBundle(
+    baseLocale,
+    tier,
+  );
+  const baseJson = freshJson ?? JSON.stringify(baseCompiled.messages);
+  // Root bundles (`public` / `signed-in`) carry the single active non-English locale's
   // server-error dictionary so client JS chunks never bundle ~330 KB of all 7 locales.
+  // Nested delta bundles (`admin` / `account-review`) NEVER duplicate `account-error-catalog`.
   const primaryLocale = locale.trim().toLowerCase().split(/[-_]/)[0] ?? "en";
   const accountErrors =
-    tier !== "admin" ? getAccountErrorsForLocale(primaryLocale) : null;
+    tier === "public" || tier === "signed-in"
+      ? getAccountErrorsForLocale(primaryLocale)
+      : null;
   const accountErrorLocale = accountErrors ? primaryLocale : null;
   const accountErrorsJson = accountErrors ? JSON.stringify(accountErrors) : null;
   const hash = accountErrorsJson
     ? createHash("sha256")
-        .update(`${baseCompiled.json}\n${accountErrorsJson}`)
+        .update(`${baseJson}\n${accountErrorsJson}`)
         .digest("hex")
         .slice(0, 16)
     : baseCompiled.hash;
   const bundleId = `${locale}.${tier}.${hash}`;
   const scriptBody = serializeBundleScript(
     bundleId,
-    baseCompiled.json,
+    baseJson,
     accountErrorLocale,
     accountErrorsJson,
   );
@@ -292,16 +394,14 @@ export async function getCompiledClientI18nBundle(
     bundleId,
     scriptUrl,
     scriptBody,
-    json: baseCompiled.json,
     accountErrorLocale,
-    accountErrorsJson,
     messages: baseCompiled.messages,
   };
   if (
     !bypassCache &&
     (localeCache.size < MAX_COMPILED_LOCALE_CACHE_ENTRIES || isLocale(locale))
   ) {
-    localeCache.set(cacheKey, compiled);
+    touchLru(localeCache, cacheKey, compiled, MAX_COMPILED_LOCALE_CACHE_ENTRIES);
   }
   if (registerForSsr) {
     registerI18nBundle(bundleId, baseCompiled.messages);
@@ -317,12 +417,80 @@ export function buildFallbackBundleScript(
   requestedBundleId: string,
   compiled: CompiledClientI18nBundle,
 ): string {
+  const expectedPrefix = `${BUNDLE_ASSIGN_PREFIX}${JSON.stringify(compiled.bundleId)}]=`;
+  if (compiled.scriptBody.startsWith(expectedPrefix)) {
+    return `${BUNDLE_ASSIGN_PREFIX}${JSON.stringify(requestedBundleId)}]=${compiled.scriptBody.slice(expectedPrefix.length)}`;
+  }
+  const accountErrors = compiled.accountErrorLocale
+    ? getAccountErrorsForLocale(compiled.accountErrorLocale)
+    : null;
   return serializeBundleScript(
     requestedBundleId,
-    compiled.json,
+    JSON.stringify(compiled.messages),
     compiled.accountErrorLocale,
-    compiled.accountErrorsJson,
+    accountErrors ? JSON.stringify(accountErrors) : null,
   );
+}
+
+/** Check whether a dot-path resolves to an actual string leaf inside a tier's message tree. */
+function hasLeafMessagePath(
+  messages: AbstractIntlMessages,
+  key: string,
+): boolean {
+  const parts = key.split(".");
+  if (
+    parts.length === 0 ||
+    parts.some((part) => !part || UNSAFE_KEYS.has(part))
+  ) {
+    return false;
+  }
+  let current: unknown = messages;
+  for (const part of parts) {
+    if (!current || typeof current !== "object" || Array.isArray(current)) {
+      return false;
+    }
+    if (!Object.hasOwn(current, part)) return false;
+    current = (current as Record<string, unknown>)[part];
+  }
+  return typeof current === "string";
+}
+
+/**
+ * Scope inline DB `overrides` strictly to exact permitted leaf paths of `tier`
+ * (never coarse top-level namespace keys). Shared leaves present in both parent
+ * and nested bundles (e.g. `admin.meetings.exempt`, `approvals.queued`,
+ * `admin.rooms.reviewSummary`) are naturally retained in both tiers so nested
+ * `MergedIntlProvider` merges never overwrite a base-layer DB override with an
+ * un-overridden nested base string.
+ */
+async function filterOverridesForTier(
+  compiled: CompiledClientI18nBundle,
+  overrides: readonly MessageOverrideRow[],
+): Promise<readonly MessageOverrideRow[]> {
+  if (overrides.length === 0) return overrides;
+  let englishTierMessages: AbstractIntlMessages | null | undefined;
+  const scoped: MessageOverrideRow[] = [];
+  for (const row of overrides) {
+    if (hasLeafMessagePath(compiled.messages, row.key)) {
+      scoped.push(row);
+      continue;
+    }
+    // If a built-in non-English catalog omits a key that exists in English for this tier,
+    // check English's tier tree lazily so valid overrides are never dropped.
+    if (compiled.locale !== DEFAULT_LOCALE) {
+      if (englishTierMessages === undefined) {
+        const enBase = await getBaseCompiledBundle(DEFAULT_LOCALE, compiled.tier);
+        englishTierMessages = enBase.base.messages;
+      }
+      if (
+        englishTierMessages &&
+        hasLeafMessagePath(englishTierMessages, row.key)
+      ) {
+        scoped.push(row);
+      }
+    }
+  }
+  return scoped;
 }
 
 async function readLocaleOverrides(
@@ -340,6 +508,44 @@ async function readLocaleOverrides(
   }
 }
 
+function registerCompiledBundleForSsr(
+  compiled: CompiledClientI18nBundle,
+): void {
+  registerI18nBundle(compiled.bundleId, compiled.messages);
+  if (compiled.accountErrorLocale) {
+    const registry = getAccountErrorRegistry();
+    if (!Object.hasOwn(registry, compiled.accountErrorLocale)) {
+      const localeErrors = getAccountErrorsForLocale(
+        compiled.accountErrorLocale,
+      );
+      if (localeErrors) registry[compiled.accountErrorLocale] = localeErrors;
+    }
+  }
+}
+
+async function prepareTierClientI18nBundle(
+  locale: string,
+  tier: ClientI18nTier,
+): Promise<{
+  bundleId: string;
+  scriptUrl: string;
+  overrides: readonly MessageOverrideRow[];
+}> {
+  const [compiled, overrides] = await Promise.all([
+    getCompiledClientI18nBundle(locale, tier, { registerForSsr: false }),
+    readLocaleOverrides(locale),
+  ]);
+  const scopedOverrides = await filterOverridesForTier(compiled, overrides);
+  // Register right before returning to React SSR (after async override reads settle)
+  // so concurrent locale rotations cannot evict the bundle while waiting on Postgres.
+  registerCompiledBundleForSsr(compiled);
+  return {
+    bundleId: compiled.bundleId,
+    scriptUrl: compiled.scriptUrl,
+    overrides: scopedOverrides,
+  };
+}
+
 /**
  * Prepare the tiny RSC props (`bundleId`, `scriptUrl`, `overrides`) for `RootLayout`
  * so the 118–227 KB base locale catalog is served once from an immutable cached `<script>`
@@ -353,15 +559,7 @@ export async function prepareRootClientI18nBundle(
   scriptUrl: string;
   overrides: readonly MessageOverrideRow[];
 }> {
-  const [compiled, overrides] = await Promise.all([
-    getCompiledClientI18nBundle(locale, tier),
-    readLocaleOverrides(locale),
-  ]);
-  return {
-    bundleId: compiled.bundleId,
-    scriptUrl: compiled.scriptUrl,
-    overrides,
-  };
+  return prepareTierClientI18nBundle(locale, tier);
 }
 
 /**
@@ -374,13 +572,20 @@ export async function prepareAdminClientI18nBundle(locale: string): Promise<{
   scriptUrl: string;
   overrides: readonly MessageOverrideRow[];
 }> {
-  const [compiled, overrides] = await Promise.all([
-    getCompiledClientI18nBundle(locale, "admin"),
-    readLocaleOverrides(locale),
-  ]);
-  return {
-    bundleId: compiled.bundleId,
-    scriptUrl: compiled.scriptUrl,
-    overrides,
-  };
+  return prepareTierClientI18nBundle(locale, "admin");
+}
+
+/**
+ * Prepare the tiny RSC props (`bundleId`, `scriptUrl`, `overrides`) for `/my-account`
+ * and un-enrolled `/student` so the account-review message delta is served once from an
+ * immutable private cached `<script>` rather than re-serialized inline into every SSR HTML response.
+ */
+export async function prepareAccountReviewClientI18nBundle(
+  locale: string,
+): Promise<{
+  bundleId: string;
+  scriptUrl: string;
+  overrides: readonly MessageOverrideRow[];
+}> {
+  return prepareTierClientI18nBundle(locale, "account-review");
 }

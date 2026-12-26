@@ -3,25 +3,30 @@
 import {
   memo,
   useCallback,
+  useContext,
   useLayoutEffect,
   useId,
   useMemo,
   useRef,
   useState,
 } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
 import { useLocale, useTranslations } from "next-intl";
 
 import { api } from "~/trpc/react";
 import { getQueryKey } from "@trpc/react-query";
 import { DisclosureIcon } from "~/app/_components/icons";
 import { translationAccess } from "~/lib/translation-access";
-import { invalidateAndReport } from "~/lib/invalidate-refresh";
+import {
+  invalidateAndReport,
+  refreshAndRead,
+  resolveTrpcQueryKey,
+} from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
 import { FilterToolbar, InlineNotice } from "~/app/_components/ui/patterns";
 import { Button, ChoiceButton } from "~/app/_components/ui/button";
 import { useSessionAccessDenied } from "./session-view-state";
 import { QueryFeedback } from "./ui/query-feedback";
-import { viewAccessDenied } from "~/lib/session-view-state";
 import { useTranslationIntent } from "./use-translation-intent";
 
 type StringRowData = {
@@ -231,6 +236,7 @@ export function TranslationStrings({
   const me = api.account.me.useQuery();
   const access = translationAccess(me.data);
   const displayLocale = useLocale();
+  const queryClient = useContext(QueryClientContext);
   const utils = api.useUtils();
   const languages = api.i18n.managedLanguages.useQuery(undefined, {
     enabled: !concealed && access.edit,
@@ -324,7 +330,15 @@ export function TranslationStrings({
     () => ({ locale, refLocales }),
     [locale, refLocales],
   );
-  const strings = api.localization.strings.useQuery(stringsInput, {
+  // Static base catalogs are deployment-immutable: cache for the session and
+  // refresh only tiny dynamic DB overrides + pending drafts on blur/save.
+  const baseCatalog = api.localization.baseCatalog.useQuery(stringsInput, {
+    enabled: !concealed && access.edit,
+    staleTime: Infinity,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  });
+  const overrides = api.localization.overrides.useQuery(stringsInput, {
     enabled: !concealed && access.edit,
   });
   const denied = useSessionAccessDenied(
@@ -335,19 +349,33 @@ export function TranslationStrings({
         queryKey: getQueryKey(api.i18n.managedLanguages, undefined, "query"),
       },
       {
-        ...strings,
+        ...baseCatalog,
+        denialKey: "interface-base-catalog",
+        queryKey: getQueryKey(
+          api.localization.baseCatalog,
+          stringsInput,
+          "query",
+        ),
+      },
+      {
+        ...overrides,
         denialKey: "interface-strings",
-        queryKey: getQueryKey(api.localization.strings, stringsInput, "query"),
+        queryKey: getQueryKey(
+          api.localization.overrides,
+          stringsInput,
+          "query",
+        ),
       },
     ].map((query) => ({
       ...query,
       isSuccess: query.isSuccess && query.data != null,
     })),
   );
-  const missingRead = [me, languages, strings].some(
+  const missingRead = [me, languages, baseCatalog, overrides].some(
     (query) => query.isSuccess && query.data == null,
   );
-  const readError = me.error ?? languages.error ?? strings.error;
+  const readError =
+    me.error ?? languages.error ?? baseCatalog.error ?? overrides.error;
   const ready =
     !concealed &&
     !denied &&
@@ -355,7 +383,8 @@ export function TranslationStrings({
     !readError &&
     !missingRead &&
     !!languages.data &&
-    !!strings.data;
+    !!baseCatalog.data &&
+    !!overrides.data;
   const readyNow = useRef(ready);
   const synchronizationAllowed = useRef(false);
   const currentActor = useRef(me.data?.id);
@@ -419,7 +448,10 @@ export function TranslationStrings({
           await languages.refetch({ throwOnError: true });
         },
         async () => {
-          await strings.refetch({ throwOnError: true });
+          await baseCatalog.refetch({ throwOnError: true });
+        },
+        async () => {
+          await overrides.refetch({ throwOnError: true });
         },
       ]);
     } catch {
@@ -429,7 +461,38 @@ export function TranslationStrings({
       setRetrying(false);
     }
   };
-  const all = useMemo(() => strings.data ?? [], [strings.data]);
+  const all = useMemo<StringRowData[]>(() => {
+    if (!baseCatalog.data || !overrides.data) return [];
+    const enFlat = baseCatalog.data.catalogs.en ?? {};
+    const localFlat =
+      baseCatalog.data.catalogs[baseCatalog.data.locale] ?? enFlat;
+    const overrideMap = overrides.data.overrides;
+    const refCodes = overrides.data.refLocales;
+    const refOverrides = overrides.data.refOverrides;
+    return Object.keys(enFlat)
+      .sort()
+      .map((key) => ({
+        key,
+        en: enFlat[key]!,
+        base:
+          (Object.hasOwn(localFlat, key) ? localFlat[key] : undefined) ??
+          enFlat[key]!,
+        override: Object.hasOwn(overrideMap, key) ? overrideMap[key]! : null,
+        refs: refCodes.map((rl) => {
+          const rlOverrides = refOverrides[rl];
+          const rlBase = baseCatalog.data.catalogs[rl] ?? enFlat;
+          return {
+            locale: rl,
+            value:
+              (rlOverrides && Object.hasOwn(rlOverrides, key)
+                ? rlOverrides[key]
+                : undefined) ??
+              (Object.hasOwn(rlBase, key) ? rlBase[key] : undefined) ??
+              enFlat[key]!,
+          };
+        }),
+      }));
+  }, [baseCatalog.data, overrides.data]);
   const needle = q.trim().toLowerCase();
 
   // Group keys by their top-level namespace (the part before the first dot).
@@ -478,40 +541,42 @@ export function TranslationStrings({
       } = liveRef.current;
       if (!ownerActive.current || !synchronizationAllowed.current)
         throw new Error(translate("translationEditor.refreshFailed"));
-      const invalidations = await Promise.allSettled([
-        invalidateAndReport(currentUtils.localization.strings),
-        invalidateAndReport(currentUtils.translationReview.list),
-      ]);
+      const scopeQueryKey =
+        resolveTrpcQueryKey(api.localization.overrides, scope) ??
+        getQueryKey(api.localization.overrides, scope, "query");
+      const fresh = await refreshAndRead(
+        currentUtils.localization.overrides,
+        scope,
+        [
+          () =>
+            invalidateAndReport(currentUtils.localization.overrides, {
+              excludeKey: scopeQueryKey,
+            }),
+          () => invalidateAndReport(currentUtils.translationReview.list),
+          async () => {
+            await currentMe.refetch({ throwOnError: true });
+          },
+          async () => {
+            await currentLanguages.refetch({ throwOnError: true });
+          },
+        ],
+        {
+          queryClient,
+          queryKey: resolveTrpcQueryKey(api.localization.overrides, scope),
+        },
+      );
       if (!ownerActive.current || !synchronizationAllowed.current)
         throw new Error(translate("translationEditor.refreshFailed"));
-      for (const result of invalidations) {
-        if (
-          result.status === "rejected" &&
-          viewAccessDenied(result.reason as { data?: { code?: string } })
-        )
-          throw result.reason as unknown;
+      if (
+        !fresh ||
+        typeof fresh !== "object" ||
+        !fresh.overrides ||
+        typeof fresh.overrides !== "object"
+      ) {
+        throw new Error(translate("translationEditor.readFailed"));
       }
-      await settleRefreshes([
-        async () => {
-          for (const result of invalidations)
-            if (result.status === "rejected") throw result.reason as unknown;
-        },
-        async () => {
-          const rows = await currentUtils.localization.strings.fetch(scope, {
-            staleTime: 0,
-          });
-          if (!Array.isArray(rows))
-            throw new Error(translate("translationEditor.readFailed"));
-        },
-        async () => {
-          await currentMe.refetch({ throwOnError: true });
-        },
-        async () => {
-          await currentLanguages.refetch({ throwOnError: true });
-        },
-      ]);
     },
-    [],
+    [queryClient],
   );
 
   const submitString = useCallback(
@@ -641,8 +706,17 @@ export function TranslationStrings({
   return (
     <div className="space-y-5">
       <QueryFeedback
-        hasData={strings.data != null && languages.data != null}
-        loading={me.isLoading || languages.isLoading || strings.isLoading}
+        hasData={
+          baseCatalog.data != null &&
+          overrides.data != null &&
+          languages.data != null
+        }
+        loading={
+          me.isLoading ||
+          languages.isLoading ||
+          baseCatalog.isLoading ||
+          overrides.isLoading
+        }
         error={!!readError || missingRead}
         retrying={retrying}
         loadingTitle={t("localization.loading")}
@@ -713,7 +787,7 @@ export function TranslationStrings({
         </FilterToolbar>
       )}
 
-      {strings.isLoading ? (
+      {baseCatalog.isLoading || overrides.isLoading ? (
         <p className="muted">{t("localization.loading")}</p>
       ) : (
         <>
