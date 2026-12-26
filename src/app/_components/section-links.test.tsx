@@ -40,27 +40,47 @@ describe("SectionLinks", () => {
   });
 
   it("supports currentHref overrides and flush scrolling of the active link", () => {
+    const originalScrollIntoView = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      "scrollIntoView",
+    );
     const scrollIntoView = vi.fn();
     Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
       configurable: true,
       value: scrollIntoView,
     });
 
-    render(
-      <SectionLinks
-        label="Tutee sections"
-        items={ITEMS}
-        currentHref="/student?view=requests"
-        flush
-      />,
-    );
+    try {
+      render(
+        <SectionLinks
+          label="Tutee sections"
+          items={ITEMS}
+          currentHref="/student?view=requests"
+          flush
+        />,
+      );
 
-    const active = screen.getByRole("link", { name: "Requests" });
-    expect(active.getAttribute("aria-current")).toBe("page");
-    expect(active.className).toContain("whitespace-nowrap");
-    expect(scrollIntoView).toHaveBeenCalledWith({
-      inline: "nearest",
-      block: "nearest",
-    });
+      const nav = screen.getByRole("navigation", { name: "Tutee sections" });
+      expect(nav.className).toContain("scrollbar-hidden");
+      expect(nav.className).not.toContain("[scrollbar-width:none]");
+      expect(nav.className).not.toContain("[&::-webkit-scrollbar]:hidden");
+      const active = screen.getByRole("link", { name: "Requests" });
+      expect(active.getAttribute("aria-current")).toBe("page");
+      expect(active.className).toContain("whitespace-nowrap");
+      expect(scrollIntoView).toHaveBeenCalledWith({
+        inline: "nearest",
+        block: "nearest",
+      });
+    } finally {
+      if (originalScrollIntoView) {
+        Object.defineProperty(
+          HTMLElement.prototype,
+          "scrollIntoView",
+          originalScrollIntoView,
+        );
+      } else {
+        Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+      }
+    }
   });
 });

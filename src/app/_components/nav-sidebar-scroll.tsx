@@ -67,7 +67,7 @@ export function NavSidebarScrollShell({
 
     const { scrollTop, scrollHeight, clientHeight } = el;
     const maxScroll = Math.max(0, scrollHeight - clientHeight);
-    const hasOverflow = maxScroll > 2;
+    const hasOverflow = clientHeight > 0 && maxScroll > 2;
     const canScrollUp = hasOverflow && scrollTop > 2;
     const canScrollDown = hasOverflow && scrollTop < maxScroll - 2;
 
@@ -75,12 +75,23 @@ export function NavSidebarScrollShell({
     // zero React re-renders per scroll frame).
     const track = trackRef.current;
     const thumb = thumbRef.current;
+    if (!hasOverflow && dragStateRef.current) {
+      const activePointerId = dragStateRef.current.pointerId;
+      dragStateRef.current = null;
+      setDragging(false);
+      try {
+        track?.releasePointerCapture(activePointerId);
+      } catch {
+        // Ignore if pointer capture already ended.
+      }
+    }
+
     if (track && thumb) {
-      if (!hasOverflow) {
+      const trackHeight = track.clientHeight || clientHeight;
+      if (!hasOverflow || trackHeight <= 0) {
         thumb.style.height = "0px";
         thumb.style.transform = "translateY(0px)";
       } else {
-        const trackHeight = track.clientHeight || clientHeight;
         const thumbHeight = Math.min(
           trackHeight,
           Math.max(MIN_THUMB_PX, (clientHeight / scrollHeight) * trackHeight),
@@ -135,17 +146,37 @@ export function NavSidebarScrollShell({
     el.addEventListener("scroll", onScroll, { passive: true });
     window.addEventListener("resize", scheduleSync, { passive: true });
 
+    const observedChildren = new Set<Element>();
     const resizeObserver =
       typeof ResizeObserver === "undefined"
         ? null
         : new ResizeObserver(scheduleSync);
     resizeObserver?.observe(el);
-    if (el.firstElementChild) resizeObserver?.observe(el.firstElementChild);
+    const reconcileObservedChildren = () => {
+      if (!resizeObserver) return;
+      const currentChildren = new Set(Array.from(el.children));
+      for (const child of Array.from(observedChildren)) {
+        if (!currentChildren.has(child)) {
+          resizeObserver.unobserve(child);
+          observedChildren.delete(child);
+        }
+      }
+      for (const child of currentChildren) {
+        if (!observedChildren.has(child)) {
+          observedChildren.add(child);
+          resizeObserver.observe(child);
+        }
+      }
+    };
+    reconcileObservedChildren();
 
     const mutationObserver =
       typeof MutationObserver === "undefined"
         ? null
-        : new MutationObserver(scheduleSync);
+        : new MutationObserver(() => {
+            reconcileObservedChildren();
+            scheduleSync();
+          });
     mutationObserver?.observe(el, {
       childList: true,
       subtree: true,
@@ -157,7 +188,10 @@ export function NavSidebarScrollShell({
       el.removeEventListener("scroll", onScroll);
       window.removeEventListener("resize", scheduleSync);
       resizeObserver?.disconnect();
+      observedChildren.clear();
       mutationObserver?.disconnect();
+      dragStateRef.current = null;
+      setDragging(false);
       if (frame !== null) {
         cancelAnimationFrame(frame);
         frame = null;
@@ -202,6 +236,7 @@ export function NavSidebarScrollShell({
       const clickOffset = event.clientY - trackRect.top - thumbHeight / 2;
       const ratio = Math.min(1, Math.max(0, clickOffset / travel));
       el.scrollTop = ratio * maxScroll;
+      syncMetrics();
     }
 
     dragStateRef.current = {
@@ -223,10 +258,17 @@ export function NavSidebarScrollShell({
     const drag = dragStateRef.current;
     const el = scrollRef.current;
     if (!drag || !el || drag.pointerId !== event.pointerId) return;
+    const currentMaxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+    if (el.clientHeight <= 0 || currentMaxScroll <= 2) {
+      endDrag(event);
+      syncMetrics();
+      return;
+    }
     const deltaY = event.clientY - drag.startY;
     const nextScrollTop =
-      drag.startScrollTop + (deltaY / drag.travel) * drag.maxScroll;
-    el.scrollTop = Math.min(drag.maxScroll, Math.max(0, nextScrollTop));
+      drag.startScrollTop + (deltaY / drag.travel) * currentMaxScroll;
+    el.scrollTop = Math.min(currentMaxScroll, Math.max(0, nextScrollTop));
+    syncMetrics();
   };
 
   const endDrag = (event: PointerEvent<HTMLDivElement>) => {
@@ -252,16 +294,21 @@ export function NavSidebarScrollShell({
       <div
         aria-hidden="true"
         data-sidebar-fade="top"
-        className={`pointer-events-none absolute inset-x-0 top-0 z-10 h-8 bg-gradient-to-b from-slate-50 via-slate-50/90 to-transparent transition-opacity duration-200 ease-out forced-colors:hidden ${
+        className={`pointer-events-none absolute -inset-x-1.5 top-0 z-10 h-8 bg-gradient-to-b from-slate-50 via-slate-50/90 to-transparent transition-opacity duration-200 ease-out forced-colors:hidden ${
           edges.canScrollUp ? "opacity-100" : "opacity-0"
         }`}
       />
 
+      {/* Compensating -mx-1.5 px-1.5 buffer keeps outward focus-visible:ring-2 /
+          ring-offset-2 indicators on full-width disclosure buttons and links
+          unclipped by overflow-y-auto without shifting the flush 224px column.
+          scroll-pt-8 / scroll-pb-10 match the h-8 / h-10 edge fades so focused
+          links are never obscured beneath them. */}
       <div
         ref={scrollRef}
         data-sidebar-scroll=""
-        className={`scrollbar-hidden min-h-0 flex-1 overflow-y-auto overscroll-contain ${
-          padded ? "lg:py-6" : ""
+        className={`scrollbar-hidden -mx-1.5 min-h-0 flex-1 overflow-y-auto overscroll-contain scroll-pt-8 scroll-pb-10 px-1.5 ${
+          padded ? "lg:py-6" : "py-1"
         }`.trim()}
       >
         {children}
@@ -271,14 +318,14 @@ export function NavSidebarScrollShell({
       <div
         aria-hidden="true"
         data-sidebar-fade="bottom"
-        className={`pointer-events-none absolute inset-x-0 bottom-0 z-10 h-10 bg-gradient-to-t from-slate-50 via-slate-50/90 to-transparent transition-opacity duration-200 ease-out forced-colors:hidden ${
+        className={`pointer-events-none absolute -inset-x-1.5 bottom-0 z-10 h-10 bg-gradient-to-t from-slate-50 via-slate-50/90 to-transparent transition-opacity duration-200 ease-out forced-colors:hidden ${
           edges.canScrollDown ? "opacity-100" : "opacity-0"
         }`}
       />
 
-      {/* Whisper-quiet overlay pill nested in the `gap-6` gutter (-end-3):
-          invisible at rest (zero permanent line/dots), fades in gently only while
-          scrolling or hovering the sidebar edge, and stays scrubbable on drag. */}
+      {/* Whisper-quiet overlay pill centered in the 24px `gap-6` gutter (-end-4.5,
+          spanning +6px..+18px beside the -mx-1.5 focus buffer): invisible at rest,
+          fades in gently on scroll or sidebar hover, and stays scrubbable on drag. */}
       <div
         ref={trackRef}
         aria-hidden="true"
@@ -289,7 +336,7 @@ export function NavSidebarScrollShell({
         onPointerUp={endDrag}
         onPointerCancel={endDrag}
         onLostPointerCapture={endDrag}
-        className={`group/rail absolute inset-y-3 -end-3 flex w-3 touch-none justify-center transition-opacity duration-300 ease-out select-none forced-colors:hidden ${
+        className={`group/rail absolute inset-y-3 -end-4.5 z-20 flex w-3 touch-none justify-center transition-opacity duration-300 ease-out select-none forced-colors:hidden ${
           !edges.hasOverflow
             ? "pointer-events-none opacity-0"
             : railVisible
@@ -305,7 +352,6 @@ export function NavSidebarScrollShell({
               ? "bg-slate-900/35"
               : "bg-slate-900/18 group-hover/rail:bg-slate-900/32"
           }`}
-          style={{ height: "0px", transform: "translateY(0px)" }}
         />
       </div>
     </aside>

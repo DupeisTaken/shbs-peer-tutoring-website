@@ -3,49 +3,130 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
 import { useTranslations } from "next-intl";
 import { NativeDialog } from "./ui/modal";
+import { ScrollCueContainer } from "./ui/scroll-cue-container";
 
-function DialogHeaderProgress() {
+const OVERFLOW_THRESHOLD_PX = 2;
+const MIN_RESTING_RATIO = 0.08;
+const MAX_UNFINISHED_RATIO = 0.96;
+
+/**
+ * Quiet reading-depth hairline along the bottom edge of a sticky dialog header.
+ *
+ * Hidden when the dialog fits without scrolling (`maxScroll <= 2`), immediately
+ * visible at rest when overflowing (showing the visible viewport fraction so
+ * below-the-fold content is unmistakable before the first scroll), and smoothly
+ * fills to 100% as the user reaches the end.
+ */
+export function DialogHeaderProgress() {
   const trackRef = useRef<HTMLDivElement>(null);
   const barRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const track = trackRef.current;
     const bar = barRef.current;
-    const dialog = track?.closest("dialog");
-    if (!track || !bar || !dialog) return;
+    const scroller = track?.closest<HTMLElement>(
+      "[data-scroll-viewport], dialog",
+    );
+    if (!track || !bar || !scroller) return;
 
     let frame: number | null = null;
     const sync = () => {
-      frame = null;
-      const maxScroll = Math.max(0, dialog.scrollHeight - dialog.clientHeight);
-      if (maxScroll <= 2 || dialog.scrollTop <= 2) {
+      const maxScroll = Math.max(
+        0,
+        scroller.scrollHeight - scroller.clientHeight,
+      );
+      if (scroller.clientHeight <= 0 || maxScroll <= OVERFLOW_THRESHOLD_PX) {
         track.style.opacity = "0";
         bar.style.transform = "scaleX(0)";
+        track.dataset.overflow = "false";
+        track.dataset.progress = "0";
         return;
       }
-      const ratio = Math.min(1, Math.max(0, dialog.scrollTop / maxScroll));
+      const scrollTop = Math.max(0, scroller.scrollTop);
+      const atBottom = scrollTop >= maxScroll - OVERFLOW_THRESHOLD_PX;
+      const visibleRatio =
+        scroller.scrollHeight > 0
+          ? (scrollTop + scroller.clientHeight) / scroller.scrollHeight
+          : 0;
+      const ratio = atBottom
+        ? 1
+        : Math.min(
+            MAX_UNFINISHED_RATIO,
+            Math.max(MIN_RESTING_RATIO, visibleRatio),
+          );
       track.style.opacity = "1";
       bar.style.transform = `scaleX(${ratio.toFixed(4)})`;
+      track.dataset.overflow = "true";
+      track.dataset.progress = String(Math.round(ratio * 100));
     };
     const schedule = () => {
       if (frame !== null) return;
-      frame = requestAnimationFrame(sync);
+      frame = requestAnimationFrame(() => {
+        frame = null;
+        sync();
+      });
     };
 
     sync();
-    dialog.addEventListener("scroll", schedule, { passive: true });
+    scroller.addEventListener("scroll", schedule, { passive: true });
     window.addEventListener("resize", schedule, { passive: true });
+    const observedChildren = new Set<Element>();
     const resizeObserver =
       typeof ResizeObserver === "undefined"
         ? null
         : new ResizeObserver(schedule);
-    resizeObserver?.observe(dialog);
-    const body = track.parentElement?.nextElementSibling;
-    if (body instanceof HTMLElement) resizeObserver?.observe(body);
+    resizeObserver?.observe(scroller);
+    const reconcileChildren = () => {
+      if (!resizeObserver) return;
+      const current = new Set(Array.from(scroller.children));
+      for (const child of Array.from(observedChildren)) {
+        if (!current.has(child)) {
+          resizeObserver.unobserve(child);
+          observedChildren.delete(child);
+        }
+      }
+      for (const child of current) {
+        if (!observedChildren.has(child)) {
+          observedChildren.add(child);
+          resizeObserver.observe(child);
+        }
+      }
+    };
+    reconcileChildren();
+    const mutationObserver =
+      typeof MutationObserver === "undefined"
+        ? null
+        : new MutationObserver(() => {
+            reconcileChildren();
+            schedule();
+          });
+    mutationObserver?.observe(scroller, { childList: true });
+    const enclosingDialog = scroller.closest("dialog");
+    const dialogOpenObserver =
+      enclosingDialog && typeof MutationObserver !== "undefined"
+        ? new MutationObserver(() => {
+            if (enclosingDialog.hasAttribute("open")) {
+              if (frame !== null) {
+                cancelAnimationFrame(frame);
+                frame = null;
+              }
+              sync();
+            }
+          })
+        : null;
+    if (enclosingDialog) {
+      dialogOpenObserver?.observe(enclosingDialog, {
+        attributes: true,
+        attributeFilter: ["open"],
+      });
+    }
     return () => {
-      dialog.removeEventListener("scroll", schedule);
+      scroller.removeEventListener("scroll", schedule);
       window.removeEventListener("resize", schedule);
       resizeObserver?.disconnect();
+      observedChildren.clear();
+      mutationObserver?.disconnect();
+      dialogOpenObserver?.disconnect();
       if (frame !== null) cancelAnimationFrame(frame);
     };
   }, []);
@@ -55,13 +136,14 @@ function DialogHeaderProgress() {
       ref={trackRef}
       aria-hidden="true"
       data-dialog-scroll-progress=""
-      style={{ opacity: 0 }}
-      className="pointer-events-none absolute inset-x-0 -bottom-px h-[1.5px] overflow-hidden transition-opacity duration-150 ease-out"
+      data-overflow="false"
+      data-progress="0"
+      className="pointer-events-none absolute inset-x-0 -bottom-px h-[1.5px] overflow-hidden opacity-0 transition-opacity duration-150 ease-out"
     >
       <div
         ref={barRef}
-        className="h-full w-full origin-left bg-slate-400/75 will-change-transform forced-colors:bg-[Highlight] rtl:origin-right"
-        style={{ transform: "scaleX(0)" }}
+        data-dialog-scroll-bar=""
+        className="h-full w-full origin-left [transform:scaleX(0)] bg-slate-500/80 will-change-transform forced-colors:bg-[Highlight] rtl:origin-right"
       />
     </div>
   );
@@ -91,6 +173,7 @@ export function ProfileDialog({
 }) {
   const t = useTranslations("accountProfile");
   const titleId = useId();
+  const headerRef = useRef<HTMLDivElement>(null);
   const warning = tone === "warning";
   return (
     <NativeDialog
@@ -99,11 +182,19 @@ export function ProfileDialog({
       tone={tone}
       onClose={onClose}
       returnFocusFallback={returnFocusFallback}
-      className={`scrollbar-hidden m-auto max-h-[min(88dvh,850px)] w-[calc(100%-2rem)] ${size === "wide" ? "max-w-4xl" : size === "compact" ? "max-w-lg" : "max-w-2xl"} overflow-y-auto rounded-2xl border bg-white p-0 text-slate-900 backdrop:bg-slate-950/40 ${warning ? "warning-surface" : "border-slate-200 shadow-2xl"}`}
+      className={`m-auto max-h-[min(88dvh,850px)] w-[calc(100%-2rem)] ${size === "wide" ? "max-w-4xl" : size === "compact" ? "max-w-lg" : "max-w-2xl"} overflow-hidden rounded-2xl border bg-white p-0 text-slate-900 backdrop:bg-slate-950/40 open:flex open:flex-col ${warning ? "warning-surface" : "border-slate-200 shadow-2xl"}`}
     >
       {(busy) => (
-        <>
+        <ScrollCueContainer
+          showTopFade={false}
+          fadeSize="md"
+          railEndClassName="end-1"
+          topInsetRef={headerRef}
+          className="min-h-0 flex-1 max-h-[calc(min(88dvh,850px)-2px)]"
+          scrollClassName="max-h-[calc(min(88dvh,850px)-2px)] scroll-pt-20 scroll-pb-9"
+        >
           <div
+            ref={headerRef}
             className={`sticky top-0 z-10 flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 bg-white py-4 ${size === "wide" ? "px-4 sm:px-6" : size === "compact" ? "px-6" : "px-5"}`}
           >
             {/* Long names and enlarged text may wrap without pushing Close out of reach. */}
@@ -131,7 +222,7 @@ export function ProfileDialog({
           >
             {children}
           </div>
-        </>
+        </ScrollCueContainer>
       )}
     </NativeDialog>
   );

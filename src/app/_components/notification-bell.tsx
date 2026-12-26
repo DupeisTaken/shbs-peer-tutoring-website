@@ -20,6 +20,7 @@ import { QueryFeedback } from "./ui/query-feedback";
 import { InlineNotice, StatePanel } from "./ui/patterns";
 import { StatusToast } from "./ui/top-toast";
 import { Button } from "./ui/button";
+import { ScrollCueContainer } from "./ui/scroll-cue-container";
 import { useSessionAccessDenied } from "./session-view-state";
 import { formatClientError } from "~/lib/client-error-message";
 
@@ -316,10 +317,16 @@ export function NotificationBell({
             </StatusToast>
           )}
         </div>
-        <ul
-          tabIndex={0}
-          aria-label={t("components.notifications.title")}
-          className="scrollbar-hidden focus-visible:ring-accent-500 max-h-[min(24rem,calc(100dvh-16rem))] overflow-y-auto focus-visible:ring-2 focus-visible:ring-inset focus-visible:outline-hidden forced-colors:focus-visible:-outline-offset-2"
+        <ScrollCueContainer
+          as="ul"
+          fadeSize="sm"
+          railEndClassName="end-0.5"
+          syncKey={`${open}:${items.length}`}
+          viewportProps={{
+            tabIndex: 0,
+            "aria-label": t("components.notifications.title"),
+          }}
+          scrollClassName="focus-visible:ring-accent-500 max-h-[min(24rem,calc(100dvh-16rem))] scroll-pt-6 scroll-pb-7 focus-visible:ring-2 focus-visible:ring-inset focus-visible:outline-hidden forced-colors:focus-visible:-outline-offset-2"
         >
           {!denied && !readFailed && !!list.data && items.length === 0 && (
             <li className="px-3 py-4 text-center text-sm text-slate-600">
@@ -407,7 +414,7 @@ export function NotificationBell({
               </li>
             );
           })}
-        </ul>
+        </ScrollCueContainer>
       </div>
     </details>
   );

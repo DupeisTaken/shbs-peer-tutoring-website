@@ -5,6 +5,7 @@ import { useTranslations } from "next-intl";
 import type { FieldState } from "~/lib/signup-fields";
 import { QueuedApprovalNotice } from "./queued-approval-notice";
 import { canReceiveReturnFocus, NativeDialog } from "./ui/modal";
+import { ScrollCueContainer } from "./ui/scroll-cue-container";
 
 function FieldDialogBody({
   titleId,
@@ -183,22 +184,29 @@ export function FieldDialog({
         if (canReceiveReturnFocus(admin)) return admin;
         return document.getElementById("main-content");
       }}
-      className="card scrollbar-hidden fixed inset-0 m-auto max-h-[85dvh] w-[calc(100%_-_2rem)] max-w-md overflow-y-auto p-5 shadow-xl backdrop:bg-slate-900/50"
+      className="card fixed inset-0 m-auto max-h-[85dvh] w-[calc(100%_-_2rem)] max-w-md overflow-hidden p-0 shadow-xl backdrop:bg-slate-900/50 open:flex open:flex-col"
     >
       {(effectiveBusy) => (
-        <FieldDialogBody
-          titleId={titleId}
-          helpId={helpId}
-          label={label}
-          initial={initial}
-          busy={effectiveBusy}
-          error={error}
-          approvalId={approvalId}
-          canApply={canApply}
-          onClose={onClose}
-          onSave={onSave}
-          onReload={onReload}
-        />
+        <ScrollCueContainer
+          fadeSize="md"
+          railEndClassName="end-1"
+          className="min-h-0 flex-1 max-h-[calc(85dvh-2px)]"
+          scrollClassName="max-h-[calc(85dvh-2px)] scroll-pt-8 scroll-pb-9 p-5"
+        >
+          <FieldDialogBody
+            titleId={titleId}
+            helpId={helpId}
+            label={label}
+            initial={initial}
+            busy={effectiveBusy}
+            error={error}
+            approvalId={approvalId}
+            canApply={canApply}
+            onClose={onClose}
+            onSave={onSave}
+            onReload={onReload}
+          />
+        </ScrollCueContainer>
       )}
     </NativeDialog>
   );

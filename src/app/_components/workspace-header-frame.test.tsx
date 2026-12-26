@@ -10,6 +10,7 @@ let frames: Map<number, FrameRequestCallback>;
 let observers: Array<{
   notify: () => void;
   observe: ReturnType<typeof vi.fn>;
+  unobserve: ReturnType<typeof vi.fn>;
   disconnect: ReturnType<typeof vi.fn>;
 }>;
 
@@ -29,11 +30,13 @@ beforeEach(() => {
     "ResizeObserver",
     class {
       observe = vi.fn();
+      unobserve = vi.fn();
       disconnect = vi.fn();
       constructor(callback: () => void) {
         observers.push({
           notify: callback,
           observe: this.observe,
+          unobserve: this.unobserve,
           disconnect: this.disconnect,
         });
       }
@@ -61,6 +64,8 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   document.documentElement.style.removeProperty("scroll-padding-top");
+  Reflect.deleteProperty(document.documentElement, "scrollHeight");
+  Reflect.deleteProperty(document.documentElement, "scrollTop");
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -514,4 +519,188 @@ it("updates the integrated header scroll progress hairline for #admin-content on
   expect(header.dataset.scrolled).toBeUndefined();
   expect(track.style.opacity).toBe("0");
   expect(bar.style.transform).toBe("scaleX(0)");
+});
+
+it("tracks document scroll progress when #admin-content is absent", () => {
+  vi.stubGlobal("innerWidth", 1280);
+  vi.stubGlobal("innerHeight", 600);
+  const docEl = document.documentElement;
+  Object.defineProperties(docEl, {
+    scrollHeight: { value: 1800, configurable: true },
+    scrollTop: { value: 600, writable: true, configurable: true },
+  });
+
+  const { header } = fixture();
+  window.dispatchEvent(new Event("scroll"));
+  flushFocus();
+
+  const track = header.querySelector<HTMLElement>("[data-scroll-progress-track]")!;
+  const bar = header.querySelector<HTMLElement>("[data-scroll-progress-bar]")!;
+  expect(header.dataset.scrolled).toBe("true");
+  expect(track.style.opacity).toBe("1");
+  expect(track.dataset.progress).toBe("50");
+  expect(bar.style.transform).toBe("scaleX(0.5000)");
+
+  docEl.scrollTop = 0;
+  window.dispatchEvent(new Event("scroll"));
+  flushFocus();
+  expect(header.dataset.scrolled).toBeUndefined();
+  expect(track.style.opacity).toBe("0");
+});
+
+it("falls back to document scroll on mobile (< 64rem) even when #admin-content exists", () => {
+  vi.stubGlobal("innerWidth", 390);
+  vi.stubGlobal("innerHeight", 600);
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn().mockReturnValue({ matches: false }),
+  );
+  const docEl = document.documentElement;
+  Object.defineProperties(docEl, {
+    scrollHeight: { value: 1600, configurable: true },
+    scrollTop: { value: 250, writable: true, configurable: true },
+  });
+
+  const { header, main } = fixture();
+  main.id = "admin-content";
+  Object.defineProperties(main, {
+    scrollHeight: { value: 1600, configurable: true },
+    clientHeight: { value: 600, configurable: true },
+    scrollTop: { value: 900, writable: true, configurable: true },
+  });
+
+  window.dispatchEvent(new Event("scroll"));
+  flushFocus();
+
+  const track = header.querySelector<HTMLElement>("[data-scroll-progress-track]")!;
+  const bar = header.querySelector<HTMLElement>("[data-scroll-progress-bar]")!;
+  expect(track.dataset.progress).toBe("25");
+  expect(bar.style.transform).toBe("scaleX(0.2500)");
+});
+
+it("unobserves detached #admin-content children and batches observer syncs via requestAnimationFrame", async () => {
+  vi.stubGlobal("innerWidth", 1280);
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn().mockReturnValue({ matches: true }),
+  );
+
+  const view = render(
+    <div>
+      <WorkspaceHeaderFrame>
+        <button>Header</button>
+      </WorkspaceHeaderFrame>
+      <main id="admin-content">
+        <div data-testid="first-child">First</div>
+      </main>
+    </div>,
+  );
+
+  const header = screen.getByRole("banner");
+  const main = screen.getByRole("main");
+  const firstChild = screen.getByTestId("first-child");
+  const contentObserver = observers[1]!;
+  expect(contentObserver.observe).toHaveBeenCalledWith(main);
+  expect(contentObserver.observe).toHaveBeenCalledWith(firstChild);
+
+  Object.defineProperties(main, {
+    scrollHeight: { value: 1500, configurable: true },
+    clientHeight: { value: 500, configurable: true },
+    scrollTop: { value: 400, writable: true, configurable: true },
+  });
+
+  const track = header.querySelector<HTMLElement>("[data-scroll-progress-track]")!;
+  expect(track.dataset.progress).toBe("0");
+
+  // ResizeObserver callback must batch via rAF instead of syncing synchronously.
+  frames.clear();
+  act(() => {
+    contentObserver.notify();
+    contentObserver.notify();
+  });
+  expect(track.dataset.progress).toBe("0");
+  expect(frames.size).toBe(1);
+  flushFocus();
+  expect(track.dataset.progress).toBe("40");
+
+  // Swapping children unobserves detached nodes and observes new ones, batched via rAF.
+  main.scrollTop = 800;
+  const secondChild = document.createElement("div");
+  await act(async () => {
+    firstChild.remove();
+    main.append(secondChild);
+    await Promise.resolve();
+  });
+  expect(contentObserver.unobserve).toHaveBeenCalledWith(firstChild);
+  expect(contentObserver.observe).toHaveBeenCalledWith(secondChild);
+  expect(track.dataset.progress).toBe("40");
+  expect(frames.size).toBe(1);
+  flushFocus();
+  expect(track.dataset.progress).toBe("80");
+  view.unmount();
+});
+
+it("honors pane scroll-padding-top and scroll-padding-bottom so focused links clear sidebar fades", () => {
+  const { target, main } = fixture();
+  main.style.overflowY = "auto";
+  main.style.scrollPaddingTop = "32px";
+  main.style.scrollPaddingBottom = "40px";
+  const scrollBy = vi.fn(({ top }: ScrollToOptions) => {
+    main.scrollTop += top ?? 0;
+    const box = boxes.get(target)!;
+    boxes.set(
+      target,
+      new DOMRect(box.x, box.y - (top ?? 0), box.width, box.height),
+    );
+  });
+  Object.defineProperties(main, {
+    clientHeight: { value: 500 },
+    scrollHeight: { value: 1800 },
+    scrollTop: { value: 300, writable: true },
+    scrollBy: { value: scrollBy },
+  });
+  boxes.set(main, new DOMRect(0, 240, 224, 500));
+
+  // Target sits at y=252 (only 12px below pane top — inside the 32px top fade).
+  boxes.set(target, new DOMRect(8, 252, 200, 36));
+  target.focus({ preventScroll: true });
+  flushFocus();
+  // visibleTop = 240 + 32 = 272 => delta = 252 - 272 = -20.
+  expect(scrollBy).toHaveBeenCalledWith({ top: -20, behavior: "instant" });
+
+  // Target sits at y=680..716 (bottom 24px above pane bottom 740 — inside the 40px bottom fade).
+  scrollBy.mockClear();
+  boxes.set(target, new DOMRect(8, 680, 200, 36));
+  target.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+  flushFocus();
+  // visibleBottom = 740 - 40 = 700 => delta = 716 - 700 = +16.
+  expect(scrollBy).toHaveBeenCalledWith({ top: 16, behavior: "instant" });
+});
+
+it("cleans up scroll-progress observers, capture listeners, and pending frames on unmount", () => {
+  const removeDocument = vi.spyOn(document, "removeEventListener");
+  const removeWindow = vi.spyOn(window, "removeEventListener");
+  const view = render(
+    <div>
+      <WorkspaceHeaderFrame>
+        <button>Header</button>
+      </WorkspaceHeaderFrame>
+      <main id="admin-content">
+        <div>Child</div>
+      </main>
+    </div>,
+  );
+  const contentObserver = observers[1]!;
+  // Queue a scroll-progress rAF before unmount.
+  act(() => {
+    contentObserver.notify();
+  });
+  expect(frames.size).toBe(1);
+  view.unmount();
+  expect(contentObserver.disconnect).toHaveBeenCalledTimes(1);
+  expect(frames.size).toBe(0);
+  expect(removeWindow).toHaveBeenCalledWith("scroll", expect.any(Function));
+  expect(removeDocument).toHaveBeenCalledWith("scroll", expect.any(Function), {
+    capture: true,
+  });
 });
