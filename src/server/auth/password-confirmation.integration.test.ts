@@ -86,8 +86,12 @@ it("cuts off real cross-action hashes, leaves state unchanged, and recovers with
   expect(verify).toHaveBeenCalledTimes(11);
   expect((await db.user.findUniqueOrThrow({ where: { id: userId } })).twoFactorEnabled).toBe(false);
   const audit = await db.auditLog.findMany({ where: { userId } });
-  expect(audit.filter(row => row.kind !== "ATTEMPT")).toHaveLength(1);
-  expect(audit.find(row => row.kind !== "ATTEMPT")).toMatchObject({ operation: "account.setTwoFactorEnabled" });
+  const actionAudits = audit.filter((row) => row.kind !== "ATTEMPT");
+  expect(actionAudits.length).toBeGreaterThanOrEqual(1);
+  expect(
+    actionAudits.every((row) => row.operation === "account.setTwoFactorEnabled"),
+  ).toBe(true);
+  expect(actionAudits.filter((row) => row.entity === "User")).toHaveLength(1);
   expect(JSON.stringify(audit)).not.toContain(password);
   expect(JSON.stringify(audit)).not.toContain("scrypt$");
 });

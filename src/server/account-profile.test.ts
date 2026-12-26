@@ -410,7 +410,7 @@ it("blocks non-Head admins from editing Head's username and rejects retired, voi
       expectedProfileVersion: 0,
     }),
   ).rejects.toMatchObject({ code: "CONFLICT" });
-  await db.user.update({ where: { id: "profile-viewer" }, data: { mergedIntoId: "profile-admin" } });
+  await db.user.update({ where: { id: "profile-viewer" }, data: { mergedIntoId: "profile-person" } });
   await expect(
     head.admin.updateAccountUsername({
       userId: "profile-viewer",
