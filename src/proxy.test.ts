@@ -24,7 +24,9 @@ vi.mock("~/server/shutdown", async (importOriginal) => {
 beforeEach(() => {
   resetShutdownStateForTest();
   resetSessionRecoveryForTest();
-  account.findUnique.mockReset().mockResolvedValue({ sessionVersion: 0 });
+  account.findUnique
+    .mockReset()
+    .mockResolvedValue({ sessionVersion: 0, role: "HEAD" });
   shutdownSpy.withInFlightRequest.mockClear();
 });
 afterEach(() => {
@@ -117,31 +119,45 @@ it("consumes the API-first recovery notice on the next sign-in response", async 
   );
 });
 
-it("clears lingering shbs-pending-2fa on GET /signin without stripping it on POST /signin", async () => {
+it("clears lingering __Host-shbs-pending-2fa and shbs-pending-2fa on GET /signin without stripping them on POST /signin", async () => {
   const getResponse = await proxy(
-    pageRequest("http://localhost:3109/signin", {
+    pageRequest("https://school.example/signin", {
       method: "GET",
-      headers: { cookie: "shbs-pending-2fa=stale-token" },
+      headers: {
+        cookie:
+          "__Host-shbs-pending-2fa=host-token; shbs-pending-2fa=stale-token",
+      },
     }),
     event,
   );
-  expect(getResponse?.headers.getSetCookie()).toEqual(
+  const getCookies = getResponse?.headers.getSetCookie() ?? [];
+  expect(getCookies).toEqual(
     expect.arrayContaining([
-      expect.stringMatching(/shbs-pending-2fa=;.*Max-Age=0/),
+      expect.stringMatching(
+        /^__Host-shbs-pending-2fa=;.*Max-Age=0.*Secure/i,
+      ),
+      expect.stringMatching(/^shbs-pending-2fa=;.*Max-Age=0.*Secure/i),
     ]),
   );
 
   const postResponse = await proxy(
-    pageRequest("http://localhost:3109/signin", {
+    pageRequest("https://school.example/signin", {
       method: "POST",
-      headers: { cookie: "shbs-pending-2fa=active-token" },
+      headers: {
+        cookie:
+          "__Host-shbs-pending-2fa=host-active; shbs-pending-2fa=active-token",
+      },
     }),
     event,
   );
   expect(
     postResponse?.headers
       .getSetCookie()
-      .some((c) => c.startsWith("shbs-pending-2fa=")),
+      .some(
+        (c) =>
+          c.startsWith("__Host-shbs-pending-2fa=") ||
+          c.startsWith("shbs-pending-2fa="),
+      ),
   ).toBe(false);
 });
 it("keeps the unauthenticated redirect and public/API authorization boundaries", async () => {
@@ -176,7 +192,13 @@ it("delivers a delayed prefetch response after real Auth.js sign-out without res
   const token = await encode({
     secret,
     salt: name,
-    token: { sub: "head", role: "HEAD", tutorId: null, sessionVersion: 0 },
+    token: {
+      sub: "head",
+      role: "HEAD",
+      tutorId: null,
+      sessionVersion: 0,
+      authTime: Date.now(),
+    },
   });
   const config = {
     ...authConfig,
@@ -282,7 +304,13 @@ it("never renews an old valid cookie from a late page/prefetch response after si
   const token = await encode({
     secret: process.env.AUTH_SECRET!,
     salt: name,
-    token: { sub: "head", role: "HEAD", tutorId: null, sessionVersion: 0 },
+    token: {
+      sub: "head",
+      role: "HEAD",
+      tutorId: null,
+      sessionVersion: 0,
+      authTime: Date.now(),
+    },
   });
   for (const method of ["GET", "POST"]) {
     const response = await proxy(
@@ -296,6 +324,118 @@ it("never renews an old valid cookie from a late page/prefetch response after si
     expect(
       response?.headers.getSetCookie().filter((c) => c.startsWith(name)),
     ).toEqual([]);
+  }
+});
+
+it("clears expired-authTime cookies on document GET instead of renewing their rolling expiry", async () => {
+  account.findUnique.mockResolvedValue({ sessionVersion: 0, role: "HEAD" });
+  const name = "__Secure-authjs.session-token";
+  const expiredAuthTime = Date.now() - 8 * 24 * 60 * 60_000;
+  const token = await encode({
+    secret: process.env.AUTH_SECRET!,
+    salt: name,
+    token: {
+      sub: "head",
+      role: "HEAD",
+      tutorId: null,
+      sessionVersion: 0,
+      authTime: expiredAuthTime,
+    },
+  });
+  const response = await proxy(
+    pageRequest("https://school.example/admin", {
+      headers: {
+        cookie: `${name}=${token}`,
+        "sec-fetch-dest": "document",
+      },
+    }),
+    event,
+  );
+  expect(response?.status).toBe(307);
+  expect(response?.headers.get("location")).toContain(
+    "/signin?reason=session-expired",
+  );
+  const setCookies = response?.headers.getSetCookie() ?? [];
+  expect(setCookies).toEqual(
+    expect.arrayContaining([
+      expect.stringMatching(/^__Secure-authjs\.session-token=;.*Max-Age=0/i),
+      expect.stringMatching(/^shbs-session-recovery=1;/),
+    ]),
+  );
+  // Must never renew an expired-authTime cookie with a new non-empty value.
+  expect(
+    setCookies.some(
+      (c) =>
+        c.startsWith(`${name}=`) &&
+        !c.startsWith(`${name}=;`) &&
+        !/Max-Age=0/i.test(c),
+    ),
+  ).toBe(false);
+});
+
+it("clears lingering __Host-shbs-pending-2fa on GET /signin even when a stale session cookie also triggers recovery", async () => {
+  account.findUnique.mockResolvedValue({ sessionVersion: 1, role: "HEAD" });
+  const name = "__Secure-authjs.session-token";
+  const staleToken = await encode({
+    secret: process.env.AUTH_SECRET!,
+    salt: name,
+    token: {
+      sub: "head",
+      role: "HEAD",
+      tutorId: null,
+      sessionVersion: 0,
+      authTime: Date.now(),
+    },
+  });
+  const response = await proxy(
+    pageRequest("https://school.example/signin", {
+      method: "GET",
+      headers: {
+        cookie: `${name}=${staleToken}; __Host-shbs-pending-2fa=lingering-token`,
+      },
+    }),
+    event,
+  );
+  const setCookies = response?.headers.getSetCookie() ?? [];
+  expect(setCookies).toEqual(
+    expect.arrayContaining([
+      expect.stringMatching(/^__Secure-authjs\.session-token=;.*Max-Age=0/i),
+      expect.stringMatching(/^__Host-shbs-pending-2fa=;.*Max-Age=0.*Secure/i),
+    ]),
+  );
+});
+
+it("synchronously clears plain authjs.session-token in production HTTPS without DB lookup", async () => {
+  vi.stubEnv("NODE_ENV", "production");
+  vi.stubEnv("AUTH_URL", "https://school.example");
+  try {
+    account.findUnique.mockClear();
+    const plainToken = await encode({
+      secret: process.env.AUTH_SECRET!,
+      salt: "authjs.session-token",
+      token: {
+        sub: "head",
+        role: "HEAD",
+        tutorId: null,
+        sessionVersion: 0,
+        authTime: Date.now(),
+      },
+    });
+    const response = await proxy(
+      pageRequest("https://school.example/admin", {
+        headers: { cookie: `authjs.session-token=${plainToken}` },
+      }),
+      event,
+    );
+    expect(response?.status).toBe(307);
+    expect(account.findUnique).not.toHaveBeenCalled();
+    expect(response?.headers.getSetCookie() ?? []).toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(/^authjs\.session-token=;.*Max-Age=0/i),
+      ]),
+    );
+  } finally {
+    vi.unstubAllEnvs();
   }
 });
 
@@ -325,11 +465,17 @@ it("tracks DB-backed session validation in the shutdown in-flight request barrie
   const token = await encode({
     secret: process.env.AUTH_SECRET!,
     salt: name,
-    token: { sub: "head", role: "HEAD", tutorId: null, sessionVersion: 0 },
+    token: {
+      sub: "head",
+      role: "HEAD",
+      tutorId: null,
+      sessionVersion: 0,
+      authTime: Date.now(),
+    },
   });
 
   let resolveDb:
-    | ((value: { sessionVersion: number } | null) => void)
+    | ((value: { sessionVersion: number; role: string } | null) => void)
     | undefined;
   let notifyOkStarted!: () => void;
   const okStarted = new Promise<void>((resolve) => {
@@ -337,9 +483,11 @@ it("tracks DB-backed session validation in the shutdown in-flight request barrie
   });
   account.findUnique.mockImplementationOnce(() => {
     notifyOkStarted();
-    return new Promise<{ sessionVersion: number } | null>((resolve) => {
-      resolveDb = resolve;
-    });
+    return new Promise<{ sessionVersion: number; role: string } | null>(
+      (resolve) => {
+        resolveDb = resolve;
+      },
+    );
   });
 
   const pendingOk = proxy(
@@ -351,13 +499,13 @@ it("tracks DB-backed session validation in the shutdown in-flight request barrie
   try {
     await okStarted;
     expect(getInFlightRequestCount()).toBe(1);
-    resolveDb?.({ sessionVersion: 0 });
+    resolveDb?.({ sessionVersion: 0, role: "HEAD" });
     resolveDb = undefined;
     const okResponse = await pendingOk;
     expect(okResponse?.headers.get("location")).toBeNull();
     expect(getInFlightRequestCount()).toBe(0);
   } finally {
-    resolveDb?.({ sessionVersion: 0 });
+    resolveDb?.({ sessionVersion: 0, role: "HEAD" });
     await Promise.allSettled([pendingOk]);
   }
 

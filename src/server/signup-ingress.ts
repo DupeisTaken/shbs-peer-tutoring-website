@@ -1,8 +1,11 @@
 import { getToken } from "next-auth/jwt";
 import { TRPC_BATCH_OPTIONS } from "~/lib/trpc-batch";
+import { isSessionAbsoluteExpired } from "~/server/auth/config";
+import { shouldUseSecureCookiePrefix } from "~/server/auth/pending-two-factor";
 import {
   configuredAuthSecrets,
   extractSessionCookieCandidates,
+  isSecureSessionCookieName,
   type SessionCookieCandidate,
 } from "~/server/auth/session-cookies";
 import { toResponseBytes } from "~/server/binary-body";
@@ -156,14 +159,23 @@ async function verifySessionCookieCandidates(
   const secrets = configuredAuthSecrets();
   if (secrets.length === 0) return null;
   const secret = secrets.length === 1 ? secrets[0]! : secrets;
+  const requireSecure = shouldUseSecureCookiePrefix();
   for (const candidate of candidates) {
+    if (requireSecure && !isSecureSessionCookieName(candidate.cookieName)) {
+      continue;
+    }
     try {
       const token = await getToken({
         req: { headers: new Headers({ cookie: candidate.cookieHeader }) },
         cookieName: candidate.cookieName,
         secret,
       });
-      if (token && typeof token.sub === "string" && token.sub.length > 0) {
+      if (
+        token &&
+        typeof token.sub === "string" &&
+        token.sub.length > 0 &&
+        !isSessionAbsoluteExpired(token.authTime, token.role)
+      ) {
         return token.sub;
       }
     } catch {

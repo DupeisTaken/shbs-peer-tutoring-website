@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import ts from "typescript";
 import { expect, it, vi } from "vitest";
 import {
   changeVerifiedPassword,
@@ -320,4 +323,109 @@ it("evaluateScheduleEventsAccess & resolveScheduleEventsSession enforce active s
       token,
     ),
   ).toEqual({ status: "ok", isStaff: true });
+});
+
+it("enforces authTime absolute expiry on checkSessionCurrent and evaluateScheduleEventsAccess", async () => {
+  const now = Date.UTC(2026, 11, 27, 0, 0, 0);
+  const eightDaysAgo = now - 8 * 24 * 60 * 60_000;
+  const thirtyOneDaysAgo = now - 31 * 24 * 60 * 60_000;
+  const oneHourAgo = now - 60 * 60_000;
+
+  const findUnique = vi.fn();
+  const db = { user: { findUnique } } as unknown as Parameters<
+    typeof checkSessionCurrent
+  >[0];
+
+  findUnique.mockResolvedValueOnce({
+    sessionVersion: 2,
+    mergedIntoId: null,
+    recoveryVoidedAt: null,
+    role: "HEAD",
+  });
+  expect(
+    await checkSessionCurrent(
+      db,
+      { sub: "head-1", sessionVersion: 2, authTime: eightDaysAgo },
+      { requireAuthTime: true, now },
+    ),
+  ).toEqual({ current: false, reason: "invalid" });
+
+  findUnique.mockResolvedValueOnce({
+    sessionVersion: 2,
+    mergedIntoId: null,
+    recoveryVoidedAt: null,
+    role: "TUTOR",
+  });
+  expect(
+    await checkSessionCurrent(
+      db,
+      { sub: "tutor-1", sessionVersion: 2 },
+      { requireAuthTime: true, now },
+    ),
+  ).toEqual({ current: false, reason: "invalid" });
+
+  findUnique.mockResolvedValueOnce({
+    sessionVersion: 2,
+    mergedIntoId: null,
+    recoveryVoidedAt: null,
+    role: "TUTOR",
+  });
+  expect(
+    await checkSessionCurrent(
+      db,
+      { sub: "tutor-1", sessionVersion: 2, authTime: eightDaysAgo },
+      { requireAuthTime: true, now },
+    ),
+  ).toEqual({ current: true });
+
+  const tutorAccount = {
+    sessionVersion: 2,
+    historyAccessRevision: 0,
+    mergedIntoId: null,
+    recoveryVoidedAt: null,
+    suspendedAt: null,
+    mustChangePassword: false,
+    emailVerifiedAt: new Date("2026-01-01T00:00:00Z"),
+    role: "TUTOR",
+    tutorId: "t-1",
+    tutorAccessRevoked: false,
+    tuteeMember: false,
+    schoolDeparture: null,
+  };
+  expect(
+    evaluateScheduleEventsAccess(
+      tutorAccount,
+      { sub: "t-1", sessionVersion: 2, historyAccessRevision: 0, authTime: thirtyOneDaysAgo },
+      { requireAuthTime: true, now },
+    ),
+  ).toBe("unauthorized");
+  expect(
+    evaluateScheduleEventsAccess(
+      tutorAccount,
+      { sub: "t-1", sessionVersion: 2, historyAccessRevision: 0, authTime: oneHourAgo },
+      { requireAuthTime: true, now },
+    ),
+  ).toBe("ok");
+  expect(
+    evaluateScheduleEventsAccess(
+      { ...tutorAccount, role: "ADMIN", tutorId: null },
+      { sub: "a-1", sessionVersion: 2, historyAccessRevision: 0, authTime: eightDaysAgo },
+      { requireAuthTime: true, now },
+    ),
+  ).toBe("unauthorized");
+});
+
+it("keeps src/server/auth/config.ts free of runtime next-auth imports for pruned operator CLIs", () => {
+  const configPath = path.resolve(import.meta.dirname, "config.ts");
+  const source = readFileSync(configPath, "utf8");
+  const { outputText } = ts.transpileModule(source, {
+    fileName: configPath,
+    compilerOptions: {
+      module: ts.ModuleKind.ESNext,
+      target: ts.ScriptTarget.ES2022,
+      verbatimModuleSyntax: true,
+    },
+  });
+  expect(outputText).not.toMatch(/["']next-auth(?:\/[^"']*)?["']/);
+  expect(outputText).not.toMatch(/["']next\/[^"']*["']/);
 });

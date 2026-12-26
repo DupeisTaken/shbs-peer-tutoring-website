@@ -1,5 +1,5 @@
 import { encode, type JWT } from "next-auth/jwt";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { Role } from "./config";
 import { hasSessionCookie, readRequestSessionToken } from "./request-token";
@@ -255,4 +255,45 @@ describe("readRequestSessionToken", () => {
       ),
     ).toBeNull();
   });
+
+  it("rejects plain authjs.session-token cookies in production HTTPS while accepting __Secure- and __Host-", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("AUTH_URL", "https://school.example.edu");
+    try {
+      const plainJwt = await createSessionJwt({
+        cookieName: PLAIN_COOKIE,
+        token: { sub: "plain-user", role: "TUTOR" },
+      });
+      const secureJwt = await createSessionJwt({
+        cookieName: SECURE_COOKIE,
+        token: { sub: "secure-user", role: "TUTOR" },
+      });
+      const hostJwt = await createSessionJwt({
+        cookieName: HOST_COOKIE,
+        token: { sub: "host-user", role: "HEAD" },
+      });
+
+      expect(
+        await readRequestSessionToken(
+          requestWithCookie(`${PLAIN_COOKIE}=${plainJwt}`),
+        ),
+      ).toBeNull();
+      expect(
+        await readRequestSessionToken(
+          requestWithCookie(`${SECURE_COOKIE}=${secureJwt}`),
+        ),
+      ).toMatchObject({ sub: "secure-user" });
+      expect(
+        await readRequestSessionToken(
+          requestWithCookie(`${HOST_COOKIE}=${hostJwt}`),
+        ),
+      ).toMatchObject({ sub: "host-user" });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
 });

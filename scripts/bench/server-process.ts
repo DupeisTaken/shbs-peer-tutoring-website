@@ -108,8 +108,10 @@ export async function authenticateViaHttp(options: {
     (k) =>
       k === "authjs.session-token" ||
       k === "__Secure-authjs.session-token" ||
+      k === "__Host-authjs.session-token" ||
       k.startsWith("authjs.session-token.") ||
-      k.startsWith("__Secure-authjs.session-token."),
+      k.startsWith("__Secure-authjs.session-token.") ||
+      k.startsWith("__Host-authjs.session-token."),
   );
   if (!hasSession) {
     const text = await loginRes.text().catch(() => "");

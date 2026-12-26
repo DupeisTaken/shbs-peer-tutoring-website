@@ -10,7 +10,10 @@ import { authConfig } from "~/server/auth/config";
 import { db } from "~/server/db";
 import { checkSessionCurrent } from "~/server/auth/session-version";
 import { SESSION_RECOVERY_COOKIE } from "~/lib/session-recovery";
-import { PENDING_2FA_COOKIE } from "~/server/auth/pending-two-factor";
+import {
+  HOST_PENDING_2FA_COOKIE,
+  LEGACY_PENDING_2FA_COOKIE,
+} from "~/server/auth/pending-two-factor";
 import {
   recoverInvalidSession,
   withoutSessionRefreshCookies,
@@ -88,6 +91,35 @@ function applyDocumentCspAndHeaders(
   return response;
 }
 
+function clearLingeringPendingTwoFactorOnSigninGet(
+  response: Response,
+  request: NextRequest,
+): void {
+  if (
+    request.method !== "GET" ||
+    request.nextUrl.pathname !== "/signin" ||
+    (!request.cookies.has(HOST_PENDING_2FA_COOKIE) &&
+      !request.cookies.has(LEGACY_PENDING_2FA_COOKIE))
+  ) {
+    return;
+  }
+  // A fresh GET /signin always renders the password step (including account switching);
+  // clear any lingering pending 2FA cookies (both __Host- and legacy) so they cannot be replayed.
+  if (request.cookies.has(HOST_PENDING_2FA_COOKIE)) {
+    response.headers.append(
+      "set-cookie",
+      `${HOST_PENDING_2FA_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Secure`,
+    );
+  }
+  if (request.cookies.has(LEGACY_PENDING_2FA_COOKIE)) {
+    const secureFlag = isHttpsRequest(request) ? "; Secure" : "";
+    response.headers.append(
+      "set-cookie",
+      `${LEGACY_PENDING_2FA_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secureFlag}`,
+    );
+  }
+}
+
 function apiPassThrough(): NextResponse {
   const response = NextResponse.next();
   applyBoundarySecurityHeaders(response, {
@@ -145,7 +177,7 @@ export default async function proxy(
     const recovery = await recoverInvalidSession(
       request,
       runtimeAuthConfig.secret,
-      (token) => checkSessionCurrent(db, token),
+      (token) => checkSessionCurrent(db, token, { requireAuthTime: true }),
     );
     if (recovery) {
       if (isApi) {
@@ -155,6 +187,7 @@ export default async function proxy(
         });
         return recovery;
       }
+      clearLingeringPendingTwoFactorOnSigninGet(recovery, request);
       return applyDocumentCspAndHeaders(recovery, request);
     }
     if (isApi) return apiPassThrough();
@@ -186,19 +219,8 @@ export default async function proxy(
         `${SESSION_RECOVERY_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secureFlag}`,
       );
     }
-    if (
-      response &&
-      request.method === "GET" &&
-      request.nextUrl.pathname === "/signin" &&
-      request.cookies.has(PENDING_2FA_COOKIE)
-    ) {
-      // A fresh GET /signin always renders the password step (including account switching);
-      // clear any lingering pending 2FA cookie so it cannot be replayed later.
-      const secureFlag = isHttpsRequest(request) ? "; Secure" : "";
-      response.headers.append(
-        "set-cookie",
-        `${PENDING_2FA_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secureFlag}`,
-      );
+    if (response) {
+      clearLingeringPendingTwoFactorOnSigninGet(response, request);
     }
     const finalResponse = response
       ? withoutSessionRefreshCookies(response, request)

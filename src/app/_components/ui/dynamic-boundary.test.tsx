@@ -500,4 +500,108 @@ describe("DynamicChunkBoundary & DynamicLoadingStatus", () => {
     expect(dismissAttempts).toBe(2);
     consoleError.mockRestore();
   });
+
+  it("moves focus to the enclosing open modal dialog when retrying from a focused Retry button", async () => {
+    const consoleError = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => undefined);
+    let attempts = 0;
+    const createLoader = () =>
+      lazy(() => {
+        attempts += 1;
+        if (attempts === 1) {
+          return Promise.reject(new Error("ModalChunkLoadError"));
+        }
+        return Promise.resolve({
+          default: () => (
+            <div data-testid="modal-chunk-recovered">Recovered inside modal</div>
+          ),
+        });
+      });
+    const Initial = createLoader();
+
+    render(
+      <NextIntlClientProvider locale="en" messages={en} timeZone="UTC">
+        <dialog open tabIndex={-1} data-testid="host-dialog">
+          <DynamicChunkBoundary
+            initialLoader={Initial}
+            createLoader={createLoader}
+            render={(Loaded) => (
+              <Suspense fallback={<DynamicLoadingStatus />}>
+                <Loaded />
+              </Suspense>
+            )}
+          />
+        </dialog>
+      </NextIntlClientProvider>,
+    );
+
+    const dialog = screen.getByTestId("host-dialog");
+    const retryButton = await screen.findByRole("button", {
+      name: en.uiPatterns.retry,
+    });
+    act(() => {
+      retryButton.focus();
+    });
+    expect(document.activeElement).toBe(retryButton);
+
+    fireEvent.click(retryButton);
+    expect(document.activeElement).toBe(dialog);
+    expect(await screen.findByTestId("modal-chunk-recovered")).toBeTruthy();
+    expect(document.activeElement).toBe(dialog);
+    consoleError.mockRestore();
+  });
+
+  it("falls through to an inner focusable region when an enclosing dialog lacks tabIndex", async () => {
+    const consoleError = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => undefined);
+    let attempts = 0;
+    const createLoader = () =>
+      lazy(() => {
+        attempts += 1;
+        if (attempts === 1) {
+          return Promise.reject(new Error("RegionChunkLoadError"));
+        }
+        return Promise.resolve({
+          default: () => (
+            <div data-testid="region-chunk-recovered">Recovered in region</div>
+          ),
+        });
+      });
+    const Initial = createLoader();
+
+    render(
+      <NextIntlClientProvider locale="en" messages={en} timeZone="UTC">
+        <dialog open data-testid="non-focusable-dialog">
+          <div role="region" tabIndex={0} data-testid="inner-region">
+            <DynamicChunkBoundary
+              initialLoader={Initial}
+              createLoader={createLoader}
+              render={(Loaded) => (
+                <Suspense fallback={<DynamicLoadingStatus />}>
+                  <Loaded />
+                </Suspense>
+              )}
+            />
+          </div>
+        </dialog>
+      </NextIntlClientProvider>,
+    );
+
+    const innerRegion = screen.getByTestId("inner-region");
+    const retryButton = await screen.findByRole("button", {
+      name: en.uiPatterns.retry,
+    });
+    act(() => {
+      retryButton.focus();
+    });
+    expect(document.activeElement).toBe(retryButton);
+
+    fireEvent.click(retryButton);
+    expect(document.activeElement).toBe(innerRegion);
+    expect(await screen.findByTestId("region-chunk-recovered")).toBeTruthy();
+    expect(document.activeElement).toBe(innerRegion);
+    consoleError.mockRestore();
+  });
 });

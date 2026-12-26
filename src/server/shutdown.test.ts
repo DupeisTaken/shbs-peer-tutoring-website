@@ -389,4 +389,28 @@ describe("shutdown barrier and in-flight HTTP request tracking", () => {
       }
     }
   });
+
+  it("excludes GET /api/internal/metrics alongside /api/internal/status and /api/schedule-events from HTTP shutdown drain tracking", () => {
+    expect(
+      isExcludedFromHttpShutdownTracking({
+        method: "GET",
+        url: "/api/internal/metrics",
+        headers: {},
+      }),
+    ).toBe(true);
+    expect(
+      isExcludedFromHttpShutdownTracking({
+        method: "GET",
+        url: "/api/internal/status",
+        headers: {},
+      }),
+    ).toBe(true);
+    expect(
+      isExcludedFromHttpShutdownTracking({
+        method: "POST",
+        url: "/api/internal/metrics",
+        headers: {},
+      }),
+    ).toBe(false);
+  });
 });

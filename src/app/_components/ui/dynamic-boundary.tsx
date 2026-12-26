@@ -3,9 +3,11 @@
 import {
   Component,
   createContext,
+  createRef,
   Fragment,
   useContext,
   useMemo,
+  useRef,
   type ErrorInfo,
   type ReactNode,
 } from "react";
@@ -58,6 +60,36 @@ function resolveInitialLoader<TComponent>(
     return fresh;
   }
   return current;
+}
+
+/** Move focus to a focusable enclosing modal dialog, region, or disclosure
+ * summary before a focused Retry button unmounts so focus never drops to body.
+ * Scopes fallback targets inside an open `<dialog>` so focus never targets an
+ * inert background element, and verifies focus actually landed on the candidate. */
+function recoverFocusBeforeRetry(alertEl: HTMLElement | null): void {
+  if (typeof document === "undefined" || !alertEl) return;
+  const active = document.activeElement;
+  if (!(active instanceof HTMLElement) || !alertEl.contains(active)) return;
+
+  const dialog = alertEl.closest<HTMLElement>("dialog[open]");
+  const region = alertEl.closest<HTMLElement>('[role="region"][tabindex]');
+  const summary = alertEl
+    .closest("details")
+    ?.querySelector<HTMLElement>(":scope > summary");
+
+  const withinModal = (el: HTMLElement | null | undefined): el is HTMLElement =>
+    Boolean(el && (!dialog || dialog.contains(el)));
+
+  const candidates: HTMLElement[] = [];
+  if (dialog?.hasAttribute("tabindex")) candidates.push(dialog);
+  if (withinModal(region)) candidates.push(region);
+  if (withinModal(summary)) candidates.push(summary);
+  if (dialog && !dialog.hasAttribute("tabindex")) candidates.push(dialog);
+
+  for (const candidate of candidates) {
+    candidate.focus();
+    if (document.activeElement === candidate) return;
+  }
 }
 
 function renderInDynamicTarget(
@@ -126,6 +158,7 @@ export function DynamicLoadingStatus({
   className = "muted text-sm",
 }: DynamicLoadingStatusProps = {}) {
   const portalConfig = useContext(DynamicLoadingTargetContext);
+  const alertRef = useRef<HTMLDivElement>(null);
   const common = useSafeCommonTranslations();
   const uiPatterns = useSafeUiPatternsTranslations();
   const loadingLabel = resolveKey(common, "common", "loading", "Loading...");
@@ -141,13 +174,20 @@ export function DynamicLoadingStatus({
 
   const content = error ? (
     <div
+      ref={alertRef}
       role="alert"
       className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900"
     >
       <p>{errorLabel}</p>
       <div className="mt-2 flex flex-wrap gap-2">
         {retry && (
-          <Button size="compact" onClick={retry}>
+          <Button
+            size="compact"
+            onClick={() => {
+              recoverFocusBeforeRetry(alertRef.current);
+              retry();
+            }}
+          >
             {retryLabel}
           </Button>
         )}
@@ -189,6 +229,8 @@ class ChunkErrorBoundary<TComponent> extends Component<
   BoundaryProps<TComponent>,
   BoundaryState<TComponent>
 > {
+  private alertRef = createRef<HTMLDivElement>();
+
   state: BoundaryState<TComponent> = {
     hasError: false,
     attempt: 0,
@@ -229,6 +271,7 @@ class ChunkErrorBoundary<TComponent> extends Component<
   }
 
   private handleRetry = () => {
+    recoverFocusBeforeRetry(this.alertRef.current);
     this.setState((prev) => {
       const nextLoader = this.props.createLoader
         ? this.props.createLoader()
@@ -248,6 +291,7 @@ class ChunkErrorBoundary<TComponent> extends Component<
     if (this.state.hasError) {
       return renderInDynamicTarget(
         <div
+          ref={this.alertRef}
           role="alert"
           className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900"
         >

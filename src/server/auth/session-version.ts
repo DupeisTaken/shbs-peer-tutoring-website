@@ -1,5 +1,6 @@
 import { inTransaction, type DomainDb } from "~/server/transactions";
 import { TRPCError } from "@trpc/server";
+import { isSessionAbsoluteExpired, type Role } from "./config";
 import { hashPasswordAsync } from "./password";
 import { newPasswordLengthError } from "../../lib/password-contract";
 
@@ -36,6 +37,7 @@ export interface ScheduleEventsAccessToken {
   sub?: string;
   sessionVersion?: unknown;
   historyAccessRevision?: unknown;
+  authTime?: unknown;
 }
 
 /**
@@ -50,7 +52,11 @@ export interface ScheduleEventsAccessToken {
 export function evaluateScheduleEventsAccess(
   user: ScheduleEventsAccessAccount | null,
   token: ScheduleEventsAccessToken,
-  options?: { requireSessionVersion?: boolean },
+  options?: {
+    requireSessionVersion?: boolean;
+    requireAuthTime?: boolean;
+    now?: number;
+  },
 ): ScheduleEventsAccessStatus {
   const requireSessionVersion = options?.requireSessionVersion ?? true;
   if (!token.sub) return "unauthorized";
@@ -80,6 +86,12 @@ export function evaluateScheduleEventsAccess(
     return "unauthorized";
   }
   if (user.historyAccessRevision !== expectedHistoryRevision) {
+    return "unauthorized";
+  }
+  if (
+    (options?.requireAuthTime || token.authTime !== undefined) &&
+    isSessionAbsoluteExpired(token.authTime, user.role as Role, options?.now)
+  ) {
     return "unauthorized";
   }
   if (
@@ -114,7 +126,11 @@ export function evaluateScheduleEventsAccess(
 export async function resolveScheduleEventsSession(
   db: Pick<DomainDb, "user">,
   token: ScheduleEventsAccessToken,
-  options?: { requireSessionVersion?: boolean },
+  options?: {
+    requireSessionVersion?: boolean;
+    requireAuthTime?: boolean;
+    now?: number;
+  },
 ): Promise<ScheduleEventsSessionResult> {
   const requireSessionVersion = options?.requireSessionVersion ?? true;
   if (!token.sub) return { status: "unauthorized", isStaff: false };
@@ -165,7 +181,11 @@ export async function resolveScheduleEventsSession(
 export async function checkScheduleEventsSession(
   db: Pick<DomainDb, "user">,
   token: ScheduleEventsAccessToken,
-  options?: { requireSessionVersion?: boolean },
+  options?: {
+    requireSessionVersion?: boolean;
+    requireAuthTime?: boolean;
+    now?: number;
+  },
 ): Promise<ScheduleEventsAccessStatus> {
   const result = await resolveScheduleEventsSession(db, token, options);
   return result.status;
@@ -175,7 +195,8 @@ export async function checkScheduleEventsSession(
  * so `session-recovery.ts` may negatively cache strictly monotonic stale versions only. */
 export async function checkSessionCurrent(
   db: Pick<DomainDb, "user">,
-  token: { sub?: string; sessionVersion?: unknown },
+  token: { sub?: string; sessionVersion?: unknown; authTime?: unknown },
+  options?: { requireAuthTime?: boolean; now?: number },
 ): Promise<SessionCurrentCheckResult> {
   if (!token.sub || !Number.isSafeInteger(token.sessionVersion)) {
     return { current: false, reason: "invalid" };
@@ -183,27 +204,39 @@ export async function checkSessionCurrent(
   const tokenVersion = token.sessionVersion as number;
   const user = await db.user.findUnique({
     where: { id: token.sub },
-    select: { sessionVersion: true, mergedIntoId: true, recoveryVoidedAt: true },
+    select: {
+      sessionVersion: true,
+      mergedIntoId: true,
+      recoveryVoidedAt: true,
+      role: true,
+    },
   });
   if (!user || user.mergedIntoId || user.recoveryVoidedAt) {
     return { current: false, reason: "invalid" };
   }
-  if (user.sessionVersion === tokenVersion) {
-    return { current: true };
-  }
   if (user.sessionVersion > tokenVersion) {
     return { current: false, reason: "stale_version" };
   }
-  return { current: false, reason: "invalid" };
+  if (user.sessionVersion !== tokenVersion) {
+    return { current: false, reason: "invalid" };
+  }
+  if (
+    (options?.requireAuthTime || token.authTime !== undefined) &&
+    isSessionAbsoluteExpired(token.authTime, user.role, options?.now)
+  ) {
+    return { current: false, reason: "invalid" };
+  }
+  return { current: true };
 }
 
 /** Both Auth.js and the HTTP cookie-cleanup boundary use the same fail-closed comparison.
  * A missing version is a pre-migration session, not generation zero. Never cache this check. */
 export async function isSessionCurrent(
   db: Pick<DomainDb, "user">,
-  token: { sub?: string; sessionVersion?: unknown },
+  token: { sub?: string; sessionVersion?: unknown; authTime?: unknown },
+  options?: { requireAuthTime?: boolean; now?: number },
 ): Promise<boolean> {
-  return (await checkSessionCurrent(db, token)).current;
+  return (await checkSessionCurrent(db, token, options)).current;
 }
 
 /** A verified current password authorizes exactly one password update. The conditional write

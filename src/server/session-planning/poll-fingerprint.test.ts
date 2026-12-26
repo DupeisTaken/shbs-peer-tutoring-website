@@ -11,6 +11,7 @@ import { readSchedulePollFingerprint } from "./poll-fingerprint";
 function baseRow(overrides: Record<string, unknown> = {}) {
   return {
     accountAlive: true,
+    accountRole: "TUTOR",
     accountVerified: true,
     accountOk: true,
     tutorExists: true,
@@ -218,6 +219,44 @@ describe("readSchedulePollFingerprint", () => {
         { role: "tutee" },
       ),
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+    // Expired or missing authTime under cookie fast-path fails closed with UNAUTHORIZED.
+    const now = new Date("2026-12-27T00:00:00.000Z");
+    const tutorDb = {
+      $queryRaw: vi.fn().mockResolvedValue([baseRow({ accountRole: "TUTOR" })]),
+    };
+    await expect(
+      readSchedulePollFingerprint(
+        tutorDb as never,
+        {
+          id: "user-1",
+          tutorId: "tutor-1",
+          sessionVersion: 1,
+          authTime: now.getTime() - 31 * 24 * 60 * 60_000,
+          requireAuthTime: true,
+        },
+        { role: "tutor" },
+        now,
+      ),
+    ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+
+    const adminDb = {
+      $queryRaw: vi.fn().mockResolvedValue([baseRow({ accountRole: "ADMIN" })]),
+    };
+    await expect(
+      readSchedulePollFingerprint(
+        adminDb as never,
+        {
+          id: "admin-1",
+          tutorId: "tutor-1",
+          sessionVersion: 1,
+          authTime: now.getTime() - 8 * 24 * 60 * 60_000,
+          requireAuthTime: true,
+        },
+        { role: "tutor" },
+        now,
+      ),
+    ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
   });
 });
 

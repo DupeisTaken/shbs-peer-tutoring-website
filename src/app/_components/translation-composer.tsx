@@ -36,7 +36,11 @@ type SubmittedTranslation = {
 /** A dedicated translator surface avoids granting access to structural publishing controls. */
 export function TranslationComposer({
   concealed = false,
-}: { concealed?: boolean } = {}) {
+  onDirtyChange,
+}: {
+  concealed?: boolean;
+  onDirtyChange?: (dirty: boolean) => void;
+} = {}) {
   const t = useTranslations("workflows");
   const saveBoundary = useTranslations("saveBoundary");
   const editor = useTranslations("translationEditor");
@@ -425,7 +429,13 @@ export function TranslationComposer({
     }
   }
   const hasUnsavedDraft = currentDraftDirty || hasOtherDirtyDraft;
-  useUnsavedChangesGuard(!concealed && access.edit && hasUnsavedDraft);
+  const unsavedGuardActive = !concealed && access.edit && hasUnsavedDraft;
+  // When hosted inside `<Activity>` (TranslationEditor), lift dirty state to the
+  // parent so `<Activity mode="hidden">` effect cleanups do not disarm `beforeunload`.
+  useUnsavedChangesGuard(onDirtyChange ? false : unsavedGuardActive);
+  useLayoutEffect(() => {
+    onDirtyChange?.(unsavedGuardActive);
+  }, [onDirtyChange, unsavedGuardActive]);
   const rememberDraft = () => {
     destinations.current.set(contextKey(kind, locale), target);
     if (target) {

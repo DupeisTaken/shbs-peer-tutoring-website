@@ -80,6 +80,8 @@ export async function GET(request: Request) {
           tutorId?: string | null;
           historyAccessRevision?: number | null;
           sessionVersion?: number | null;
+          authTime?: unknown;
+          requireAuthTime?: boolean;
         }
       | null = null;
     if (hasSessionCookie(request)) {
@@ -92,6 +94,8 @@ export async function GET(request: Request) {
         tutorId: token.tutorId ?? null,
         historyAccessRevision: token.historyAccessRevision ?? 0,
         sessionVersion: token.sessionVersion,
+        authTime: token.authTime,
+        requireAuthTime: true,
       };
     } else {
       const session = await auth();

@@ -17,7 +17,7 @@ export function shouldUseSecureCookiePrefix(): boolean {
     process.env.NEXTAUTH_URL ??
     ""
   ).trim();
-  if (configuredOrigin.startsWith("http://")) return false;
+  if (configuredOrigin.toLowerCase().startsWith("http://")) return false;
   return true;
 }
 
