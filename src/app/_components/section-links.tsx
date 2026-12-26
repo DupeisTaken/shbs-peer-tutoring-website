@@ -33,7 +33,7 @@ export function SectionLinks({
       aria-label={label}
       className={
         flush
-          ? "-mx-1 -mb-px flex min-w-0 flex-nowrap gap-6 overflow-x-auto scroll-px-2 px-1 pt-0.5 pe-6 [scrollbar-width:none] lg:pe-1 [&::-webkit-scrollbar]:hidden"
+          ? "scrollbar-hidden -mx-1 -mb-px flex min-w-0 flex-nowrap gap-6 overflow-x-auto scroll-px-2 px-1 pt-0.5 pe-6 lg:pe-1"
           : "flex min-w-0 flex-wrap gap-x-6 gap-y-1 border-b border-slate-200"
       }
     >

@@ -108,36 +108,58 @@ describe("SectionTabs", () => {
   });
 
   it("supports flush scrolling and custom renderLayout", () => {
+    const originalScrollIntoView = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      "scrollIntoView",
+    );
     const scrollIntoView = vi.fn();
     Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
       configurable: true,
       value: scrollIntoView,
     });
 
-    render(
-      <SectionTabs
-        label="Flush tabs"
-        items={ITEMS}
-        value="pairings"
-        flush
-        onChange={vi.fn()}
-        renderLayout={({ tablist, tabpanel }) => (
-          <div data-testid="custom-layout">
-            <div data-testid="slot-list">{tablist}</div>
-            <div data-testid="slot-panel">{tabpanel}</div>
-          </div>
-        )}
-      >
-        <p>Flush content</p>
-      </SectionTabs>,
-    );
+    try {
+      render(
+        <SectionTabs
+          label="Flush tabs"
+          items={ITEMS}
+          value="pairings"
+          flush
+          onChange={vi.fn()}
+          renderLayout={({ tablist, tabpanel }) => (
+            <div data-testid="custom-layout">
+              <div data-testid="slot-list">{tablist}</div>
+              <div data-testid="slot-panel">{tabpanel}</div>
+            </div>
+          )}
+        >
+          <p>Flush content</p>
+        </SectionTabs>,
+      );
 
-    expect(screen.getByTestId("custom-layout")).toBeTruthy();
-    expect(screen.getByTestId("slot-list").querySelector('[role="tablist"]')).toBeTruthy();
-    expect(screen.getByTestId("slot-panel").textContent).toContain("Flush content");
-    expect(scrollIntoView).toHaveBeenCalledWith({
-      inline: "nearest",
-      block: "nearest",
-    });
+      expect(screen.getByTestId("custom-layout")).toBeTruthy();
+      const tablist = screen.getByTestId("slot-list").querySelector<HTMLElement>(
+        '[role="tablist"]',
+      )!;
+      expect(tablist).toBeTruthy();
+      expect(tablist.className).toContain("scrollbar-hidden");
+      expect(tablist.className).not.toContain("[scrollbar-width:none]");
+      expect(tablist.className).not.toContain("[&::-webkit-scrollbar]:hidden");
+      expect(screen.getByTestId("slot-panel").textContent).toContain("Flush content");
+      expect(scrollIntoView).toHaveBeenCalledWith({
+        inline: "nearest",
+        block: "nearest",
+      });
+    } finally {
+      if (originalScrollIntoView) {
+        Object.defineProperty(
+          HTMLElement.prototype,
+          "scrollIntoView",
+          originalScrollIntoView,
+        );
+      } else {
+        Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+      }
+    }
   });
 });

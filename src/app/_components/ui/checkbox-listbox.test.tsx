@@ -124,8 +124,8 @@ describe("CheckboxListbox", () => {
     expect(onChange).toHaveBeenLastCalledWith(["locked"]);
   });
 
-  it("exposes a keyboard-focusable scrollable region with visible focus ring styling", () => {
-    render(
+  it("exposes a keyboard-focusable scrollable region with visible focus ring styling and overflow cues", () => {
+    const { container } = render(
       <CheckboxListbox
         label="Available days"
         options={shortOptions}
@@ -142,6 +142,8 @@ describe("CheckboxListbox", () => {
     expect(scrollRegion.className).toContain(
       "forced-colors:focus-visible:-outline-offset-2",
     );
+    expect(container.querySelector('[data-scroll-fade="bottom"]')).toBeTruthy();
+    expect(container.querySelector("[data-scroll-rail]")).toBeTruthy();
   });
 
   it.each([

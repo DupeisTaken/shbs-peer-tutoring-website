@@ -9,6 +9,7 @@ import {
   type AnchoredConfirmation,
 } from "~/lib/confirmation-timing";
 import { NativeDialog } from "./ui/modal";
+import { ScrollCueContainer } from "./ui/scroll-cue-container";
 import { useConfirmationClock } from "./use-confirmation-clock";
 import { useConfirmationSubmission } from "./use-confirmation-submission";
 
@@ -153,7 +154,7 @@ function TimedActionInstance({
       tone={warning ? "warning" : "default"}
       onClose={onCancel}
       returnFocusFallback={returnFocusFallback}
-      className={`scrollbar-hidden m-auto max-h-[90dvh] w-[calc(100%-2rem)] max-w-xl overflow-y-auto rounded-2xl border bg-white p-6 text-slate-900 backdrop:bg-slate-950/60 ${warning ? "warning-surface" : "border-slate-200 shadow-2xl"}`}
+      className={`m-auto max-h-[90dvh] w-[calc(100%-2rem)] max-w-xl overflow-hidden rounded-2xl border bg-white p-0 text-slate-900 backdrop:bg-slate-950/60 open:flex open:flex-col ${warning ? "warning-surface" : "border-slate-200 shadow-2xl"}`}
     >
       {(effectiveBusy) => {
         const pending = effectiveBusy || submission.admitted;
@@ -174,7 +175,12 @@ function TimedActionInstance({
                   })
                 : t("confirm");
         return (
-          <>
+          <ScrollCueContainer
+            fadeSize="md"
+            railEndClassName="end-1"
+            className="min-h-0 flex-1 max-h-[calc(90dvh-2px)]"
+            scrollClassName="max-h-[calc(90dvh-2px)] scroll-pt-8 scroll-pb-9 p-6"
+          >
             <p className="mb-2 text-xs font-semibold tracking-widest text-slate-600 uppercase">
               {t("pleaseReview")}
             </p>
@@ -289,7 +295,7 @@ function TimedActionInstance({
                 )}
               </button>
             </div>
-          </>
+          </ScrollCueContainer>
         );
       }}
     </NativeDialog>
