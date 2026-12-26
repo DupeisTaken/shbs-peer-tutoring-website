@@ -9,7 +9,7 @@ import { applyRecords } from "~/server/record-transfer";
 import { recordCsv } from "~/lib/record-transfer";
 import { lockUsernameNamespace } from "~/server/auth/username-namespace";
 import { promoteApplicantToTutor } from "./promote";
-import type { TransactionDb } from "~/server/transactions";
+import { lockEntity, type TransactionDb } from "~/server/transactions";
 
 assertIsolatedTestDatabase(process.env.DATABASE_URL);
 afterAll(() => db.$disconnect());
@@ -30,6 +30,7 @@ async function fixture(
               email: `${actorId}@example.test`,
             },
           });
+          await lockEntity(tx, "program:period");
           await lockUsernameNamespace(tx);
           await run(tx, actorId);
           throw rollback;

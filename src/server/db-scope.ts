@@ -14,7 +14,29 @@ import {
 
 /** Approval replay must include legacy helpers which import the shared db directly.
  * Async-local scope keeps those writes in the decision transaction without crossing requests. */
-export const databaseScope = new AsyncLocalStorage<TransactionDb>();
+const databaseScopeToken = new AsyncLocalStorage<{
+  client: object;
+  token: object;
+}>();
+const rawDatabaseScope = new AsyncLocalStorage<TransactionDb>();
+const originalDatabaseScopeRun = rawDatabaseScope.run.bind(rawDatabaseScope);
+rawDatabaseScope.run = function runWithScopedLedgerToken<
+  R,
+  TArgs extends unknown[],
+>(store: TransactionDb, callback: (...args: TArgs) => R, ...args: TArgs): R {
+  const unwrapped = unwrapDatabaseClient(store);
+  if (!unwrapped) {
+    return originalDatabaseScopeRun(store, callback, ...args);
+  }
+  const existing = databaseScopeToken.getStore();
+  if (existing?.client === unwrapped) {
+    return originalDatabaseScopeRun(store, callback, ...args);
+  }
+  return databaseScopeToken.run({ client: unwrapped, token: {} }, () =>
+    originalDatabaseScopeRun(store, callback, ...args),
+  );
+};
+export const databaseScope = rawDatabaseScope;
 export const approvalScope = new AsyncLocalStorage<string>();
 const txNotifyScope = new AsyncLocalStorage<Map<string, NotifyEntry>>();
 const pendingBatchNotifies = new WeakMap<object, NotifyEntry[]>();
@@ -614,7 +636,10 @@ export function resolveTransactionClientIdentity(
     return activeBinding.token;
   }
   if (unwrappedScoped && raw === unwrappedScoped) {
-    return unwrappedScoped;
+    const scopedToken = databaseScopeToken.getStore();
+    return scopedToken?.client === unwrappedScoped
+      ? scopedToken.token
+      : unwrappedScoped;
   }
   if ((raw as Record<symbol, unknown>)[PRISMA_TX_SCOPE_SYMBOL] !== undefined) {
     return raw;

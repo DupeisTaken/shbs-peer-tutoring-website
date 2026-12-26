@@ -348,16 +348,27 @@ describe("Transaction identity resolution, zero-overhead bypass, and hook integr
       await lockEntity(tx, "course-catalogue");
     });
 
-    // Bare scoped mock and its redirected scopedDatabase proxy MUST resolve identically.
+    // Bare scoped mock and its redirected scopedDatabase proxy MUST resolve identically,
+    // while separate sequential `databaseScope.run(reusedMock, ...)` calls stay isolated.
     const { tx: bareScoped } = mockTx(false);
+    let firstScopeId: object | null = null;
     await databaseScope.run(bareScoped, async () => {
-      expect(resolveTransactionClientIdentity(bareScoped)).toBe(bareScoped);
-      expect(resolveTransactionClientIdentity(proxiedRoot)).toBe(bareScoped);
+      firstScopeId = resolveTransactionClientIdentity(bareScoped);
+      expect(firstScopeId).not.toBeNull();
+      expect(resolveTransactionClientIdentity(proxiedRoot)).toBe(firstScopeId);
 
       await lockEntity(bareScoped, "identity:username-namespace");
+      await lockEntity(bareScoped, "program:leadership");
       await expect(
         lockEntity(proxiedRoot as unknown as TransactionDb, "program:period"),
       ).rejects.toMatchObject({ violation: { code: "ORDER_INVERSION" } });
+    });
+    await databaseScope.run(bareScoped, async () => {
+      const secondScopeId = resolveTransactionClientIdentity(bareScoped);
+      expect(secondScopeId).not.toBeNull();
+      expect(secondScopeId).not.toBe(firstScopeId);
+      await lockEntity(bareScoped, "identity:username-namespace");
+      await lockEntity(bareScoped, "program:leadership");
     });
 
     // Direct Prisma 7 interactive client carrying PRISMA_TX_SCOPE_SYMBOL shares one ledger across proxies.

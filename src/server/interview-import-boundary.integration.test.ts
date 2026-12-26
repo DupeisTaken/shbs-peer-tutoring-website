@@ -6,6 +6,7 @@ import { db } from "./db";
 import { applyRecords } from "./record-transfer";
 import { importedRecordKey } from "./imported-records";
 import { lockUsernameNamespace } from "./auth/username-namespace";
+import { lockEntity } from "./transactions";
 import { recordCsv } from "~/lib/record-transfer";
 import { databaseScope } from "./db-scope";
 import { createCaller } from "./api/root";
@@ -102,6 +103,7 @@ it("imports a composite historical panel into a native terminal interview withou
             isHead: true,
             attended: false,
           };
+          await lockEntity(tx, "program:period");
           await lockUsernameNamespace(tx);
           await applyRecords(tx, [
             {

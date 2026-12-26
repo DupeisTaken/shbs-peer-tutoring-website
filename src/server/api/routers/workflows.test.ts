@@ -3303,8 +3303,9 @@ it("interview scheduling rechecks chair authority after concurrent panel replace
   let pending: Promise<unknown> | undefined;
   await db
     .$transaction(async (tx) => {
-      // Model a legal production writer: it owns namespace before application.
+      // Model a legal production writer: it owns period -> namespace before application.
       // Holding application first would deadlock with setInterviewTime's namespace fence.
+      await lockEntity(tx, "program:period");
       await lockUsernameNamespace(tx);
       await lockEntity(tx, `interview:${app.id}`);
       // The row lock also holds the old implementation after its stale authority read,

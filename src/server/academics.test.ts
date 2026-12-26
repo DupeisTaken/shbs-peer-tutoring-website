@@ -9,6 +9,7 @@ vi.mock("~/server/email/sender", () => ({
   isEmailDeliveryAvailable: () => true,
 }));
 import { db } from "./db";
+import { databaseScope } from "./db-scope";
 import { createCaller } from "./api/root";
 import {
   applyAcademicIntake,
@@ -776,9 +777,11 @@ it("a roster edit started before academic confirmation cannot overwrite its mirr
     const original = await query(args);
     if (!interleaved) {
       interleaved = true;
-      await confirmAccountAcademics(db, "academic-person", reported(1, 11), {
-        actorId: "academic-person", source: "SELF_SERVICE",
-      });
+      await databaseScope.exit(() =>
+        confirmAccountAcademics(db, "academic-person", reported(1, 11), {
+          actorId: "academic-person", source: "SELF_SERVICE",
+        }),
+      );
     }
     return original;
   } } } });

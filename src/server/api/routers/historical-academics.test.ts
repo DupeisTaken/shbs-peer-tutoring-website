@@ -22,6 +22,7 @@ import {
   updateAccountProfile,
 } from "~/server/account-profile";
 import { lockUsernameNamespace } from "~/server/auth/username";
+import { lockEntity } from "~/server/transactions";
 import { applyRecords } from "~/server/record-transfer";
 import {
   issueRegistrationCode,
@@ -1860,6 +1861,7 @@ it("orders reserved archive participant locks before a dual-linked academic mirr
         { pid: number }[]
       >`SELECT pg_backend_pid() AS pid`;
       started(backend!.pid);
+      await lockEntity(tx, "program:period");
       await lockUsernameNamespace(tx);
       // A different Head actor must not accidentally serialize on the mirrored account.
       await tx.$queryRaw`SELECT id FROM "User" WHERE id='HEAD' FOR SHARE`;
@@ -1940,6 +1942,7 @@ it("orders reserved archive row locks with a dual-linked account name writer", a
         { pid: number }[]
       >`SELECT pg_backend_pid() AS pid`;
       started(backend!.pid);
+      await lockEntity(tx, "program:period");
       await lockUsernameNamespace(tx);
       await tx.$queryRaw`SELECT id FROM "User" WHERE id='HEAD' FOR SHARE`;
       return applyRecords(tx, files);

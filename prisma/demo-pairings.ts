@@ -1,5 +1,6 @@
 import { assertDemoDatabase, seedId } from "./demo-support";
 import { inTransaction, lockEntity, type DomainDb } from "../src/server/transactions";
+import { lockUsernameNamespace } from "../src/server/auth/username-namespace";
 import { lockPlannedRoomSchedule } from "../src/server/room-bookings";
 import { readPairingGroups, savePairingGroups } from "../src/server/pairing-groups";
 import { approveQualification, lockCatalogue } from "../src/server/qualifications";
@@ -48,10 +49,11 @@ export async function seedDemoPairings(db: DomainDb) {
     await inTransaction(db, async (tx) => {
       const skip = (reason: string) => { result.deviations.push(`${lesson.subject}: ${reason}`); };
       await lockEntity(tx, "program:period");
+      await lockUsernameNamespace(tx);
       await tx.$queryRaw`SELECT id FROM "Tutor" WHERE id=${lesson.tutorId} FOR UPDATE`;
+      await lockCatalogue(tx);
       await lockPlannedRoomSchedule(tx);
       await lockEntity(tx, "session-planning");
-      await lockCatalogue(tx);
       await tx.$queryRaw`SELECT id FROM "Pairing" WHERE "tutorId"=${lesson.tutorId} AND "termId"=${termId} ORDER BY id FOR UPDATE`;
       await tx.$queryRaw`SELECT t.id FROM "Tutee" t JOIN "PairingTutee" p ON p."tuteeId"=t.id WHERE p."pairingId"=${lesson.id} ORDER BY t.id FOR UPDATE OF t`;
       const term = await tx.term.findUnique({ where: { id: termId } });

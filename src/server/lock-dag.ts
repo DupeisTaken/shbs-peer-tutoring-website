@@ -514,6 +514,23 @@ export function getOrCreateTransactionLockLedger(
 }
 
 /**
+ * Reset the Lock-DAG ledger between independent production operations that are
+ * run sequentially inside a single rollback-only Vitest transaction fixture.
+ * Refuses to execute outside Vitest so production code can never bypass checks.
+ */
+export function resetTransactionLockLedgerForTest(
+  txIdentity: object | null,
+): void {
+  if (!isLockDagEnforcementEnabled()) return;
+  if (process.env.VITEST !== "true" && process.env.VITEST !== "1") {
+    throw new Error("resetTransactionLockLedgerForTest is test-only.");
+  }
+  if (txIdentity) {
+    transactionLedgers.delete(txIdentity);
+  }
+}
+
+/**
  * Wrap an advisory lock SQL call with partial-order Lock-DAG validation when
  * enforcement is enabled and `txIdentity` resolves to an active transaction.
  */
