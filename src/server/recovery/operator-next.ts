@@ -908,6 +908,7 @@ export async function runIsolatedNextClone(
       sub: request.userId,
       sessionVersion: Number(current.sessionVersion),
       historyAccessRevision: Number(current.historyAccessRevision),
+      authTime: Date.now(),
     };
     const tokenSession = async (
       secret: string,
