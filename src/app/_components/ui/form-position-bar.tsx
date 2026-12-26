@@ -144,6 +144,8 @@ const FOCUSABLE_SELECTOR = [
 const SECTION_TOP_GAP = 24;
 const ACTIVE_THRESHOLD_GAP = 48;
 const MANUAL_SCROLL_DRIFT_PX = 8;
+const MAX_LABEL_GAP_PX = 96;
+const MAX_SECTION_HEADING_INCLUDE_PX = 120;
 
 /** Returns distinct top-level visible, interactive invalid elements within a section so
  * a group wrapper (`data-invalid="true"`) containing an invalid input counts once instead
@@ -169,52 +171,193 @@ function getScrollPane(anchor: HTMLElement | null): HTMLElement | null {
   if (!anchor || typeof window === "undefined") return null;
   const desktop =
     typeof window.matchMedia === "function"
-      ? window.matchMedia("(min-width: 1024px)").matches
+      ? window.matchMedia("(min-width: 64rem)").matches
       : window.innerWidth >= 1024;
   if (!desktop) return null;
-  return anchor.closest<HTMLElement>("#admin-content");
+  const pane = anchor.closest<HTMLElement>("#admin-content");
+  if (!pane) return null;
+  const overflowY = getComputedStyle(pane).overflowY;
+  // Match WorkspaceHeaderFrame: treat `#admin-content` as the scroll owner when
+  // its pane scrolling is active (or in jsdom where Tailwind styles are absent).
+  if (
+    overflowY === "" ||
+    overflowY === "visible" ||
+    /^(auto|scroll)$/.test(overflowY)
+  ) {
+    return pane;
+  }
+  return null;
+}
+
+function isVisuallyHiddenLabel(el: HTMLElement): boolean {
+  if (el.closest(".sr-only, [hidden], [inert]")) {
+    return true;
+  }
+  const rect = el.getBoundingClientRect();
+  return rect.width <= 1 && rect.height <= 1;
+}
+
+function getAssociatedLabels(el: HTMLElement): HTMLElement[] {
+  const labels: HTMLElement[] = [];
+  const seen = new Set<HTMLElement>();
+  const add = (candidate: HTMLElement | null | undefined) => {
+    if (!candidate || seen.has(candidate) || isVisuallyHiddenLabel(candidate)) {
+      return;
+    }
+    seen.add(candidate);
+    labels.push(candidate);
+  };
+
+  add(el.closest<HTMLElement>("label"));
+
+  if (
+    "labels" in el &&
+    el.labels instanceof NodeList &&
+    el.labels.length > 0
+  ) {
+    for (const label of Array.from(el.labels)) {
+      if (label instanceof HTMLElement) add(label);
+    }
+  } else if (
+    el.id &&
+    typeof CSS !== "undefined" &&
+    typeof CSS.escape === "function"
+  ) {
+    for (const label of document.querySelectorAll<HTMLElement>(
+      `label[for="${CSS.escape(el.id)}"]`,
+    )) {
+      add(label);
+    }
+  }
+
+  const labelledBy = el.getAttribute("aria-labelledby");
+  if (labelledBy) {
+    for (const refId of labelledBy.trim().split(/\s+/)) {
+      if (!refId) continue;
+      const refEl = document.getElementById(refId);
+      if (refEl) {
+        // E.g. SignupEmailField nests `<span id={labelId}>` inside `<button className="label">`.
+        add(refEl.closest<HTMLElement>("button, label") ?? refEl);
+      }
+    }
+  }
+
+  return labels;
+}
+
+/** Computes the top edge to align below the sticky header when jumping to an
+ * invalid field so its associated `<label>` / `aria-labelledby` trigger stays
+ * visible, and includes the enclosing section heading when the invalid field is
+ * right at the top of that section so the `<legend>` is never sliced in half. */
+function getInvalidScrollTop(
+  target: HTMLElement,
+  focusable: HTMLElement | null,
+  section: HTMLElement | null,
+  availableViewportHeight: number,
+): number {
+  const targetRect = target.getBoundingClientRect();
+  let top = targetRect.top;
+  const candidates = getAssociatedLabels(target);
+  if (focusable && focusable !== target) {
+    candidates.push(...getAssociatedLabels(focusable));
+  }
+  for (const label of candidates) {
+    const labelRect = label.getBoundingClientRect();
+    if (
+      labelRect.top < top &&
+      targetRect.top - labelRect.bottom <= MAX_LABEL_GAP_PX
+    ) {
+      top = labelRect.top;
+    }
+  }
+  if (section && section !== target) {
+    const sectionRect = section.getBoundingClientRect();
+    // For tall `data-invalid` containers (e.g. `AvailabilitySlotPicker`), check
+    // viewport fit against the focused control's visible box so the section
+    // `<legend>` still stays framed instead of getting sliced at the top edge.
+    const fitBottom =
+      focusable && focusable !== target
+        ? Math.max(
+            focusable.getBoundingClientRect().bottom,
+            focusable.closest("label")?.getBoundingClientRect().bottom ?? 0,
+          )
+        : targetRect.bottom;
+    if (
+      sectionRect.top < top &&
+      top - sectionRect.top <= MAX_SECTION_HEADING_INCLUDE_PX &&
+      (fitBottom - sectionRect.top <= availableViewportHeight ||
+        targetRect.bottom - top > availableViewportHeight)
+    ) {
+      top = sectionRect.top;
+    }
+  }
+  return top;
+}
+
+/** Resolves a reachable focus target for section jumps. Nested `<fieldset>`s inside
+ * a disabled outer `<fieldset>` (e.g. `readOnly` signup previews) match `:disabled`
+ * and refuse focus in spec-compliant browsers; focusing the direct `<legend>` stays
+ * reachable and anchors the `focus-visible` ring cleanly to the section heading. */
+function resolveSectionFocusTarget(target: HTMLElement): HTMLElement {
+  if (target.tagName === "FIELDSET") {
+    const legend = Array.from(target.children).find(
+      (child): child is HTMLElement => child.tagName === "LEGEND",
+    );
+    if (legend && !legend.closest("[hidden], [inert]")) {
+      const style = getComputedStyle(legend);
+      if (style.display !== "none" && style.visibility !== "hidden") {
+        return legend;
+      }
+    }
+  }
+  return target;
 }
 
 function scrollTargetBelowHeader(
   target: HTMLElement,
   anchor: HTMLElement | null,
   focusControl: boolean,
+  section: HTMLElement | null = null,
 ) {
   const pane = getScrollPane(anchor);
   const headerHeight = pane ? 0 : getStickyHeaderHeight();
   const clearance = headerHeight + SECTION_TOP_GAP;
+  const viewportHeight =
+    pane && pane.clientHeight > 0 ? pane.clientHeight : window.innerHeight;
+  const availableViewportHeight = Math.max(0, viewportHeight - clearance);
+  const focusable = focusControl
+    ? target.matches(FOCUSABLE_SELECTOR)
+      ? target
+      : target.querySelector<HTMLElement>(FOCUSABLE_SELECTOR)
+    : null;
+  const targetTop = focusControl
+    ? getInvalidScrollTop(target, focusable, section, availableViewportHeight)
+    : target.getBoundingClientRect().top;
 
   // Instant scroll matches PageContentsNav so programmatic focus lands after the
   // viewport reaches its destination without fighting WorkspaceHeaderFrame's reveal.
   if (pane) {
     const paneRect = pane.getBoundingClientRect();
-    const targetRect = target.getBoundingClientRect();
     const destination = Math.max(
       0,
-      Math.round(targetRect.top - paneRect.top + pane.scrollTop - clearance),
+      Math.round(targetTop - paneRect.top + pane.scrollTop - clearance),
     );
     pane.scrollTo({ top: destination, behavior: "instant" });
   } else {
     const destination = Math.max(
       0,
-      Math.round(
-        target.getBoundingClientRect().top + window.scrollY - clearance,
-      ),
+      Math.round(targetTop + window.scrollY - clearance),
     );
     window.scrollTo({ top: destination, behavior: "instant" });
   }
 
-  if (focusControl) {
-    const focusable = target.matches(FOCUSABLE_SELECTOR)
-      ? target
-      : target.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
-    if (focusable) {
-      focusable.focus({ preventScroll: true });
-      return;
-    }
+  if (focusable) {
+    focusable.focus({ preventScroll: true });
+    return;
   }
-  if (!target.hasAttribute("tabindex")) target.tabIndex = -1;
-  target.focus({ preventScroll: true });
+  const focusTarget = resolveSectionFocusTarget(target);
+  if (!focusTarget.hasAttribute("tabindex")) focusTarget.tabIndex = -1;
+  focusTarget.focus({ preventScroll: true });
 }
 
 /**
@@ -462,11 +605,52 @@ export function FormPositionBar({
       typeof ResizeObserver === "undefined"
         ? null
         : new ResizeObserver(scheduleSync);
-    if (formEl) resizeObserver?.observe(formEl);
+    const observed = new Set<Element>();
+    const observeResize = (el: Element | null) => {
+      if (!resizeObserver || !el || observed.has(el)) return;
+      observed.add(el);
+      resizeObserver.observe(el);
+    };
+    observeResize(formEl);
+    // Observe document.body so banners/notices above `<form>` resizing recompute
+    // the scroll hairline and active section on window-scrolled pages (including
+    // narrow `< 64rem` screens even when `#admin-content` is mounted).
+    observeResize(document.body);
+    let adminChildObserver: MutationObserver | null = null;
+    const adminPane =
+      navRef.current?.closest<HTMLElement>("#admin-content") ?? null;
+    if (adminPane) {
+      observeResize(adminPane);
+      const observedAdminChildren = new Set<Element>();
+      const syncAdminChildren = () => {
+        const currentChildren = new Set(Array.from(adminPane.children));
+        for (const child of observedAdminChildren) {
+          if (!currentChildren.has(child)) {
+            observedAdminChildren.delete(child);
+            if (child !== formEl) {
+              observed.delete(child);
+              resizeObserver?.unobserve(child);
+            }
+          }
+        }
+        for (const child of currentChildren) {
+          observedAdminChildren.add(child);
+          observeResize(child);
+        }
+      };
+      syncAdminChildren();
+      if (typeof MutationObserver !== "undefined") {
+        adminChildObserver = new MutationObserver(() => {
+          syncAdminChildren();
+          scheduleSync();
+        });
+        adminChildObserver.observe(adminPane, { childList: true });
+      }
+    }
     for (const header of document.querySelectorAll<HTMLElement>(
       "[data-sticky-header]",
     )) {
-      resizeObserver?.observe(header);
+      observeResize(header);
     }
 
     return () => {
@@ -478,6 +662,7 @@ export function FormPositionBar({
       window.removeEventListener("touchmove", releaseLock);
       window.removeEventListener("keydown", onKeyDown);
       mutationObserver?.disconnect();
+      adminChildObserver?.disconnect();
       resizeObserver?.disconnect();
     };
   }, [sectionCount, sectionIdsKey, formRef]);
@@ -492,9 +677,9 @@ export function FormPositionBar({
 
     const invalids = getTopLevelInvalidTargets(targetSection);
     if (invalids.length > 0) {
-      scrollTargetBelowHeader(invalids[0]!, nav, true);
+      scrollTargetBelowHeader(invalids[0]!, nav, true, targetSection);
     } else {
-      scrollTargetBelowHeader(targetSection, nav, false);
+      scrollTargetBelowHeader(targetSection, nav, false, targetSection);
     }
     const pane = getScrollPane(nav);
     lockedScrollPos.current = pane ? pane.scrollTop : window.scrollY;
@@ -533,14 +718,14 @@ export function FormPositionBar({
                     : undefined
                 }
                 onClick={() => handleSelectSection(section.id)}
-                className={`focus-visible:ring-accent-500 -ms-px flex min-h-8 w-full cursor-pointer items-center justify-between gap-2 border-s-2 py-1.5 ps-3 pe-1 text-start text-[13px] leading-5 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:outline-hidden ${
+                className={`focus-visible:ring-accent-500 -ms-px flex min-h-8 w-full cursor-pointer items-center justify-between gap-2 border-s-2 py-1.5 ps-3 pe-1 text-start text-[13px] leading-5 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:outline-hidden disabled:cursor-not-allowed disabled:opacity-50 ${
                   active
                     ? hasErrors
                       ? "border-red-600 font-semibold text-red-700 forced-colors:border-[Highlight]"
                       : "border-[color:var(--action-background)] font-semibold text-slate-900 forced-colors:border-[Highlight]"
                     : hasErrors
-                      ? "border-transparent font-medium text-red-700 hover:border-red-300 hover:text-red-800"
-                      : "border-transparent font-normal text-slate-600 hover:border-slate-400 hover:text-slate-900"
+                      ? "border-transparent font-medium text-red-700 enabled:hover:border-red-300 enabled:hover:text-red-800"
+                      : "border-transparent font-normal text-slate-600 enabled:hover:border-slate-400 enabled:hover:text-slate-900"
                 }`}
               >
                 <span className="min-w-0 leading-snug break-words">
