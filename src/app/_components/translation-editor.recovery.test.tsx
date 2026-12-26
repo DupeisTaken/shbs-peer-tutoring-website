@@ -1423,7 +1423,7 @@ it("keeps baseCatalog cached across saves, refreshes overrides once (including a
     ([name]) => name === "review",
   ).length;
   fixture.overridesInvalidations.mockClear();
-  fireEvent.click(screen.getByRole("button", { name: "approve" }));
+  fireEvent.click(screen.getByRole("button", { name: /^approve\b/ }));
   await waitFor(() =>
     expect(fixture.overridesInvalidations).toHaveBeenCalledTimes(1),
   );

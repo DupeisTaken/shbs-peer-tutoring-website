@@ -19,6 +19,7 @@ import { useIdentityChecking } from "../identity-curtain";
 import { isUnsavedChangesPromptSuppressed } from "../use-unsaved-changes-guard";
 import { ScrollCueContainer } from "./scroll-cue-container";
 import {
+  promoteTopNotifications,
   registerModalToastHost,
   updateModalToastHost,
 } from "./top-toast";
@@ -435,7 +436,9 @@ export function NativeDialog({
     if (dialog) {
       unregisterToastHostRef.current = registerModalToastHost(dialog, {
         dismissible: dismissibleNow.current,
+        promote: false,
       });
+      promoteTopNotifications();
     }
     return () => {
       releaseToastHost();
