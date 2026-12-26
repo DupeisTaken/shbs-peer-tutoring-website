@@ -1,0 +1,7 @@
+{
+  "name": "shbs-e2e-axe",
+  "private": true,
+  "dependencies": {
+    "axe-core": "4.14.1"
+  }
+}

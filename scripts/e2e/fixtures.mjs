@@ -28,6 +28,31 @@ export const E2E_ACCOUNTS = {
     password: DEMO_PASSWORD,
     expectedRole: "HEAD",
   },
+  crewBen: {
+    identifier: "crew@example.edu",
+    password: DEMO_PASSWORD,
+    expectedRole: "CREW",
+  },
+  viewerParent: {
+    identifier: "parent@example.edu",
+    password: DEMO_PASSWORD,
+    expectedRole: "VIEWER",
+  },
+  translatorStudent: {
+    identifier: "translator@example.test",
+    password: DEMO_PASSWORD,
+    expectedRole: "STUDENT",
+  },
+  tutorBob: {
+    identifier: "bob@example.edu",
+    password: DEMO_PASSWORD,
+    expectedRole: "TUTOR",
+  },
+  adminChair: {
+    identifier: "chair@example.test",
+    password: DEMO_PASSWORD,
+    expectedRole: "ADMIN",
+  },
 };
 
 /**
@@ -42,14 +67,17 @@ export const E2E_ACCOUNTS = {
 export async function prepareE2eFixtures(db) {
   const emails = Object.values(E2E_ACCOUNTS).map((a) => a.identifier);
   const usersRes = await db.query(
-    `SELECT id, email, role, "tutorId" FROM "User" WHERE email = ANY($1::text[])`,
+    `SELECT id, email, role, "tutorId", "studentId" FROM "User" WHERE email = ANY($1::text[])`,
     [emails],
   );
   const byEmail = new Map(usersRes.rows.map((r) => [r.email, r]));
 
   for (const [key, acct] of Object.entries(E2E_ACCOUNTS)) {
     const row = byEmail.get(acct.identifier);
-    assert.ok(row, `Seeded E2E account ${key} (${acct.identifier}) is missing.`);
+    assert.ok(
+      row,
+      `Seeded E2E account ${key} (${acct.identifier}) is missing.`,
+    );
     assert.equal(
       row.role,
       acct.expectedRole,
@@ -64,10 +92,9 @@ export async function prepareE2eFixtures(db) {
   );
 
   const alice = byEmail.get(E2E_ACCOUNTS.tutorAlice.identifier);
-  await db.query(
-    `UPDATE "User" SET "emailLocale" = 'en' WHERE id = $1`,
-    [alice.id],
-  );
+  await db.query(`UPDATE "User" SET "emailLocale" = 'en' WHERE id = $1`, [
+    alice.id,
+  ]);
   await db.query(
     `INSERT INTO "NotificationPreference" ("userId", category, "badgeEnabled", "emailEnabled")
      VALUES ($1, 'messages', true, true)
@@ -75,9 +102,7 @@ export async function prepareE2eFixtures(db) {
     [alice.id],
   );
 
-  const tutorIds = [...byEmail.values()]
-    .map((u) => u.tutorId)
-    .filter(Boolean);
+  const tutorIds = [...byEmail.values()].map((u) => u.tutorId).filter(Boolean);
   if (tutorIds.length > 0) {
     await db.query(
       `UPDATE "Tutor" SET "workloadPreferenceVersion" = GREATEST("workloadPreferenceVersion", 1) WHERE id = ANY($1::text[])`,
@@ -88,9 +113,11 @@ export async function prepareE2eFixtures(db) {
   // Ensure E2E actor accounts satisfy required AcademicProfile fields so
   // operational scenarios are not intercepted by initial onboarding modals.
   const activeTermRes = await db.query(
-    `SELECT "schoolYear" FROM "Term" WHERE active = true LIMIT 1`,
+    `SELECT id, "schoolYear", quarter FROM "Term" WHERE active = true LIMIT 1`,
   );
+  const activeTermId = activeTermRes.rows[0]?.id ?? null;
   const schoolYear = activeTermRes.rows[0]?.schoolYear ?? "26-27";
+  const activeQuarter = activeTermRes.rows[0]?.quarter ?? 1;
   for (const user of byEmail.values()) {
     await db.query(
       `INSERT INTO "AcademicProfile" ("userId", status, "gradeLevel", "schoolYear", "confirmedAt", "reconfirmRequired")
@@ -105,10 +132,24 @@ export async function prepareE2eFixtures(db) {
     );
   }
 
+  const bob = byEmail.get(E2E_ACCOUNTS.tutorBob.identifier);
+  const emma = byEmail.get(E2E_ACCOUNTS.tuteeEmma.identifier);
   return {
     aliceId: alice.id,
     aliceTutorId: alice.tutorId,
+    bobId: bob.id,
+    bobTutorId: bob.tutorId,
     carolId: byEmail.get(E2E_ACCOUNTS.coordinatorCarol.identifier).id,
     morganId: byEmail.get(E2E_ACCOUNTS.adminMorgan.identifier).id,
+    headId: byEmail.get(E2E_ACCOUNTS.headAdmin.identifier).id,
+    emmaId: emma.id,
+    emmaStudentId: emma.studentId,
+    crewId: byEmail.get(E2E_ACCOUNTS.crewBen.identifier).id,
+    viewerId: byEmail.get(E2E_ACCOUNTS.viewerParent.identifier).id,
+    translatorId: byEmail.get(E2E_ACCOUNTS.translatorStudent.identifier).id,
+    chairId: byEmail.get(E2E_ACCOUNTS.adminChair.identifier).id,
+    activeTermId,
+    activeSchoolYear: schoolYear,
+    activeQuarter,
   };
 }

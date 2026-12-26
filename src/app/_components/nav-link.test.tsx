@@ -41,4 +41,12 @@ it("disables automatic Next.js Link prefetching while preserving active state an
   const users = screen.getByRole("link", { name: "Users (5 pending)" });
   expect(users.getAttribute("data-prefetch")).toBe("false");
   expect(users.getAttribute("aria-current")).toBe("page");
+  expect(users.textContent).toBe("Users");
+  expect(users.className).toContain("pe-12");
+
+  const badge = screen.getByText("5");
+  expect(users.contains(badge)).toBe(false);
+  expect(badge.getAttribute("aria-hidden")).toBe("true");
+  expect(badge.className).toContain("pointer-events-none");
+  expect(badge.className).toContain("forced-colors:border-[CanvasText]");
 });

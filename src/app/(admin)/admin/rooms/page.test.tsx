@@ -38,7 +38,9 @@ vi.mock("~/app/_components/read-only", () => ({
   useReadOnly: () => mocks.role === "VIEWER",
 }));
 vi.mock("~/app/_components/patrol-order-section", () => ({
-  PatrolOrderSection: () => <section aria-label="Patrol Order">Patrol Order</section>,
+  PatrolOrderSection: () => (
+    <section aria-label="Patrol Order">Patrol Order</section>
+  ),
 }));
 vi.mock("~/trpc/react", () => {
   const mutation = (operation: string) => ({
@@ -283,12 +285,16 @@ it.each(["HEAD", "ADMIN", "COORDINATOR", "VIEWER"])(
       expect(up).toBeTruthy();
       expect(
         screen.getByRole("button", {
-          name: role === "COORDINATOR" ? en.roomOrder.request : en.roomOrder.save,
+          name:
+            role === "COORDINATOR" ? en.roomOrder.request : en.roomOrder.save,
         }),
       ).toBeTruthy();
-      expect(screen.queryByRole("button", {
-        name: role === "COORDINATOR" ? en.roomOrder.save : en.roomOrder.request,
-      })).toBeNull();
+      expect(
+        screen.queryByRole("button", {
+          name:
+            role === "COORDINATOR" ? en.roomOrder.save : en.roomOrder.request,
+        }),
+      ).toBeNull();
     }
     expect(mocks.calls).toHaveLength(0);
   },
@@ -305,8 +311,7 @@ it("moves the current RoomCard once while retaining its open blocked-period draf
   fireEvent.click(
     within(science).getByRole("button", { name: en.admin.rooms.addPeriod }),
   );
-  const reason =
-    within(science).getByLabelText<HTMLTextAreaElement>("Reason");
+  const reason = within(science).getByLabelText<HTMLTextAreaElement>("Reason");
   fireEvent.change(reason, {
     target: { value: "Keep this independent room draft" },
   });
@@ -466,9 +471,9 @@ it("retains an invalid or conflicting draft and only sends a valid corrected ran
   });
   fireEvent.click(screen.getByRole("button", { name: "Save blocked period" }));
   expect(screen.getByRole("alert").textContent).toContain("overlaps");
-  expect(
-    screen.getByLabelText<HTMLInputElement>("Reason").value,
-  ).toBe("Keep my draft");
+  expect(screen.getByLabelText<HTMLInputElement>("Reason").value).toBe(
+    "Keep my draft",
+  );
   expect(mocks.calls).toEqual([
     {
       operation: "createBlock",
@@ -738,10 +743,9 @@ it("groups multi-day blocks compactly by reason, switches to day view, and edits
   const editSharedForm = within(sharedSection).getByRole("form", {
     name: en.admin.rooms.bulkEditTitle,
   });
-  fireEvent.change(
-    within(editSharedForm).getByLabelText(en.admin.rooms.end),
-    { target: { value: "21:30" } },
-  );
+  fireEvent.change(within(editSharedForm).getByLabelText(en.admin.rooms.end), {
+    target: { value: "21:30" },
+  });
   fireEvent.click(
     within(editSharedForm).getByRole("button", { name: "Save for 2 rooms" }),
   );
@@ -822,9 +826,7 @@ it("groups multi-day blocks compactly by reason, switches to day view, and edits
   );
   expect(science.textContent).toContain("Shared · 2 rooms");
   expect(science.textContent).toContain("Mon–Wed 19:00–21:00");
-  fireEvent.click(
-    within(science).getByRole("button", { name: "Manage (3)" }),
-  );
+  fireEvent.click(within(science).getByRole("button", { name: "Manage (3)" }));
   expect(
     within(science).getByRole("button", {
       name: "Edit Period: Tuesday 19:00",
@@ -939,16 +941,12 @@ it("forwards expectedName on rename, preserves dirty baseline across background 
     isSuccess: false,
     error: { message: "Rooms offline" },
   });
-  fireEvent.click(
-    screen.getByRole("button", { name: en.academics.reload }),
-  );
+  fireEvent.click(screen.getByRole("button", { name: en.academics.reload }));
   const refreshFailedText = en.managementRecovery.refreshFailed.replace(
     "{section}",
     en.admin.rooms.title,
   );
-  await waitFor(() =>
-    expect(screen.getByText(refreshFailedText)).toBeTruthy(),
-  );
+  await waitFor(() => expect(screen.getByText(refreshFailedText)).toBeTruthy());
   expect(nameInput.value).toBe("  Chemistry Lab  ");
 
   // Page-level rooms refetch advancing dataUpdatedAt clears stale renameReloadFailed while keeping conflict/draft intact.
@@ -987,9 +985,7 @@ it("forwards expectedName on rename, preserves dirty baseline across background 
       },
     ],
   });
-  fireEvent.click(
-    screen.getByRole("button", { name: en.academics.reload }),
-  );
+  fireEvent.click(screen.getByRole("button", { name: en.academics.reload }));
   await waitFor(() => expect(nameInput.value).toBe("Biology Lab"));
   expect(screen.queryByRole("alert")).toBeNull();
 
@@ -1059,4 +1055,34 @@ it("forwards expectedName on coordinator rename requests and shows queued status
   expect(
     screen.queryByRole("button", { name: en.academics.reload }),
   ).toBeNull();
+});
+
+it("wraps unspaced long room names in room cards and bulk-block labels without overflowing 375px mobile viewports", () => {
+  const longName =
+    "VeryLongUnspacedRoomNameForMobileOverflowRegressionCheck202";
+  mocks.roomName = longName;
+  mocks.moreRooms = true;
+  show();
+  const heading = screen.getByRole("heading", { name: longName });
+  expect(heading.parentElement?.className).toContain("min-w-0");
+  expect(heading.className).toContain("[overflow-wrap:anywhere]");
+
+  const sharedSection = screen.getByRole("region", {
+    name: en.admin.rooms.sharedScheduleTitle,
+  });
+  fireEvent.click(
+    within(sharedSection).getByRole("button", {
+      name: en.admin.rooms.bulkAddPeriod,
+    }),
+  );
+  const checkbox = within(sharedSection).getByRole("checkbox", {
+    name: longName,
+  });
+  expect(checkbox.className).toContain("shrink-0");
+  const label = checkbox.closest("label")!;
+  expect(label.className).toContain("max-w-full");
+  expect(label.className).toContain("min-w-0");
+  const labelText = within(label).getByText(longName);
+  expect(labelText.className).toContain("min-w-0");
+  expect(labelText.className).toContain("[overflow-wrap:anywhere]");
 });

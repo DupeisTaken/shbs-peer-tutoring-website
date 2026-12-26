@@ -76,9 +76,9 @@ describe("AdminNavCounts bridges", () => {
       undefined,
       expect.objectContaining({ enabled: false }),
     );
-    expect(screen.getByRole("link", { name: "Signup Requests" }).textContent).toBe(
-      "Signup Requests",
-    );
+    expect(
+      screen.getByRole("link", { name: "Signup Requests" }).textContent,
+    ).toBe("Signup Requests");
     expect(screen.queryByText(/pending/)).toBeNull();
   });
 
@@ -163,5 +163,12 @@ describe("AdminNavCounts bridges", () => {
       'a[aria-label="Signup Requests (4 pending)"]',
     );
     expect(taggedLinks).toHaveLength(2);
+    // Keep the decorative numeric count outside <a> so visible text ("Signup Requests")
+    // remains a prefix of aria-label ("Signup Requests (4 pending)") under WCAG 2.1 SC 2.5.3.
+    for (const link of taggedLinks) {
+      expect(link.textContent?.trim()).toBe("Signup Requests");
+      expect(link.querySelector(".bg-amber-100")).toBeNull();
+    }
+    expect(document.querySelectorAll(".bg-amber-100")).toHaveLength(2);
   });
 });

@@ -3,15 +3,60 @@ import { execFileSync, spawn } from "node:child_process";
 import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadIsolatedPlaywright } from "./browser.mjs";
+import {
+  E2E_CANONICAL_AUTH_URL,
+  loadIsolatedAxeSource,
+  loadIsolatedPlaywright,
+  startLoopbackAuthProxy,
+} from "./browser.mjs";
 import { buildIsolatedChildEnv, provisionE2eDatabase } from "./database.mjs";
 import { prepareE2eFixtures } from "./fixtures.mjs";
 import { runApprovalsReplayScenario } from "./approvals.test.mjs";
 import { runIdentityAndModalScenario } from "./identity.test.mjs";
 import { runPreferencesRaceScenario } from "./preferences.test.mjs";
 import { runPublicSignupScenarios } from "./signup.test.mjs";
+import { runAuthBoundariesScenario } from "./specs/auth-boundaries.test.mjs";
+import { runApprovalsRecoveryScenario } from "./specs/approvals-recovery.test.mjs";
+import { runAttendanceContentionScenario } from "./specs/attendance-contention.test.mjs";
+import { runVisualA11ySweepScenario } from "./specs/visual-a11y-sweep.test.mjs";
 
 const SCENARIO_TIMEOUT_MS = 60_000;
+const EXPANDED_SCENARIO_TIMEOUT_MS = 90_000;
+const LOCK_DAG_ERROR_PATTERN =
+  /LockDagViolationError|Canonical lock-DAG inversion|Lock upgrade hazard|Concurrent lock acquisition on the same transaction|Unsorted [a-z-]+:\* lock order/i;
+
+export function parseFilterArg(argv = process.argv.slice(2)) {
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg.startsWith("--filter=")) {
+      return arg.slice("--filter=".length).trim() || null;
+    }
+    if (
+      arg === "--filter" &&
+      argv[i + 1] &&
+      !String(argv[i + 1]).startsWith("--")
+    ) {
+      return String(argv[i + 1]).trim() || null;
+    }
+  }
+  return null;
+}
+
+export function selectScenarios(scenarios, filter) {
+  if (!filter) return scenarios;
+  const needle = filter.toLowerCase();
+  return scenarios.filter((s) => s.name.toLowerCase().includes(needle));
+}
+
+export function detectLockDagViolations(lines) {
+  return lines.filter((line) => LOCK_DAG_ERROR_PATTERN.test(line));
+}
+
+export function resolveE2eLockDagEnv(baseEnv = process.env) {
+  const explicit = baseEnv?.SHBS_LOCK_DAG_ASSERT;
+  if (explicit === "0" || explicit === "false") return explicit;
+  return "1";
+}
 
 async function findFreeLoopbackPort() {
   return new Promise((resolve, reject) => {
@@ -109,7 +154,12 @@ export async function stopOwnedServer(
       killError = err;
     }
     const exited = await waitForProcessExit(proc, forceWaitMs);
-    if (!exited && proc.exitCode === null && proc.signalCode === null && isAliveFn(pid)) {
+    if (
+      !exited &&
+      proc.exitCode === null &&
+      proc.signalCode === null &&
+      isAliveFn(pid)
+    ) {
       throw new Error(
         `Failed to terminate owned server process ${pid}: ${killError instanceof Error ? killError.message : "process still alive"}`,
       );
@@ -133,7 +183,12 @@ export async function stopOwnedServer(
     if (err?.code !== "ESRCH") killError = killError ?? err;
   }
   const exitedForce = await waitForProcessExit(proc, forceWaitMs);
-  if (!exitedForce && proc.exitCode === null && proc.signalCode === null && isAliveFn(pid)) {
+  if (
+    !exitedForce &&
+    proc.exitCode === null &&
+    proc.signalCode === null &&
+    isAliveFn(pid)
+  ) {
     throw new Error(
       `Failed to terminate owned server process ${pid} after SIGTERM/SIGKILL: ${killError instanceof Error ? killError.message : "process still alive"}`,
     );
@@ -251,15 +306,19 @@ function bindDbToSignal(db, signal) {
 
 async function main() {
   const skipBuild = process.argv.includes("--skip-build");
+  const filter = parseFilterArg(process.argv.slice(2));
   const runId = randomBytes(4).toString("hex");
   const playwright = loadIsolatedPlaywright();
+  const axeSource = loadIsolatedAxeSource();
 
   const runController = new AbortController();
   let db = null;
   let provisioningPromise = null;
   let serverProc = null;
+  let authProxy = null;
   let browser = null;
   let cleanupPromise = null;
+  const serverLogLines = [];
 
   const cleanup = () => {
     if (cleanupPromise) return cleanupPromise;
@@ -275,6 +334,13 @@ async function main() {
         const b = browser;
         browser = null;
         await b.close().catch((err) => {
+          cleanupError = cleanupError ?? err;
+        });
+      }
+      if (authProxy) {
+        const p = authProxy;
+        authProxy = null;
+        await p.close().catch((err) => {
           cleanupError = cleanupError ?? err;
         });
       }
@@ -332,17 +398,19 @@ async function main() {
 
     const fixtures = await prepareE2eFixtures(db);
     const port = await findFreeLoopbackPort();
-    const baseUrl = `http://127.0.0.1:${port}`;
+    const internalBaseUrl = `http://127.0.0.1:${port}`;
     const authSecret = randomBytes(32).toString("hex");
 
+    const lockDagAssert = resolveE2eLockDagEnv(process.env);
     const runtimeEnv = buildIsolatedChildEnv(process.env, {
       DATABASE_URL: db.databaseUrl,
       NODE_ENV: "production",
       AUTH_SECRET: authSecret,
       AUTH_TRUST_HOST: "true",
-      AUTH_URL: baseUrl,
-      NEXTAUTH_URL: baseUrl,
+      AUTH_URL: E2E_CANONICAL_AUTH_URL,
+      NEXTAUTH_URL: E2E_CANONICAL_AUTH_URL,
       SHBS_BUILD_CPUS: "1",
+      SHBS_LOCK_DAG_ASSERT: lockDagAssert,
     });
 
     if (!skipBuild) {
@@ -358,36 +426,95 @@ async function main() {
       await runBuildAsync(buildEnv, runController.signal);
     }
 
-    console.log(`[e2e] Launching owned next start on ${baseUrl}...`);
+    console.log(
+      `[e2e] Launching owned next start on ${internalBaseUrl} (SHBS_LOCK_DAG_ASSERT=${lockDagAssert})...`,
+    );
     const nextBin = path.resolve("node_modules/next/dist/bin/next");
     serverProc = spawn(
       process.execPath,
       [nextBin, "start", "-H", "127.0.0.1", "-p", String(port)],
       { stdio: ["ignore", "pipe", "pipe"], env: runtimeEnv },
     );
-    serverProc.stderr?.on("data", (chunk) => {
-      const line = chunk.toString().trim();
-      if (line) console.error(`[next-stderr] ${line}`);
-    });
+    const captureServerChunk = (chunk, stream) => {
+      for (const rawLine of chunk.toString().split(/\r?\n/)) {
+        const line = rawLine.trim();
+        if (!line) continue;
+        serverLogLines.push(line);
+        if (stream === "stderr") {
+          console.error(`[next-stderr] ${line}`);
+        }
+      }
+    };
+    serverProc.stdout?.on("data", (chunk) =>
+      captureServerChunk(chunk, "stdout"),
+    );
+    serverProc.stderr?.on("data", (chunk) =>
+      captureServerChunk(chunk, "stderr"),
+    );
 
-    await waitForHealth(baseUrl, 45_000, runController.signal);
-    console.log("[e2e] Health endpoint ready. Launching Chromium...");
+    await waitForHealth(internalBaseUrl, 45_000, runController.signal);
+    authProxy = await startLoopbackAuthProxy({
+      targetUrl: internalBaseUrl,
+      authUrl: E2E_CANONICAL_AUTH_URL,
+    });
+    const baseUrl = authProxy.baseUrl;
+    console.log(
+      `[e2e] Health endpoint ready (loopback proxy ${baseUrl} -> ${internalBaseUrl}). Launching Chromium...`,
+    );
 
     browser = await playwright.chromium.launch({ headless: true });
 
-    const scenarios = [
-      { name: "preferences-two-tab-race", fn: runPreferencesRaceScenario },
-      { name: "coordinator-approval-replay", fn: runApprovalsReplayScenario },
-      { name: "public-signup-state-and-overflow", fn: runPublicSignupScenarios },
+    const allScenarios = [
+      {
+        name: "preferences-two-tab-race",
+        fn: runPreferencesRaceScenario,
+        timeoutMs: SCENARIO_TIMEOUT_MS,
+      },
+      {
+        name: "coordinator-approval-replay",
+        fn: runApprovalsReplayScenario,
+        timeoutMs: SCENARIO_TIMEOUT_MS,
+      },
+      {
+        name: "public-signup-state-and-overflow",
+        fn: runPublicSignupScenarios,
+        timeoutMs: SCENARIO_TIMEOUT_MS,
+      },
       {
         name: "identity-modal-and-cross-tab-signout",
         fn: runIdentityAndModalScenario,
+        timeoutMs: SCENARIO_TIMEOUT_MS,
+      },
+      {
+        name: "track1-auth-boundaries-and-sse",
+        fn: runAuthBoundariesScenario,
+        timeoutMs: EXPANDED_SCENARIO_TIMEOUT_MS,
+      },
+      {
+        name: "track2-approvals-parity-and-recovery",
+        fn: runApprovalsRecoveryScenario,
+        timeoutMs: EXPANDED_SCENARIO_TIMEOUT_MS,
+      },
+      {
+        name: "track3-attendance-hours-and-contention",
+        fn: runAttendanceContentionScenario,
+        timeoutMs: EXPANDED_SCENARIO_TIMEOUT_MS,
+      },
+      {
+        name: "track4-worst-case-visual-a11y-sweep",
+        fn: runVisualA11ySweepScenario,
+        timeoutMs: EXPANDED_SCENARIO_TIMEOUT_MS,
       },
     ];
+    const scenarios = selectScenarios(allScenarios, filter);
+    if (scenarios.length === 0) {
+      throw new Error(`No E2E scenarios matched --filter="${filter}".`);
+    }
 
     let failed = 0;
     for (const scenario of scenarios) {
       const started = Date.now();
+      const logStartIdx = serverLogLines.length;
       try {
         await runScenarioIsolated(
           scenario.name,
@@ -400,9 +527,18 @@ async function main() {
               fixtures,
               runId,
               signal,
+              axeSource,
             }),
-          SCENARIO_TIMEOUT_MS,
+          scenario.timeoutMs ?? SCENARIO_TIMEOUT_MS,
         );
+        const scenarioLockDagErrors = detectLockDagViolations(
+          serverLogLines.slice(logStartIdx),
+        );
+        if (scenarioLockDagErrors.length > 0) {
+          throw new Error(
+            `Server emitted ${scenarioLockDagErrors.length} Lock-DAG violation(s) during "${scenario.name}": ${scenarioLockDagErrors[0]}`,
+          );
+        }
         console.log(`  PASS ${scenario.name} (${Date.now() - started}ms)`);
       } catch (err) {
         failed += 1;
@@ -417,11 +553,19 @@ async function main() {
       }
     }
 
+    const totalLockDagErrors = detectLockDagViolations(serverLogLines);
+    if (totalLockDagErrors.length > 0) {
+      failed += 1;
+      console.error(
+        `[e2e] Detected ${totalLockDagErrors.length} Lock-DAG violation(s) in server logs:\n  - ${totalLockDagErrors.join("\n  - ")}`,
+      );
+    }
+
     if (failed > 0) {
       process.exitCode = 1;
     } else {
       console.log(
-        `[e2e] All ${scenarios.length} multi-session E2E scenarios passed.`,
+        `[e2e] All ${scenarios.length} multi-session E2E scenarios passed (SHBS_LOCK_DAG_ASSERT=${lockDagAssert}, 0 Lock-DAG violations).`,
       );
     }
   } finally {

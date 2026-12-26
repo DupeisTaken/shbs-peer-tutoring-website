@@ -108,3 +108,23 @@ it("announces save success and errors via StatusToast and queued proposals via Q
       .getAttribute("href"),
   ).toBe("/admin/approvals?request=approval-42");
 });
+
+it("wraps unspaced long room names inside the patrol order flex row without overflowing mobile viewports", () => {
+  const longName =
+    "VeryLongUnspacedRoomNameForMobileOverflowRegressionCheck101";
+  mocks.rooms = [
+    { id: "r1", name: longName },
+    { id: "r2", name: "Room 102" },
+  ];
+  try {
+    mount();
+    const label = screen.getByText(longName);
+    expect(label.className).toContain("min-w-0");
+    expect(label.className).toContain("[overflow-wrap:anywhere]");
+  } finally {
+    mocks.rooms = [
+      { id: "r1", name: "Room 101" },
+      { id: "r2", name: "Room 102" },
+    ];
+  }
+});

@@ -107,11 +107,7 @@ export function PatrolOrderSection() {
     (order.data.length !== expectedRoomIds.length ||
       order.data.some((r, idx) => r.id !== expectedRoomIds[idx]));
 
-  const move = (
-    i: number,
-    dir: -1 | 1,
-    control: HTMLButtonElement | null,
-  ) => {
+  const move = (i: number, dir: -1 | 1, control: HTMLButtonElement | null) => {
     const j = i + dir;
     if (j < 0 || j >= rooms.length) return;
     movedControl.current = control;
@@ -197,14 +193,14 @@ export function PatrolOrderSection() {
           <ol className="divide-y divide-slate-100">
             {rooms.map((room, i) => (
               <li key={room.id} className="flex items-center gap-3 py-2">
-                <span className="w-6 text-sm font-semibold text-slate-600">
+                <span className="w-6 shrink-0 text-sm font-semibold text-slate-600">
                   {i + 1}
                 </span>
-                <span className="flex-1 font-medium text-slate-800">
+                <span className="min-w-0 flex-1 font-medium [overflow-wrap:anywhere] text-slate-800">
                   {room.name}
                 </span>
                 {!readOnly && (
-                  <div className="flex gap-1">
+                  <div className="flex shrink-0 gap-1">
                     <button
                       type="button"
                       className="btn-secondary btn-sm"
