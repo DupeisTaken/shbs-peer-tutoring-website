@@ -44,7 +44,12 @@ import {
 } from "~/lib/period-end-date";
 import { approvalPresentation } from "~/lib/approval-presentation";
 import { approvalReview } from "~/lib/approval-review";
-import { extraSessionWindowStatus } from "~/lib/session-planning";
+import {
+  compareOwnedOfferResponses,
+  extraSessionWindowStatus,
+  isPendingResponseDueTimeout,
+  selectOwnedSuggestionTutee,
+} from "~/lib/session-planning";
 import {
   allowedTutorAttendanceStatuses,
   areAllCohortTuteesExcused,
@@ -7516,5 +7521,171 @@ describe("Pairing-backed extra-session default date eligibility", () => {
     expect(presented.facts).toEqual([
       { key: "periodName", value: "26-27 Q1" },
     ]);
+  });
+
+  it("compareOwnedOfferResponses deterministically prioritizes open pending over due-timeout pending over resolved, respecting explicit-only pauses and cutoffs", () => {
+    const responseArb = fc.record({
+      actorKey: fc
+        .stringMatching(/^[a-z0-9]{1,8}$/)
+        .map((id) => `tutee:${id}`),
+      state: fc.constantFrom("PENDING", "ACCEPTED", "REJECTED"),
+      delivered: fc.boolean(),
+      deadlineDeltaMs: fc.option(fc.integer({ min: -86_400_000, max: 86_400_000 }), {
+        nil: null,
+      }),
+    });
+
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(responseArb, {
+          selector: (r) => r.actorKey,
+          minLength: 1,
+          maxLength: 8,
+        }),
+        fc.boolean(),
+        fc.boolean(),
+        (rawResponses, requiresExplicitAcceptance, cutoffReached) => {
+          const now = new Date("2026-11-02T00:00:00Z");
+          const rows = rawResponses.map((r) => ({
+            actorKey: r.actorKey,
+            state: r.state,
+            deliveredAt: r.delivered ? new Date(now.getTime() - 3_600_000) : null,
+            deadline:
+              r.deadlineDeltaMs === null
+                ? null
+                : new Date(now.getTime() + r.deadlineDeltaMs),
+          }));
+          const opts = { now, requiresExplicitAcceptance, cutoffReached };
+
+          const forward = [...rows].sort((a, b) =>
+            compareOwnedOfferResponses(a, b, opts),
+          );
+          const reversed = [...rows]
+            .reverse()
+            .sort((a, b) => compareOwnedOfferResponses(a, b, opts));
+          expect(forward.map((r) => r.actorKey)).toEqual(
+            reversed.map((r) => r.actorKey),
+          );
+
+          const openPending = rows
+            .filter(
+              (r) =>
+                r.state === "PENDING" && !isPendingResponseDueTimeout(r, opts),
+            )
+            .map((r) => r.actorKey)
+            .sort();
+          const duePending = rows
+            .filter((r) => isPendingResponseDueTimeout(r, opts))
+            .map((r) => r.actorKey)
+            .sort();
+          const resolved = rows
+            .filter((r) => r.state !== "PENDING")
+            .map((r) => r.actorKey)
+            .sort();
+          if (requiresExplicitAcceptance || cutoffReached) {
+            expect(duePending).toEqual([]);
+          }
+          expect(forward.map((r) => r.actorKey)).toEqual([
+            ...openPending,
+            ...duePending,
+            ...resolved,
+          ]);
+
+          // Without options, all PENDING responses sort before resolved by actorKey.
+          const withoutOpts = [...rows].sort((a, b) =>
+            compareOwnedOfferResponses(a, b),
+          );
+          expect(withoutOpts.map((r) => r.actorKey)).toEqual([
+            ...rows
+              .filter((r) => r.state === "PENDING")
+              .map((r) => r.actorKey)
+              .sort(),
+            ...resolved,
+          ]);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("selectOwnedSuggestionTutee binds to scheduled over paused regardless of lexical ID order and isolates pausedOnly rosters", () => {
+    const idArb = fc.stringMatching(/^[a-z0-9]{1,8}$/).map((s) => `tutee-${s}`);
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(idArb, { minLength: 0, maxLength: 4 }),
+        fc.uniqueArray(idArb, { minLength: 0, maxLength: 4 }),
+        fc.boolean(),
+        fc.boolean(),
+        fc.constantFrom("none", "scheduled", "paused", "external", "mixed-candidates"),
+        idArb,
+        (scheduledRaw, pausedRaw, policyPaused, pausedOnly, requestMode, externalId) => {
+          const scheduledSet = new Set(scheduledRaw);
+          const pausedOnlyIds = pausedRaw.filter((id) => !scheduledSet.has(id));
+          const activePaused = policyPaused ? [...pausedOnlyIds].sort() : [];
+          const scheduled = [...scheduledRaw].sort();
+          const eligible = pausedOnly
+            ? activePaused
+            : scheduled.length > 0
+              ? scheduled
+              : activePaused;
+
+          const requestedTuteeId =
+            requestMode === "scheduled"
+              ? (scheduled[scheduled.length - 1] ?? externalId)
+              : requestMode === "paused"
+                ? (pausedOnlyIds[0] ?? externalId)
+                : requestMode === "external"
+                  ? externalId
+                  : undefined;
+
+          if (requestMode === "mixed-candidates") {
+            const candidatePool = [
+              ...(pausedOnlyIds[0] ? [pausedOnlyIds[0]] : []),
+              ...(scheduled[scheduled.length - 1]
+                ? [scheduled[scheduled.length - 1]!]
+                : []),
+              externalId,
+            ];
+            const result = selectOwnedSuggestionTutee({
+              scheduledOwnedIds: scheduledRaw,
+              pausedOwnedIds: pausedOnlyIds,
+              policyPaused,
+              pausedOnly,
+              requestedCandidateIds: candidatePool,
+            });
+            const expected =
+              [...new Set(candidatePool)]
+                .sort()
+                .find((id) => eligible.includes(id)) ?? null;
+            expect(result).toBe(expected);
+            return;
+          }
+
+          const result = selectOwnedSuggestionTutee({
+            scheduledOwnedIds: scheduledRaw,
+            pausedOwnedIds: pausedOnlyIds,
+            policyPaused,
+            pausedOnly,
+            requestedTuteeId,
+          });
+
+          if (!eligible.length) {
+            expect(result).toBeNull();
+          } else if (requestedTuteeId !== undefined) {
+            expect(result).toBe(
+              eligible.includes(requestedTuteeId) ? requestedTuteeId : null,
+            );
+          } else {
+            expect(result).toBe(eligible[0]!);
+            // When not pausedOnly and at least one scheduled learner exists, never select a paused learner.
+            if (!pausedOnly && scheduled.length > 0) {
+              expect(scheduled.includes(result!)).toBe(true);
+              expect(pausedOnlyIds.includes(result!)).toBe(false);
+            }
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
   });
 });

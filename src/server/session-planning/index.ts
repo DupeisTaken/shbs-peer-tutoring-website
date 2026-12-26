@@ -4,12 +4,14 @@ import { TRPCError } from "@trpc/server";
 import type { Prisma } from "../../../generated/prisma";
 import {
   assignmentRoster,
+  compareOwnedOfferResponses,
   DEFAULT_EXTRA_START_MIN,
   eligibleExtraPairingDefaultDate,
   EXTRA_SOURCE_GENERATION_PREFIX,
   EXTRA_SOURCE_PLAN_KIND,
   extraSessionWindowStatus,
   isExtraSourcePlan,
+  isPendingResponseDueTimeout,
   plannedWindow,
   isOddSessionTime,
   SESSION_REFRESH_BOUNDARY_ERROR,
@@ -19,6 +21,7 @@ import {
   responseDeadline,
   oneNegotiationAction,
   resolvePlanningCalendarDay,
+  selectOwnedSuggestionTutee,
   type AttendanceSubmissionWarning,
   type PlanningTime,
 } from "~/lib/session-planning";
@@ -656,34 +659,91 @@ async function loadOwnedSuggestionCohort(
   tx: TransactionDb,
   actor: Actor,
   cohortId: string,
-  pausedOnly = false,
-  readOnly = false,
+  options: {
+    tuteeId?: string;
+    readOnly?: boolean;
+  } = {},
 ) {
-  await actorAccount(tx, actor, readOnly);
+  await actorAccount(tx, actor, options.readOnly ?? false);
   const cohort = await findCohort(tx, cohortId);
   if (!cohort)
     fail("Only this session's tutee can suggest a change.", "FORBIDDEN");
-  const roster = cohort.plan.participants
-    .filter(
-      (row) =>
-        row.cohortId === cohort.id &&
-        (pausedOnly
-          ? row.tutoringPauseSuppressed
-          : row.status === "SCHEDULED" || row.tutoringPauseSuppressed),
-    )
-    .map((row) => row.tuteeId)
-    .sort();
   const owned = await operationalStudentSources(
     tx,
     cohort.plan,
     await ownedStudentIds(tx, actor.id),
   );
-  const tuteeId = roster.find((id) => owned.includes(id));
-  if (!tuteeId)
+  const scheduledOwned = cohort.plan.participants
+    .filter(
+      (row) =>
+        row.cohortId === cohort.id &&
+        row.status === "SCHEDULED" &&
+        owned.includes(row.tuteeId),
+    )
+    .map((row) => row.tuteeId)
+    .sort();
+  const pausedOwned = cohort.plan.participants
+    .filter(
+      (row) =>
+        row.cohortId === cohort.id &&
+        row.tutoringPauseSuppressed &&
+        owned.includes(row.tuteeId),
+    )
+    .map((row) => row.tuteeId)
+    .sort();
+  const anyOwned = [...new Set([...scheduledOwned, ...pausedOwned])].sort();
+  if (!anyOwned.length)
     fail("Only this session's tutee can suggest a change.", "FORBIDDEN");
-  if ((await studentOwner(tx, tuteeId)).id !== actor.id)
+  let requestedCandidateIds: string[] | undefined;
+  if (options.tuteeId !== undefined) {
+    const requestedSources = options.tuteeId
+      ? await operationalStudentSources(tx, cohort.plan, [options.tuteeId])
+      : [];
+    requestedCandidateIds = anyOwned.filter(
+      (id) => id === options.tuteeId || requestedSources.includes(id),
+    );
+    if (!requestedCandidateIds.length)
+      fail("Only this session's tutee can suggest a change.", "FORBIDDEN");
+  }
+  return { cohort, scheduledOwned, pausedOwned, requestedCandidateIds };
+}
+
+async function resolveOwnedSuggestionTutee(
+  tx: TransactionDb,
+  actor: Actor,
+  ownedSuggestion: Awaited<ReturnType<typeof loadOwnedSuggestionCohort>>,
+  pausedOnly = false,
+) {
+  const policyPaused =
+    ownedSuggestion.pausedOwned.length > 0 &&
+    isRegularTutoringPaused(
+      ownedSuggestion.cohort.date,
+      await pauseRanges(tx),
+    );
+  const tuteeId = selectOwnedSuggestionTutee({
+    scheduledOwnedIds: ownedSuggestion.scheduledOwned,
+    pausedOwnedIds: ownedSuggestion.pausedOwned,
+    policyPaused,
+    pausedOnly,
+    requestedCandidateIds: ownedSuggestion.requestedCandidateIds,
+  });
+  if (!tuteeId)
+    fail("The session changed. Reload before continuing.", "CONFLICT");
+  const mappedParticipant = ownedSuggestion.cohort.plan.participants.find(
+    (row) =>
+      row.cohortId === ownedSuggestion.cohort.id && row.tuteeId === tuteeId,
+  );
+  const participantExecution =
+    mappedParticipant &&
+    typeof tx.sessionParticipantExecution?.findUnique === "function"
+      ? await tx.sessionParticipantExecution.findUnique({
+          where: { participantId: mappedParticipant.id },
+        })
+      : null;
+  const effectiveTuteeId = participantExecution?.tuteeId ?? tuteeId;
+  if ((await studentOwner(tx, effectiveTuteeId)).id !== actor.id)
     fail("This profile's owner changed.", "FORBIDDEN");
-  return { cohort, tuteeId };
+  return tuteeId;
 }
 
 /** Optional reminders read published commitments through the same source and
@@ -1445,12 +1505,17 @@ async function loadParticipantRequest(
   actor: Actor,
   requestId: string,
   readOnly = false,
+  options?: {
+    now?: Date;
+    requiresExplicitAcceptance?: boolean;
+    cutoffReached?: boolean;
+  },
 ) {
   await actorAccount(tx, actor, readOnly);
   const request = await findRequest(tx, requestId);
   if (!request)
     fail("This request does not belong to your session.", "FORBIDDEN");
-  const key = await respondingActor(tx, actor, request, readOnly);
+  const key = await respondingActor(tx, actor, request, readOnly, options);
   return { request, key };
 }
 
@@ -3960,18 +4025,28 @@ export async function markSessionResponseDelivered(
   return true;
 }
 
-async function settleRequest(tx: TransactionDb, request: Request, now: Date) {
-  if (request.status !== "PENDING" && request.status !== "SPLIT_REQUESTED") return;
+type SettleRequestResult = {
+  timeoutVersion?: number;
+  deferredPendingNoticeEvent?: "proposed" | "response_autoaccepted";
+};
+
+async function settleRequest(
+  tx: TransactionDb,
+  request: Request,
+  now: Date,
+  options?: { deferPendingNotice?: boolean },
+): Promise<SettleRequestResult> {
+  if (request.status !== "PENDING" && request.status !== "SPLIT_REQUESTED") return {};
   const refresh = (await readSessionRefreshSchedules(tx)).get(request.plan.termId);
   const source = await loadCohort(tx, request.cohortId);
   if (source.refreshSuppressed || sessionRefreshSuppressed(source, refresh, now)) {
     await closeRequest(tx, request, "STALE", "stale", now);
-    return;
+    return {};
   }
   const target = request.offers.find((row) => row.id === request.currentOfferId);
   if (target && sessionExceedsRefresh(target, refresh)) {
     await closeRequest(tx, request, "STALE", "stale", now);
-    return;
+    return {};
   }
   if (request.status === "SPLIT_REQUESTED") {
     if (source.startsAt <= now)
@@ -3986,11 +4061,11 @@ async function settleRequest(tx: TransactionDb, request: Request, now: Date) {
       ))
     )
       await closeRequest(tx, request, "STALE", "stale", now);
-    return;
+    return {};
   }
-  if (request.status !== "PENDING") return;
+  if (request.status !== "PENDING") return {};
   const offer = request.offers.find((row) => row.id === request.currentOfferId);
-  if (!offer) return;
+  if (!offer) return {};
   const pausedTarget = await offerRequiresExplicitAgreement(tx, offer);
   if (
     !(await sourceIsCurrent(tx, request.plan)) ||
@@ -4002,7 +4077,7 @@ async function settleRequest(tx: TransactionDb, request: Request, now: Date) {
     ))
   ) {
     await closeRequest(tx, request, "STALE", "stale", now);
-    return;
+    return {};
   }
   let audience: Awaited<ReturnType<typeof recipients>>;
   try {
@@ -4013,7 +4088,7 @@ async function settleRequest(tx: TransactionDb, request: Request, now: Date) {
     });
   } catch {
     await closeRequest(tx, request, "STALE", "stale", now);
-    return;
+    return {};
   }
   const responseOwners = await executionResponseOwnerIds(tx, offer.responses.map((row) => row.id));
   if (
@@ -4027,7 +4102,7 @@ async function settleRequest(tx: TransactionDb, request: Request, now: Date) {
     )
   ) {
     await closeRequest(tx, request, "STALE", "stale", now);
-    return;
+    return {};
   }
   // Cutoff wins over late mail and late worker execution: short notice never invents consent.
   // Also guard against a stale offer.cutoffAt after an earlier in-place cohort move.
@@ -4051,7 +4126,7 @@ async function settleRequest(tx: TransactionDb, request: Request, now: Date) {
       missedAutomaticWindow ? "deadline_missed" : "expired",
       now,
     );
-    return;
+    return {};
   }
   const unconfirmed = [];
   if (pausedTarget) for (const response of offer.responses)
@@ -4087,9 +4162,20 @@ async function settleRequest(tx: TransactionDb, request: Request, now: Date) {
   const current = await reloadRequest(tx, request.id);
   await finishAgreement(tx, current, now, true);
   const latest = await reloadRequest(tx, request.id);
-  if ((changed.count || cleared.count) && latest.status === "PENDING")
-    await notice(tx, latest, pausedTarget ? "proposed" : "response_autoaccepted");
-  return timeoutVersion;
+  const pendingNoticeEvent =
+    (changed.count || cleared.count) && latest.status === "PENDING"
+      ? pausedTarget
+        ? ("proposed" as const)
+        : ("response_autoaccepted" as const)
+      : undefined;
+  if (pendingNoticeEvent && !options?.deferPendingNotice)
+    await notice(tx, latest, pendingNoticeEvent);
+  return {
+    timeoutVersion,
+    deferredPendingNoticeEvent: options?.deferPendingNotice
+      ? pendingNoticeEvent
+      : undefined,
+  };
 }
 
 export async function sweepSessionPlanning(
@@ -4555,6 +4641,9 @@ export async function previewSessionLocation(
           return fail("Select a dated session or active pairing.");
         }
         let cohort: Awaited<ReturnType<typeof loadCohort>>;
+        let ownedSuggestion:
+          | Awaited<ReturnType<typeof loadOwnedSuggestionCohort>>
+          | undefined;
         if (input.mode === "alternative") {
           if (!input.requestId)
             return fail("Select the current scheduling request.");
@@ -4566,6 +4655,7 @@ export async function previewSessionLocation(
             actor,
             input.requestId,
             true,
+            { now },
           );
           if (request.cohortId !== input.cohortId)
             return fail(
@@ -4585,20 +4675,38 @@ export async function previewSessionLocation(
                 offer.responses.map((row) => row.id),
               )
             : new Map<string, string>();
+          const effectiveCutoffAt = offer
+            ? effectiveOfferCutoffAt(
+                offer.cutoffAt,
+                offer.startsAt,
+                cohort.startsAt,
+              )
+            : null;
+          const cutoffReached = Boolean(
+            effectiveCutoffAt && effectiveCutoffAt.getTime() <= now.getTime(),
+          );
+          const selectedResponse = offer?.responses.find(
+            (row) =>
+              row.actorKey === key &&
+              (responseOwners.get(row.id) ?? row.actorUserId) === actor.id &&
+              row.state === "PENDING",
+          );
+          const requiresExplicitAcceptance =
+            offer && !cutoffReached
+              ? await offerRequiresExplicitAgreement(tx, offer)
+              : false;
           if (
             request.status !== "PENDING" ||
             request.version !== input.requestVersion ||
             offer?.id !== input.offerId ||
             !offer ||
-            offer.cutoffAt <= now ||
-            offer.startsAt <= now ||
-            cohort.startsAt <= now ||
-            !offer.responses.some(
-              (row) =>
-                row.actorKey === key &&
-                (responseOwners.get(row.id) ?? row.actorUserId) === actor.id &&
-                row.state === "PENDING",
-            ) ||
+            cutoffReached ||
+            !selectedResponse ||
+            isPendingResponseDueTimeout(selectedResponse, {
+              now,
+              requiresExplicitAcceptance,
+              cutoffReached,
+            }) ||
             (request.scope === "ONE" && request.stage >= 3) ||
             (request.scope === "ALL" && ids(request.rejectionKeys).includes(key))
           )
@@ -4611,15 +4719,17 @@ export async function previewSessionLocation(
           kind = request.kind === "EXTRA" ? "EXTRA" : "RESCHEDULE";
           requestId = request.id;
         } else if (input.mode === "suggest") {
-          const ownedSuggestion = await loadOwnedSuggestionCohort(
+          ownedSuggestion = await loadOwnedSuggestionCohort(
             tx,
             actor,
             input.cohortId,
-            Boolean(input.pausedOnly),
-            true,
+            {
+              tuteeId: input.tuteeId,
+              readOnly: true,
+            },
           );
           cohort = ownedSuggestion.cohort;
-          people = [ownedSuggestion.tuteeId];
+          people = [];
           scope = "ONE";
           kind = "RESCHEDULE";
         } else {
@@ -4665,6 +4775,16 @@ export async function previewSessionLocation(
           true,
           input.mode === "alternative" && kind === "EXTRA",
         );
+        if (ownedSuggestion) {
+          people = [
+            await resolveOwnedSuggestionTutee(
+              tx,
+              actor,
+              ownedSuggestion,
+              Boolean(input.pausedOnly),
+            ),
+          ];
+        }
         validationPlan = cohort.plan;
         validationSource = cohort;
         preferredRoomId = input.roomId ?? cohort.roomId;
@@ -4738,7 +4858,8 @@ export async function previewSessionLocation(
 export async function suggestSessionTime(
   db: DomainDb,
   actor: Actor,
-  input: PlanningTime & Versioned & { cohortId: string },
+  input: PlanningTime &
+    Versioned & { cohortId: string; pausedOnly?: boolean; tuteeId?: string },
 ) {
   return inTransaction(db, async (tx) => {
     // Pre-lock authorization gate (zero locks held): verify caller eligibility and
@@ -4751,19 +4872,31 @@ export async function suggestSessionTime(
         input,
       ]))
     ) {
-      await loadOwnedSuggestionCohort(tx, actor, input.cohortId, false, true);
+      await loadOwnedSuggestionCohort(tx, actor, input.cohortId, {
+        tuteeId: input.tuteeId,
+        readOnly: true,
+      });
     }
     await lockPlanningEntry(tx, [actor.id], { policies: ["tutee-policy"] });
     await actorAccount(tx, actor);
     return receipt(tx, actor, input.clientKey, ["suggest", input], async () => {
       // Re-verify participant ownership strictly BEFORE ensureWritable so version,
       // status, or refresh-suppression state never leaks to unauthorized callers.
-      const { cohort, tuteeId } = await loadOwnedSuggestionCohort(
+      const now = new Date();
+      const ownedSuggestion = await loadOwnedSuggestionCohort(
         tx,
         actor,
         input.cohortId,
+        { tuteeId: input.tuteeId },
       );
-      await ensureWritable(tx, cohort, input.expectedVersion, new Date());
+      await ensureWritable(tx, ownedSuggestion.cohort, input.expectedVersion, now);
+      const tuteeId = await resolveOwnedSuggestionTutee(
+        tx,
+        actor,
+        ownedSuggestion,
+        Boolean(input.pausedOnly),
+      );
+      const cohort = ownedSuggestion.cohort;
       const window = await validateTarget(
         tx,
         cohort.plan,
@@ -5191,6 +5324,11 @@ async function respondingActor(
   actor: Actor,
   request: Request,
   readOnly = false,
+  options?: {
+    now?: Date;
+    requiresExplicitAcceptance?: boolean;
+    cutoffReached?: boolean;
+  },
 ) {
   const account = await actorAccount(tx, actor, readOnly);
   const currentOffer = request.offers.find((row) => row.id === request.currentOfferId);
@@ -5204,6 +5342,10 @@ async function respondingActor(
       return fail("This profile's owner changed.", "FORBIDDEN");
     return response.actorKey;
   };
+  const pendingResponses: Array<{
+    response: NonNullable<typeof currentOffer>["responses"][number];
+    execution: { userId: string; actorKey: string };
+  }> = [];
   const resolvedResponses: Array<{
     response: NonNullable<typeof currentOffer>["responses"][number];
     execution: { userId: string; actorKey: string };
@@ -5212,10 +5354,70 @@ async function respondingActor(
     const execution = await executionResponseActor(tx, response);
     if (execution.userId !== actor.id) continue;
     if (response.state === "PENDING") {
-      return verifyExecutionResponse(response, execution);
+      pendingResponses.push({ response, execution });
+    } else {
+      resolvedResponses.push({ response, execution });
     }
-    resolvedResponses.push({ response, execution });
   }
+  if (pendingResponses.length > 0) {
+    let selectionOptions:
+      | {
+          now: Date;
+          requiresExplicitAcceptance: boolean;
+          cutoffReached: boolean;
+        }
+      | undefined;
+    if (
+      options?.now &&
+      currentOffer &&
+      pendingResponses.length > 1 &&
+      pendingResponses.some(
+        ({ response }) =>
+          response.deliveredAt !== null &&
+          response.deadline !== null &&
+          response.deadline.getTime() <= options.now!.getTime(),
+      )
+    ) {
+      let cutoffReached = options.cutoffReached;
+      if (cutoffReached === undefined) {
+        if (
+          currentOffer.cutoffAt.getTime() <= options.now.getTime() ||
+          currentOffer.startsAt.getTime() <= options.now.getTime()
+        ) {
+          cutoffReached = true;
+        } else {
+          const source = await tx.sessionPlanCohort.findUnique({
+            where: { id: request.cohortId },
+            select: { startsAt: true },
+          });
+          const effectiveCutoffAt = effectiveOfferCutoffAt(
+            currentOffer.cutoffAt,
+            currentOffer.startsAt,
+            source?.startsAt ?? currentOffer.startsAt,
+          );
+          cutoffReached = effectiveCutoffAt.getTime() <= options.now.getTime();
+        }
+      }
+      const requiresExplicitAcceptance =
+        options.requiresExplicitAcceptance ??
+        (cutoffReached
+          ? false
+          : await offerRequiresExplicitAgreement(tx, currentOffer));
+      selectionOptions = {
+        now: options.now,
+        requiresExplicitAcceptance,
+        cutoffReached,
+      };
+    }
+    pendingResponses.sort((a, b) =>
+      compareOwnedOfferResponses(a.response, b.response, selectionOptions),
+    );
+    const chosen = pendingResponses[0]!;
+    return verifyExecutionResponse(chosen.response, chosen.execution);
+  }
+  resolvedResponses.sort((a, b) =>
+    compareOwnedOfferResponses(a.response, b.response),
+  );
   if (account.tutorId === await executionPlanTutorId(tx, request.plan.id, request.plan.tutorId)) {
     await requireTutor(tx, actor, request.plan.tutorId, request.plan.id, readOnly);
     return `tutor:${request.plan.tutorId}`;
@@ -5311,6 +5513,74 @@ async function respondingActor(
   return `tutee:${tuteeId}`;
 }
 
+async function resolveSplitEligibleActor(
+  tx: TransactionDb,
+  actor: Actor,
+  request: Request,
+): Promise<string | null> {
+  const rejectionKeys = ids(request.rejectionKeys);
+  if (!rejectionKeys.length) return null;
+  const currentOffer = request.offers.find(
+    (row) => row.id === request.currentOfferId,
+  );
+  const participantIds = ids(request.participantIds);
+  const candidates = [...(currentOffer?.responses ?? [])]
+    .filter((response) => rejectionKeys.includes(response.actorKey))
+    .sort((a, b) =>
+      a.actorKey < b.actorKey ? -1 : a.actorKey > b.actorKey ? 1 : 0,
+    );
+  let sawStaleOwner = false;
+  let lastOwnershipError: TRPCError | null = null;
+  for (const response of candidates) {
+    const execution = await executionResponseActor(tx, response);
+    if (execution.userId !== actor.id) continue;
+    if (execution.actorKey.startsWith("tutor:")) {
+      try {
+        await requireTutor(tx, actor, request.plan.tutorId, request.plan.id);
+        return response.actorKey;
+      } catch (error) {
+        if (error instanceof TRPCError) {
+          lastOwnershipError = error;
+          continue;
+        }
+        throw error;
+      }
+    }
+    if (!response.actorKey.startsWith("tutee:")) continue;
+    const originalId = response.actorKey.slice("tutee:".length);
+    if (!participantIds.includes(originalId)) continue;
+    let effectiveTuteeId = execution.actorKey.startsWith("tutee:")
+      ? execution.actorKey.slice("tutee:".length)
+      : originalId;
+    if (execution.actorKey === response.actorKey) {
+      const mapped = request.plan.participants.find(
+        (row) => row.tuteeId === originalId,
+      );
+      const participantExecution = mapped
+        ? await tx.sessionParticipantExecution.findUnique({
+            where: { participantId: mapped.id },
+          })
+        : null;
+      if (participantExecution) effectiveTuteeId = participantExecution.tuteeId;
+    }
+    try {
+      if ((await studentOwner(tx, effectiveTuteeId)).id === actor.id) {
+        return response.actorKey;
+      }
+      sawStaleOwner = true;
+    } catch (error) {
+      if (error instanceof TRPCError) {
+        lastOwnershipError = error;
+        continue;
+      }
+      throw error;
+    }
+  }
+  if (lastOwnershipError) throw lastOwnershipError;
+  if (sawStaleOwner) fail("This profile's owner changed.", "FORBIDDEN");
+  return null;
+}
+
 export async function respondSession(
   db: DomainDb,
   actor: Actor,
@@ -5322,6 +5592,7 @@ export async function respondSession(
   },
 ) {
   return inTransaction(db, async (tx) => {
+    const precheckNow = new Date();
     await actorAccount(tx, actor, true);
     if (
       !(await precheckPlanningReceipt(tx, actor.id, input.clientKey, [
@@ -5329,7 +5600,9 @@ export async function respondSession(
         input,
       ]))
     ) {
-      await loadParticipantRequest(tx, actor, input.requestId, true);
+      await loadParticipantRequest(tx, actor, input.requestId, true, {
+        now: precheckNow,
+      });
     }
     await lockPlanningEntry(tx, [actor.id], {
       policies: ["tutee-policy", "tutor-policy"],
@@ -5337,7 +5610,8 @@ export async function respondSession(
     await actorAccount(tx, actor);
     return receipt(tx, actor, input.clientKey, ["respond", input], async () => {
       const now = new Date();
-      const { key: initialKey, request: beforeSettlement } = await loadParticipantRequest(tx, actor, input.requestId);
+      const { key: initialKey, request: beforeSettlement } =
+        await loadParticipantRequest(tx, actor, input.requestId, false, { now });
       const conflictMessage = "This offer is no longer current. Reload its outcome.";
       if (
         beforeSettlement.status !== "PENDING" ||
@@ -5348,19 +5622,24 @@ export async function respondSession(
 
       // A timeout recorded under this lock can advance the checked version
       // while the same offer remains open for the responding participant.
-      const timeoutVersion = await settleRequest(tx, beforeSettlement, now);
+      // Defer any intermediate pending notice until this decision's final
+      // request state is known so we never enqueue contradictory emails.
+      const settlement = await settleRequest(tx, beforeSettlement, now, {
+        deferPendingNotice: true,
+      });
       const request = await reloadRequest(tx, beforeSettlement.id);
       if (
         request.status !== "PENDING" ||
-        request.version !== (timeoutVersion ?? input.expectedVersion) ||
+        request.version !== (settlement.timeoutVersion ?? input.expectedVersion) ||
         request.currentOfferId !== input.offerId
       )
         return fail(conflictMessage, "CONFLICT");
       // An account can own multiple response keys. Recheck the pending key
       // after a timeout, including its execution ownership and policy.
-      const key = timeoutVersion === undefined
-        ? initialKey
-        : await respondingActor(tx, actor, request);
+      const key =
+        settlement.timeoutVersion === undefined
+          ? initialKey
+          : await respondingActor(tx, actor, request, false, { now });
       const offer = request.offers.find((row) => row.id === input.offerId)!;
       const responseOwners = await executionResponseOwnerIds(tx, offer.responses.map((row) => row.id));
       const response = offer.responses.find(
@@ -5390,8 +5669,15 @@ export async function respondSession(
         });
         await finishAgreement(tx, await reloadRequest(tx, request.id), now);
         const latest = await reloadRequest(tx, request.id);
-        if (latest.status === "PENDING")
+        if (latest.status === "PENDING") {
+          if (
+            settlement.deferredPendingNoticeEvent &&
+            latest.currentOfferId === input.offerId
+          ) {
+            await notice(tx, request, settlement.deferredPendingNoticeEvent);
+          }
           await notice(tx, latest, "response_accepted");
+        }
       } else if (request.kind === "CANCEL") {
         if (input.alternative)
           return fail("A cancellation response does not propose another time.");
@@ -5488,6 +5774,7 @@ export async function requestSeparateSession(
   input: Versioned & { requestId: string },
 ) {
   return inTransaction(db, async (tx) => {
+    const precheckNow = new Date();
     await actorAccount(tx, actor, true);
     if (
       !(await precheckPlanningReceipt(tx, actor.id, input.clientKey, [
@@ -5495,36 +5782,52 @@ export async function requestSeparateSession(
         input,
       ]))
     ) {
-      await loadParticipantRequest(tx, actor, input.requestId, true);
+      await loadParticipantRequest(tx, actor, input.requestId, true, {
+        now: precheckNow,
+      });
     }
     await lockPlanningEntry(tx, [actor.id], {
       policies: ["tutee-policy", "tutor-policy"],
     });
     await actorAccount(tx, actor);
     return receipt(tx, actor, input.clientKey, ["split", input], async () => {
-      const initial = await loadParticipantRequest(tx, actor, input.requestId);
-      const { key } = initial;
-      let request = initial.request;
-      await settleRequest(tx, request, new Date());
-      request = await reloadRequest(tx, request.id);
+      const now = new Date();
+      const { request: beforeSettlement } = await loadParticipantRequest(
+        tx,
+        actor,
+        input.requestId,
+        false,
+        { now },
+      );
+      const conflictMessage =
+        "Separate rescheduling is not available for this request.";
+      if (
+        beforeSettlement.kind === "CANCEL" ||
+        beforeSettlement.scope !== "ALL" ||
+        beforeSettlement.status !== "PENDING" ||
+        beforeSettlement.version !== input.expectedVersion
+      )
+        return fail(conflictMessage, "CONFLICT");
+      const settlement = await settleRequest(tx, beforeSettlement, now, {
+        deferPendingNotice: true,
+      });
+      const request = await reloadRequest(tx, beforeSettlement.id);
       if (
         request.kind === "CANCEL" ||
         request.scope !== "ALL" ||
         request.status !== "PENDING" ||
-        request.version !== input.expectedVersion ||
-        !ids(request.rejectionKeys).includes(key)
+        request.version !== (settlement.timeoutVersion ?? input.expectedVersion)
       )
-        return fail(
-          "Separate rescheduling is not available for this request.",
-          "CONFLICT",
-        );
+        return fail(conflictMessage, "CONFLICT");
+      const splitKey = await resolveSplitEligibleActor(tx, actor, request);
+      if (!splitKey) return fail(conflictMessage, "CONFLICT");
       // Changing parent state immediately removes its hold and disables every old deadline.
       await closeRequest(
         tx,
         request,
         "SPLIT_REQUESTED",
         "split_requested",
-        new Date(),
+        now,
       );
       return { id: request.id };
     });
@@ -7057,12 +7360,39 @@ export async function readSessionAgenda(
             acceptedBy: response.acceptedBy,
             isMe: (executionByResponse.get(response.id)?.userId ?? response.actorUserId) === actor.id,
           })) ?? [];
-      const myResponse =
-        responses.find(
-          (response) => response.isMe && response.state === "PENDING",
-        ) ??
-        responses.find((response) => response.isMe) ??
-        null;
+      const requiresExplicitAcceptance = Boolean(
+        offer && explicitOfferIds.has(offer.id),
+      );
+      const effectiveCutoffAt = offer
+        ? effectiveOfferCutoffAt(
+            offer.cutoffAt,
+            offer.startsAt,
+            source?.startsAt ?? offer.startsAt,
+          )
+        : null;
+      const cutoffReached = Boolean(
+        effectiveCutoffAt && effectiveCutoffAt.getTime() <= now.getTime(),
+      );
+      const hasOpenPendingResponse =
+        offer?.responses.some(
+          (response) =>
+            response.state === "PENDING" &&
+            !isPendingResponseDueTimeout(response, {
+              now,
+              requiresExplicitAcceptance,
+              cutoffReached,
+            }),
+        ) ?? false;
+      const myResponses = responses
+        .filter((response) => response.isMe)
+        .sort((a, b) =>
+          compareOwnedOfferResponses(a, b, {
+            now,
+            requiresExplicitAcceptance,
+            cutoffReached,
+          }),
+        );
+      const myResponse = myResponses[0] ?? null;
       projected.push({
         id: request.id,
         version: request.version,
@@ -7087,22 +7417,29 @@ export async function readSessionAgenda(
               startsAt: offer.startsAt,
               endsAt: offer.endsAt,
               cutoffAt: offer.cutoffAt,
-              ...(explicitOfferIds.has(offer.id) ? { requiresExplicitAcceptance: true } : {}),
+              ...(requiresExplicitAcceptance ? { requiresExplicitAcceptance: true } : {}),
               responses,
               myResponse,
               schoolClosed: !calendarSnapshot.resolve(offer.date).isSchoolDay,
               canReject:
                 request.status === "PENDING" &&
+                !cutoffReached &&
                 myResponse?.state === "PENDING" &&
+                !isPendingResponseDueTimeout(myResponse, {
+                  now,
+                  requiresExplicitAcceptance,
+                  cutoffReached,
+                }) &&
                 (request.scope === "ONE" ||
                   !ids(request.rejectionKeys).includes(myResponse.actorKey)),
               canRequestSplit:
                 request.kind !== "CANCEL" &&
                 request.status === "PENDING" &&
+                !cutoffReached &&
+                hasOpenPendingResponse &&
                 request.scope === "ALL" &&
-                Boolean(
-                  myResponse?.actorKey &&
-                  ids(request.rejectionKeys).includes(myResponse.actorKey),
+                myResponses.some((response) =>
+                  ids(request.rejectionKeys).includes(response.actorKey),
                 ),
             }
           : null,

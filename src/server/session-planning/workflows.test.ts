@@ -5600,4 +5600,748 @@ describe("pairing group transitions and tutor scheduling refresh", () => {
     });
     expect(afterEndAgenda.extraPairingSources).toEqual([]);
   });
+
+  it("handles requestSeparateSession across an unswept peer deadline without rollback loops, ahead-of-version bypasses, or contradictory auto-accept mail", async () => {
+    const { id } = await propose("ALL", "RESCHEDULE", "2026-11-03");
+    // Learner one counters, placing tutee:planning-one in rejectionKeys with ACCEPTED response.
+    await respond(id, one, "REJECT", time("2026-11-04"));
+    const counter = await current(id);
+    const tutorResp = counter.offer.responses.find(
+      (row) => row.actorKey === `tutor:${tutor.tutorId}`,
+    )!;
+    const twoResp = counter.offer.responses.find(
+      (row) => row.actorKey === "tutee:planning-two",
+    )!;
+    await db.$transaction((tx) => markSessionResponseDelivered(tx, tutorResp.id, now));
+    const laterDelivery = new Date(now.getTime() + 3_600_000);
+    vi.setSystemTime(laterDelivery);
+    await db.$transaction((tx) =>
+      markSessionResponseDelivered(tx, twoResp.id, laterDelivery),
+    );
+
+    // Advance past tutor's 24h deadline while learner two is still open, before sweep.
+    const splitTime = new Date(now.getTime() + 86_400_001);
+    vi.setSystemTime(splitTime);
+    const pendingBefore = await current(id);
+
+    // Submitting expectedVersion one ahead of persisted version must fail pre-settlement without mutating state.
+    await expect(
+      requestSeparateSession(db, one, {
+        requestId: id,
+        expectedVersion: pendingBefore.request.version + 1,
+        clientKey: randomUUID(),
+      }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    const afterRejectedAhead = await current(id);
+    expect(afterRejectedAhead.request.version).toBe(pendingBefore.request.version);
+    expect(afterRejectedAhead.request.status).toBe("PENDING");
+    expect(
+      afterRejectedAhead.offer.responses.find((r) => r.id === tutorResp.id),
+    ).toMatchObject({ state: "PENDING", acceptedBy: null });
+
+    // Submitting the persisted version settles tutor's timeout and completes the split in one shot.
+    const splitKey = randomUUID();
+    await expect(
+      requestSeparateSession(db, one, {
+        requestId: id,
+        expectedVersion: pendingBefore.request.version,
+        clientKey: splitKey,
+      }),
+    ).resolves.toEqual({ id });
+
+    const afterSplit = await current(id);
+    expect(afterSplit.request.status).toBe("SPLIT_REQUESTED");
+    expect(afterSplit.offer.responses).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: tutorResp.id,
+          state: "ACCEPTED",
+          acceptedBy: "TIMEOUT",
+          respondedAt: splitTime,
+        }),
+        expect.objectContaining({
+          id: twoResp.id,
+          state: "PENDING",
+        }),
+      ]),
+    );
+    // No contradictory response_autoaccepted notice is queued alongside split_requested.
+    const notices = await db.sessionNotice.findMany({
+      where: { requestId: id },
+      select: { event: true },
+    });
+    expect(notices.map((n) => n.event)).toContain("split_requested");
+    expect(notices.map((n) => n.event)).not.toContain("response_autoaccepted");
+
+    // Idempotent replay succeeds with the original expectedVersion + clientKey.
+    await expect(
+      requestSeparateSession(db, one, {
+        requestId: id,
+        expectedVersion: pendingBefore.request.version,
+        clientKey: splitKey,
+      }),
+    ).resolves.toEqual({ id });
+  });
+
+  it("suppresses contradictory response_autoaccepted notices during interactive ACCEPT, counteroffer, and CANCEL rejection while keeping sweep notices", async () => {
+    // 1) Group counteroffer across an unswept peer timeout -> only countered, no response_autoaccepted.
+    const counterReq = await propose("ALL", "RESCHEDULE", "2026-11-03");
+    const counterInit = await current(counterReq.id);
+    const oneR1 = counterInit.offer.responses.find(
+      (row) => row.actorKey === "tutee:planning-one",
+    )!;
+    const twoR1 = counterInit.offer.responses.find(
+      (row) => row.actorKey === "tutee:planning-two",
+    )!;
+    await db.$transaction((tx) => markSessionResponseDelivered(tx, oneR1.id, now));
+    const later1 = new Date(now.getTime() + 3_600_000);
+    vi.setSystemTime(later1);
+    await db.$transaction((tx) => markSessionResponseDelivered(tx, twoR1.id, later1));
+    const afterOne1 = new Date(now.getTime() + 86_400_001);
+    vi.setSystemTime(afterOne1);
+    await respondSession(db, two, {
+      requestId: counterReq.id,
+      offerId: counterInit.offer.id,
+      expectedVersion: counterInit.request.version,
+      clientKey: randomUUID(),
+      decision: "REJECT",
+      alternative: time("2026-11-04"),
+    });
+    const counterNotices = await db.sessionNotice.findMany({
+      where: { requestId: counterReq.id },
+      select: { event: true },
+    });
+    expect(counterNotices.map((n) => n.event)).toContain("countered");
+    expect(counterNotices.map((n) => n.event)).not.toContain("response_autoaccepted");
+    const oldCounterOffer = (await read(counterReq.id)).offers.find(
+      (o) => o.id === counterInit.offer.id,
+    )!;
+    expect(
+      oldCounterOffer.responses.find((r) => r.id === oneR1.id),
+    ).toMatchObject({ state: "ACCEPTED", acceptedBy: "TIMEOUT" });
+
+    // Confirm the counteroffer by tutor so we can test a fresh EXTRA + CANCEL rejection next.
+    await respond(counterReq.id, one, "ACCEPT");
+    await respond(counterReq.id, tutor, "ACCEPT");
+
+    // 2) Group EXTRA confirmation across unswept peer timeout -> accepted, no response_autoaccepted.
+    // Note: confirming counterReq moved the original cohort in-place from 2026-11-02 to 2026-11-04.
+    vi.setSystemTime(now);
+    const movedCohort = await db.sessionPlanCohort.findFirstOrThrow({
+      where: { date: "2026-11-04", plan: { tutorId: tutor.tutorId } },
+    });
+    const extraReq = await proposeSession(db, tutor, {
+      cohortId: movedCohort.id,
+      expectedVersion: movedCohort.version,
+      clientKey: randomUUID(),
+      scope: "ALL",
+      kind: "EXTRA",
+      ...time("2026-11-05"),
+    });
+    const extraInit = await current(extraReq.id);
+    const oneR2 = extraInit.offer.responses.find(
+      (row) => row.actorKey === "tutee:planning-one",
+    )!;
+    const twoR2 = extraInit.offer.responses.find(
+      (row) => row.actorKey === "tutee:planning-two",
+    )!;
+    await db.$transaction((tx) => markSessionResponseDelivered(tx, oneR2.id, now));
+    const later2 = new Date(now.getTime() + 3_600_000);
+    vi.setSystemTime(later2);
+    await db.$transaction((tx) => markSessionResponseDelivered(tx, twoR2.id, later2));
+    const afterOne2 = new Date(now.getTime() + 86_400_001);
+    vi.setSystemTime(afterOne2);
+    await respondSession(db, two, {
+      requestId: extraReq.id,
+      offerId: extraInit.offer.id,
+      expectedVersion: extraInit.request.version,
+      clientKey: randomUUID(),
+      decision: "ACCEPT",
+    });
+    const extraNotices = await db.sessionNotice.findMany({
+      where: { requestId: extraReq.id },
+      select: { event: true },
+    });
+    expect(extraNotices.map((n) => n.event)).toContain("accepted");
+    expect(extraNotices.map((n) => n.event)).not.toContain("response_autoaccepted");
+
+    // 3) Group CANCEL rejection across unswept peer timeout -> cancellation_rejected, no response_autoaccepted.
+    const extraCohort = await db.sessionPlanCohort.findFirstOrThrow({
+      where: { date: "2026-11-05", status: "SCHEDULED", plan: { kind: "EXTRA" } },
+    });
+    const cancelReq = await proposeSessionCancellation(db, tutor, {
+      cohortId: extraCohort.id,
+      expectedVersion: extraCohort.version,
+      clientKey: randomUUID(),
+      scope: "ALL",
+    });
+    const cancelInit = await current(cancelReq.id);
+    const oneR3 = cancelInit.offer.responses.find(
+      (row) => row.actorKey === "tutee:planning-one",
+    )!;
+    const twoR3 = cancelInit.offer.responses.find(
+      (row) => row.actorKey === "tutee:planning-two",
+    )!;
+    await db.$transaction((tx) => markSessionResponseDelivered(tx, oneR3.id, afterOne2));
+    const later3 = new Date(afterOne2.getTime() + 3_600_000);
+    vi.setSystemTime(later3);
+    await db.$transaction((tx) => markSessionResponseDelivered(tx, twoR3.id, later3));
+    const afterOne3 = new Date(afterOne2.getTime() + 86_400_001);
+    vi.setSystemTime(afterOne3);
+    await respondSession(db, two, {
+      requestId: cancelReq.id,
+      offerId: cancelInit.offer.id,
+      expectedVersion: cancelInit.request.version,
+      clientKey: randomUUID(),
+      decision: "REJECT",
+    });
+    const cancelFinal = await current(cancelReq.id);
+    expect(cancelFinal.request.status).toBe("REJECTED");
+    expect(
+      cancelFinal.offer.responses.find((r) => r.id === oneR3.id),
+    ).toMatchObject({ state: "ACCEPTED", acceptedBy: "TIMEOUT" });
+    const cancelNotices = await db.sessionNotice.findMany({
+      where: { requestId: cancelReq.id },
+      select: { event: true },
+    });
+    expect(cancelNotices.map((n) => n.event)).toContain("cancellation_rejected");
+    expect(cancelNotices.map((n) => n.event)).not.toContain("response_autoaccepted");
+
+    // 4) Standalone worker sweep still emits response_autoaccepted when another peer stays PENDING.
+    const sweepReq = await proposeSessionCancellation(db, tutor, {
+      cohortId: extraCohort.id,
+      expectedVersion: extraCohort.version,
+      clientKey: randomUUID(),
+      scope: "ALL",
+    });
+    const sweepInit = await current(sweepReq.id);
+    const oneR4 = sweepInit.offer.responses.find(
+      (row) => row.actorKey === "tutee:planning-one",
+    )!;
+    const twoR4 = sweepInit.offer.responses.find(
+      (row) => row.actorKey === "tutee:planning-two",
+    )!;
+    await db.$transaction((tx) => markSessionResponseDelivered(tx, oneR4.id, afterOne3));
+    const later4 = new Date(afterOne3.getTime() + 3_600_000);
+    vi.setSystemTime(later4);
+    await db.$transaction((tx) => markSessionResponseDelivered(tx, twoR4.id, later4));
+    const afterOne4 = new Date(afterOne3.getTime() + 86_400_001);
+    vi.setSystemTime(afterOne4);
+    await sweepSessionPlanning(db, afterOne4);
+    const sweepNotices = await db.sessionNotice.findMany({
+      where: { requestId: sweepReq.id },
+      select: { event: true },
+    });
+    expect(sweepNotices.map((n) => n.event)).toContain("response_autoaccepted");
+  });
+
+  it("rejects self-reply and alternative preview for a timed-out peer before sweep", async () => {
+    const { id } = await propose("ALL", "RESCHEDULE", "2026-11-03");
+    const original = await current(id);
+    const oneResp = original.offer.responses.find(
+      (row) => row.actorKey === "tutee:planning-one",
+    )!;
+    const twoResp = original.offer.responses.find(
+      (row) => row.actorKey === "tutee:planning-two",
+    )!;
+    await db.$transaction((tx) => markSessionResponseDelivered(tx, oneResp.id, now));
+    const later = new Date(now.getTime() + 3_600_000);
+    vi.setSystemTime(later);
+    await db.$transaction((tx) => markSessionResponseDelivered(tx, twoResp.id, later));
+
+    const afterOne = new Date(now.getTime() + 86_400_001);
+    vi.setSystemTime(afterOne);
+
+    const oneAgenda = await readSessionAgenda(db, one, "tutee", afterOne);
+    const reqView = oneAgenda.requests.find((r) => r.id === id);
+    expect(reqView?.currentOffer?.canReject).toBe(false);
+
+    const originalCohort = await source();
+    await expect(
+      previewSessionLocation(db, one, {
+        mode: "alternative",
+        cohortId: originalCohort.id,
+        expectedVersion: originalCohort.version,
+        requestId: id,
+        requestVersion: original.request.version,
+        offerId: original.offer.id,
+        scope: "ALL",
+        kind: "RESCHEDULE",
+        ...time("2026-11-04"),
+      }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+
+    await expect(
+      respondSession(db, one, {
+        requestId: id,
+        offerId: original.offer.id,
+        expectedVersion: original.request.version,
+        clientKey: randomUUID(),
+        decision: "ACCEPT",
+      }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+
+    await expect(
+      respondSession(db, one, {
+        requestId: id,
+        offerId: original.offer.id,
+        expectedVersion: original.request.version,
+        clientKey: randomUUID(),
+        decision: "REJECT",
+        alternative: time("2026-11-04"),
+      }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+  });
+
+  it("aligns shared-account multi-profile actor selection across agenda, preview, counteroffer, and split while preserving explicit-only pauses", async () => {
+    // Move planning-two under account `one` so `one` owns both profiles on the group request.
+    await db.user.update({ where: { id: two.id }, data: { studentId: null } });
+    await db.studentProfileOwnership.create({
+      data: { tuteeId: "planning-two", userId: one.id },
+    });
+
+    const { id } = await propose("ALL", "RESCHEDULE", "2026-11-03");
+    // Step 1: planning-one uses its group rejection (authored counteroffer).
+    await respond(id, one, "REJECT", time("2026-11-04"));
+    // While planning-one is ACCEPTED (in rejectionKeys) and planning-two is PENDING (not in rejectionKeys),
+    // the shared account can BOTH counteroffer as planning-two AND request split via planning-one.
+    const afterOneCounterAgenda = await readSessionAgenda(db, one, "tutee", now);
+    const afterOneView = afterOneCounterAgenda.requests.find((r) => r.id === id);
+    expect(afterOneView?.currentOffer).toMatchObject({
+      myResponse: { actorKey: "tutee:planning-two", state: "PENDING" },
+      canReject: true,
+      canRequestSplit: true,
+    });
+
+    // Step 2: Tutor counters back so BOTH planning-one (in rejectionKeys) and planning-two (unused rejection) are PENDING.
+    await respond(id, tutor, "REJECT", time("2026-11-05"));
+    const tutorCounter = await current(id);
+    const oneResp = tutorCounter.offer.responses.find(
+      (row) => row.actorKey === "tutee:planning-one",
+    )!;
+    const twoResp = tutorCounter.offer.responses.find(
+      (row) => row.actorKey === "tutee:planning-two",
+    )!;
+    await db.$transaction((tx) => markSessionResponseDelivered(tx, oneResp.id, now));
+    const later = new Date(now.getTime() + 3_600_000);
+    vi.setSystemTime(later);
+    await db.$transaction((tx) => markSessionResponseDelivered(tx, twoResp.id, later));
+
+    // Advance past planning-one's non-explicit deadline while planning-two is still open, before sweep.
+    const afterOne = new Date(now.getTime() + 86_400_001);
+    vi.setSystemTime(afterOne);
+
+    const sharedAgenda = await readSessionAgenda(db, one, "tutee", afterOne);
+    const sharedView = sharedAgenda.requests.find((r) => r.id === id);
+    expect(sharedView?.currentOffer).toMatchObject({
+      myResponse: { actorKey: "tutee:planning-two", state: "PENDING" },
+      canReject: true,
+      canRequestSplit: true,
+    });
+
+    // Alternative preview selects planning-two and succeeds (instead of failing on planning-one's used rejection).
+    const originalCohort = await source();
+    const altPreview = await previewSessionLocation(db, one, {
+      mode: "alternative",
+      cohortId: originalCohort.id,
+      expectedVersion: originalCohort.version,
+      requestId: id,
+      requestVersion: tutorCounter.request.version,
+      offerId: tutorCounter.offer.id,
+      scope: "ALL",
+      kind: "RESCHEDULE",
+      ...time("2026-11-06"),
+    });
+    expect(altPreview.online).toBe(false);
+
+    // Explicit-only pause on offer date (before saving/reconciling the main counteroffer)
+    // is verified on a separate request below so pause reconciliation does not clear oneResp's deadline.
+    // Counteroffer settles planning-one (TIMEOUT) and accepts planning-two's counter without response_autoaccepted mail.
+    await respondSession(db, one, {
+      requestId: id,
+      offerId: tutorCounter.offer.id,
+      expectedVersion: tutorCounter.request.version,
+      clientKey: randomUUID(),
+      decision: "REJECT",
+      alternative: time("2026-11-06"),
+    });
+    const afterTwoCounter = await read(id);
+    expect(afterTwoCounter.rejectionKeys).toEqual(
+      expect.arrayContaining(["tutee:planning-one", "tutee:planning-two"]),
+    );
+    const oldOffer = afterTwoCounter.offers.find(
+      (o) => o.id === tutorCounter.offer.id,
+    )!;
+    expect(oldOffer.responses.find((r) => r.id === oneResp.id)).toMatchObject({
+      state: "ACCEPTED",
+      acceptedBy: "TIMEOUT",
+    });
+    expect(
+      await db.sessionNotice.count({
+        where: { requestId: id, event: "response_autoaccepted" },
+      }),
+    ).toBe(0);
+
+    // Request split now succeeds for the shared account whose owned profile (planning-two) authored the counteroffer
+    // (state ACCEPTED) while planning-one is PENDING (and tutor is PENDING).
+    const beforeSplit = await current(id);
+    await expect(
+      requestSeparateSession(db, one, {
+        requestId: id,
+        expectedVersion: beforeSplit.request.version,
+        clientKey: randomUUID(),
+      }),
+    ).resolves.toEqual({ id });
+    expect((await read(id)).status).toBe("SPLIT_REQUESTED");
+
+    // Verify explicit-only pause AND cutoff precedence on a fresh group offer for the shared account.
+    vi.setSystemTime(now);
+    const extraReq = await propose("ALL", "EXTRA", "2026-11-05");
+    await respond(extraReq.id, one, "REJECT", time("2026-11-06"));
+    await respond(extraReq.id, tutor, "REJECT", time("2026-11-07"));
+    const extraOffer = await current(extraReq.id);
+    const extraOneResp = extraOffer.offer.responses.find(
+      (row) => row.actorKey === "tutee:planning-one",
+    )!;
+    const extraTwoResp = extraOffer.offer.responses.find(
+      (row) => row.actorKey === "tutee:planning-two",
+    )!;
+    await db.$transaction((tx) => markSessionResponseDelivered(tx, extraOneResp.id, now));
+    await db.$transaction((tx) =>
+      markSessionResponseDelivered(tx, extraTwoResp.id, later),
+    );
+    // Insert a pause row directly (without reconciling deadlines yet) to test read-only explicit-only preservation.
+    const pause = await db.programCalendarDay.create({
+      data: {
+        date: "2026-11-07",
+        endDate: "2026-11-07",
+        reason: "Exam pause",
+        schedulingEffect: "PAUSE_REGULAR",
+        active: true,
+      },
+    });
+    vi.setSystemTime(afterOne);
+    const pausedAgenda = await readSessionAgenda(db, one, "tutee", afterOne);
+    expect(
+      pausedAgenda.requests.find((r) => r.id === extraReq.id)?.currentOffer,
+    ).toMatchObject({
+      requiresExplicitAcceptance: true,
+      myResponse: { actorKey: "tutee:planning-one", state: "PENDING" },
+      canReject: false,
+      canRequestSplit: true,
+    });
+    await db.programCalendarDay.delete({ where: { date: pause.date } });
+
+    // Once ALL remaining PENDING responses are due-timeout (before cutoff, unswept),
+    // readSessionAgenda hides canRequestSplit because settlement will auto-confirm the offer.
+    const allTimedOut = new Date(later.getTime() + 86_400_001);
+    vi.setSystemTime(allTimedOut);
+    const allTimedOutAgenda = await readSessionAgenda(
+      db,
+      one,
+      "tutee",
+      allTimedOut,
+    );
+    expect(
+      allTimedOutAgenda.requests.find((r) => r.id === extraReq.id)
+        ?.currentOffer,
+    ).toMatchObject({
+      canReject: false,
+      canRequestSplit: false,
+    });
+
+    // Once effectiveCutoffAt <= now (unswept), both canReject and canRequestSplit are false.
+    const pastCutoff = new Date(extraOffer.offer.cutoffAt.getTime() + 1_000);
+    vi.setSystemTime(pastCutoff);
+    const expiredAgenda = await readSessionAgenda(db, one, "tutee", pastCutoff);
+    expect(
+      expiredAgenda.requests.find((r) => r.id === extraReq.id)?.currentOffer,
+    ).toMatchObject({
+      canReject: false,
+      canRequestSplit: false,
+    });
+  });
+
+  it("emits deferred response_autoaccepted alongside response_accepted when an interactive ACCEPT leaves a 3-learner group still pending", async () => {
+    await db.tutee.create({
+      data: { id: "planning-three", englishName: "Synthetic Three", status: "ACTIVE" },
+    });
+    await db.user.create({
+      data: {
+        id: "planning-three-user",
+        email: "planning-three@example.test",
+        studentId: "planning-three",
+        tuteeMember: true,
+        emailVerifiedAt: now,
+      },
+    });
+    const tuteePolicy = await currentPolicy(db, "tutee-policy");
+    await db.policyAcceptance.create({
+      data: {
+        userId: "planning-three-user",
+        slug: "tutee-policy",
+        revision: tuteePolicy.revision,
+        snapshot: tuteePolicy.documents,
+        signature: "Synthetic Three",
+      },
+    });
+    const threePairing = await db.pairing.create({
+      data: {
+        subject: "Biology",
+        tutorId: tutor.tutorId,
+        termId: "planning-term",
+        dayOfWeek: 4,
+        startMin: 900,
+        endMin: 945,
+        scheduleConfirmed: true,
+        roomMode: "AUTO",
+        tutees: {
+          create: [
+            { tuteeId: "planning-one" },
+            { tuteeId: "planning-two" },
+            { tuteeId: "planning-three" },
+          ],
+        },
+      },
+    });
+    await ensureSessionPlanningWindow(db, now, { force: true });
+    const threeCohort = await db.sessionPlanCohort.findFirstOrThrow({
+      where: {
+        date: "2026-11-05",
+        plan: { assignments: { some: { pairingId: threePairing.id } } },
+      },
+    });
+    const req = await proposeSession(db, tutor, {
+      cohortId: threeCohort.id,
+      expectedVersion: threeCohort.version,
+      clientKey: randomUUID(),
+      scope: "ALL",
+      kind: "RESCHEDULE",
+      ...time("2026-11-06"),
+    });
+    const init = await current(req.id);
+    const r1 = init.offer.responses.find((r) => r.actorKey === "tutee:planning-one")!;
+    const r2 = init.offer.responses.find((r) => r.actorKey === "tutee:planning-two")!;
+    const r3 = init.offer.responses.find((r) => r.actorKey === "tutee:planning-three")!;
+    await db.$transaction((tx) => markSessionResponseDelivered(tx, r1.id, now));
+    const later = new Date(now.getTime() + 3_600_000);
+    vi.setSystemTime(later);
+    await db.$transaction((tx) => markSessionResponseDelivered(tx, r2.id, later));
+    await db.$transaction((tx) => markSessionResponseDelivered(tx, r3.id, later));
+
+    const afterOne = new Date(now.getTime() + 86_400_001);
+    vi.setSystemTime(afterOne);
+    await respondSession(db, two, {
+      requestId: req.id,
+      offerId: init.offer.id,
+      expectedVersion: init.request.version,
+      clientKey: randomUUID(),
+      decision: "ACCEPT",
+    });
+    const stillPending = await current(req.id);
+    expect(stillPending.request.status).toBe("PENDING");
+    expect(stillPending.offer.responses.find((r) => r.id === r1.id)).toMatchObject({
+      state: "ACCEPTED",
+      acceptedBy: "TIMEOUT",
+    });
+    expect(stillPending.offer.responses.find((r) => r.id === r2.id)).toMatchObject({
+      state: "ACCEPTED",
+      acceptedBy: "EXPLICIT",
+    });
+    expect(stillPending.offer.responses.find((r) => r.id === r3.id)).toMatchObject({
+      state: "PENDING",
+    });
+    const notices = await db.sessionNotice.findMany({
+      where: { requestId: req.id },
+      select: { event: true },
+    });
+    expect(notices.map((n) => n.event)).toContain("response_autoaccepted");
+    expect(notices.map((n) => n.event)).toContain("response_accepted");
+  });
+
+  it.each([
+    {
+      label: "paused ID lexically before scheduled ID (A < B)",
+      pausedId: "planning-a-paused",
+      scheduledId: "planning-b-scheduled",
+    },
+    {
+      label: "scheduled ID lexically before paused ID (B < A)",
+      pausedId: "planning-z-paused",
+      scheduledId: "planning-a-scheduled",
+    },
+  ])(
+    "binds shared-account suggestions to the exact authorized scheduled or paused learner ($label)",
+    async ({ pausedId, scheduledId }) => {
+      await db.tutee.createMany({
+        data: [
+          { id: pausedId, englishName: "Paused Learner", status: "ACTIVE" },
+          { id: scheduledId, englishName: "Scheduled Learner", status: "ACTIVE" },
+        ],
+      });
+      await db.studentProfileOwnership.createMany({
+        data: [
+          { tuteeId: pausedId, userId: one.id },
+          { tuteeId: scheduledId, userId: one.id },
+        ],
+      });
+      const mixedPairing = await db.pairing.create({
+        data: {
+          subject: "Physics",
+          tutorId: tutor.tutorId,
+          termId: "planning-term",
+          dayOfWeek: 3,
+          startMin: 900,
+          endMin: 945,
+          scheduleConfirmed: true,
+          roomMode: "AUTO",
+          tutees: {
+            create: [{ tuteeId: pausedId }, { tuteeId: scheduledId }],
+          },
+        },
+      });
+      await ensureSessionPlanningWindow(db, now, { force: true });
+      const mixedCohort = await db.sessionPlanCohort.findFirstOrThrow({
+        where: {
+          date: "2026-11-04",
+          plan: { assignments: { some: { pairingId: mixedPairing.id } } },
+        },
+      });
+      // Pause Nov 4 regular tutoring using fake clock (avoiding DB clock_timestamp() wall-clock drift),
+      // then retain scheduledId as SCHEDULED while pausedId stays paused.
+      await db.programCalendarDay.create({
+        data: {
+          date: "2026-11-04",
+          endDate: "2026-11-04",
+          reason: "Mixed pause day",
+          schedulingEffect: "PAUSE_REGULAR",
+          active: true,
+        },
+      });
+      await ensureSessionPlanningWindow(db, now, { force: true });
+      await db.sessionPlanParticipant.update({
+        where: {
+          planId_tuteeId: { planId: mixedCohort.planId, tuteeId: scheduledId },
+        },
+        data: { status: "SCHEDULED", tutoringPauseSuppressed: false },
+      });
+      await db.sessionPlanCohort.update({
+        where: { id: mixedCohort.id },
+        data: { status: "SCHEDULED", version: { increment: 1 } },
+      });
+      const latestCohort = await db.sessionPlanCohort.findUniqueOrThrow({
+        where: { id: mixedCohort.id },
+      });
+
+      const tuteeAgenda = await readSessionAgenda(db, one, "tutee", now);
+      const agendaCohort = tuteeAgenda.cohorts.find(
+        (c) => c.id === latestCohort.id,
+      );
+      expect(agendaCohort).toMatchObject({
+        tutoringPaused: false,
+        canArrangeException: true,
+        tutees: [{ id: scheduledId, name: "Scheduled Learner" }],
+        pausedTutees: [{ id: pausedId, name: "Paused Learner" }],
+      });
+
+      const tuteeCaller = createCaller({
+        db,
+        headers: new Headers(),
+        session: {
+          user: {
+            id: one.id,
+            email: "planning-one@example.test",
+            name: "Synthetic One",
+          },
+          role: "USER",
+          tutorId: null,
+          studentId: "planning-one",
+          tuteeMember: true,
+          historyAccessRevision: 0,
+          expires: new Date(now.getTime() + 3_600_000).toISOString(),
+        } as never,
+      });
+
+      // Normal suggestion (omitting tuteeId AND with explicit scheduledId) binds to scheduledId.
+      await expect(
+        previewSessionLocation(db, one, {
+          mode: "suggest",
+          cohortId: latestCohort.id,
+          expectedVersion: latestCohort.version,
+          scope: "ONE",
+          kind: "RESCHEDULE",
+          ...time("2026-11-05"),
+        }),
+      ).resolves.toMatchObject({ online: false });
+      const scheduledSuggestion = await tuteeCaller.sessionPlanning.suggest({
+        cohortId: latestCohort.id,
+        expectedVersion: latestCohort.version,
+        clientKey: randomUUID(),
+        ...time("2026-11-05"),
+      });
+      const persistedScheduled =
+        await db.sessionPlanningSuggestion.findUniqueOrThrow({
+          where: { id: scheduledSuggestion.id },
+        });
+      expect(persistedScheduled.tuteeId).toBe(scheduledId);
+
+      // Paused-only suggestion through tRPC schema preserves pausedOnly and binds to pausedId.
+      await expect(
+        previewSessionLocation(db, one, {
+          mode: "suggest",
+          cohortId: latestCohort.id,
+          expectedVersion: latestCohort.version,
+          scope: "ONE",
+          kind: "RESCHEDULE",
+          pausedOnly: true,
+          tuteeId: pausedId,
+          ...time("2026-11-06"),
+        }),
+      ).resolves.toMatchObject({ online: false });
+      const pausedSuggestion = await tuteeCaller.sessionPlanning.suggest({
+        cohortId: latestCohort.id,
+        expectedVersion: latestCohort.version,
+        clientKey: randomUUID(),
+        pausedOnly: true,
+        tuteeId: pausedId,
+        ...time("2026-11-06"),
+      });
+      const persistedPaused =
+        await db.sessionPlanningSuggestion.findUniqueOrThrow({
+          where: { id: pausedSuggestion.id },
+        });
+      expect(persistedPaused.tuteeId).toBe(pausedId);
+
+      // Mismatched roster flag + learner fails CONFLICT; foreign learner fails FORBIDDEN.
+      await expect(
+        tuteeCaller.sessionPlanning.suggest({
+          cohortId: latestCohort.id,
+          expectedVersion: latestCohort.version,
+          clientKey: randomUUID(),
+          pausedOnly: false,
+          tuteeId: pausedId,
+          ...time("2026-11-06"),
+        }),
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+      await expect(
+        tuteeCaller.sessionPlanning.suggest({
+          cohortId: latestCohort.id,
+          expectedVersion: latestCohort.version,
+          clientKey: randomUUID(),
+          pausedOnly: true,
+          tuteeId: scheduledId,
+          ...time("2026-11-06"),
+        }),
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+      await expect(
+        tuteeCaller.sessionPlanning.suggest({
+          cohortId: latestCohort.id,
+          expectedVersion: latestCohort.version,
+          clientKey: randomUUID(),
+          tuteeId: "planning-two",
+          ...time("2026-11-06"),
+        }),
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    },
+  );
 });

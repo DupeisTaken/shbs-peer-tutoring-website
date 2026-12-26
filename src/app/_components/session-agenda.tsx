@@ -506,6 +506,14 @@ export function SessionAgenda({
     try {
       const result = await agenda.refetch({ throwOnError: true });
       if (!result.data || !editor) return;
+      if (
+        (editor.mode === "propose" || editor.mode === "cancel") &&
+        !result.data.canTutorWrite
+      ) {
+        setEditor(null);
+        clearError();
+        return;
+      }
       if (editor.sourcePairingId) {
         const latestSource = (result.data.extraPairingSources ?? []).find(
           (item) =>
@@ -546,6 +554,62 @@ export function SessionAgenda({
         return;
       }
       if ((editor.request && !request) || !cohort) {
+        setEditor(null);
+        clearError();
+        return;
+      }
+      if (
+        editor.mode === "alternative" &&
+        (request?.status !== "PENDING" ||
+          !request.currentOffer?.canReject ||
+          request.kind === "CANCEL" ||
+          (request.scope === "ONE" && request.stage >= 3) ||
+          cohort.unavailable)
+      ) {
+        setEditor(null);
+        clearError();
+        return;
+      }
+      if (
+        editor.mode === "propose" &&
+        editor.kind === "EXTRA" &&
+        (result.data.extraSessionWindow?.allowed === false ||
+          (!!result.data.extraSessionWindow?.endDate &&
+            cohort.date > result.data.extraSessionWindow.endDate))
+      ) {
+        setEditor(null);
+        clearError();
+        return;
+      }
+      if (
+        editor.pausedOnly &&
+        (cohort.unavailable ||
+          !cohort.canArrangeException ||
+          !cohort.pausedTutees?.length)
+      ) {
+        // The tutoring pause was lifted or the exception audience disappeared.
+        // Close the stale paused modal instead of reloading an empty roster.
+        setEditor(null);
+        clearError();
+        return;
+      }
+      if (
+        !editor.pausedOnly &&
+        editor.mode !== "alternative" &&
+        (cohort.unavailable ||
+          cohort.status !== "SCHEDULED" ||
+          !cohort.tutees.length ||
+          new Date(cohort.startsAt).getTime() <= Date.now() ||
+          (editor.mode === "cancel" &&
+            (cohort.kind !== "EXTRA" ||
+              result.data.requests.some(
+                (item) =>
+                  item.cohortId === cohort.id &&
+                  item.kind !== "EXTRA" &&
+                  (item.status === "PENDING" ||
+                    item.status === "SPLIT_REQUESTED"),
+              ))))
+      ) {
         setEditor(null);
         clearError();
         return;
@@ -2461,7 +2525,10 @@ export function SessionAgenda({
                   ...(editor.pausedOnly ? { pausedOnly: true } : {}),
                 };
                 if (editor.mode === "suggest")
-                  return suggest.mutateAsync(common);
+                  return suggest.mutateAsync({
+                    ...common,
+                    ...(value.tuteeId ? { tuteeId: value.tuteeId } : {}),
+                  });
                 if (
                   editor.mode === "alternative" &&
                   editor.request?.currentOffer
@@ -3356,7 +3423,9 @@ function SessionPlanningEditor({
       ? editor.request.scope === "ONE"
         ? "ONE"
         : "ALL"
-      : editor.suggestion || editor.cohort.tutees.length === 1
+      : editor.mode === "suggest" ||
+          editor.suggestion ||
+          editor.cohort.tutees.length === 1
         ? "ONE"
         : "ALL",
     tuteeId:
@@ -3504,7 +3573,9 @@ function SessionPlanningEditor({
     resetValidation: resetProposalValidation,
   } = useFormValidation<HTMLFormElement>();
   const learnerInvalid =
-    (editor.mode === "propose" || editor.mode === "cancel") &&
+    (editor.mode === "propose" ||
+      editor.mode === "cancel" ||
+      editor.mode === "suggest") &&
     editor.cohort.tutees.length > 1 &&
     value.scope === "ONE" &&
     !value.tuteeId;
@@ -3739,14 +3810,16 @@ function SessionPlanningEditor({
           }}
           className="space-y-4"
         >
-          {(editor.mode === "propose" || editor.mode === "cancel") && (
+          {(editor.mode === "propose" ||
+            editor.mode === "cancel" ||
+            (editor.mode === "suggest" && editor.cohort.tutees.length > 1)) && (
             <fieldset
               disabled={working || previewing || !!editor.suggestion}
               className="space-y-2"
               aria-describedby={scopeHelpId}
             >
               <legend className="label">{t("scope")}</legend>
-              {editor.cohort.tutees.length > 1 && (
+              {editor.mode !== "suggest" && editor.cohort.tutees.length > 1 && (
                 <label className="flex min-h-11 items-center gap-2">
                   <input
                     type="checkbox"
