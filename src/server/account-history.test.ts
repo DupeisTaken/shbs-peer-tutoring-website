@@ -6,7 +6,11 @@ import {
   accountHistoryReaderIdsBatch,
   accountRetirementFamilyIds,
 } from "./account-history";
-import { accountPolicyIds, findAccountPolicy } from "./policy-acceptance";
+import {
+  accountPolicyIds,
+  findAccountPolicy,
+  hasAccountPolicy,
+} from "./policy-acceptance";
 import { eligiblePatrolCredit, lockPatrolCreditOwner } from "./crew/patrol-credit";
 import type { TransactionDb } from "./transactions";
 
@@ -252,7 +256,16 @@ it("separates displayed corrected signatures from current consent eligibility", 
   expect(await accountPolicyIds(tx, "C")).toEqual(["C"]);
   expect(await accountPolicyIds(tx, "D")).toEqual(["D", "A"]);
   await findAccountPolicy(tx, "C", "tutee-policy", "reviewed-revision");
-  expect(policy).toHaveBeenLastCalledWith({ where: { userId: { in: ["C"] }, slug: "tutee-policy", revision: "reviewed-revision" }, orderBy: { acceptedAt: "desc" } });
+  expect(policy).toHaveBeenLastCalledWith({
+    where: { userId: { in: ["C"] }, slug: "tutee-policy", revision: "reviewed-revision" },
+    orderBy: { acceptedAt: "desc" },
+  });
+  await hasAccountPolicy(tx, "C", "tutee-policy", "reviewed-revision");
+  expect(policy).toHaveBeenLastCalledWith({
+    where: { userId: { in: ["C"] }, slug: "tutee-policy", revision: "reviewed-revision" },
+    orderBy: { acceptedAt: "desc" },
+    select: { id: true, slug: true, revision: true, acceptedAt: true },
+  });
   assign("B", null, "QUARANTINED");
   expect(await accountPolicyIds(tx, "D")).toEqual(["D", "A"]);
 });

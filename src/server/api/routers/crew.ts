@@ -23,7 +23,7 @@ import {
   getActivePeriodOrNull,
   getActiveSemesterPatrolScope,
 } from "~/server/period";
-import { syncSessionFlag } from "~/server/crew/flags";
+import { syncSessionFlag, syncSessionFlags } from "~/server/crew/flags";
 import { assertObservedTimes } from "~/server/crew/observation-time";
 import {
   assertLiveCrewPatrolEligibility,
@@ -266,7 +266,14 @@ export const crewRouter = createTRPCRouter({
           orderBy: { id: "asc" },
           select: { id: true },
         });
-        for (const s of sessions) await syncSessionFlag(tx, s.id);
+        if (sessions.length === 1) {
+          await syncSessionFlag(tx, sessions[0]!.id);
+        } else if (sessions.length > 1) {
+          await syncSessionFlags(
+            tx,
+            sessions.map((s) => s.id),
+          );
+        }
 
         return { ok: true, id: patrol.id, hours };
       }),

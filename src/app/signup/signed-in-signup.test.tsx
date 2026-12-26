@@ -109,6 +109,11 @@ vi.mock("../register/invitation-receipt", () => ({
 
 vi.mock("~/trpc/react", async () => ({
   api: {
+    useUtils: () => ({
+      tutee: {
+        signupOptions: { setData: vi.fn() },
+      },
+    }),
     program: {
       ...(
         await import("~/test/name-field-policy-fixtures")
@@ -125,6 +130,30 @@ vi.mock("~/trpc/react", async () => ({
       },
     },
     tutee: {
+      signupBootstrap: {
+        useQuery: (...args: unknown[]) => {
+          const opt = mocks.tuteeOptions(...args) as Record<string, unknown>;
+          const pol = mocks.tuteePolicy(...args) as Record<string, unknown>;
+          return {
+            ...opt,
+            isError: Boolean(opt.isError) || Boolean(pol?.isError),
+            isFetching: Boolean(opt.isFetching) || Boolean(pol?.isFetching),
+            isLoading: Boolean(opt.isLoading) || Boolean(pol?.isLoading),
+            data: opt.data
+              ? {
+                  ...(opt.data as Record<string, unknown>),
+                  policy: pol?.data,
+                  captcha: {
+                    enabled: false,
+                    version: 0,
+                    ready: true,
+                    config: null,
+                  },
+                }
+              : undefined,
+          };
+        },
+      },
       signupOptions: { useQuery: mocks.tuteeOptions },
       surveyPolicy: { useQuery: mocks.tuteePolicy },
       submitSurvey: {

@@ -8,7 +8,7 @@ import { parseProposal } from "~/server/approvals";
 type ProcedureKind = "query" | "mutation";
 type ProcedureEntry = readonly [path: string, kind: ProcedureKind];
 
-const EXPECTED_PROCEDURE_COUNT = 541;
+const EXPECTED_PROCEDURE_COUNT = 545;
 
 /**
  * Exact baseline of every public/protected/admin procedure exposed by `appRouter`,
@@ -51,6 +51,7 @@ const EXPECTED_PROCEDURES: readonly ProcedureEntry[] = [
   ["admin.accountDetails", "query"],
   ["admin.accountProfile", "query"],
   ["admin.accounts", "query"],
+  ["admin.activityFeed", "query"],
   ["admin.activitySummary", "query"],
   ["admin.adjustments", "query"],
   ["admin.announcementCandidates", "query"],
@@ -94,6 +95,7 @@ const EXPECTED_PROCEDURES: readonly ProcedureEntry[] = [
   ["admin.crewRoster", "query"],
   ["admin.crewSummary", "query"],
   ["admin.currentPeriod", "query"],
+  ["admin.dashboardSummary", "query"],
   ["admin.decideAppeal", "mutation"],
   ["admin.decideCrewApplication", "mutation"],
   ["admin.decideCrewRequest", "mutation"],
@@ -128,6 +130,7 @@ const EXPECTED_PROCEDURES: readonly ProcedureEntry[] = [
   ["admin.periodSummary", "query"],
   ["admin.periods", "query"],
   ["admin.policies", "query"],
+  ["admin.policyArchiveBody", "query"],
   ["admin.policyArchives", "query"],
   ["admin.previewDeleteUser", "query"],
   ["admin.recordMeetingAttendance", "mutation"],
@@ -483,6 +486,7 @@ const EXPECTED_PROCEDURES: readonly ProcedureEntry[] = [
   ["tutee.requestSignup", "mutation"],
   ["tutee.resendSurvey", "mutation"],
   ["tutee.signedInSignupReceipt", "mutation"],
+  ["tutee.signupBootstrap", "query"],
   ["tutee.signupOptions", "query"],
   ["tutee.signupReceipt", "mutation"],
   ["tutee.submitSignedInSurvey", "mutation"],

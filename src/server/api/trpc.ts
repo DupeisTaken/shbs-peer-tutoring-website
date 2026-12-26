@@ -22,6 +22,7 @@ import {
   runAuditedMutation,
 } from "~/server/audit/evidence";
 import { auth } from "~/server/auth";
+import { runWithRequestUserCapture } from "~/server/auth/request-user";
 import { db } from "~/server/db";
 import {
   approvalScope,
@@ -32,7 +33,6 @@ import {
 } from "~/server/db-scope";
 import { assertHistoryAccessGeneration } from "~/server/history-access-generation";
 import { projectManagementRead } from "~/server/management-read-models";
-import { accountPolicyIds } from "~/server/policy-acceptance";
 import { getFeatures } from "~/server/program/features";
 import {
   isSerializationOrSnapshotConflict,
@@ -53,7 +53,9 @@ import {
 import { timingMiddleware } from "./middleware/timing";
 import {
   attachRequestAccountCache,
+  clearRequestAccountCache,
   readActiveTutorStatus,
+  readDualRoleTuteePolicyAccepted,
   readProtectedAccount,
 } from "./request-cache";
 
@@ -72,13 +74,23 @@ export { formatTRPCErrorShape, validationSummary } from "./error-formatter";
  * @see https://trpc.io/docs/server/context
  */
 export const createTRPCContext = async (opts: { headers: Headers }) => {
-  const session = await auth();
+  const { result: session, getVerifiedUser } = await runWithRequestUserCapture(
+    () => auth(),
+  );
+  const verified =
+    session?.user.id && !databaseScope.getStore()
+      ? getVerifiedUser(session.user.id)
+      : undefined;
   const context = {
     db,
     session,
     ...opts,
   };
-  return attachRequestAccountCache(context, db);
+  return attachRequestAccountCache(
+    context,
+    db,
+    verified?.id === session?.user.id ? verified : undefined,
+  );
 };
 
 /**
@@ -130,7 +142,17 @@ const timed = t.middleware(({ next, path, type }) =>
  * guarantee that a user querying is authorized, but you can still access user session data if they
  * are logged in.
  */
-export const publicProcedure = t.procedure.use(timed);
+const mutationCacheReset = t.middleware(({ ctx, next, type }) => {
+  // Every mutation — including public mutations such as invitation redemption —
+  // must clear any request-scoped account/tutor/policy cache so subsequent
+  // queries on the same caller never observe stale pre-mutation state.
+  if (type === "mutation") {
+    clearRequestAccountCache(ctx);
+  }
+  return next();
+});
+
+export const publicProcedure = t.procedure.use(timed).use(mutationCacheReset);
 
 export type ProcedurePolicyTier =
   | "public"
@@ -373,13 +395,11 @@ const protectedAuthMiddleware = tagPolicyMiddleware(
       if (
         account.tutorId &&
         !access.departed &&
-        !(await ctx.db.policyAcceptance.findFirst({
-          where: {
-            userId: { in: await accountPolicyIds(ctx.db, ctx.session.user.id) },
-            slug: "tutee-policy",
-          },
-          select: { id: true },
-        }))
+        !(await readDualRoleTuteePolicyAccepted(
+          ctx,
+          type,
+          ctx.session.user.id,
+        ))
       ) {
         throw new TRPCError({
           code: "PRECONDITION_FAILED",

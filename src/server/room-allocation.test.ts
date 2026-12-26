@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { rankRoomCandidates } from "~/lib/room-allocation";
 import {
   allocateRoom,
+  allocateSlotCohort,
   assertRoomVersion,
   notifyRoomShortage,
 } from "./room-allocation";
@@ -160,6 +161,12 @@ function fixture(
       findMany: vi.fn().mockResolvedValue(bookings),
       findFirst: vi.fn().mockResolvedValue(null),
       findUnique: vi.fn().mockResolvedValue(null),
+      update: vi.fn().mockResolvedValue(null),
+      updateMany: vi.fn(
+        async (arg?: { where?: { id?: { in?: string[] } } }) => ({
+          count: arg?.where?.id?.in?.length ?? 1,
+        }),
+      ),
     },
     roomUnavailability: {
       findMany: vi
@@ -556,6 +563,79 @@ describe("automatic room ranking", () => {
     ).rejects.toMatchObject({
       code: "CONFLICT",
       message: "That room is unavailable during the selected time.",
+    });
+  });
+
+  it("allocateSlotCohort preserves pairing id and never excludes an unrelated booking whose id collides with slot.id", async () => {
+    const collidingId = "shared-slot-and-pairing-id";
+    const linkedPairing = {
+      id: "cohort-pairing",
+      termId: "term",
+      tutorId: "tutor-cohort",
+      timeSlotId: collidingId,
+      groupId: null,
+      group: null,
+      dayOfWeek: 1,
+      startMin: 600,
+      endMin: 660,
+      scheduleConfirmed: true,
+      scheduleEffectiveFrom: null,
+      roomId: null,
+      roomMode: "AUTO" as const,
+      roomNeedsAssignment: false,
+      roomShortageKey: null,
+      roomVersion: 1,
+      term: { active: true },
+      tutees: [{ tuteeId: "tutee-cohort", tutee: { status: "ACTIVE" } }],
+    };
+    const unrelatedCollidingBooking = {
+      id: collidingId,
+      termId: "term",
+      groupId: null,
+      roomId: "a",
+      tutorId: "tutor-other",
+      dayOfWeek: 1,
+      startMin: 600,
+      endMin: 660,
+      tutees: [{ tuteeId: "tutee-other" }],
+    };
+
+    const { db, raw } = fixture([unrelatedCollidingBooking]);
+    const updates: Array<{ where: { id: string }; data: { roomId?: string | null } }> = [];
+    raw.pairing.findMany = vi.fn(async (arg?: { where?: { timeSlotId?: string; roomId?: unknown } }) => {
+      if (arg?.where?.timeSlotId === collidingId) return [linkedPairing];
+      if (arg?.where?.roomId && typeof arg.where.roomId === "object") {
+        return [unrelatedCollidingBooking];
+      }
+      return [];
+    });
+    raw.pairing.findFirst = vi.fn(async (arg?: { where?: { roomId?: string; id?: { not?: string; notIn?: string[] } } }) => {
+      const excluded = new Set<string>([
+        ...(arg?.where?.id?.not ? [arg.where.id.not] : []),
+        ...(arg?.where?.id?.notIn ?? []),
+      ]);
+      if (arg?.where?.roomId === "a" && !excluded.has(unrelatedCollidingBooking.id)) {
+        return { id: unrelatedCollidingBooking.id };
+      }
+      return null;
+    });
+    raw.pairing.update = vi.fn(async (arg: { where: { id: string }; data: { roomId?: string | null } }) => {
+      updates.push(arg);
+      return arg;
+    });
+
+    await allocateSlotCohort(db, {
+      id: collidingId,
+      dayOfWeek: 1,
+      startMin: 600,
+      endMin: 660,
+    });
+
+    // Room "a" is occupied by unrelated booking with id === slot.id; cohort pairing MUST land in "b"!
+    expect(updates).toHaveLength(1);
+    expect(updates[0]).toMatchObject({
+      where: { id: "cohort-pairing" },
+      data: { roomId: "b" },
     });
   });
 });

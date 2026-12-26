@@ -28,42 +28,32 @@ export async function generateMetadata() {
 }
 
 export default async function AdminHome() {
-  const programFormat = await getFormatter();
-  const t = await getTranslations();
-  const [
-    pairings,
-    summary,
-    tutees,
-    pendingSignup,
-    sessions,
-    crew,
-    features,
-    needsAttention,
-    emailQuota,
-  ] = await Promise.all([
-    api.admin.pairings(),
-    api.admin.periodSummary(),
-    api.admin.tutees(),
-    api.admin.pendingSignupCount(),
-    api.admin.sessions(),
-    api.admin.crewSummary(),
+  const [programFormat, t, features] = await Promise.all([
+    getFormatter(),
+    getTranslations(),
     getFeatures(db),
-    renderDashboardNeedsAttention(),
-    renderEmailQuotaCard("h2", { hideWhenBalanceExhausted: true }),
   ]);
+  const [dashboard, summary, crew, needsAttention, emailQuota] =
+    await Promise.all([
+      api.admin.dashboardSummary(),
+      api.admin.periodSummary(),
+      features.CREW ? api.admin.crewSummary() : Promise.resolve(null),
+      renderDashboardNeedsAttention(),
+      renderEmailQuotaCard("h2", { hideWhenBalanceExhausted: true }),
+    ]);
 
   const sh = features.SERVICE_HOURS;
   const activeTutors = summary.rows.filter((r) => r.active).length;
-  const pendingTutees = pendingSignup.count;
-  const activeTutees = tutees.filter((x) => x.status === "ACTIVE").length;
-  const inactiveTutees = tutees.filter((x) => x.status === "INACTIVE").length;
-  const recent = sessions.slice(0, 8);
+  const pendingTutees = dashboard.pendingTutees;
+  const activeTutees = dashboard.activeTutees;
+  const inactiveTutees = dashboard.inactiveTutees;
+  const recent = dashboard.recentSessions;
 
   // Hero adapts to whether service hours are tracked: hours (the program's headline output) when
   // on, else active pairings (the core unit). The bar list shows who contributed, accordingly.
   const heroFigure = sh
     ? formatMonthlyHours(summary.totals.total)
-    : String(pairings.length);
+    : String(dashboard.pairingsCount);
   const heroUnit = sh
     ? t("admin.dashboard.hours.unit")
     : t("admin.dashboard.stats.pairings");
@@ -158,7 +148,7 @@ export default async function AdminHome() {
         <div className="grid min-w-0 grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4 md:col-span-2 xl:col-span-1 xl:grid-cols-2">
           <Kpi
             label={t("admin.dashboard.stats.pairings")}
-            value={pairings.length}
+            value={dashboard.pairingsCount}
             href="/admin/pairings"
           />
           <Kpi
@@ -246,7 +236,7 @@ export default async function AdminHome() {
         </section>
       </div>
 
-      {features.CREW && (
+      {features.CREW && crew && (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4">
           <Kpi
             label={t("admin.dashboard.stats.crewPatrols")}

@@ -1,4 +1,7 @@
+import { cache } from "react";
 import type { NavQueueCounts } from "~/lib/admin-nav-counts";
+import { db as rootDb } from "~/server/db";
+import { databaseScope } from "~/server/db-scope";
 import { requestEmailStatus } from "~/lib/request-email-status";
 import { bySignupPriority } from "~/lib/signup-request-groups";
 import { activeDroppedSubjectIds } from "~/lib/subject-drop";
@@ -43,7 +46,24 @@ export type PendingSignupIntakeRow = {
  * Uses a lightweight active-term projection + batched execution resolution instead of
  * loading full request-board availability/appeal/tutor joins.
  */
+const getCachedRootPendingSignupSummary = cache((includeIntakeRows: boolean) =>
+  computePendingSignupSummary(rootDb, { includeIntakeRows }),
+);
+
 export async function getPendingSignupSummary(
+  db: DomainDb,
+  options?: { includeIntakeRows?: boolean },
+) {
+  // Deduplicate repeated pending-signup reads across dashboard SSR widgets
+  // (e.g. dashboardSummary + renderDashboardNeedsAttention) within a single
+  // React render while bypassing React.cache for transactions and test doubles.
+  if (db === rootDb && !databaseScope.getStore()) {
+    return getCachedRootPendingSignupSummary(Boolean(options?.includeIntakeRows));
+  }
+  return computePendingSignupSummary(db, options);
+}
+
+async function computePendingSignupSummary(
   db: DomainDb,
   options?: { includeIntakeRows?: boolean },
 ) {

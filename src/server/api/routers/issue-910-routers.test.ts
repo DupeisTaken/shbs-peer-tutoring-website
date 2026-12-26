@@ -8,6 +8,8 @@ import type * as RequestReviewModule from "~/server/request-review";
 
 const mocks = vi.hoisted(() => ({
   syncSessionFlag: vi.fn<(_tx: unknown, sessionId: string) => Promise<void>>(),
+  syncSessionFlags:
+    vi.fn<(_tx: unknown, sessionIds: readonly string[]) => Promise<void>>(),
   assertFeatureEnabled: vi.fn(),
   lockApplicationReview: vi.fn(),
   lockPatrolCreditOwner: vi.fn(),
@@ -21,6 +23,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("~/server/auth", () => ({ auth: async () => null }));
 vi.mock("~/server/crew/flags", () => ({
   syncSessionFlag: mocks.syncSessionFlag,
+  syncSessionFlags: mocks.syncSessionFlags,
 }));
 vi.mock("~/server/program/features", async (importOriginal) => {
   const actual = await importOriginal<typeof FeaturesModule>();
@@ -178,7 +181,8 @@ describe("Issue #910 crew & tutor router integrity fixes", () => {
     expect(
       queryArg.where.date.lt.getTime() - queryArg.where.date.gte.getTime(),
     ).toBe(24 * 60 * 60 * 1000);
-    expect(mocks.syncSessionFlag.mock.calls.map((c) => c[1])).toEqual([
+    expect(mocks.syncSessionFlags).toHaveBeenCalledTimes(1);
+    expect(mocks.syncSessionFlags.mock.calls[0]?.[1]).toEqual([
       "session-a",
       "session-b",
     ]);

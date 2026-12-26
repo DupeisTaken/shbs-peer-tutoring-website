@@ -78,7 +78,7 @@ export function setWorkloadPreference(
   });
 }
 
-/** The signed-in tutor's *current* pairings (active program period), with tutees/room/term. */
+/** The signed-in tutor's *current* pairings (active program period), with narrow projections. */
 export async function myPairings(db: DomainDb, tutorId: string) {
   const superseded = await supersededPairingIds(db);
   return db.pairing.findMany({
@@ -89,15 +89,40 @@ export async function myPairings(db: DomainDb, tutorId: string) {
       ...activePairingRosterWhere(superseded),
     },
     orderBy: [{ dayOfWeek: "asc" }, { startMin: "asc" }],
-    include: {
-      room: true,
-      term: true,
-      timeSlot: true,
+    select: {
+      id: true,
+      tutorId: true,
+      termId: true,
+      roomId: true,
+      timeSlotId: true,
+      groupId: true,
+      subject: true,
+      dayOfWeek: true,
+      startMin: true,
+      endMin: true,
+      scheduleConfirmed: true,
+      scheduleEffectiveFrom: true,
+      roomMode: true,
+      roomNeedsAssignment: true,
+      roomVersion: true,
+      room: { select: { id: true, name: true } },
+      term: { select: { id: true, name: true } },
+      timeSlot: {
+        select: {
+          id: true,
+          label: true,
+          dayOfWeek: true,
+          startMin: true,
+          endMin: true,
+        },
+      },
       group: { select: { primaryPairingId: true } },
       // Removed (INACTIVE) tutees drop off the roster immediately — only show current ones.
       tutees: {
         where: { tutee: { status: { not: "INACTIVE" } } },
-        include: {
+        select: {
+          pairingId: true,
+          tuteeId: true,
           tutee: {
             select: {
               id: true,

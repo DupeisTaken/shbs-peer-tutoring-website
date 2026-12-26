@@ -223,12 +223,30 @@ export async function getTuteeStats(db: DomainDb) {
   return result;
 }
 
-export async function listTutees(db: DomainDb, maskManagementData: boolean) {
+export async function listTutees(
+  db: DomainDb,
+  maskManagementData: boolean,
+  scope: "current" | "all" = "all",
+) {
   const isViewer = maskManagementData;
   const active = await getActivePeriodOrNull(db);
   const periodKey = active ? `${active.schoolYear} ${active.quarter}` : null;
   const [tutees, removed, signupBundle] = await Promise.all([
     db.tutee.findMany({
+      where:
+        scope === "current"
+          ? {
+              status: { not: "INACTIVE" },
+              ...(active
+                ? {
+                    OR: [
+                      { intakeTermId: null },
+                      { intakeTermId: active.termId },
+                    ],
+                  }
+                : { intakeTermId: null }),
+            }
+          : undefined,
       orderBy: [{ status: "asc" }, { englishName: "asc" }],
       include: {
         user: {
@@ -299,46 +317,75 @@ export async function listTutees(db: DomainDb, maskManagementData: boolean) {
     removed.map((r) => norm(r.tutee.phone)).filter(Boolean),
   );
 
-  // Resolve enrollment periods in one query; historical grades must never borrow today's year.
-  const [retainedOwners, enrollmentTerms, correctedAcademics] =
-    await Promise.all([
-      historicalOwners(
-        db,
-        tutees.map((row) => row.id),
-      ),
-      db.term.findMany({
-        where: {
-          id: {
-            in: [
-              ...new Set(
-                tutees.flatMap((row) =>
-                  row.intakeTermId ? [row.intakeTermId] : [],
-                ),
-              ),
-            ],
+  const tuteeIds = tutees.map((row) => row.id);
+  const intakeTermIds = [
+    ...new Set(
+      tutees.flatMap((row) => (row.intakeTermId ? [row.intakeTermId] : [])),
+    ),
+  ];
+
+  // Resolve enrollment periods, history owners, academics, invalidities, and
+  // legacy declines in parallel (collapsing Wave 2 + Wave 3 into one wave).
+  const [
+    retainedOwners,
+    enrollmentTerms,
+    correctedAcademics,
+    invalidities,
+    declines,
+  ] = await Promise.all([
+    tuteeIds.length
+      ? historicalOwners(db, tuteeIds)
+      : Promise.resolve(
+          new Map<
+            string,
+            Awaited<ReturnType<typeof historicalOwners>> extends Map<
+              string,
+              infer V
+            >
+              ? V
+              : never
+          >(),
+        ),
+    intakeTermIds.length
+      ? db.term.findMany({
+          where: { id: { in: intakeTermIds } },
+          select: { id: true, schoolYear: true, quarter: true },
+        })
+      : Promise.resolve([]),
+    tuteeIds.length
+      ? db.historicalAcademicRecord.findMany({
+          where: {
+            id: {
+              in: tuteeIds.map((id) => legacyAcademicRecordId("TUTEE", id)),
+            },
           },
-        },
-        select: { id: true, schoolYear: true, quarter: true },
-      }),
-      db.historicalAcademicRecord.findMany({
-        where: {
-          id: {
-            in: tutees.map((row) => legacyAcademicRecordId("TUTEE", row.id)),
+          select: {
+            tuteeId: true,
+            rawGrade: true,
+            schoolYear: true,
+            academicallyGraduated: true,
+            corrections: {
+              orderBy: { revision: "desc" },
+              take: 1,
+              select: { rawGrade: true, schoolYear: true },
+            },
           },
-        },
-        select: {
-          tuteeId: true,
-          rawGrade: true,
-          schoolYear: true,
-          academicallyGraduated: true,
-          corrections: {
-            orderBy: { revision: "desc" },
-            take: 1,
-            select: { rawGrade: true, schoolYear: true },
-          },
-        },
-      }),
-    ]);
+        })
+      : Promise.resolve([]),
+    // Legacy public signup review is not part of participant-facing roster scalars.
+    tuteeIds.length
+      ? db.tuteeRequestInvalidity.findMany({
+          where: { tuteeId: { in: tuteeIds } },
+        })
+      : Promise.resolve([]),
+    // Decision snapshots include private intake and ownership evidence. Observers
+    // receive no property or query for this management-only retained lifecycle.
+    isViewer || !tuteeIds.length
+      ? Promise.resolve([])
+      : db.legacySignupDecline.findMany({
+          where: { tuteeId: { in: tuteeIds } },
+        }),
+  ]);
   const correctionsByTutee = new Map(
     correctedAcademics.map((row) => [row.tuteeId, row.corrections[0] ?? null]),
   );
@@ -355,20 +402,9 @@ export async function listTutees(db: DomainDb, maskManagementData: boolean) {
   const periods = new Map(
     enrollmentTerms.map(({ id, ...period }) => [id, period]),
   );
-  // Legacy public signup review is not part of participant-facing roster scalars.
-  const invalidities = await db.tuteeRequestInvalidity.findMany({
-    where: { tuteeId: { in: tutees.map((row) => row.id) } },
-  });
   const invaliditiesByTutee = new Map(
     invalidities.map((row) => [row.tuteeId, row]),
   );
-  // Decision snapshots include private intake and ownership evidence. Observers
-  // receive no property or query for this management-only retained lifecycle.
-  const declines = isViewer
-    ? []
-    : await db.legacySignupDecline.findMany({
-        where: { tuteeId: { in: tutees.map((row) => row.id) } },
-      });
   const declinesByTutee = new Map(
     declines.map((row) => [row.tuteeId, legacySignupDeclineView(row)]),
   );
@@ -394,6 +430,28 @@ export async function listTutees(db: DomainDb, maskManagementData: boolean) {
   const pendingAppealIds = new Set(
     pendingAppeals.map((row) => row.notice.requestId),
   );
+  const projectAccount = (
+    acct: {
+      id: string;
+      name: string | null;
+      alternativeNames?: string | null;
+      profileVersion: number;
+      username: string | null;
+      email: string | null;
+      emailVerifiedAt: Date | null;
+    } | null,
+  ) =>
+    acct
+      ? {
+          id: acct.id,
+          name: acct.name,
+          alternativeNames: acct.alternativeNames ?? null,
+          profileVersion: acct.profileVersion,
+          username: acct.username,
+          email: acct.email,
+          emailVerifiedAt: acct.emailVerifiedAt,
+        }
+      : null;
   return tutees.map((t) => {
     // Flag a (still-pending) re-signup that matches a banned identity this quarter — by exact
     // name / email / phone — so an admin can vet it. Never auto-blocks; it just labels.
@@ -408,22 +466,25 @@ export async function listTutees(db: DomainDb, maskManagementData: boolean) {
     const bannedMatch =
       match && (match.name || match.email || match.phone) ? match : null;
     // Withhold staff free-text (notes) and the tutee's typed legal-name signature from VIEWER.
-    const owner = t.user ?? retainedOwners.get(t.id) ?? null;
+    const rawOwner = t.user ?? retainedOwners.get(t.id) ?? null;
     const historical = isHistoricalTutee(t, active?.termId ?? null);
     const historicalGrade = historical || correctionsByTutee.has(t.id);
     const enrollmentPeriod = t.intakeTermId
       ? (periods.get(t.intakeTermId) ?? null)
       : null;
     const academic = academicSummary(
-      owner?.academicProfile ??
+      rawOwner?.academicProfile ??
         legacyAcademic(t.gradeLevel, t.academicallyGraduated),
       active?.schoolYear,
     );
     const enrollmentCorrection = correctionsByTutee.get(t.id) ?? null;
     const enrollmentOriginal = originalsByTutee.get(t.id) ?? null;
+    const user = projectAccount(t.user);
+    const owner = projectAccount(rawOwner);
     return isViewer
       ? {
           ...t,
+          user,
           hasPendingInvalidityAppeal: false,
           ...requestInvalidity(
             invaliditiesByTutee.get(t.id) ?? emptyRequestInvalidity,
@@ -443,6 +504,7 @@ export async function listTutees(db: DomainDb, maskManagementData: boolean) {
         }
       : {
           ...t,
+          user,
           signupDecline: declinesByTutee.get(t.id) ?? null,
           hasPendingInvalidityAppeal: pendingAppealIds.has(t.id),
           ...requestInvalidity(

@@ -114,6 +114,11 @@ function useFeatureMutation(
 }
 vi.mock("~/trpc/react", async () => ({
   api: {
+    useUtils: () => ({
+      tutee: {
+        signupOptions: { setData: vi.fn() },
+      },
+    }),
     program: {
       ...(
         await import("~/test/name-field-policy-fixtures")
@@ -141,6 +146,24 @@ vi.mock("~/trpc/react", async () => ({
     tutee: {
       signupReceipt: {
         useMutation: () => ({ mutateAsync: mocks.receipt, isPending: false }),
+      },
+      signupBootstrap: {
+        useQuery: () => {
+          const data = {
+            ...tuteeOptions(),
+            policy: {
+              revision: "policy-1",
+              title: "Policy",
+              body: "Local policy",
+            },
+            captcha: mocks.settings,
+          };
+          return {
+            isFetchedAfterMount: true,
+            data,
+            refetch: async () => ({ data }),
+          };
+        },
       },
       signupOptions: {
         useQuery: () => ({

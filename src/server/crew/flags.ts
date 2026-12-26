@@ -200,6 +200,452 @@ export async function syncSessionFlag(
   });
 }
 
+/**
+ * Batch-reconcile discrepancy flags for multiple sessions in a single transaction.
+ * Acquires the complete sorted `session-flag:<id>` lock set FIRST before reading
+ * any mutable evidence, then evaluates every session with the exact same frozen,
+ * merged-primary, FOUR_PLUS, and submission-warning sentinel semantics as
+ * `syncSessionFlag`.
+ */
+export async function syncSessionFlags(
+  db: Db,
+  sessionIds: readonly string[],
+): Promise<Map<string, { flagged: boolean }>> {
+  const sortedIds = [...new Set(sessionIds)].sort((a, b) =>
+    a < b ? -1 : a > b ? 1 : 0,
+  );
+  const results = new Map<string, { flagged: boolean }>();
+  if (sortedIds.length === 0) return results;
+
+  return inTransaction(db, async (tx) => {
+    // Canonical lock order: acquire every sorted `session-flag:<id>` lock BEFORE
+    // reading any mutable session, flag, attendance, provenance, or patrol row.
+    for (const sessionId of sortedIds) {
+      await lockEntity(tx, `session-flag:${sessionId}`);
+    }
+
+    const [sessions, existingFlags] = await Promise.all([
+      tx.session.findMany({
+        where: { id: { in: sortedIds } },
+        select: {
+          id: true,
+          tutorId: true,
+          tutorStatus: true,
+          online: true,
+          actualRoomId: true,
+          date: true,
+          startMin: true,
+          endMin: true,
+          mergeGroupId: true,
+        },
+      }),
+      tx.sessionFlag.findMany({
+        where: { sessionId: { in: sortedIds } },
+        select: {
+          id: true,
+          sessionId: true,
+          state: true,
+          expected: true,
+          observed: true,
+        },
+      }),
+    ]);
+
+    const sessionById = new Map(sessions.map((row) => [row.id, row]));
+    const existingBySessionId = new Map(
+      existingFlags.map((row) => [row.sessionId, row]),
+    );
+
+    const mergeGroupIds = [
+      ...new Set(
+        sessions.flatMap((row) => (row.mergeGroupId ? [row.mergeGroupId] : [])),
+      ),
+    ];
+    const primaryMergedIds = sessions
+      .filter((row) => row.mergeGroupId === row.id)
+      .map((row) => row.id);
+
+    const [groupSessions, siblingFlags] = await Promise.all([
+      mergeGroupIds.length
+        ? tx.session.findMany({
+            where: {
+              OR: [
+                { id: { in: mergeGroupIds } },
+                { mergeGroupId: { in: mergeGroupIds } },
+              ],
+            },
+            select: { id: true, mergeGroupId: true },
+          })
+        : Promise.resolve([]),
+      primaryMergedIds.length && typeof tx.sessionFlag?.findMany === "function"
+        ? tx.sessionFlag.findMany({
+            where: {
+              session: { mergeGroupId: { in: primaryMergedIds } },
+            },
+            select: {
+              sessionId: true,
+              state: true,
+              expected: true,
+              observed: true,
+              session: { select: { mergeGroupId: true } },
+            },
+          })
+        : Promise.resolve([]),
+    ]);
+
+    const blockMembersByGroup = new Map<string, Set<string>>();
+    for (const row of groupSessions) {
+      const keys = new Set<string>();
+      if (row.mergeGroupId) keys.add(row.mergeGroupId);
+      if (mergeGroupIds.includes(row.id)) keys.add(row.id);
+      for (const groupId of keys) {
+        let members = blockMembersByGroup.get(groupId);
+        if (!members) {
+          members = new Set();
+          blockMembersByGroup.set(groupId, members);
+        }
+        members.add(row.id);
+      }
+    }
+
+    const blockIdsBySessionId = new Map<string, string[]>();
+    const allBlockSessionIds = new Set<string>();
+    for (const session of sessions) {
+      const ids = session.mergeGroupId
+        ? [...(blockMembersByGroup.get(session.mergeGroupId) ?? [session.id])]
+        : [session.id];
+      blockIdsBySessionId.set(session.id, ids);
+      for (const id of ids) allBlockSessionIds.add(id);
+    }
+
+    const siblingHoldByPrimaryId = new Set<string>();
+    for (const row of siblingFlags) {
+      const groupId = row.session.mergeGroupId;
+      if (!groupId || row.sessionId === groupId) continue;
+      if (holdsSubmissionCredit(row)) siblingHoldByPrimaryId.add(groupId);
+    }
+
+    const allAttendance = allBlockSessionIds.size
+      ? await tx.sessionTutee.findMany({
+          where: { sessionId: { in: [...allBlockSessionIds] } },
+          select: { sessionId: true, tuteeId: true, status: true },
+        })
+      : [];
+    const attendanceBySessionId = new Map<
+      string,
+      Array<{ sessionId: string; tuteeId: string; status: string }>
+    >();
+    const attendanceKeys: string[] = [];
+    for (const row of allAttendance) {
+      let list = attendanceBySessionId.get(row.sessionId);
+      if (!list) {
+        list = [];
+        attendanceBySessionId.set(row.sessionId, list);
+      }
+      list.push(row);
+      attendanceKeys.push(importedRecordKey(row, ["sessionId", "tuteeId"]));
+    }
+
+    const existingFlagIds = existingFlags.map((row) => row.id);
+    const frozenProvenanceRows =
+      allBlockSessionIds.size || attendanceKeys.length || existingFlagIds.length
+        ? await tx.importedRecordProvenance.findMany({
+            where: {
+              OR: [
+                ...(allBlockSessionIds.size
+                  ? [{ entity: "Session", recordId: { in: [...allBlockSessionIds] } }]
+                  : []),
+                ...(attendanceKeys.length
+                  ? [{ entity: "SessionTutee", recordId: { in: attendanceKeys } }]
+                  : []),
+                ...(existingFlagIds.length
+                  ? [
+                      { entity: "SessionFlag", recordId: { in: existingFlagIds } },
+                      {
+                        entity: "ServiceHourAdjustment",
+                        recordId: { in: existingFlagIds.map((id) => `flag:${id}`) },
+                      },
+                    ]
+                  : []),
+              ],
+            },
+            select: { entity: true, recordId: true },
+          })
+        : [];
+    const frozenProvenance = new Set(
+      frozenProvenanceRows.map((row) => `${row.entity}:${row.recordId}`),
+    );
+
+    const isFrozen = (
+      session: (typeof sessions)[number],
+      flag: { id: string } | null,
+    ) => {
+      const blockIds = blockIdsBySessionId.get(session.id) ?? [session.id];
+      for (const id of blockIds) {
+        if (frozenProvenance.has(`Session:${id}`)) return true;
+        for (const row of attendanceBySessionId.get(id) ?? []) {
+          if (
+            frozenProvenance.has(
+              `SessionTutee:${importedRecordKey(row, ["sessionId", "tuteeId"])}`,
+            )
+          )
+            return true;
+        }
+      }
+      if (
+        flag &&
+        (frozenProvenance.has(`SessionFlag:${flag.id}`) ||
+          frozenProvenance.has(`ServiceHourAdjustment:flag:${flag.id}`))
+      ) {
+        return true;
+      }
+      return false;
+    };
+
+    // Identify sessions that actually need patrol observation matching.
+    const candidatesNeedingObs: Array<{
+      session: (typeof sessions)[number];
+      dateKey: string;
+    }> = [];
+    for (const sessionId of sortedIds) {
+      const session = sessionById.get(sessionId);
+      if (!session) continue;
+      const existing = existingBySessionId.get(sessionId) ?? null;
+      if (isFrozen(session, existing)) continue;
+      const isSubmissionWarning =
+        existing !== null &&
+        ((existing.expected ?? 0) < 0 || (existing.observed ?? 0) < 0);
+      const isDismissedSubmissionWarning =
+        isSubmissionWarning && existing.state === "DISMISSED";
+      if (
+        existing &&
+        !isDismissedSubmissionWarning &&
+        (existing.state !== "PENDING" || isSubmissionWarning)
+      )
+        continue;
+      const isPrimary =
+        session.mergeGroupId == null || session.mergeGroupId === session.id;
+      if (
+        !isPrimary ||
+        (session.mergeGroupId && siblingHoldByPrimaryId.has(session.id)) ||
+        session.tutorStatus === "TUTOR_ABSENT" ||
+        session.online ||
+        !session.actualRoomId
+      )
+        continue;
+      const blockIds = session.mergeGroupId
+        ? [...(blockMembersByGroup.get(session.id) ?? [session.id])]
+        : [session.id];
+      const presentTutees = new Set<string>();
+      for (const id of blockIds) {
+        for (const row of attendanceBySessionId.get(id) ?? []) {
+          if (row.status === "PRESENT") presentTutees.add(row.tuteeId);
+        }
+      }
+      if (presentTutees.size <= 0) continue;
+      candidatesNeedingObs.push({
+        session,
+        dateKey: session.date.toISOString().slice(0, 10),
+      });
+    }
+
+    let timeZone = "";
+    const obsByRoom = new Map<
+      string,
+      Array<{
+        id: string;
+        patrolId: string;
+        roomId: string;
+        headcount: Headcount;
+        observedAt: Date;
+      }>
+    >();
+    const archivedObs = new Set<string>();
+    const dayBoundsByKey = new Map<string, { start: Date; end: Date }>();
+
+    if (candidatesNeedingObs.length > 0) {
+      timeZone = await getProgramTimeZone(tx);
+      const obsRoomIds = [
+        ...new Set(candidatesNeedingObs.map((c) => c.session.actualRoomId!)),
+      ];
+      let minStart = Infinity;
+      let maxEnd = -Infinity;
+      for (const { dateKey } of candidatesNeedingObs) {
+        if (!dayBoundsByKey.has(dateKey)) {
+          const start = programDayStart(dateKey, timeZone);
+          const end = programDayEnd(dateKey, timeZone);
+          dayBoundsByKey.set(dateKey, { start, end });
+          if (start.getTime() < minStart) minStart = start.getTime();
+          if (end.getTime() > maxEnd) maxEnd = end.getTime();
+        }
+      }
+      const allObs = await tx.patrolObservation.findMany({
+        where: {
+          roomId: { in: obsRoomIds },
+          observedAt: {
+            gte: new Date(minStart),
+            lte: new Date(maxEnd),
+          },
+        },
+        select: {
+          id: true,
+          patrolId: true,
+          roomId: true,
+          headcount: true,
+          observedAt: true,
+        },
+      });
+      if (allObs.length > 0) {
+        const importedObservations =
+          await tx.importedRecordProvenance.findMany({
+            where: {
+              OR: [
+                {
+                  entity: "PatrolObservation",
+                  recordId: { in: allObs.map((row) => row.id) },
+                },
+                {
+                  entity: "Patrol",
+                  recordId: { in: [...new Set(allObs.map((row) => row.patrolId))] },
+                },
+              ],
+            },
+            select: { entity: true, recordId: true },
+          });
+        for (const row of importedObservations) {
+          archivedObs.add(`${row.entity}:${row.recordId}`);
+        }
+        for (const obs of allObs) {
+          let list = obsByRoom.get(obs.roomId);
+          if (!list) {
+            list = [];
+            obsByRoom.set(obs.roomId, list);
+          }
+          list.push(obs);
+        }
+      }
+    }
+
+    for (const sessionId of sortedIds) {
+      const session = sessionById.get(sessionId);
+      if (!session) {
+        results.set(sessionId, { flagged: false });
+        continue;
+      }
+      const existing = existingBySessionId.get(sessionId) ?? null;
+      if (isFrozen(session, existing)) {
+        results.set(sessionId, { flagged: false });
+        continue;
+      }
+      const isSubmissionWarning =
+        existing !== null &&
+        ((existing.expected ?? 0) < 0 || (existing.observed ?? 0) < 0);
+      const isDismissedSubmissionWarning =
+        isSubmissionWarning && existing.state === "DISMISSED";
+      if (
+        existing &&
+        !isDismissedSubmissionWarning &&
+        (existing.state !== "PENDING" || isSubmissionWarning)
+      ) {
+        results.set(sessionId, { flagged: existing.state === "PENDING" });
+        continue;
+      }
+
+      const clearFlag = async () => {
+        if (existing && !isDismissedSubmissionWarning) {
+          await tx.sessionFlag.delete({ where: { id: existing.id } });
+        }
+        results.set(sessionId, { flagged: false });
+      };
+
+      const isPrimary =
+        session.mergeGroupId == null || session.mergeGroupId === session.id;
+      if (!isPrimary) {
+        await clearFlag();
+        continue;
+      }
+      if (session.mergeGroupId && siblingHoldByPrimaryId.has(session.id)) {
+        await clearFlag();
+        continue;
+      }
+      if (
+        session.tutorStatus === "TUTOR_ABSENT" ||
+        session.online ||
+        !session.actualRoomId
+      ) {
+        await clearFlag();
+        continue;
+      }
+
+      const blockIds = session.mergeGroupId
+        ? [...(blockMembersByGroup.get(session.id) ?? [session.id])]
+        : [session.id];
+      const presentTutees = new Set<string>();
+      for (const id of blockIds) {
+        for (const row of attendanceBySessionId.get(id) ?? []) {
+          if (row.status === "PRESENT") presentTutees.add(row.tuteeId);
+        }
+      }
+      const expected = presentTutees.size;
+      if (expected <= 0) {
+        await clearFlag();
+        continue;
+      }
+
+      const dateKey = session.date.toISOString().slice(0, 10);
+      const bounds = dayBoundsByKey.get(dateKey);
+      const roomObs = obsByRoom.get(session.actualRoomId) ?? [];
+      const matching = roomObs.filter(
+        (o) =>
+          (!bounds ||
+            (o.observedAt.getTime() >= bounds.start.getTime() &&
+              o.observedAt.getTime() <= bounds.end.getTime())) &&
+          !archivedObs.has(`PatrolObservation:${o.id}`) &&
+          !archivedObs.has(`Patrol:${o.patrolId}`) &&
+          patrolOverlapsSessionWindow(
+            session,
+            { roomId: session.actualRoomId!, observedAt: o.observedAt },
+            timeZone,
+          ),
+      );
+      if (matching.length === 0) {
+        await clearFlag();
+        continue;
+      }
+
+      const exact = matching.filter((o) => o.headcount !== "FOUR_PLUS");
+      if (!exact.length) {
+        await clearFlag();
+        continue;
+      }
+      const observed = Math.min(...exact.map((o) => headcountMin(o.headcount)));
+      if (observed >= expected) {
+        await clearFlag();
+        continue;
+      }
+
+      if (existing && isDismissedSubmissionWarning) {
+        await tx.sessionFlag.delete({ where: { id: existing.id } });
+        await tx.sessionFlag.create({
+          data: { sessionId, tutorId: session.tutorId, expected, observed },
+        });
+      } else if (existing) {
+        await tx.sessionFlag.update({
+          where: { id: existing.id },
+          data: { expected, observed },
+        });
+      } else {
+        await tx.sessionFlag.create({
+          data: { sessionId, tutorId: session.tutorId, expected, observed },
+        });
+      }
+      results.set(sessionId, { flagged: true });
+    }
+
+    return results;
+  });
+}
+
 async function reconcileFlag(
   db: Db,
   sessionId: string,

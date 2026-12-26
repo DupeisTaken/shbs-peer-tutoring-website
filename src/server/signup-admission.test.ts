@@ -286,3 +286,69 @@ it("allows 100 mixed registrations, reads, verification and ordinary retries fro
   expect(await db.user.count()).toBe(100);
   expect(send).toHaveBeenCalledTimes(200);
 }, 60_000);
+
+it("serves tutee.signupBootstrap under one durable read admission call and enforces read-lane lease concurrency", async () => {
+  await db.term.create({
+    data: { name: "Intake", schoolYear: "26-27", quarter: "Q1", active: true },
+  });
+  await db.subject.create({ data: { id: "math", name: "Math" } });
+  await db.policyDocument.create({
+    data: {
+      slug: "tutee-policy",
+      locale: "en",
+      title: "Policy",
+      body: "Be kind.",
+    },
+  });
+  await db.timeSlot.create({
+    data: {
+      id: "slot",
+      label: "After school",
+      dayOfWeek: 1,
+      startMin: 960,
+      endMin: 1020,
+    },
+  });
+
+  const bootstrap = await caller().tutee.signupBootstrap({ locale: "en" });
+  const globalQuota = await db.signupQuota.findUniqueOrThrow({
+    where: { key: "read:global" },
+  });
+  // Bootstrap combines options + policy + captcha under a single durable read quota hit.
+  expect(globalQuota.count).toBe(1);
+  expect(bootstrap.subjects).toEqual([{ id: "math", name: "Math" }]);
+  expect(bootstrap.policy?.title).toBe("Policy");
+  expect(bootstrap.captcha).toMatchObject({ enabled: false, version: 0 });
+  expect(await db.signupLease.count()).toBe(0);
+
+  // Verify the read-lane durable lease still bounds concurrent reads (8 slots) without falling back to memory.
+  const readSlots = 8;
+  const releases: Array<() => void> = [];
+  let entered = 0;
+  let allEntered!: () => void;
+  const saturated = new Promise<void>((resolve) => {
+    allEntered = resolve;
+  });
+  const holdRead = () =>
+    withSignupAdmission(db, headers, "read", undefined, async () => {
+      entered += 1;
+      if (entered === readSlots) allEntered();
+      await new Promise<void>((resolve) => {
+        releases.push(resolve);
+      });
+      return "ok";
+    });
+  const pendingReads = Array.from({ length: readSlots }, () => holdRead());
+  await saturated;
+  expect(
+    await db.signupLease.count({ where: { slot: { startsWith: "read:" } } }),
+  ).toBe(readSlots);
+  await expect(
+    caller().tutee.signupBootstrap({ locale: "en" }),
+  ).rejects.toMatchObject({ code: "TOO_MANY_REQUESTS" });
+  for (const release of releases) release();
+  await Promise.all(pendingReads);
+  expect(
+    await db.signupLease.count({ where: { slot: { startsWith: "read:" } } }),
+  ).toBe(0);
+});

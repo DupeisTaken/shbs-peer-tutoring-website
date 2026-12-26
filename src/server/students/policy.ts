@@ -8,7 +8,7 @@ import { accountHistoryIds } from "~/server/account-history";
 import { lockAccountProfile } from "~/server/account-profile-lock";
 import {
   currentPolicy,
-  findAccountPolicy,
+  hasAccountPolicy,
   lockPolicy,
   publishedPolicy,
 } from "~/server/policy-acceptance";
@@ -68,7 +68,7 @@ export function getPolicyAcceptanceRecords(
                 acceptedAt: null,
                 published: false,
               };
-            const acceptance = await findAccountPolicy(
+            const acceptance = await hasAccountPolicy(
               tx,
               input.userId,
               slug,
@@ -108,7 +108,7 @@ export function getStudentPolicy(
     db,
     async (tx) => {
       const policy = await currentPolicy(tx, slug);
-      const accepted = await findAccountPolicy(
+      const accepted = await hasAccountPolicy(
         tx,
         userId,
         slug,

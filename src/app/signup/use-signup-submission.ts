@@ -66,15 +66,24 @@ export type SignupAcknowledgement = {
 export function useSignupSubmission({
   email,
   canSubmitNow,
+  initialCaptchaSettings,
+  skipInitialCaptchaFetch = false,
 }: {
   email: string;
   canSubmitNow: boolean;
+  initialCaptchaSettings?: NonNullable<
+    Parameters<typeof useSignupCaptcha>[2]
+  >["initialSettings"];
+  skipInitialCaptchaFetch?: boolean;
 }) {
   const submit = api.tutee.submitSurvey.useMutation();
   const submitSignedIn = api.tutee.submitSignedInSurvey.useMutation();
   const recoverReceipt = api.tutee.signupReceipt.useMutation();
   const recoverSignedInReceipt = api.tutee.signedInSignupReceipt.useMutation();
-  const captcha = useSignupCaptcha("tutee.submit", email);
+  const captcha = useSignupCaptcha("tutee.submit", email, {
+    initialSettings: initialCaptchaSettings,
+    skipInitialFetch: skipInitialCaptchaFetch,
+  });
   const attempt = useRef<CapturedSignupSubmission | null>(null);
   const admitted = useRef(false);
   const submissionAllowed = useRef(false);

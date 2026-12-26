@@ -153,6 +153,13 @@ vi.mock("next-intl/server", () => ({
 vi.mock("~/trpc/server", () => ({
   api: {
     admin: {
+      dashboardSummary: async () => ({
+        pairingsCount: 0,
+        activeTutees: 0,
+        inactiveTutees: 0,
+        pendingTutees: mocks.pendingSignupCount,
+        recentSessions: mocks.sessions.slice(0, 8),
+      }),
       pairings: async () => [],
       // Deliberately differs from pendingSignupCount (7) to prove Dashboard uses the shared rule.
       tutees: async () => [

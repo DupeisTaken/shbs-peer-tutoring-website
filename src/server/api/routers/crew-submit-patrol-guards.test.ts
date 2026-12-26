@@ -91,10 +91,16 @@ function createHarness(options: {
     events.push("patrolCreditWindow.createMany");
     return { count: 1 };
   });
-  const sessionFindMany = vi.fn(async () => {
-    events.push("session.findMany");
-    return options.sessions ?? [];
-  });
+  const sessionFindMany = vi.fn(
+    async (arg?: { where?: { id?: { in?: string[] } } }) => {
+      if (arg?.where?.id?.in) {
+        events.push("session.findMany:postLock");
+        return [];
+      }
+      events.push("session.findMany");
+      return options.sessions ?? [];
+    },
+  );
 
   const makeClient = (inTx: boolean) => ({
     $executeRaw: vi.fn(
@@ -189,6 +195,18 @@ function createHarness(options: {
       findMany: sessionFindMany,
       findUnique: vi.fn(async () => null),
     },
+    sessionFlag: {
+      findMany: vi.fn(async () => []),
+    },
+    sessionTutee: {
+      findMany: vi.fn(async () => []),
+    },
+    importedRecordProvenance: {
+      findMany: vi.fn(async () => []),
+    },
+    patrolObservation: {
+      findMany: vi.fn(async () => []),
+    },
     auditLog: {
       create: vi.fn(async () => ({ id: "audit-1" })),
       update: vi.fn(async () => ({ id: "audit-1" })),
@@ -259,7 +277,8 @@ describe("crew.submitPatrol canonical lock order and post-lock eligibility guard
     expect(result).toEqual({ ok: true, id: "patrol-1", hours: 0.5 });
     expect(patrolCreate).toHaveBeenCalledTimes(1);
     expect(patrolCreditWindowCreateMany).toHaveBeenCalledTimes(1);
-    expect(sessionFindMany).toHaveBeenCalledTimes(1);
+    // 1 discovery query + 1 batched post-lock syncSessionFlags query.
+    expect(sessionFindMany).toHaveBeenCalledTimes(2);
 
     // Verify exact canonical prefix and domain lock order.
     const orderedLocksAndChecks = [

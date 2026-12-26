@@ -41,73 +41,101 @@ export async function groupDirectoryRows<
     email: string | null;
     username: string | null;
   },
->(db: DomainDb, rows: T[], tutorSources: TutorDirectorySource[]) {
-  const people = await db.person.findMany({
-    where: {
-      id: {
-        in: [
-          ...new Set(
-            rows.flatMap((row) => (row.personId ? [row.personId] : [])),
-          ),
-        ],
-      },
-    },
-    select: {
-      id: true,
-      primaryUserId: true,
-      resolutionState: true,
-      users: {
-        select: {
-          id: true,
-          mergedIntoId: true,
-          name: true,
-          email: true,
-          username: true,
-        },
-      },
-      tutors: {
-        select: {
-          id: true,
-          englishName: true,
-          email: true,
-          username: true,
-          user: { select: { id: true } },
-          retainedOwner: { select: { userId: true } },
-        },
-      },
-      tutees: {
-        select: {
-          id: true,
-          englishName: true,
-          email: true,
-          user: { select: { id: true } },
-        },
-      },
-      _count: { select: { users: true, tutors: true, tutees: true } },
-    },
-  });
-  const studentOwners = await db.studentProfileOwnership.findMany({
-    where: {
-      tuteeId: {
-        in: people.flatMap((person) => person.tutees.map((row) => row.id)),
-      },
-    },
-    select: { tuteeId: true, userId: true },
-  });
+>(
+  db: DomainDb,
+  rows: T[],
+  tutorSources: TutorDirectorySource[],
+  options?: {
+    studentOwners?: readonly { tuteeId: string; userId: string }[];
+  },
+) {
+  const personIds = [
+    ...new Set(rows.flatMap((row) => (row.personId ? [row.personId] : []))),
+  ];
+  const readerIds = [
+    ...new Set(rows.flatMap((row) => (row.userId ? [row.userId] : []))),
+  ];
+  const [people, historyMappings] = await Promise.all([
+    personIds.length
+      ? db.person.findMany({
+          where: { id: { in: personIds } },
+          select: {
+            id: true,
+            primaryUserId: true,
+            resolutionState: true,
+            users: {
+              select: {
+                id: true,
+                mergedIntoId: true,
+                name: true,
+                email: true,
+                username: true,
+              },
+            },
+            tutors: {
+              select: {
+                id: true,
+                englishName: true,
+                email: true,
+                username: true,
+                user: { select: { id: true } },
+                retainedOwner: { select: { userId: true } },
+              },
+            },
+            tutees: {
+              select: {
+                id: true,
+                englishName: true,
+                email: true,
+                user: { select: { id: true } },
+              },
+            },
+            _count: { select: { users: true, tutors: true, tutees: true } },
+          },
+        })
+      : Promise.resolve([]),
+    readerIds.length
+      ? db.retiredHistoryOwnership.findMany({
+          where: { readerUserId: { in: readerIds }, state: "ASSIGNED" },
+          select: { sourceUserId: true, readerUserId: true },
+        })
+      : Promise.resolve([]),
+  ]);
+  const tuteeIds = people.flatMap((person) =>
+    person.tutees.map((row) => row.id),
+  );
+  const directoryAccountIds = [
+    ...new Set([
+      ...readerIds,
+      ...historyMappings.map((row) => row.sourceUserId),
+    ]),
+  ];
+  const [studentOwners, directoryAccounts] = await Promise.all([
+    options?.studentOwners !== undefined
+      ? Promise.resolve(options.studentOwners)
+      : tuteeIds.length
+        ? db.studentProfileOwnership.findMany({
+            where: { tuteeId: { in: tuteeIds } },
+            select: { tuteeId: true, userId: true },
+          })
+        : Promise.resolve([]),
+    directoryAccountIds.length
+      ? db.user.findMany({
+          where: { id: { in: directoryAccountIds } },
+          select: {
+            id: true,
+            mergedIntoId: true,
+            recoveryVoidedAt: true,
+            name: true,
+            email: true,
+            username: true,
+          },
+        })
+      : Promise.resolve([]),
+  ]);
   const studentOwnerById = new Map(
     studentOwners.map((row) => [row.tuteeId, row.userId]),
   );
-  // Batched inverse of effective ownership: aliases follow the exact original
-  // source even when its permanent retirement chain belongs to another group.
-  const readerIds = [...new Set(rows.flatMap((row) => row.userId ? [row.userId] : []))];
-  const historyMappings = await db.retiredHistoryOwnership.findMany({
-    where: { readerUserId: { in: readerIds }, state: "ASSIGNED" },
-    select: { sourceUserId: true, readerUserId: true },
-  });
-  const directoryAccounts = await db.user.findMany({
-    where: { id: { in: [...new Set([...readerIds, ...historyMappings.map((row) => row.sourceUserId)])] } },
-    select: { id: true, mergedIntoId: true, recoveryVoidedAt: true, name: true, email: true, username: true },
-  });
   const accountById = new Map(directoryAccounts.map((row) => [row.id, row]));
   const historyByReader = new Map<string, Set<string>>();
   for (const id of readerIds) {

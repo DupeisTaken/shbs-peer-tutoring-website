@@ -72,6 +72,11 @@ vi.mock("next-intl", () => ({
 }));
 vi.mock("~/trpc/react", async () => ({
   api: {
+    useUtils: () => ({
+      tutee: {
+        signupOptions: { setData: vi.fn() },
+      },
+    }),
     program: {
       ...(
         await import("~/test/name-field-policy-fixtures")
@@ -99,6 +104,65 @@ vi.mock("~/trpc/react", async () => ({
           mutateAsync: mocks.signedInReceipt,
           reset: mocks.signedInReceiptReset,
         }),
+      },
+      signupBootstrap: {
+        useQuery: (...args: unknown[]) => {
+          const optResult = mocks.options(...args) as OptionsMockResult;
+          const polResult = mocks.policy(...args) as {
+            data?: unknown;
+            isError?: boolean;
+            isFetching?: boolean;
+            isLoading?: boolean;
+            refetch?: () => Promise<unknown>;
+          };
+          const optRefetch = optResult.refetch as
+            | (() => Promise<{ data?: Record<string, unknown>; error?: unknown }>)
+            | undefined;
+          const polRefetch = polResult?.refetch as
+            | (() => Promise<{ data?: unknown; error?: unknown }>)
+            | undefined;
+          return {
+            ...optResult,
+            isError: Boolean(optResult.isError) || Boolean(polResult?.isError),
+            isFetching:
+              Boolean(optResult.isFetching) || Boolean(polResult?.isFetching),
+            isLoading:
+              Boolean(optResult.isLoading) || Boolean(polResult?.isLoading),
+            refetch: async () => {
+              const [optRes, polRes] = await Promise.all([
+                optRefetch?.(),
+                polRefetch?.(),
+              ]);
+              return {
+                error: optRes?.error ?? polRes?.error,
+                data: optRes?.data
+                  ? {
+                      ...optRes.data,
+                      transition:
+                        (optRes.data.transition as PublicSignupTransition | undefined) ??
+                        transitionFixture(),
+                      policy: polRes?.data ?? polResult?.data,
+                    }
+                  : undefined,
+              };
+            },
+            data:
+              optResult.data &&
+              !(polResult?.isError && !polResult.data)
+                ? {
+                    ...optResult.data,
+                    transition: optResult.data.transition ?? transitionFixture(),
+                    policy: polResult?.data,
+                    captcha: {
+                      enabled: false,
+                      version: 0,
+                      ready: true,
+                      config: null,
+                    },
+                  }
+                : undefined,
+          };
+        },
       },
       signupOptions: {
         useQuery: (...args: unknown[]) => {
@@ -2550,4 +2614,97 @@ it("applies Other requiresPhone when typing free text directly without clicking 
   // Clearing preferredContact back to empty releases the phone requirement.
   fireEvent.change(contactInput, { target: { value: "" } });
   expect(phoneInput.hasAttribute("required")).toBe(false);
+});
+
+it("mirrors signupBootstrap into signupOptions only after a successful post-mount fetch without clobbering newer cache entries or resetting timestamps", () => {
+  const client = createTestQueryClient();
+  const legacyKey = [["tutee", "signupOptions"], { type: "query" }] as const;
+  const newerLegacyData = {
+    subjects: [{ id: "newer", name: "Newer Subject" }],
+    slots: [],
+  };
+  client.setQueryData(legacyKey, newerLegacyData, { updatedAt: 5_000 });
+
+  // 1. Pre-mount cached bootstrap data (isFetchedAfterMount: false) must NOT overwrite newer legacy data.
+  mocks.options.mockReturnValue({
+    isFetchedAfterMount: false,
+    isFetching: true,
+    isError: false,
+    dataUpdatedAt: 1_000,
+    data: {
+      subjects: [{ id: "stale", name: "Stale Subject" }],
+      slots: [],
+    },
+    refetch: mocks.retry,
+  });
+  const view = render(
+    <QueryClientProvider client={client}>
+      <SignupForm />
+    </QueryClientProvider>,
+  );
+  expect(client.getQueryData(legacyKey)).toEqual(newerLegacyData);
+  expect(client.getQueryState(legacyKey)?.dataUpdatedAt).toBe(5_000);
+
+  // 2. Failed post-mount refresh must NOT overwrite legacy data either.
+  mocks.options.mockReturnValue({
+    isFetchedAfterMount: true,
+    isFetching: false,
+    isError: true,
+    dataUpdatedAt: 7_000,
+    data: {
+      subjects: [{ id: "errored", name: "Errored Subject" }],
+      slots: [],
+    },
+    refetch: mocks.retry,
+  });
+  view.rerender(
+    <QueryClientProvider client={client}>
+      <SignupForm />
+    </QueryClientProvider>,
+  );
+  expect(client.getQueryData(legacyKey)).toEqual(newerLegacyData);
+  expect(client.getQueryState(legacyKey)?.dataUpdatedAt).toBe(5_000);
+
+  // 3. Successful post-mount read older than existing legacy cache (4_000 < 5_000) must NOT clobber newer data.
+  mocks.options.mockReturnValue({
+    isFetchedAfterMount: true,
+    isFetching: false,
+    isError: false,
+    dataUpdatedAt: 4_000,
+    data: {
+      subjects: [{ id: "older", name: "Older Subject" }],
+      slots: [],
+    },
+    refetch: mocks.retry,
+  });
+  view.rerender(
+    <QueryClientProvider client={client}>
+      <SignupForm />
+    </QueryClientProvider>,
+  );
+  expect(client.getQueryData(legacyKey)).toEqual(newerLegacyData);
+  expect(client.getQueryState(legacyKey)?.dataUpdatedAt).toBe(5_000);
+
+  // 4. Genuine newer successful post-mount read (9_000 > 5_000) mirrors and preserves updatedAt === 9_000.
+  mocks.options.mockReturnValue({
+    isFetchedAfterMount: true,
+    isFetching: false,
+    isError: false,
+    dataUpdatedAt: 9_000,
+    data: {
+      subjects: [{ id: "fresh", name: "Fresh Subject" }],
+      slots: [],
+    },
+    refetch: mocks.retry,
+  });
+  view.rerender(
+    <QueryClientProvider client={client}>
+      <SignupForm />
+    </QueryClientProvider>,
+  );
+  expect(client.getQueryData(legacyKey)).toMatchObject({
+    subjects: [{ id: "fresh", name: "Fresh Subject" }],
+    slots: [],
+  });
+  expect(client.getQueryState(legacyKey)?.dataUpdatedAt).toBe(9_000);
 });

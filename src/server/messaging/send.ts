@@ -156,19 +156,7 @@ export async function fetchInboxPage(
   return inTransaction(
     db,
     async (tx) => {
-      const [ownIds, eligible] = await Promise.all([
-        accountHistoryIds(tx, userId),
-        input.sessionCohortId
-          ? eligibleSessionMessageRecipients(
-              tx,
-              userId,
-              input.sessionCohortId,
-              {
-                readOnly: true,
-              },
-            )
-          : eligibleMessageRecipients(tx, userId),
-      ]);
+      const ownIds = await accountHistoryIds(tx, userId);
       let messageWhere: Prisma.DirectMessageWhereInput = input.unreadOnly
         ? { recipientId: { in: ownIds }, readAt: null }
         : {
@@ -208,27 +196,46 @@ export async function fetchInboxPage(
       });
       const more = rawRows.length > 30;
       const rows = rawRows.slice(0, 30);
+      if (rows.length === 0) {
+        return { rows: [], more };
+      }
       const ids = [...new Set(rows.flatMap((r) => [r.senderId, r.recipientId]))];
-      const people = ids.length
-        ? await tx.user.findMany({
-            where: { id: { in: ids } },
-            select: peopleSelect,
-          })
-        : [];
-      const replyDestinations = await accountHistoryReaderIdsBatch(
-        tx,
-        people.map((person) => person.id),
-      );
+      const senderIds = [...new Set(rows.map((r) => r.senderId))];
+      const [people, replyDestinations] = await Promise.all([
+        ids.length
+          ? tx.user.findMany({
+              where: { id: { in: ids } },
+              select: peopleSelect,
+            })
+          : Promise.resolve([]),
+        accountHistoryReaderIdsBatch(tx, senderIds),
+      ]);
+      // Derive candidate reply recipients strictly from resolved sender identities
+      // excluding the caller's own accounts, avoiding eligibleMessageRecipients when
+      // no external sender exists on this page.
+      const ownSet = new Set(ownIds);
       const replyIds = [
         ...new Set(
           [...replyDestinations.values()].filter(
-            (id): id is string => id !== null,
+            (id): id is string => id !== null && !ownSet.has(id),
           ),
         ),
       ];
       const replyable = replyIds.length
         ? await tx.user.findMany({
-            where: { AND: [eligible, { id: { in: replyIds } }] },
+            where: {
+              AND: [
+                input.sessionCohortId
+                  ? await eligibleSessionMessageRecipients(
+                      tx,
+                      userId,
+                      input.sessionCohortId,
+                      { readOnly: true },
+                    )
+                  : await eligibleMessageRecipients(tx, userId),
+                { id: { in: replyIds } },
+              ],
+            },
             select: { id: true, name: true, username: true, role: true },
           })
         : [];

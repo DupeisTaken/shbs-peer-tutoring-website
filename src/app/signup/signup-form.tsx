@@ -1,8 +1,17 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { QueryClientContext } from "@tanstack/react-query";
 import { useLocale, useTranslations } from "next-intl";
+import { trpcQueryKey } from "~/lib/trpc-query-key";
 import { Button } from "~/app/_components/ui/button";
 import { FormActions, InlineNotice } from "~/app/_components/ui/patterns";
 import { useFormValidation } from "~/app/_components/ui/form-validation";
@@ -70,14 +79,78 @@ export function SignupForm({
   const t = useTranslations();
   const profilePolicy = useProfilePolicy();
   const locale = useLocale();
-  const options = api.tutee.signupOptions.useQuery(undefined, {
-    // Returning from the tutee workspace must recheck intake dates even while
-    // the shared query cache considers the previous visit's options fresh.
-    // Boundary transitions (opensAt/closesAt/pendingActivation) are scheduled
-    // directly by useSignupClock + SignupTransitionNotice; idle tabs do not poll.
-    refetchOnMount: "always",
-    refetchInterval: false,
-  });
+  const utils = api.useUtils();
+  const queryClient = useContext(QueryClientContext);
+  const lastMirroredAtRef = useRef(0);
+  const options = api.tutee.signupBootstrap.useQuery(
+    { locale },
+    {
+      // Returning from the tutee workspace must recheck intake dates even while
+      // the shared query cache considers the previous visit's options fresh.
+      // Boundary transitions (opensAt/closesAt/pendingActivation) are scheduled
+      // directly by useSignupClock + SignupTransitionNotice; idle tabs do not poll.
+      refetchOnMount: "always",
+      refetchInterval: false,
+    },
+  );
+  // Mirror only successful post-mount reads into the legacy query key so sibling
+  // observers (e.g. SignupIntro's disabled query) stay synchronized without
+  // overwriting newer legacy options or resetting staleness on cached pre-mount data.
+  useEffect(() => {
+    if (
+      !options.data ||
+      !options.isFetchedAfterMount ||
+      options.isFetching ||
+      options.isError
+    ) {
+      return;
+    }
+    const updatedAt =
+      typeof options.dataUpdatedAt === "number" ? options.dataUpdatedAt : 0;
+    if (updatedAt > 0 && updatedAt <= lastMirroredAtRef.current) return;
+    const {
+      subjects,
+      slots,
+      fields,
+      contactConfig,
+      recruitment,
+      transition,
+      signupRestriction,
+      signedInAccount,
+    } = options.data;
+    const mirrored = {
+      subjects,
+      slots,
+      fields,
+      contactConfig,
+      recruitment,
+      transition,
+      signupRestriction,
+      signedInAccount,
+    };
+    if (queryClient && updatedAt > 0) {
+      const legacyKey = trpcQueryKey(api.tutee.signupOptions, [
+        "tutee",
+        "signupOptions",
+      ]);
+      const existingUpdatedAt =
+        queryClient.getQueryState(legacyKey)?.dataUpdatedAt ?? 0;
+      if (existingUpdatedAt > updatedAt) return;
+      queryClient.setQueryData(legacyKey, mirrored, { updatedAt });
+      lastMirroredAtRef.current = updatedAt;
+      return;
+    }
+    utils.tutee.signupOptions.setData(undefined, mirrored);
+    if (updatedAt > 0) lastMirroredAtRef.current = updatedAt;
+  }, [
+    options.data,
+    options.dataUpdatedAt,
+    options.isError,
+    options.isFetchedAfterMount,
+    options.isFetching,
+    queryClient,
+    utils,
+  ]);
   const transition = options.data?.transition ?? initialTransition;
   const transitionNow = useSignupClock(transition?.serverNow, transition);
   const signupView = transition
@@ -122,7 +195,13 @@ export function SignupForm({
   const refreshRecruitment = useCallback(() => {
     void refetchRecruitment();
   }, [refetchRecruitment]);
-  const policy = api.tutee.surveyPolicy.useQuery({ locale });
+  const policy = {
+    data: options.data?.policy,
+    isError: options.isError,
+    isFetching: options.isFetching,
+    isLoading: options.isLoading,
+    refetch: options.refetch,
+  };
   const editing = useTranslations("signupEditing");
 
   const [names, setNames] = useState(() => nameDraft(recoveryDraft?.answers));
@@ -367,6 +446,8 @@ export function SignupForm({
     editEmailAfterSubmission,
   } = useSignupSubmission({
     email,
+    initialCaptchaSettings: options.data?.captcha,
+    skipInitialCaptchaFetch: true,
     canSubmitNow:
       draftTermConfirmed &&
       !!options.isFetchedAfterMount &&
@@ -535,7 +616,6 @@ export function SignupForm({
             disabled={options.isFetching || policy.isFetching}
             onClick={() => {
               void options.refetch();
-              void policy.refetch();
             }}
           >
             {t("survey.retry")}
@@ -596,7 +676,6 @@ export function SignupForm({
         policyIsFetching={policy.isFetching}
         onRetryReads={() => {
           void options.refetch();
-          void policy.refetch();
         }}
         periodChanged={periodChanged}
         draftTermLabel={draftTerm?.label ?? ""}
@@ -608,15 +687,8 @@ export function SignupForm({
           setReviewingPeriod(true);
           setPeriodReadFailed(false);
           try {
-            const [latest, latestPolicy] = await Promise.all([
-              options.refetch(),
-              policy.refetch(),
-            ]);
-            if (
-              latest.error ||
-              latestPolicy.error ||
-              !latest.data?.transition.current
-            )
+            const latest = await options.refetch();
+            if (latest.error || !latest.data?.transition.current)
               throw new Error("read failed");
             // The explicit review retains answers but makes the new period and consent deliberate.
             setDraftTerm(latest.data.transition.current);

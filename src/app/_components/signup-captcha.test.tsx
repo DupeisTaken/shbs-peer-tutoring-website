@@ -26,6 +26,7 @@ const mocks = vi.hoisted(() => ({
     },
   },
   fresh: vi.fn(),
+  captchaPublicQueryOpts: vi.fn(),
   verify: vi.fn(),
   work: vi.fn(),
   destroy: vi.fn(),
@@ -43,7 +44,10 @@ vi.mock("~/trpc/react", () => ({
     }),
     program: {
       captchaPublic: {
-        useQuery: () => ({ data: mocks.settings, refetch: mocks.fresh }),
+        useQuery: (_input?: unknown, opts?: unknown) => {
+          mocks.captchaPublicQueryOpts(opts);
+          return { data: mocks.settings, refetch: mocks.fresh };
+        },
       },
       verifySignupCaptcha: {
         useMutation: () => ({ mutateAsync: mocks.verify }),
@@ -93,6 +97,7 @@ beforeEach(() => {
   mocks.fresh
     .mockReset()
     .mockImplementation(async () => ({ data: mocks.settings }));
+  mocks.captchaPublicQueryOpts.mockReset();
   mocks.verify.mockReset().mockResolvedValue({ grant: "a".repeat(64) });
   mocks.work.mockReset().mockResolvedValue(undefined);
   mocks.destroy.mockClear();
@@ -283,4 +288,23 @@ it.each([true, false])("distinguishes direct Admin/Head CAPTCHA editing from Coo
   // A staff draft must not optimistically claim that a proposal changed live settings.
   expect(toggle.getAttribute("aria-checked")).toBe("false");
   if (!canApply) expect(screen.getByText(en.approvals.sensitiveHelp)).toBeTruthy();
+});
+
+it("skips initial captchaPublic fetch when bootstrapped while still refreshing on submit", async () => {
+  function BootstrappedForm() {
+    const captcha = useSignupCaptcha("tutee.submit", "person@example.test", {
+      initialSettings: mocks.settings,
+      skipInitialFetch: true,
+    });
+    return (
+      <button onClick={() => void captcha.run(mocks.work)}>Submit</button>
+    );
+  }
+  render(wrap(<BootstrappedForm />));
+  expect(mocks.captchaPublicQueryOpts).toHaveBeenCalledWith(
+    expect.objectContaining({ enabled: false }),
+  );
+  fireEvent.click(screen.getByText("Submit"));
+  await waitFor(() => expect(mocks.fresh).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(mocks.work).toHaveBeenCalledTimes(1));
 });

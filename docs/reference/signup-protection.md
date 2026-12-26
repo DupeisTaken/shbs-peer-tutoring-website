@@ -14,7 +14,7 @@ first admission, not monthly traffic estimates. Values below cover these public 
 | `SIGNUP_MAIL_NETWORK` | 300 | Same, one network |
 | `SIGNUP_COMPLETE_GLOBAL` | 2000 | `complete` lane (`tutee.confirmSurvey`, `tutee.inspectSurvey`, `tutee.signupReceipt`, `studentWorkflow.inspectSignupAppeal`, `studentWorkflow.appealSignup`, `accountInvitation.review`, `accountInvitation.enter`, `accountInvitation.verify`, `accountInvitation.verifySurvey`, `accountInvitation.complete`, `registration.check`, `registration.verifyEmail`, `registration.complete`, `viewer.verify`, `viewer.complete`, `crew.verifyApplication`, `tuteeHistory.verifyAccount`, `tuteeHistory.completeAccount`) per 15 minutes |
 | `SIGNUP_COMPLETE_NETWORK` | 1200 | Same, one network |
-| `SIGNUP_READ_GLOBAL` | 6000 | `read` lane (`tutee.signupOptions`, `tutee.surveyPolicy`, `tutee.policy`, `program.profilePolicy`, `program.nameFieldPolicy`, `program.features`, `program.captchaPublic`, `crew.applicationStatus`, `accountInvitation.inspect`, `application.options`, `application.policy`, `studentWorkflow.policyStatus`, `i18n.languages`) per 15 minutes |
+| `SIGNUP_READ_GLOBAL` | 6000 | `read` lane (`tutee.signupBootstrap`, `tutee.signupOptions`, `tutee.surveyPolicy`, `tutee.policy`, `program.profilePolicy`, `program.nameFieldPolicy`, `program.features`, `program.captchaPublic`, `crew.applicationStatus`, `accountInvitation.inspect`, `application.options`, `application.policy`, `studentWorkflow.policyStatus`, `i18n.languages`) per 15 minutes |
 | `SIGNUP_READ_NETWORK` | 3000 | Same, one network |
 | `SIGNUP_RESEND_SECONDS` | 60 | Minimum interval between mail-producing attempts for one normalized email |
 
@@ -37,8 +37,12 @@ signup-lane traffic stays isolated in a separate 32-slot public pool
 (`PUBLIC_IN_FLIGHT_MAX = 32`); bodyless `GET /api/trpc/health` probes stay exempt
 so liveness/readiness checks never starve or block shutdown drain. Verified
 sessions receive 2 MiB strictly on allowlisted CMS/import/policy procedures and
-32 MiB strictly on single-operation `recordTransfer.preview` /
-`recordTransfer.import` calls. Each signup-lane operation in a batch counts
+10 MiB (10,485,760 bytes) at application ingress strictly on single-operation
+`recordTransfer.preview` / `recordTransfer.import` calls, bounded to one
+concurrent large transfer (`LARGE_TRANSFER_IN_FLIGHT_MAX = 1`); the included
+Caddy proxy enforces a stricter decimal `10MB` (10,000,000-byte) request ceiling
+upstream, so bodies between 10,000,000 and 10,485,760 bytes receive HTTP 413
+from Caddy before reaching Next.js. Each signup-lane operation in a batch counts
 separately, including malformed input. Three independent memory burst stores
 permit 240 operations/network/minute and 600 globally/minute, with at most 2048
 keys each; unknown keys fail closed at capacity. Router admissions also count

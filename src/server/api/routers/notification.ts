@@ -22,9 +22,12 @@ import {
 import { notificationDestination } from "~/server/email/urls";
 import { isNotificationEvent } from "~/lib/notification-events";
 import { notificationInAppEvent } from "~/lib/notification-details";
-import { notificationOwnershipWhere } from "~/server/history-row-ownership";
+import {
+  countOwnedUnreadNotifications,
+  listOwnedNotifications,
+  notificationOwnershipWhere,
+} from "~/server/history-row-ownership";
 import { withHistoryReadMutation } from "~/server/history-access-generation";
-import { isNotificationCategory, notificationLockFor } from "~/lib/notification-categories";
 
 /**
  * In-app notifications for the signed-in user (any role). Always scoped to
@@ -66,78 +69,32 @@ export const notificationRouter = createTRPCRouter({
     .mutation(({ ctx, input }) =>
       declineRequestAppeal(ctx.db, input, ctx.session.user),
     ),
-  list: protectedProcedure.query(({ ctx }) =>
-    inTransaction(
-      ctx.db,
-      async (tx) => {
-        const rows = await tx.notification.findMany({
-          where: {
-            AND: [await notificationOwnershipWhere(tx, ctx.session.user.id)],
-            recoveryWithdrawnAt: null,
-          },
-          orderBy: { createdAt: "desc" },
-          take: 30,
-        });
-        return rows.map((row) => ({
-          ...row,
-          context: isNotificationEvent(row.event)
-            ? notificationInAppEvent(row.event, row.context).context
-            : null,
-          link: row.link
-            ? notificationDestination(
-                row.event === "message_received" || row.link === "/messages"
-                  ? "messages"
-                  : "info",
-                row.event ?? "program_update",
-                row.link,
-                ctx.session.role,
-              )
-            : null,
-        }));
-      },
-      { isolationLevel: "RepeatableRead" },
-    ),
-  ),
+  list: protectedProcedure.query(async ({ ctx }) => {
+    const rows = await listOwnedNotifications(ctx.db, ctx.session.user.id, 30);
+    return rows.map((row) => ({
+      ...row,
+      context: isNotificationEvent(row.event)
+        ? notificationInAppEvent(row.event, row.context).context
+        : null,
+      link: row.link
+        ? notificationDestination(
+            row.event === "message_received" || row.link === "/messages"
+              ? "messages"
+              : "info",
+            row.event ?? "program_update",
+            row.link,
+            ctx.session.role,
+          )
+        : null,
+    }));
+  }),
 
   unreadCount: protectedProcedure
     .input(z.object({ includeMuted: z.boolean().optional() }).optional())
     .query(({ ctx, input }) =>
-      inTransaction(
-        ctx.db,
-        async (tx) => {
-          const settings = input?.includeMuted
-            ? null
-            : await tx.programSettings.findUnique({
-                where: { id: "program" },
-                select: { notificationLocks: true },
-              });
-          const muted = input?.includeMuted
-            ? []
-            : await tx.notificationPreference.findMany({
-                where: { userId: ctx.session.user.id, badgeEnabled: false },
-                select: { category: true },
-              });
-          const mutedCategories = muted
-            .filter(
-              (row) =>
-                !isNotificationCategory(row.category) ||
-                !notificationLockFor(settings?.notificationLocks, row.category)
-                  .badgeLocked,
-            )
-            .map((row) => row.category);
-          return tx.notification.count({
-            where: {
-              AND: [await notificationOwnershipWhere(tx, ctx.session.user.id)],
-              readAt: null,
-              recoveryWithdrawnAt: null,
-              ...(mutedCategories.length
-                ? { category: { notIn: mutedCategories } }
-                : {}),
-            },
-          });
-        },
-        { isolationLevel: "RepeatableRead" },
-      ),
+      countOwnedUnreadNotifications(ctx.db, ctx.session.user.id, {
+        includeMuted: input?.includeMuted,
+      }),
     ),
 
   markRead: protectedProcedure
