@@ -165,7 +165,7 @@ export default async function AdminLayout({
         <main
           id="admin-content"
           tabIndex={0}
-          className="scrollbar-hidden min-w-0 flex-1 focus-visible:outline-2 focus-visible:-outline-offset-2 lg:overflow-y-auto lg:overscroll-contain lg:py-6"
+          className="scrollbar-hidden min-w-0 flex-1 focus-visible:outline-2 focus-visible:-outline-offset-2 lg:-mx-1.5 lg:overflow-y-auto lg:overscroll-contain lg:px-1.5 lg:py-6"
           data-readonly={readOnly ? "" : undefined}
         >
           {readOnly && (

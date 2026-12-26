@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
 import { Modal, NativeDialog } from "./modal";
 import { ProfileDialog } from "../profile-dialog";
@@ -863,4 +863,42 @@ it("spaces stacked body content consistently inside Modal and ProfileDialog", ()
   expect(screen.getByText("Wide block one").parentElement?.className).toContain(
     "space-y-4",
   );
+});
+
+it("forwards ArrowDown/PageDown/Home/End keyboard scrolling to the inner viewport when Modal dialog itself has focus", async () => {
+  render(
+    <Modal
+      title="Long read-only modal"
+      onClose={vi.fn()}
+      footer={<button type="button">Close</button>}
+    >
+      <p>Long body content</p>
+    </Modal>,
+  );
+  await act(async () => {
+    await Promise.resolve();
+  });
+
+  const dialog = screen.getByRole("dialog", { name: "Long read-only modal" });
+  const viewport = dialog.querySelector<HTMLElement>("[data-scroll-viewport]")!;
+  expect(document.activeElement).toBe(dialog);
+
+  Object.defineProperties(viewport, {
+    scrollHeight: { value: 1200, configurable: true },
+    clientHeight: { value: 400, configurable: true },
+    scrollTop: { value: 0, writable: true, configurable: true },
+  });
+
+  fireEvent.keyDown(dialog, { key: "ArrowDown" });
+  expect(viewport.scrollTop).toBe(48);
+
+  fireEvent.keyDown(dialog, { key: "PageDown" });
+  expect(viewport.scrollTop).toBe(388);
+
+  fireEvent.keyDown(dialog, { key: "End" });
+  expect(viewport.scrollTop).toBe(800);
+
+  fireEvent.keyDown(dialog, { key: "Home" });
+  expect(viewport.scrollTop).toBe(0);
+  expect(document.activeElement).toBe(dialog);
 });

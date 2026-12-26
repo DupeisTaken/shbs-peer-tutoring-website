@@ -2,6 +2,7 @@
 
 import { useId, useMemo, useState } from "react";
 import * as nextIntl from "next-intl";
+import { ScrollCueContainer } from "./scroll-cue-container";
 
 const readLocale: () => string = (() => {
   try {
@@ -217,6 +218,7 @@ export function CheckboxListbox({
 
   const visibleSummary = selectedOptions.slice(0, maxVisibleSummary);
   const overflowCount = Math.max(0, selectedOptions.length - visibleSummary.length);
+  const hasGroups = visibleOptions.some((opt) => Boolean(opt.group));
 
   return (
     <fieldset
@@ -323,11 +325,17 @@ export function CheckboxListbox({
           </div>
         )}
 
-        <div
-          role="region"
-          aria-label={label}
-          tabIndex={0}
-          className="scrollbar-hidden focus-visible:ring-accent-500 max-h-60 divide-y divide-slate-100 overflow-y-auto overscroll-contain focus-visible:ring-2 focus-visible:ring-inset focus-visible:outline-hidden forced-colors:focus-visible:-outline-offset-2"
+        <ScrollCueContainer
+          showTopFade={!hasGroups}
+          fadeSize="sm"
+          railEndClassName="end-0.5"
+          syncKey={visibleOptions.length}
+          viewportProps={{
+            role: "region",
+            "aria-label": label,
+            tabIndex: 0,
+          }}
+          scrollClassName="focus-visible:ring-accent-500 max-h-60 divide-y divide-slate-100 scroll-pt-8 scroll-pb-7 focus-visible:ring-2 focus-visible:ring-inset focus-visible:outline-hidden forced-colors:focus-visible:-outline-offset-2"
         >
           {visibleOptions.length === 0 ? (
             <p className="px-3 py-4 text-center text-sm text-slate-500">
@@ -378,7 +386,7 @@ export function CheckboxListbox({
               );
             })
           )}
-        </div>
+        </ScrollCueContainer>
       </div>
     </fieldset>
   );

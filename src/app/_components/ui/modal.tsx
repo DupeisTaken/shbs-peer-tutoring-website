@@ -16,6 +16,7 @@ import {
 import { createPortal } from "react-dom";
 import * as nextIntl from "next-intl";
 import { useIdentityChecking } from "../identity-curtain";
+import { ScrollCueContainer } from "./scroll-cue-container";
 import { promoteTopNotifications } from "./top-toast";
 
 const FOOTER_ACTIONS_LABELS: Record<string, string> = {
@@ -327,6 +328,78 @@ export function NativeDialog({
             event.preventDefault();
             return;
           }
+          // When the <dialog> itself holds focus (e.g. a long Modal without
+          // [data-dialog-autofocus] or during busy focus recovery), forward
+          // vertical scroll keys to the inner ScrollCueContainer viewport.
+          if (
+            event.target === event.currentTarget &&
+            !event.ctrlKey &&
+            !event.metaKey &&
+            !event.altKey
+          ) {
+            const viewport = event.currentTarget.querySelector<HTMLElement>(
+              "[data-scroll-viewport]",
+            );
+            if (viewport && viewport.scrollHeight > viewport.clientHeight + 2) {
+              const pageStep = Math.max(
+                48,
+                Math.round(viewport.clientHeight * 0.85),
+              );
+              const scrollViewportBy = (delta: number) => {
+                if (typeof viewport.scrollBy === "function") {
+                  viewport.scrollBy({ top: delta });
+                } else {
+                  const maxScroll = Math.max(
+                    0,
+                    viewport.scrollHeight - viewport.clientHeight,
+                  );
+                  viewport.scrollTop = Math.min(
+                    maxScroll,
+                    Math.max(0, viewport.scrollTop + delta),
+                  );
+                }
+              };
+              if (event.key === "ArrowDown") {
+                event.preventDefault();
+                scrollViewportBy(48);
+                return;
+              }
+              if (event.key === "ArrowUp") {
+                event.preventDefault();
+                scrollViewportBy(-48);
+                return;
+              }
+              if (
+                event.key === "PageDown" ||
+                (event.key === " " && !event.shiftKey)
+              ) {
+                event.preventDefault();
+                scrollViewportBy(pageStep);
+                return;
+              }
+              if (
+                event.key === "PageUp" ||
+                (event.key === " " && event.shiftKey)
+              ) {
+                event.preventDefault();
+                scrollViewportBy(-pageStep);
+                return;
+              }
+              if (event.key === "Home") {
+                event.preventDefault();
+                viewport.scrollTop = 0;
+                return;
+              }
+              if (event.key === "End") {
+                event.preventDefault();
+                viewport.scrollTop = Math.max(
+                  0,
+                  viewport.scrollHeight - viewport.clientHeight,
+                );
+                return;
+              }
+            }
+          }
           containFocus(event);
         }}
         onCancel={(event) => {
@@ -395,10 +468,15 @@ export function Modal({
       tone={tone}
       onClose={onClose}
       returnFocusFallback={returnFocusFallback}
-      className={`card scrollbar-hidden fixed inset-0 m-auto max-h-[90dvh] w-[calc(100%_-_2rem)] overflow-y-auto p-5 backdrop:bg-slate-900/50 ${warning ? "warning-surface" : "shadow-xl"} ${wide ? "max-w-2xl" : "max-w-md"}`}
+      className={`card fixed inset-0 m-auto max-h-[90dvh] w-[calc(100%_-_2rem)] overflow-hidden p-0 backdrop:bg-slate-900/50 open:flex open:flex-col ${warning ? "warning-surface" : "shadow-xl"} ${wide ? "max-w-2xl" : "max-w-md"}`}
     >
       {(effectiveBusy) => (
-        <>
+        <ScrollCueContainer
+          fadeSize="md"
+          railEndClassName="end-1"
+          className="min-h-0 flex-1 max-h-[calc(90dvh-2px)]"
+          scrollClassName="max-h-[calc(90dvh-2px)] scroll-pt-8 scroll-pb-9 p-5"
+        >
           <h2
             id={titleId}
             lang={titleLang}
@@ -422,7 +500,7 @@ export function Modal({
             <legend className="sr-only">{footerActionsLabel}</legend>
             {footer}
           </fieldset>
-        </>
+        </ScrollCueContainer>
       )}
     </NativeDialog>
   );

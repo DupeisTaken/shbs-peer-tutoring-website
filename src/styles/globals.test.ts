@@ -1028,13 +1028,136 @@ describe("globals.css theme tokens, WCAG contrast, and forced-colors contracts",
     expect(desktopTabProps.get("padding-bottom")).toBeDefined();
   });
 
-  it("hides classic OS scrollbars on html and .scrollbar-hidden while restoring them in forced-colors", () => {
+  it("compiles html and @utility scrollbar-hidden with webkit fallback and forced-colors restoration after none", async () => {
     expect(globalsCss).not.toMatch(/scrollbar-gutter\s*:/);
-    expect(globalsCss).toMatch(/html\s*\{[\s\S]*?scrollbar-width:\s*none;/);
-    expect(globalsCss).toMatch(/html::-webkit-scrollbar\s*\{\s*display:\s*none;\s*\}/);
-    expect(globalsCss).toMatch(/@utility\s+scrollbar-hidden\s*\{[\s\S]*?scrollbar-width:\s*none;/);
-    expect(globalsCss).toMatch(
-      /@media\s*\(forced-colors:\s*active\)[\s\S]*?scrollbar-width:\s*auto;/,
+
+    const stylesheet = parse(globalsCss);
+    const fragments: string[] = [];
+    stylesheet.walkAtRules("layer", (layer) => {
+      if (layer.params !== "base") return;
+      layer.each((node) => {
+        const text = node.toString();
+        if (text.includes("scrollbar-width") || text.includes("-webkit-scrollbar")) {
+          fragments.push(text);
+        }
+      });
+    });
+    stylesheet.walkAtRules("utility", (rule) => {
+      if (rule.params === "scrollbar-hidden") {
+        fragments.push(rule.toString());
+      }
+    });
+
+    const theme = readFileSync(
+      require.resolve("tailwindcss/theme.css"),
+      "utf8",
     );
+    const utilities = readFileSync(
+      require.resolve("tailwindcss/utilities.css"),
+      "utf8",
+    );
+    const compiler = await getCachedTailwindCompiler(
+      `${theme}\n${utilities}\n${fragments.join("\n")}`,
+    );
+    const compiled = parse(compiler.build(["scrollbar-hidden"]));
+
+    const atRulesFor = (decl: Declaration): Array<{ name: string; params: string }> => {
+      const result: Array<{ name: string; params: string }> = [];
+      for (
+        let parent: AnyNode | undefined = decl.parent;
+        parent;
+        parent = parent.parent
+      ) {
+        if (parent.type === "atrule") {
+          result.push({ name: parent.name, params: parent.params });
+        }
+      }
+      return result;
+    };
+
+    const resolvedSelectors = (rule: Rule): string[] => {
+      const chain: string[] = [rule.selector];
+      for (
+        let parent: Rule["parent"] | Document = rule.parent;
+        parent;
+        parent = parent.parent
+      ) {
+        if (parent.type === "rule") {
+          chain.unshift(parent.selector);
+        }
+      }
+      return chain.reduce<string[]>((acc, next) => {
+        const parts = next.split(",").map((s) => s.trim());
+        if (!acc.length) return parts;
+        return acc.flatMap((outer) =>
+          parts.map((inner) =>
+            inner.includes("&")
+              ? inner.replaceAll("&", outer)
+              : `${outer} ${inner}`,
+          ),
+        );
+      }, []);
+    };
+
+    for (const targetSelector of ["html", ".scrollbar-hidden"] as const) {
+      let noneOrder = -1;
+      let forcedAutoOrder = -1;
+      let hasMsNone = false;
+      let hasWebkitFallback = false;
+      let order = 0;
+
+      compiled.walkRules((rule) => {
+        const selectors = resolvedSelectors(rule);
+        const matchesMain = selectors.includes(targetSelector);
+        const matchesWebkit = selectors.includes(
+          `${targetSelector}::-webkit-scrollbar`,
+        );
+        if (!matchesMain && !matchesWebkit) return;
+
+        rule.walkDecls((decl) => {
+          order += 1;
+          const atRules = atRulesFor(decl);
+          const isForced = atRules.some(
+            (r) => r.name === "media" && r.params === "(forced-colors: active)",
+          );
+          const isSupportsFallback = atRules.some(
+            (r) =>
+              r.name === "supports" &&
+              r.params.replace(/\s+/g, " ").includes("not (scrollbar-width: none)"),
+          );
+          if (matchesMain && decl.prop === "scrollbar-width") {
+            if (!isForced && decl.value.trim() === "none") noneOrder = order;
+            if (isForced && decl.value.trim() === "auto") forcedAutoOrder = order;
+          }
+          if (
+            matchesMain &&
+            !isForced &&
+            decl.prop === "-ms-overflow-style" &&
+            decl.value.trim() === "none"
+          ) {
+            hasMsNone = true;
+          }
+          if (
+            matchesWebkit &&
+            isSupportsFallback &&
+            decl.prop === "display" &&
+            decl.value.trim() === "none"
+          ) {
+            hasWebkitFallback = true;
+          }
+        });
+      });
+
+      expect(noneOrder, `${targetSelector} should hide scrollbar-width`).toBeGreaterThan(0);
+      expect(hasMsNone, `${targetSelector} should set -ms-overflow-style: none`).toBe(true);
+      expect(
+        hasWebkitFallback,
+        `${targetSelector} should hide ::-webkit-scrollbar under @supports not`,
+      ).toBe(true);
+      expect(
+        forcedAutoOrder,
+        `${targetSelector} should restore scrollbar-width: auto in forced-colors after none`,
+      ).toBeGreaterThan(noneOrder);
+    }
   });
 });
