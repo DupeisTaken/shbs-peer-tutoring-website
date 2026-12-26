@@ -481,11 +481,10 @@ export async function listAccountsDirectory<TRole extends string>(
   caller: { id: string; role: TRole },
 ) {
   const now = new Date();
-  const [term, users, tutorSources, openCodes, historyOwners] =
+  const [allTerms, users, tutorSources, openCodes, historyOwners, allAccountlessTutees] =
     await Promise.all([
-      db.term.findFirst({
-        where: { active: true },
-        select: { id: true, schoolYear: true },
+      db.term.findMany({
+        select: { id: true, schoolYear: true, active: true },
       }),
       db.user.findMany({
         where: { mergedIntoId: null, recoveryVoidedAt: null },
@@ -574,7 +573,22 @@ export async function listAccountsDirectory<TRole extends string>(
       db.studentProfileOwnership.findMany({
         select: { userId: true, tuteeId: true },
       }),
+      db.tutee.findMany({
+        where: { user: { is: null } },
+        orderBy: [{ englishName: "asc" }, { id: "asc" }],
+        select: {
+          id: true,
+          personId: true,
+          englishName: true,
+          email: true,
+          gradeLevel: true,
+          academicallyGraduated: true,
+          intakeTermId: true,
+          status: true,
+        },
+      }),
     ]);
+  const term = allTerms.find((row) => row.active) ?? null;
 
   // Uphold the "every account has a username" invariant: backfill any login that predates the
   // field (e.g. a bootstrap admin who never had a tutor record), then reflect the new handles.
@@ -720,26 +734,14 @@ export async function listAccountsDirectory<TRole extends string>(
 
   // Accountless tutees are real participant records too. A retained or current
   // owner already represents them; names and email addresses never hide a row.
-  const unlinkedTutees = await db.tutee.findMany({
-    where: {
-      user: { is: null },
-      id: { notIn: historyOwners.map((owner) => owner.tuteeId) },
-    },
-    orderBy: [{ englishName: "asc" }, { id: "asc" }],
-  });
+  const historyOwnerTuteeIds = new Set(
+    historyOwners.map((owner) => owner.tuteeId),
+  );
+  const unlinkedTutees = allAccountlessTutees.filter(
+    (student) => !historyOwnerTuteeIds.has(student.id),
+  );
   const tuteePeriods = new Map(
-    (
-      await db.term.findMany({
-        where: {
-          id: {
-            in: unlinkedTutees.flatMap((row) =>
-              row.intakeTermId ? [row.intakeTermId] : [],
-            ),
-          },
-        },
-        select: { id: true, schoolYear: true },
-      })
-    ).map((period) => [period.id, period.schoolYear]),
+    allTerms.map((period) => [period.id, period.schoolYear]),
   );
   const tuteeRows = unlinkedTutees.map((student) => ({
     userId: null,
@@ -817,6 +819,7 @@ export async function listAccountsDirectory<TRole extends string>(
           },
         }),
       ),
+      { studentOwners: historyOwners },
     ),
   };
 }

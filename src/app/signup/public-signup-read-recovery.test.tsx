@@ -21,6 +21,11 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("~/trpc/react", async () => ({
   api: {
+    useUtils: () => ({
+      tutee: {
+        signupOptions: { setData: vi.fn() },
+      },
+    }),
     program: {
       ...(
         await import("~/test/name-field-policy-fixtures")
@@ -32,6 +37,35 @@ vi.mock("~/trpc/react", async () => ({
       },
     },
     tutee: {
+      signupBootstrap: {
+        useQuery: (...args: unknown[]) => {
+          const opt = mocks.options(...args) as Record<string, unknown>;
+          const pol = mocks.policy(...args) as Record<string, unknown>;
+          return {
+            ...opt,
+            isError: Boolean(opt.isError) || Boolean(pol.isError),
+            isFetching: Boolean(opt.isFetching) || Boolean(pol.isFetching),
+            isLoading: Boolean(opt.isLoading) || Boolean(pol.isLoading),
+            refetch: () => {
+              void (opt.refetch as (() => unknown) | undefined)?.();
+              void (pol.refetch as (() => unknown) | undefined)?.();
+            },
+            data:
+              opt.data && !(pol.isError && !pol.data)
+                ? {
+                    ...(opt.data as Record<string, unknown>),
+                    policy: pol.data,
+                    captcha: {
+                      enabled: false,
+                      version: 0,
+                      ready: true,
+                      config: null,
+                    },
+                  }
+                : undefined,
+          };
+        },
+      },
       signupOptions: { useQuery: mocks.options },
       surveyPolicy: { useQuery: mocks.policy },
       submitSurvey: { useMutation: () => ({ mutateAsync: mocks.submit }) },

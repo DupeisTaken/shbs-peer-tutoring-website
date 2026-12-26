@@ -1,7 +1,207 @@
 import { TRPCError } from "@trpc/server";
-import type { Prisma } from "../../generated/prisma";
+import type { Notification, Prisma } from "../../generated/prisma";
+import { notificationCategories } from "~/lib/notification-categories";
 import { accountHistoryIds } from "./account-history";
 import type { DomainDb } from "./transactions";
+
+/** Recognized notification categories that support admin badge locks (`reminders`
+ * never has a badge, matching `notificationLockCategories`). */
+const BADGE_LOCKABLE_CATEGORIES = notificationCategories.filter(
+  (category) => category !== "reminders",
+);
+
+/** Single-query indexed unread notification count matching `accountHistoryIds`,
+ * `notificationOwnershipWhere`, and `notificationLockFor` badge-lock precedence.
+ * Avoids scanning `HistoryRowOwnership` or issuing multi-query transaction chatter
+ * on every header badge poll. */
+export async function countOwnedUnreadNotifications(
+  db: DomainDb,
+  userId: string,
+  options?: { includeMuted?: boolean },
+): Promise<number> {
+  const includeMuted = Boolean(options?.includeMuted);
+  const rows = await db.$queryRaw<[{ count: bigint | number | string }]>`
+    WITH live_reader AS (
+      SELECT u.id
+      FROM "User" u
+      WHERE u.id = ${userId}
+        AND u."mergedIntoId" IS NULL
+        AND u."recoveryVoidedAt" IS NULL
+    ),
+    family AS (
+      SELECT lr.id AS "userId"
+      FROM live_reader lr
+      UNION
+      SELECT o.id AS "userId"
+      FROM live_reader lr
+      JOIN "RetiredHistoryOwnership" r
+        ON r."readerUserId" = lr.id
+       AND r.state = 'ASSIGNED'
+      JOIN "User" o
+        ON o.id = r."sourceUserId"
+       AND o."mergedIntoId" IS NOT NULL
+       AND o."recoveryVoidedAt" IS NULL
+    ),
+    muted_categories AS (
+      SELECT p.category
+      FROM "NotificationPreference" p
+      WHERE ${includeMuted} = FALSE
+        AND p."userId" = ${userId}
+        AND p."badgeEnabled" = FALSE
+        AND NOT (
+          p.category = ANY(${BADGE_LOCKABLE_CATEGORIES}::text[])
+          AND EXISTS (
+            SELECT 1
+            FROM "ProgramSettings" ps
+            WHERE ps.id = 'program'
+              AND jsonb_typeof(ps."notificationLocks") = 'object'
+              AND jsonb_typeof(ps."notificationLocks" -> p.category) = 'object'
+              AND (ps."notificationLocks" -> p.category -> 'badgeLocked') = 'true'::jsonb
+          )
+        )
+    ),
+    owned_unread AS (
+      SELECT n.id
+      FROM "Notification" n
+      JOIN family f
+        ON f."userId" = n."userId"
+      WHERE n."readAt" IS NULL
+        AND n."recoveryWithdrawnAt" IS NULL
+        AND NOT EXISTS (
+          SELECT 1
+          FROM "HistoryRowOwnership" h
+          WHERE h.entity = 'Notification'
+            AND h."recordId" = n.id
+        )
+        AND NOT EXISTS (
+          SELECT 1
+          FROM muted_categories m
+          WHERE m.category = n.category
+        )
+      UNION ALL
+      SELECT n.id
+      FROM live_reader lr
+      JOIN "HistoryRowOwnership" h
+        ON h.entity = 'Notification'
+       AND h."readerUserId" = lr.id
+      JOIN "Notification" n
+        ON n.id = h."recordId"
+      WHERE n."readAt" IS NULL
+        AND n."recoveryWithdrawnAt" IS NULL
+        AND NOT EXISTS (
+          SELECT 1
+          FROM muted_categories m
+          WHERE m.category = n.category
+        )
+    )
+    SELECT COUNT(*) AS count
+    FROM owned_unread
+  `;
+  return Number(rows[0]?.count ?? 0);
+}
+
+/** Single-query indexed notification list matching `accountHistoryIds` and
+ * `notificationOwnershipWhere` using disjoint index-backed branches instead of
+ * scanning all `HistoryRowOwnership` overrides. */
+export async function listOwnedNotifications(
+  db: DomainDb,
+  userId: string,
+  limit = 30,
+): Promise<Notification[]> {
+  return db.$queryRaw<Notification[]>`
+    WITH live_reader AS (
+      SELECT u.id
+      FROM "User" u
+      WHERE u.id = ${userId}
+        AND u."mergedIntoId" IS NULL
+        AND u."recoveryVoidedAt" IS NULL
+    ),
+    family AS (
+      SELECT lr.id AS "userId"
+      FROM live_reader lr
+      UNION
+      SELECT o.id AS "userId"
+      FROM live_reader lr
+      JOIN "RetiredHistoryOwnership" r
+        ON r."readerUserId" = lr.id
+       AND r.state = 'ASSIGNED'
+      JOIN "User" o
+        ON o.id = r."sourceUserId"
+       AND o."mergedIntoId" IS NOT NULL
+       AND o."recoveryVoidedAt" IS NULL
+    ),
+    owned_notifications AS (
+      (
+        SELECT
+          n.id,
+          n."userId",
+          n.title,
+          n.category,
+          n.body,
+          n.event,
+          n.context,
+          n.link,
+          n."inAppOnly",
+          n."readAt",
+          n."createdAt",
+          n."recoveryWithdrawnAt"
+        FROM "Notification" n
+        JOIN family f
+          ON f."userId" = n."userId"
+        WHERE n."recoveryWithdrawnAt" IS NULL
+          AND NOT EXISTS (
+            SELECT 1
+            FROM "HistoryRowOwnership" h
+            WHERE h.entity = 'Notification'
+              AND h."recordId" = n.id
+          )
+        ORDER BY n."createdAt" DESC, n.id DESC
+        LIMIT ${limit}
+      )
+      UNION ALL
+      (
+        SELECT
+          n.id,
+          n."userId",
+          n.title,
+          n.category,
+          n.body,
+          n.event,
+          n.context,
+          n.link,
+          n."inAppOnly",
+          n."readAt",
+          n."createdAt",
+          n."recoveryWithdrawnAt"
+        FROM live_reader lr
+        JOIN "HistoryRowOwnership" h
+          ON h.entity = 'Notification'
+         AND h."readerUserId" = lr.id
+        JOIN "Notification" n
+          ON n.id = h."recordId"
+        WHERE n."recoveryWithdrawnAt" IS NULL
+        ORDER BY n."createdAt" DESC, n.id DESC
+        LIMIT ${limit}
+      )
+    )
+    SELECT
+      owned.id,
+      owned."userId",
+      owned.title,
+      owned.category,
+      owned.body,
+      owned.event,
+      owned.context,
+      owned.link,
+      owned."inAppOnly",
+      owned."readAt",
+      owned."createdAt",
+      owned."recoveryWithdrawnAt"
+    FROM owned_notifications owned
+    ORDER BY owned."createdAt" DESC, owned.id DESC
+    LIMIT ${limit}
+  `;
+}
 
 /** Original recipients are evidence. An exact reviewed override controls access
  * without rewriting that evidence or revealing other rows of the former reader. */

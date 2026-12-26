@@ -22,6 +22,10 @@ import {
   recordAudit,
   scopeAuditLogWhere,
 } from "~/server/audit/log";
+import {
+  SUPERVISION_AUDIT_ENTITIES,
+  SUPERVISION_AUDIT_OPERATIONS,
+} from "~/server/audit/record";
 import { lockUsernameNamespace } from "~/server/auth/username";
 import { expectedUpdatedAt, staleConflict } from "~/server/concurrency";
 import { cardReviewInput, reviewCard } from "~/server/corrections/card";
@@ -183,22 +187,47 @@ export const adminContentAuditProcedures = {
       }),
     ),
 
-  /** Archived (superseded) policy versions, newest first — for the version-history viewer. */
-  policyArchives: viewerProcedure.query(({ ctx }) =>
-    ctx.db.policyArchive.findMany({
-      orderBy: { archivedAt: "desc" },
-      select: {
-        id: true,
-        slug: true,
-        locale: true,
-        title: true,
-        body: true,
-        version: true,
-        archivedByName: true,
-        archivedAt: true,
-      },
+  /** Archived (superseded) policy versions, newest first — for the version-history viewer.
+   * Defaults `includeBody: true` for backwards compatibility with callers not yet passing
+   * `includeBody: false`; callers can omit large Markdown bodies and fetch on-demand via
+   * `admin.policyArchiveBody`. */
+  policyArchives: viewerProcedure
+    .input(z.object({ includeBody: z.boolean().default(true) }).optional())
+    .query(({ ctx, input }) => {
+      const includeBody = input?.includeBody ?? true;
+      return ctx.db.policyArchive.findMany({
+        orderBy: { archivedAt: "desc" },
+        select: {
+          id: true,
+          slug: true,
+          locale: true,
+          title: true,
+          ...(includeBody ? { body: true } : {}),
+          version: true,
+          archivedByName: true,
+          archivedAt: true,
+        },
+      });
     }),
-  ),
+
+  /** On-demand full archived policy body reader for version-history previews. */
+  policyArchiveBody: viewerProcedure
+    .input(z.object({ id: cuid }))
+    .query(({ ctx, input }) =>
+      ctx.db.policyArchive.findUnique({
+        where: { id: input.id },
+        select: {
+          id: true,
+          slug: true,
+          locale: true,
+          title: true,
+          body: true,
+          version: true,
+          archivedByName: true,
+          archivedAt: true,
+        },
+      }),
+    ),
 
   // --------------------------------------------------------------------------
   // Announcements (broadcast to tutors)
@@ -606,32 +635,93 @@ export const adminContentAuditProcedures = {
     const allowSupervision =
       canViewSupervisionAudit(ctx.session.role) &&
       !ctx.portalAccess.maskManagementData;
+    const supervisionOperations = [...SUPERVISION_AUDIT_OPERATIONS];
+    const supervisionEntities = [...SUPERVISION_AUDIT_ENTITIES];
+    const useNativeSql = typeof ctx.db.$queryRaw === "function";
     const baseScope = scopeAuditLogWhere({}, allowSupervision);
-    const [historical, operations, entities] = await Promise.all([
-      ctx.db.auditLog.findMany({
-        ...(allowSupervision ? {} : { where: baseScope }),
-        distinct: ["userId"],
-        select: { userId: true, userName: true },
-        orderBy: { createdAt: "desc" },
-      }),
-      ctx.db.auditLog.findMany({
-        distinct: ["operation"],
-        select: { operation: true },
-        where: scopeAuditLogWhere(
-          { operation: { not: null } },
-          allowSupervision,
-        ),
-        orderBy: { operation: "asc" },
-      }),
-      ctx.db.auditLog.findMany({
-        ...(allowSupervision ? {} : { where: baseScope }),
-        distinct: ["entity"],
-        select: { entity: true },
-        orderBy: { entity: "asc" },
-      }),
+
+    const [historical, operations, entities, fullUsers] = await Promise.all([
+      useNativeSql
+        ? allowSupervision
+          ? ctx.db.$queryRaw<
+              Array<{ userId: string | null; userName: string | null }>
+            >`
+              SELECT DISTINCT ON (a."userId") a."userId", a."userName"
+              FROM "AuditLog" a
+              ORDER BY a."userId", a."createdAt" DESC
+            `
+          : ctx.db.$queryRaw<
+              Array<{ userId: string | null; userName: string | null }>
+            >`
+              SELECT DISTINCT ON (a."userId") a."userId", a."userName"
+              FROM "AuditLog" a
+              WHERE (a.operation IS NULL OR NOT (a.operation = ANY(${supervisionOperations}::text[])))
+                AND NOT (a.entity = ANY(${supervisionEntities}::text[]))
+              ORDER BY a."userId", a."createdAt" DESC
+            `
+        : ctx.db.auditLog.findMany({
+            ...(allowSupervision ? {} : { where: baseScope }),
+            distinct: ["userId"],
+            select: { userId: true, userName: true },
+            orderBy: { createdAt: "desc" },
+          }),
+      useNativeSql
+        ? allowSupervision
+          ? ctx.db.$queryRaw<Array<{ operation: string | null }>>`
+              SELECT DISTINCT a.operation
+              FROM "AuditLog" a
+              WHERE a.operation IS NOT NULL
+              ORDER BY a.operation ASC
+            `
+          : ctx.db.$queryRaw<Array<{ operation: string | null }>>`
+              SELECT DISTINCT a.operation
+              FROM "AuditLog" a
+              WHERE a.operation IS NOT NULL
+                AND NOT (a.operation = ANY(${supervisionOperations}::text[]))
+                AND NOT (a.entity = ANY(${supervisionEntities}::text[]))
+              ORDER BY a.operation ASC
+            `
+        : ctx.db.auditLog.findMany({
+            distinct: ["operation"],
+            select: { operation: true },
+            where: scopeAuditLogWhere(
+              { operation: { not: null } },
+              allowSupervision,
+            ),
+            orderBy: { operation: "asc" },
+          }),
+      useNativeSql
+        ? allowSupervision
+          ? ctx.db.$queryRaw<Array<{ entity: string }>>`
+              SELECT DISTINCT a.entity
+              FROM "AuditLog" a
+              ORDER BY a.entity ASC
+            `
+          : ctx.db.$queryRaw<Array<{ entity: string }>>`
+              SELECT DISTINCT a.entity
+              FROM "AuditLog" a
+              WHERE (a.operation IS NULL OR NOT (a.operation = ANY(${supervisionOperations}::text[])))
+                AND NOT (a.entity = ANY(${supervisionEntities}::text[]))
+              ORDER BY a.entity ASC
+            `
+        : ctx.db.auditLog.findMany({
+            ...(allowSupervision ? {} : { where: baseScope }),
+            distinct: ["entity"],
+            select: { entity: true },
+            orderBy: { entity: "asc" },
+          }),
+      ctx.portalAccess.maskManagementData
+        ? Promise.resolve(null)
+        : ctx.db.user.findMany({
+            select: { id: true, name: true, username: true },
+            orderBy: { name: "asc" },
+          }),
     ]);
+
     let users: { id: string; name: string | null; username: string | null }[];
-    if (ctx.portalAccess.maskManagementData) {
+    if (fullUsers !== null) {
+      users = fullUsers;
+    } else {
       // Masked observers must not enumerate the full User table; only resolve
       // accounts actually referenced in visible AuditLog entries.
       const actorIds = [
@@ -646,11 +736,6 @@ export const adminContentAuditProcedures = {
             orderBy: { name: "asc" },
           })
         : [];
-    } else {
-      users = await ctx.db.user.findMany({
-        select: { id: true, name: true, username: true },
-        orderBy: { name: "asc" },
-      });
     }
     return {
       users: auditActors(users, historical),

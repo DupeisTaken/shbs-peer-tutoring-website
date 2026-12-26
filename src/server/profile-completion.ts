@@ -1,6 +1,6 @@
 import { TRPCError } from "@trpc/server";
 import { academicSummary } from "~/lib/academics";
-import { nameAccountType } from "~/lib/name-field-policy";
+import { nameAccountType, nameFieldPolicies } from "~/lib/name-field-policy";
 import { nameDraft, unsplitLegacyName } from "~/lib/person-name";
 import { portalAccess } from "~/lib/portal-access";
 import {
@@ -14,8 +14,7 @@ import { lockAccountProfile, updateAccountProfile } from "./account-profile";
 import { staleConflict } from "./concurrency";
 import { requireParticipantSourceParticipation } from "./participant-source-restrictions";
 import { lockPolicy, requirePolicy } from "./policy-acceptance";
-import { getNameFieldPolicy } from "./program/name-fields";
-import { getProfilePolicy } from "./program/profile-policy";
+import { canonicalOfferedGrades } from "./program/profile-policy";
 import { lockCatalogue } from "./qualifications";
 import { requireSchoolParticipation } from "./school-departure";
 import { lockSessionPlanning } from "./session-planning";
@@ -33,62 +32,55 @@ export async function getProfileCompletionStatus(
   db: DomainDb,
   userId: string,
 ) {
-  const [user, term, namePolicy, profilePolicy, activeSlots] =
-    await Promise.all([
-      db.user.findUnique({
-        where: { id: userId },
-        select: {
-          id: true,
-          role: true,
-          username: true,
-          name: true,
-          firstName: true,
-          lastName: true,
-          preferredName: true,
-          legacyName: true,
-          alternativeNames: true,
-          profileVersion: true,
-          suspendedAt: true,
-          mergedIntoId: true,
-          recoveryVoidedAt: true,
-          tutorId: true,
-          tutorAccessRevoked: true,
-          schoolDeparture: true,
-          academicProfile: true,
-          tutor: {
-            select: {
-              id: true,
-              status: true,
-              username: true,
-              preferredAssignedBlocks: true,
-              workloadPreferenceVersion: true,
-              availabilities: {
-                where: { slot: { active: true } },
-                select: { slotId: true },
-              },
+  const [user, term, settings] = await Promise.all([
+    db.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        role: true,
+        username: true,
+        name: true,
+        firstName: true,
+        lastName: true,
+        preferredName: true,
+        legacyName: true,
+        alternativeNames: true,
+        profileVersion: true,
+        suspendedAt: true,
+        mergedIntoId: true,
+        recoveryVoidedAt: true,
+        tutorId: true,
+        tutorAccessRevoked: true,
+        schoolDeparture: true,
+        academicProfile: true,
+        tutor: {
+          select: {
+            id: true,
+            status: true,
+            username: true,
+            preferredAssignedBlocks: true,
+            workloadPreferenceVersion: true,
+            availabilities: {
+              select: { slotId: true },
             },
           },
         },
-      }),
-      db.term.findFirst({
-        where: { active: true },
-        orderBy: { createdAt: "desc" },
-        select: { schoolYear: true },
-      }),
-      getNameFieldPolicy(db),
-      getProfilePolicy(db),
-      db.timeSlot.findMany({
-        where: { active: true },
-        orderBy: [{ dayOfWeek: "asc" }, { startMin: "asc" }],
-        select: {
-          id: true,
-          label: true,
-          dayOfWeek: true,
-          startMin: true,
-          endMin: true,
-        },
-      }),
-    ]);
+      },
+    }),
+    db.term.findFirst({
+      where: { active: true },
+      orderBy: { createdAt: "desc" },
+      select: { schoolYear: true },
+    }),
+    db.programSettings.findUnique({
+      where: { id: "program" },
+      select: {
+        nameFields: true,
+        nameFieldsVersion: true,
+        offeredGrades: true,
+      },
+    }),
+  ]);
 
   if (
     !user ||
@@ -101,7 +93,12 @@ export async function getProfileCompletionStatus(
   }
 
   const access = portalAccess(user);
+  const namePolicy = {
+    policies: nameFieldPolicies(settings?.nameFields),
+    version: settings?.nameFieldsVersion ?? 0,
+  };
   const rolePolicy = namePolicy.policies[nameAccountType(user.role, "TUTOR")];
+  const offeredGrades = canonicalOfferedGrades(settings?.offeredGrades);
   const currentSchoolYear = term?.schoolYear ?? null;
   const academic = academicSummary(user.academicProfile, currentSchoolYear);
   const names = nameDraft(user);
@@ -114,8 +111,26 @@ export async function getProfileCompletionStatus(
       user.tutor.status === "ACTIVE" &&
       access.canParticipate,
   );
+  // Skip querying TimeSlot rows for non-active tutors, while keeping active-tutor
+  // slots loaded so write-path completeRequiredAccountProfile validation stays intact.
+  const activeSlots = isActiveTutor
+    ? await db.timeSlot.findMany({
+        where: { active: true },
+        orderBy: [{ dayOfWeek: "asc" }, { startMin: "asc" }],
+        select: {
+          id: true,
+          label: true,
+          dayOfWeek: true,
+          startMin: true,
+          endMin: true,
+        },
+      })
+    : [];
+  const activeSlotIdSet = new Set(activeSlots.map((slot) => slot.id));
   const selectedSlotIds = isActiveTutor
-    ? (user.tutor?.availabilities.map((entry) => entry.slotId) ?? [])
+    ? (user.tutor?.availabilities
+        .map((entry) => entry.slotId)
+        .filter((slotId) => activeSlotIdSet.has(slotId)) ?? [])
     : [];
 
   const missing = computeMissingProfileFields({
@@ -147,7 +162,7 @@ export async function getProfileCompletionStatus(
     nameFieldPolicy: rolePolicy,
     academic,
     currentSchoolYear,
-    offeredGrades: profilePolicy.offeredGrades,
+    offeredGrades,
     tutor:
       isActiveTutor && user.tutor
         ? {

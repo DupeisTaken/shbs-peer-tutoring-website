@@ -11,26 +11,40 @@ import { type Plan, planInclude, sourcePairingInclude, expectedAssignmentRoster,
  * Planning, period and source locks remain held until the caller commits; cohort
  * state is deliberately not reused here. Isolated mutation checks stay fresh.
  */
-export async function loadSourceEvidence(tx: TransactionDb, plans: Plan[]) {
-  await lockPlanningSources(
-    tx,
-    plans.map((plan) => ({
-      tutorId: plan.tutorId,
-      tuteeIds: plan.participants.map((person) => person.tuteeId),
-      pairingIds: plan.assignments.map((row) => row.pairingId),
-    })),
-    { skipUserLock: true },
-  );
-  const freshPlans: Plan[] = [];
-  for (let offset = 0; offset < plans.length; offset += 500) {
-    freshPlans.push(
-      ...(await tx.sessionPlan.findMany({
-        where: {
-          id: { in: plans.slice(offset, offset + 500).map((plan) => plan.id) },
-        },
-        include: planInclude,
+export async function loadSourceEvidence(
+  tx: TransactionDb,
+  plans: Plan[],
+  options?: { readOnly?: boolean },
+) {
+  const readOnly = options?.readOnly ?? false;
+  let freshPlans: Plan[];
+  if (readOnly) {
+    // Callers already loaded `plans` within the same RepeatableRead read snapshot;
+    // avoid acquiring locks or issuing redundant sessionPlan reloads.
+    freshPlans = plans;
+  } else {
+    await lockPlanningSources(
+      tx,
+      plans.map((plan) => ({
+        tutorId: plan.tutorId,
+        tuteeIds: plan.participants.map((person) => person.tuteeId),
+        pairingIds: plan.assignments.map((row) => row.pairingId),
       })),
+      { skipUserLock: true },
     );
+    freshPlans = [];
+    for (let offset = 0; offset < plans.length; offset += 500) {
+      freshPlans.push(
+        ...(await tx.sessionPlan.findMany({
+          where: {
+            id: {
+              in: plans.slice(offset, offset + 500).map((plan) => plan.id),
+            },
+          },
+          include: planInclude,
+        })),
+      );
+    }
   }
   const pairingIds = [
     ...new Set(
@@ -47,12 +61,14 @@ export async function loadSourceEvidence(tx: TransactionDb, plans: Plan[]) {
     ),
   ];
   const departed = new Set<string>();
-  for (let offset = 0; offset < accountIds.length; offset += 500) {
-    for (const row of await tx.schoolDeparture.findMany({
-      where: { userId: { in: accountIds.slice(offset, offset + 500) } },
-      select: { userId: true, reason: true },
-    }))
-      if (row.reason) departed.add(row.userId);
+  if (typeof tx.schoolDeparture?.findMany === "function") {
+    for (let offset = 0; offset < accountIds.length; offset += 500) {
+      for (const row of await tx.schoolDeparture.findMany({
+        where: { userId: { in: accountIds.slice(offset, offset + 500) } },
+        select: { userId: true, reason: true },
+      }))
+        if (row.reason) departed.add(row.userId);
+    }
   }
   const pairings: Prisma.PairingGetPayload<{
     include: typeof sourcePairingInclude;
@@ -79,7 +95,10 @@ export async function loadSourceEvidence(tx: TransactionDb, plans: Plan[]) {
         orderBy: { id: "asc" },
       })),
     );
-    if (oldest)
+    if (
+      oldest &&
+      typeof tx.studentContinuationAssignment?.findMany === "function"
+    )
       continuations.push(
         ...(await tx.studentContinuationAssignment.findMany({
           where: {
@@ -90,6 +109,24 @@ export async function loadSourceEvidence(tx: TransactionDb, plans: Plan[]) {
           select: { targetPairingId: true, tuteeId: true, assignedAt: true },
         })),
       );
+  }
+  const pairingsById = new Map(pairings.map((row) => [row.id, row]));
+  const continuationsByPairingId = new Map<
+    string,
+    {
+      targetPairingId: string | null;
+      tuteeId: string;
+      assignedAt: Date | null;
+    }[]
+  >();
+  for (const row of continuations) {
+    if (!row.targetPairingId) continue;
+    let bucket = continuationsByPairingId.get(row.targetPairingId);
+    if (!bucket) {
+      bucket = [];
+      continuationsByPairingId.set(row.targetPairingId, bucket);
+    }
+    bucket.push(row);
   }
   const groupIds = [
     ...new Set(
@@ -118,13 +155,27 @@ export async function loadSourceEvidence(tx: TransactionDb, plans: Plan[]) {
       }
     }
   }
+  const executions = new Map<
+    string,
+    Prisma.SessionPlanExecutionGetPayload<Record<string, never>>
+  >();
+  if (typeof tx.sessionPlanExecution?.findMany === "function") {
+    for (let offset = 0; offset < freshPlans.length; offset += 500) {
+      const batch = freshPlans.slice(offset, offset + 500).map((plan) => plan.id);
+      for (const row of await tx.sessionPlanExecution.findMany({
+        where: { planId: { in: batch } },
+      })) {
+        executions.set(row.planId, row);
+      }
+    }
+  }
   return {
     plans: new Map(freshPlans.map((plan) => [plan.id, plan])),
-    executions: new Map((await tx.sessionPlanExecution.findMany({ where: { planId: { in: freshPlans.map((plan) => plan.id) } } })).map((row) => [row.planId, row])),
+    executions,
     departed,
-    pairings,
+    pairingsById,
     groupMembers,
-    continuations,
+    continuationsByPairingId,
   };
 }
 
@@ -245,7 +296,10 @@ export async function filterCurrentSessionPlanIds(
     );
   }
   const current = new Set<string>();
-  const evidence = readOnly ? undefined : await loadSourceEvidence(tx, plans);
+  const evidence =
+    plans.length > 0 && typeof tx.pairing?.findMany === "function"
+      ? await loadSourceEvidence(tx, plans, { readOnly })
+      : undefined;
   for (const plan of plans) {
     if (await sourceIsCurrent(tx, plan, allowEndedTerm, evidence, readOnly)) {
       current.add(plan.id);
@@ -291,7 +345,10 @@ export async function assignmentSourceMatches(
   if (transferred !== null) return transferred;
   const pairingIds = plan.assignments.map((row) => row.pairingId);
   const rows = evidence
-    ? evidence.pairings.filter((row) => pairingIds.includes(row.id))
+    ? pairingIds
+        .map((id) => evidence.pairingsById.get(id))
+        .filter((row): row is NonNullable<typeof row> => row !== undefined)
+        .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
     : await tx.pairing.findMany({
         where: { id: { in: plan.assignments.map((row) => row.pairingId) } },
         include: sourcePairingInclude,
@@ -329,12 +386,10 @@ export async function assignmentSourceMatches(
     }
   }
   const laterContinuations = evidence
-    ? evidence.continuations.filter(
-        (row) =>
-          row.targetPairingId !== null &&
-          pairingIds.includes(row.targetPairingId) &&
-          row.assignedAt !== null &&
-          row.assignedAt > plan.createdAt,
+    ? pairingIds.flatMap((pairingId) =>
+        (evidence.continuationsByPairingId.get(pairingId) ?? []).filter(
+          (row) => row.assignedAt !== null && row.assignedAt > plan.createdAt,
+        ),
       )
     : await tx.studentContinuationAssignment.findMany({
         where: {

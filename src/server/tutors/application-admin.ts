@@ -64,29 +64,31 @@ export async function listAdminTutorApplications(
     },
   });
   if (!maskManagementData) {
-    const identitySummaries = await applicationIdentitySummaries(
-      db,
-      apps.filter(
-        (app) =>
-          app.type === "INITIAL" &&
-          ["PENDING", "INTERVIEW"].includes(app.status),
-      ),
+    const openInitialApps = apps.filter(
+      (app) =>
+        app.type === "INITIAL" &&
+        ["PENDING", "INTERVIEW"].includes(app.status),
     );
     const appIds = apps.map((app) => app.id);
-    const protectedCodes = appIds.length
-      ? await db.registrationCode.findMany({
-          where: {
-            applicationId: { in: appIds },
-            OR: [{ tutorId: { not: null } }, { usedAt: { not: null } }],
-          },
-          select: {
-            applicationId: true,
-            kind: true,
-            tutorId: true,
-            usedAt: true,
-          },
-        })
-      : [];
+    const [identitySummaries, protectedCodes] = await Promise.all([
+      openInitialApps.length
+        ? applicationIdentitySummaries(db, openInitialApps)
+        : Promise.resolve(new Map<string, { needsReview: boolean }>()),
+      appIds.length
+        ? db.registrationCode.findMany({
+            where: {
+              applicationId: { in: appIds },
+              OR: [{ tutorId: { not: null } }, { usedAt: { not: null } }],
+            },
+            select: {
+              applicationId: true,
+              kind: true,
+              tutorId: true,
+              usedAt: true,
+            },
+          })
+        : Promise.resolve([]),
+    ]);
     const legacyTutors = new Map<string, Set<string>>();
     const nonDeletableCodeApps = new Set<string>();
     for (const code of protectedCodes) {

@@ -28,7 +28,10 @@ import {
 } from "./pending-two-factor";
 import { ensureUserUsername, lockUsernameNamespace } from "./username";
 import { ensureNameFallbackForRole } from "~/server/program/name-fields";
-import { getRequestUser } from "./request-user";
+import {
+  getRequestUser,
+  recordVerifiedRequestUser,
+} from "./request-user";
 
 function bootstrapAdminEmails(): string[] {
   return (env.AUTH_BOOTSTRAP_ADMIN_EMAILS ?? "")
@@ -572,6 +575,7 @@ const {
         )
           return null;
         if (isSessionAbsoluteExpired(token.authTime, dbUser.role)) return null;
+        recordVerifiedRequestUser(dbUser);
         token.tutorId =
           dbUser.role === "VIEWER" || dbUser.tutorAccessRevoked
             ? null

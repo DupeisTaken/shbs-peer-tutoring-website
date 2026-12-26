@@ -28,9 +28,10 @@ const TRPC_UNAUTH_BURST_MAX_GLOBAL = 1_200;
 
 export const DEFAULT_TRPC_MAX_BODY_BYTES = 32_768;
 export const MEDIUM_TRPC_MAX_BODY_BYTES = 2 * 1_048_576;
-export const RECORD_TRANSFER_MAX_BODY_BYTES = 32 * 1_048_576;
+export const RECORD_TRANSFER_MAX_BODY_BYTES = 10 * 1_048_576;
 
-/** Single-procedure verified-auth paths that accept 5 MiB transfer archives + JSON/SuperJSON overhead. */
+/** Single-procedure verified-auth paths that accept 5 MiB transfer archives + JSON/SuperJSON overhead,
+ * capped at 10 MiB (10,485,760 bytes) at app ingress (Caddy enforces a stricter decimal 10MB = 10,000,000-byte proxy ceiling). */
 export const RECORD_TRANSFER_BODY_PATHS: ReadonlySet<string> = new Set([
   "recordTransfer.preview",
   "recordTransfer.import",
@@ -116,6 +117,7 @@ export function signupLane(path: string): SignupLane | null {
     return "complete";
   if (
     [
+      "tutee.signupBootstrap",
       "tutee.signupOptions",
       "tutee.surveyPolicy",
       "tutee.policy",
@@ -143,7 +145,7 @@ export function signupLane(path: string): SignupLane | null {
 const AUTH_IN_FLIGHT_MAX = 32;
 export const MAX_AUTH_IN_FLIGHT_PER_USER = 6;
 const PUBLIC_IN_FLIGHT_MAX = 32;
-export const LARGE_TRANSFER_IN_FLIGHT_MAX = 2;
+export const LARGE_TRANSFER_IN_FLIGHT_MAX = 1;
 const TRPC_AUTH_OP_WINDOW_MS = 60_000;
 export const TRPC_AUTH_MAX_OPS_PER_USER = 600;
 const SATURATION_WARN_INTERVAL_MS = 10_000;
@@ -384,7 +386,7 @@ export async function signupIngress(
           }
         }
       }
-      // Body caps are scoped by procedure and verified session: 32 MiB is restricted
+      // Body caps are scoped by procedure and verified session: 10 MiB is restricted
       // to single-operation recordTransfer preview/import, 2 MiB to allowlisted
       // CMS/import/policy procedures, and 32 KiB everywhere else.
       const maxBytes = ingressMaxBodyBytes(paths, hasVerifiedSession);

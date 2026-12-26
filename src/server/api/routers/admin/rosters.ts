@@ -1,4 +1,7 @@
 import { z } from "zod";
+import { monthKey } from "~/lib/service-hours";
+import { requestEmailStatus } from "~/lib/request-email-status";
+import { consolidateSessionBlocks } from "~/lib/session-blocks";
 import { bySignupPriority } from "~/lib/signup-request-groups";
 import { cuid } from "~/server/admin/management-helpers";
 import {
@@ -39,12 +42,114 @@ import {
   updateTutorInput,
 } from "~/server/admin/tutor-roster";
 import { adminProcedure, viewerProcedure } from "~/server/api/trpc";
+import { finalizeDueOptOuts } from "~/server/discipline/removal";
 import {
   declineLegacySignup,
   legacySignupDeclineInput,
 } from "~/server/legacy-signup-decline";
 import { decideMembership } from "~/server/membership";
+import {
+  activePairingRosterWhere,
+  supersededPairingIds,
+} from "~/server/participant-execution";
+import { getFeatures } from "~/server/program/features";
+import { inTransaction, type DomainDb } from "~/server/transactions";
+import { historicalOwners } from "~/server/tutee-history";
 import { tutorWorkloads } from "~/server/tutor-workload";
+
+/**
+ * Fetch the top `limit` complete current-month consolidated session blocks
+ * (`COALESCE("mergeGroupId", id)`) in exact `consolidateSessionBlocks`
+ * primary-row order (date DESC, createdAt DESC, id ASC), loading all sibling
+ * rows for only those winning blocks instead of scanning the entire month.
+ */
+async function fetchRecentSessionBlocks(
+  db: DomainDb,
+  month: string,
+  limit: number,
+) {
+  const sessionSelect = {
+    id: true,
+    mergeGroupId: true,
+    date: true,
+    createdAt: true,
+    tutorStatus: true,
+    shCount: true,
+    tutor: { select: { englishName: true } },
+    pairing: { select: { subject: true } },
+    tutees: {
+      select: {
+        tuteeId: true,
+        tutee: { select: { englishName: true } },
+      },
+    },
+  } as const;
+
+  const readTwoStep = async (client: DomainDb) => {
+    const keys = await client.$queryRaw<Array<{ blockKey: string }>>`
+      WITH block_heads AS (
+        SELECT DISTINCT ON (COALESCE(s."mergeGroupId", s.id))
+          COALESCE(s."mergeGroupId", s.id) AS "blockKey",
+          s.date,
+          s."createdAt"
+        FROM "Session" s
+        WHERE s.month = ${month}
+        ORDER BY
+          COALESCE(s."mergeGroupId", s.id),
+          CASE WHEN s."mergeGroupId" IS NULL OR s."mergeGroupId" = s.id THEN 0 ELSE 1 END,
+          s.date DESC,
+          s."createdAt" DESC,
+          s.id ASC
+      ),
+      ranked_blocks AS (
+        SELECT
+          bh."blockKey",
+          RANK() OVER (ORDER BY bh.date DESC, bh."createdAt" DESC) AS rk
+        FROM block_heads bh
+      )
+      SELECT rb."blockKey"
+      FROM ranked_blocks rb
+      WHERE rb.rk <= ${limit}
+    `;
+    const blockKeys = keys.map((row) => row.blockKey);
+    if (blockKeys.length === 0) return [];
+    const rows = await client.session.findMany({
+      where: {
+        month,
+        OR: [{ id: { in: blockKeys } }, { mergeGroupId: { in: blockKeys } }],
+      },
+      orderBy: [{ date: "desc" }, { createdAt: "desc" }, { id: "asc" }],
+      select: sessionSelect,
+    });
+    return consolidateSessionBlocks(rows).slice(0, limit);
+  };
+
+  if (typeof db.$queryRaw === "function") {
+    if ("$transaction" in db && typeof db.$transaction === "function") {
+      // Keep block-key ranking and sibling-row hydration on one RepeatableRead
+      // snapshot so a concurrent correction moving a session across months
+      // cannot drop a selected block between the two reads.
+      return inTransaction(
+        db,
+        async (tx) => {
+          if (typeof tx.$executeRaw === "function") {
+            await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+          }
+          return readTwoStep(tx);
+        },
+        { isolationLevel: "RepeatableRead" },
+      );
+    }
+    return readTwoStep(db);
+  }
+
+  const allRows = await db.session.findMany({
+    where: { month },
+    orderBy: [{ date: "desc" }, { createdAt: "desc" }, { id: "asc" }],
+    select: sessionSelect,
+  });
+  return consolidateSessionBlocks(allRows).slice(0, limit);
+}
 
 export const adminRostersProcedures = {
   /**
@@ -117,6 +222,388 @@ export const adminRostersProcedures = {
   pendingSignupCount: viewerProcedure.query(async ({ ctx }) => ({
     count: (await getPendingSignupSummary(ctx.db)).pendingSignupsCount,
   })),
+
+  /**
+   * Compact dashboard summary replacing full pairings/tutees/sessions table loads.
+   * Preserves active-term superseded-pairing filtering, tutee status counts, shared
+   * pending-signup count, and top-8 complete consolidated session blocks in exact
+   * `consolidateSessionBlocks` primary-row order.
+   */
+  dashboardSummary: viewerProcedure.query(async ({ ctx }) => {
+    const month = monthKey(new Date());
+    const [pairingsCount, tuteeGroups, pendingSignup, recentSessions] =
+      await Promise.all([
+        (async () => {
+          const superseded = await supersededPairingIds(ctx.db);
+          return ctx.db.pairing.count({
+            where: {
+              id: { notIn: superseded },
+              term: { active: true },
+              ...activePairingRosterWhere(superseded),
+            },
+          });
+        })(),
+        ctx.db.tutee.groupBy({
+          by: ["status"],
+          _count: { _all: true },
+        }),
+        getPendingSignupSummary(ctx.db),
+        fetchRecentSessionBlocks(ctx.db, month, 8),
+      ]);
+
+    let activeTutees = 0;
+    let inactiveTutees = 0;
+    for (const group of tuteeGroups) {
+      if (group.status === "ACTIVE") activeTutees = group._count._all;
+      else if (group.status === "INACTIVE") inactiveTutees = group._count._all;
+    }
+
+    return {
+      pairingsCount,
+      activeTutees,
+      inactiveTutees,
+      pendingTutees: pendingSignup.pendingSignupsCount,
+      recentSessions: recentSessions.map((s) => ({
+        id: s.id,
+        date: s.date,
+        tutorStatus: s.tutorStatus,
+        shCount: s.shCount,
+        tutor: s.tutor,
+        pairing: s.pairing,
+        tutees: s.tutees,
+      })),
+    };
+  }),
+
+  /**
+   * Server-filtered single-query feed for `/admin/activity`.
+   * Resolves staff vs observer projection server-side from `ctx.portalAccess`,
+   * preserves `finalizeDueOptOuts` lifecycle ordering on root `ctx.db`, and gates
+   * optional `CREW` / `DISCIPLINE` queries on effective program features.
+   */
+  activityFeed: viewerProcedure.query(async ({ ctx }) => {
+    const isViewer = ctx.portalAccess.maskManagementData;
+    const elevated =
+      !isViewer && ["HEAD", "ADMIN", "COORDINATOR"].includes(ctx.session.role);
+    const canSeeApprovals =
+      elevated && ["HEAD", "ADMIN"].includes(ctx.session.role);
+    const now = new Date();
+    const month = monthKey(now);
+
+    // Preserve lazy opt-out finalization before reading pending tutee removals,
+    // running on root `ctx.db` outside any snapshot transaction.
+    await finalizeDueOptOuts(ctx.db);
+    const features = await getFeatures(ctx.db);
+
+    const [
+      pendingSignup,
+      staffCounts,
+      rawPendingTutees,
+      openApps,
+      tutorReqs,
+      pendingOptOuts,
+      sessionFlags,
+      crewApps,
+      crewReqs,
+      pendingCards,
+      recentSessions,
+    ] = await Promise.all([
+      getPendingSignupSummary(ctx.db, { includeIntakeRows: elevated }),
+      elevated
+        ? ctx.db
+            .$queryRaw<
+              {
+                studentAppeals: number;
+                accountAppeals: number;
+                translationDrafts: number;
+                approvalRequests: number;
+              }[]
+            >`
+              SELECT
+                (CASE WHEN ${features.DISCIPLINE} THEN (SELECT COUNT(*)::int FROM "StudentAppeal" WHERE state = 'PENDING') ELSE 0 END) AS "studentAppeals",
+                (SELECT COUNT(*)::int FROM "AccountAppeal" WHERE state = 'PENDING') AS "accountAppeals",
+                (SELECT COUNT(*)::int FROM "TranslationDraft" WHERE state = 'PENDING') AS "translationDrafts",
+                (CASE WHEN ${canSeeApprovals} THEN (SELECT COUNT(*)::int FROM "ApprovalRequest" WHERE state = 'PENDING') ELSE 0 END) AS "approvalRequests"
+            `
+            .then(([row]) => ({
+              studentAppeals: features.DISCIPLINE
+                ? (row?.studentAppeals ?? 0)
+                : 0,
+              accountAppeals: row?.accountAppeals ?? 0,
+              translationDrafts: row?.translationDrafts ?? 0,
+              approvalRequests: canSeeApprovals
+                ? (row?.approvalRequests ?? 0)
+                : null,
+            }))
+        : Promise.resolve(null),
+      ctx.db.tutee.findMany({
+        where: { status: "PENDING" },
+        orderBy: [{ createdAt: "asc" }, { englishName: "asc" }],
+        select: {
+          id: true,
+          englishName: true,
+          email: true,
+          createdAt: true,
+          firstChoice: { select: { name: true } },
+          user: {
+            select: {
+              id: true,
+              username: true,
+              email: true,
+              emailVerifiedAt: true,
+            },
+          },
+        },
+      }),
+      ctx.db.tutorApplication.findMany({
+        where: {
+          invalidatedAt: null,
+          status: { in: ["PENDING", "INTERVIEW"] },
+        },
+        orderBy: [{ status: "asc" }, { createdAt: "desc" }],
+        select: {
+          id: true,
+          name: true,
+          status: true,
+          _count: { select: { interviewers: true, votes: true } },
+        },
+      }),
+      ctx.db.tutorStatusRequest.findMany({
+        where: { state: "PENDING" },
+        orderBy: { createdAt: "asc" },
+        select: {
+          id: true,
+          kind: true,
+          eligibleAt: true,
+          tutor: { select: { englishName: true } },
+        },
+      }),
+      ctx.db.tuteeRemovalRequest.findMany({
+        where: { kind: "VOLUNTARY", state: "PENDING" },
+        orderBy: { createdAt: "asc" },
+        select: {
+          id: true,
+          eligibleAt: true,
+          requestedByTutorId: true,
+          tutee: { select: { englishName: true } },
+        },
+      }),
+      ctx.db.sessionFlag.findMany({
+        where: { state: "PENDING" },
+        orderBy: { createdAt: "asc" },
+        select: {
+          id: true,
+          decisionNote: true,
+          expected: true,
+          observed: true,
+          tutor: { select: { englishName: true } },
+          session: {
+            select: {
+              date: true,
+              pairing: { select: { subject: true } },
+            },
+          },
+        },
+      }),
+      features.CREW
+        ? ctx.db.crewApplication.findMany({
+            where: { status: "PENDING" },
+            orderBy: { createdAt: "asc" },
+            select: {
+              id: true,
+              name: true,
+              gradeLevel: true,
+              createdAt: true,
+            },
+          })
+        : Promise.resolve([]),
+      features.CREW
+        ? ctx.db.crewStatusRequest.findMany({
+            where: { state: "PENDING" },
+            orderBy: { createdAt: "asc" },
+            select: {
+              id: true,
+              kind: true,
+              eligibleAt: true,
+              user: { select: { name: true, username: true } },
+            },
+          })
+        : Promise.resolve([]),
+      features.DISCIPLINE
+        ? ctx.db.disciplinaryCard.findMany({
+            where: { reviewStatus: "PENDING" },
+            orderBy: [{ createdAt: "desc" }],
+            select: {
+              id: true,
+              color: true,
+              source: true,
+              reason: true,
+              tutee: { select: { englishName: true } },
+              issuedByTutor: { select: { englishName: true } },
+            },
+          })
+        : Promise.resolve([]),
+      fetchRecentSessionBlocks(ctx.db, month, 10),
+    ]);
+
+    const pendingTuteeIds = rawPendingTutees.map((row) => row.id);
+    const removalTutorIds = [
+      ...new Set(
+        pendingOptOuts
+          .map((row) => row.requestedByTutorId)
+          .filter((id): id is string => Boolean(id)),
+      ),
+    ];
+    const [invalidTutees, retainedOwners, removalTutors] = await Promise.all([
+      pendingTuteeIds.length
+        ? ctx.db.tuteeRequestInvalidity.findMany({
+            where: {
+              tuteeId: { in: pendingTuteeIds },
+              invalidatedAt: { not: null },
+            },
+            select: { tuteeId: true },
+          })
+        : Promise.resolve([]),
+      pendingTuteeIds.length
+        ? historicalOwners(ctx.db, pendingTuteeIds)
+        : Promise.resolve(
+            new Map<
+              string,
+              {
+                username: string | null;
+                email: string | null;
+                emailVerifiedAt: Date | null;
+              }
+            >(),
+          ),
+      removalTutorIds.length
+        ? ctx.db.tutor.findMany({
+            where: { id: { in: removalTutorIds } },
+            select: { id: true, englishName: true },
+          })
+        : Promise.resolve([]),
+    ]);
+
+    const invalidTuteeIds = new Set(invalidTutees.map((row) => row.tuteeId));
+    const linkedSurveyTutees = new Set(pendingSignup.linkedTuteeIds);
+    const tutorNameById = new Map(
+      removalTutors.map((tutor) => [tutor.id, tutor.englishName]),
+    );
+
+    const pendingTutees = rawPendingTutees
+      .filter((row) => {
+        if (invalidTuteeIds.has(row.id)) return false;
+        // Only elevated staff receive replacement `intakeRows`; observers retain
+        // survey-linked pending rows in the Tutee Signups panel so a positive
+        // `pendingSignupCount` never displays an empty panel.
+        if (elevated && linkedSurveyTutees.has(row.id)) return false;
+        const owner = row.user ?? retainedOwners.get(row.id) ?? null;
+        if (elevated) {
+          return requestEmailStatus(row.email, owner) !== "unverified";
+        }
+        return owner?.emailVerifiedAt !== null;
+      })
+      .map((row) => {
+        const owner = row.user ?? retainedOwners.get(row.id) ?? null;
+        return {
+          id: row.id,
+          englishName: row.englishName,
+          createdAt: row.createdAt,
+          firstChoice: row.firstChoice,
+          ownerUsername: owner?.username ?? null,
+        };
+      });
+
+    return {
+      elevated,
+      features: {
+        CREW: features.CREW,
+        DISCIPLINE: features.DISCIPLINE,
+      },
+      pendingSignupCount: pendingSignup.pendingSignupsCount,
+      summary:
+        elevated && staffCounts
+          ? {
+              matching: pendingSignup.matchingCount,
+              studentReviews: pendingSignup.studentReviewsCount,
+              studentAppeals: staffCounts.studentAppeals,
+              accountAppeals: staffCounts.accountAppeals,
+              translationDrafts: staffCounts.translationDrafts,
+              approvalRequests: staffCounts.approvalRequests,
+              intakeRows: bySignupPriority(pendingSignup.matching).map(
+                (row) => ({
+                  id: row.id,
+                  name: row.name,
+                  username: row.username,
+                  submittedAt: row.submittedAt,
+                  priorityAt: row.priorityAt,
+                  stage: "MATCHING" as const,
+                  subjects: row.subjects.map((subject) => subject.name),
+                }),
+              ),
+            }
+          : null,
+      pendingTutees,
+      openApps: openApps.map((a) => ({
+        id: a.id,
+        name: a.name,
+        status: a.status,
+        interviewerCount: a._count.interviewers,
+        voteCount: a._count.votes,
+      })),
+      openRequests: tutorReqs.map((r) => ({
+        id: r.id,
+        kind: r.kind,
+        eligibleAt: r.eligibleAt,
+        approvable:
+          r.kind === "REENTRY" || (r.eligibleAt != null && r.eligibleAt <= now),
+        tutor: r.tutor,
+      })),
+      openTuteeRequests: pendingOptOuts.map((r) => ({
+        id: r.id,
+        eligibleAt: r.eligibleAt,
+        tutee: r.tutee,
+        tutorName: r.requestedByTutorId
+          ? (tutorNameById.get(r.requestedByTutorId) ?? null)
+          : null,
+      })),
+      openFlags: sessionFlags.map((f) => ({
+        id: f.id,
+        date: f.session.date,
+        tutor: f.tutor.englishName,
+        subject: f.session.pairing.subject,
+        expected: f.expected,
+        observed: f.observed,
+        decisionNote: isViewer ? null : f.decisionNote,
+      })),
+      openCrewApps: crewApps,
+      openCrewReqs: crewReqs.map((r) => ({
+        id: r.id,
+        kind: r.kind,
+        member: r.user.name ?? r.user.username ?? "—",
+        canonicalName: r.user.name,
+        username: r.user.username,
+        eligibleAt: r.eligibleAt,
+        approvable: r.kind === "REENTRY" || !r.eligibleAt || r.eligibleAt <= now,
+      })),
+      pendingCards: pendingCards.map((c) => ({
+        id: c.id,
+        color: c.color,
+        source: c.source,
+        reason: isViewer ? null : c.reason,
+        tutee: c.tutee,
+        issuedByTutor: c.issuedByTutor,
+      })),
+      recentSessions: recentSessions.map((s) => ({
+        id: s.id,
+        date: s.date,
+        shCount: s.shCount,
+        tutorStatus: s.tutorStatus,
+        tutor: s.tutor,
+        pairing: s.pairing,
+      })),
+    };
+  }),
 
   /** Workload preferences are assignment context for staff, not an observer data grant. */
   assignmentWorkloads: adminProcedure.query(({ ctx }) =>
@@ -234,9 +721,17 @@ export const adminRostersProcedures = {
   // --------------------------------------------------------------------------
   tuteeStats: viewerProcedure.query(({ ctx }) => getTuteeStats(ctx.db)),
 
-  tutees: viewerProcedure.query(({ ctx }) =>
-    listTutees(ctx.db, ctx.portalAccess.maskManagementData),
-  ),
+  tutees: viewerProcedure
+    .input(
+      z.object({ scope: z.enum(["current", "all"]).default("all") }).optional(),
+    )
+    .query(({ ctx, input }) =>
+      listTutees(
+        ctx.db,
+        ctx.portalAccess.maskManagementData,
+        input?.scope ?? "all",
+      ),
+    ),
 
   createTutee: adminProcedure
     .input(createTuteeInput)

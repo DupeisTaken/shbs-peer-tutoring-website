@@ -129,7 +129,25 @@ function fixture(access: Access = "VIEWER") {
     disciplinaryCard: empty(),
     tutorApplication: {
       ...empty(),
-      findMany: vi.fn().mockResolvedValue([applicationRow]),
+      findMany: vi
+        .fn()
+        .mockImplementation((arg?: { select?: { _count?: unknown } }) =>
+          Promise.resolve(
+            arg?.select?._count
+              ? [
+                  {
+                    id: applicationRow.id,
+                    name: applicationRow.name,
+                    status: applicationRow.status,
+                    _count: {
+                      interviewers: applicationRow.interviewers.length,
+                      votes: applicationRow.votes.length,
+                    },
+                  },
+                ]
+              : [applicationRow],
+          ),
+        ),
     },
     auditLog: { ...empty(), findMany: vi.fn().mockResolvedValue([auditRow]), create: vi.fn().mockResolvedValue({}) },
     tutorMeeting: empty(),
@@ -148,7 +166,10 @@ function fixture(access: Access = "VIEWER") {
     },
     sessionFlag: empty(),
     policyDocument: empty(),
-    policyArchive: empty(),
+    policyArchive: {
+      ...empty(),
+      findUnique: vi.fn().mockResolvedValue(null),
+    },
     announcement: empty(),
     programFeature: { ...empty(), findUnique: vi.fn().mockResolvedValue(null) },
     // Private application summaries now evaluate current name readiness. The
@@ -603,9 +624,11 @@ describe.each<Access>(["VIEWER", "observer"])(
         const input =
           path === "corrections.attendance"
             ? { id: "session" }
-            : path === "admin.periodReport"
-              ? { depth: "full", month: "2026-10", maskPii: false }
-              : undefined;
+            : path === "admin.policyArchiveBody"
+              ? { id: "archive-1" }
+              : path === "admin.periodReport"
+                ? { depth: "full", month: "2026-10", maskPii: false }
+                : undefined;
         const result = await namespaces[namespace]![name]!(input);
         expect(JSON.stringify(result), path).not.toContain(PRIVATE);
       }

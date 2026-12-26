@@ -114,31 +114,85 @@ export const adminSchedulingProcedures = {
   pairings: viewerProcedure.query(async ({ ctx }) => {
     const isViewer = ctx.portalAccess.maskManagementData;
     const superseded = await supersededPairingIds(ctx.db);
-    const pairings = await ctx.db.pairing.findMany({
+    return ctx.db.pairing.findMany({
       where: {
         id: { notIn: superseded },
         term: { active: true },
         ...activePairingRosterWhere(superseded),
       },
       orderBy: [{ dayOfWeek: "asc" }, { startMin: "asc" }],
-      include: {
-        tutor: true,
-        room: true,
-        term: true,
-        timeSlot: true,
+      select: {
+        id: true,
+        tutorId: true,
+        termId: true,
+        roomId: true,
+        timeSlotId: true,
+        groupId: true,
+        subject: true,
+        dayOfWeek: true,
+        startMin: true,
+        endMin: true,
+        scheduleConfirmed: true,
+        scheduleEffectiveFrom: true,
+        roomMode: true,
+        roomNeedsAssignment: true,
+        roomVersion: true,
+        createdAt: true,
+        tutor: {
+          select: {
+            id: true,
+            englishName: true,
+            firstName: true,
+            lastName: true,
+            preferredName: true,
+            legacyName: true,
+            alternativeNames: true,
+            username: true,
+            email: !isViewer,
+            status: true,
+          },
+        },
+        room: { select: { id: true, name: true } },
+        term: {
+          select: {
+            id: true,
+            name: true,
+            schoolYear: true,
+            quarter: true,
+            active: true,
+          },
+        },
+        timeSlot: {
+          select: {
+            id: true,
+            label: true,
+            dayOfWeek: true,
+            startMin: true,
+            endMin: true,
+            active: true,
+          },
+        },
         group: { select: { primaryPairingId: true } },
-        tutees: { include: { tutee: true } },
+        tutees: {
+          select: {
+            pairingId: true,
+            tuteeId: true,
+            tutee: {
+              select: {
+                id: true,
+                englishName: true,
+                firstName: true,
+                lastName: true,
+                preferredName: true,
+                legacyName: true,
+                alternativeNames: true,
+                status: true,
+              },
+            },
+          },
+        },
       },
     });
-    if (!isViewer) return pairings;
-    // Withhold staff free-text (notes) + the tutee's signature from VIEWER.
-    return pairings.map((p) => ({
-      ...p,
-      tutees: p.tutees.map((pt) => ({
-        ...pt,
-        tutee: { ...pt.tutee, notes: null, signatureName: null },
-      })),
-    }));
   }),
 
   createPairing: adminProcedure

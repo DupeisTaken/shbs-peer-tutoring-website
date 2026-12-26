@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { cache } from "react";
 import { db } from "~/server/db";
 
@@ -43,3 +44,39 @@ export const getRequestUser = cache(async (userId: string) => {
     select: REQUEST_USER_SELECT,
   });
 });
+
+export type RequestUserRow = NonNullable<
+  Awaited<ReturnType<typeof getRequestUser>>
+>;
+
+/**
+ * Server-only request-scoped capture for transferring the verified `REQUEST_USER_SELECT`
+ * row from Auth.js's `jwt` callback into `createTRPCContext` without serializing it
+ * into cookies, sessions, or client headers.
+ */
+const requestUserCaptureScope = new AsyncLocalStorage<
+  Map<string, RequestUserRow>
+>();
+
+/** Per-RSC-render companion store so when a parent Server Component layout calls
+ * `auth()` first (and `React.cache` short-circuits `auth()` inside `createTRPCContext`),
+ * `createTRPCContext` can still reuse that exact verified row within the same render.
+ * In Route Handlers and Vitest, `React.cache` does not persist across calls. */
+const getRscVerifiedUsers = cache(() => new Map<string, RequestUserRow>());
+
+export function recordVerifiedRequestUser(user: RequestUserRow): void {
+  requestUserCaptureScope.getStore()?.set(user.id, user);
+  getRscVerifiedUsers().set(user.id, user);
+}
+
+export async function runWithRequestUserCapture<T>(
+  fn: () => Promise<T>,
+): Promise<{ result: T; getVerifiedUser: (userId: string) => RequestUserRow | undefined }> {
+  const captured = new Map<string, RequestUserRow>();
+  const result = await requestUserCaptureScope.run(captured, fn);
+  return {
+    result,
+    getVerifiedUser: (userId: string) =>
+      captured.get(userId) ?? getRscVerifiedUsers().get(userId),
+  };
+}

@@ -361,6 +361,56 @@ export const managementReadModels = {
   ),
   "admin.policies": list(policy),
   "admin.policyArchives": list(policy),
+  "admin.policyArchiveBody": policy.nullable(),
+  "admin.dashboardSummary": summary(
+    "pairingsCount activeTutees inactiveTutees pendingTutees",
+    {
+      recentSessions: list(
+        summary("id date tutorStatus shCount", {
+          tutor: person,
+          pairing: summary("subject"),
+          tutees: list(summary("tuteeId", { tutee: person })),
+        }),
+      ),
+    },
+  ),
+  "admin.activityFeed": summary("pendingSignupCount", {
+    elevated: z.boolean().transform(() => false),
+    features: z.object({ CREW: z.boolean(), DISCIPLINE: z.boolean() }),
+    summary: hidden,
+    pendingTutees: list(
+      summary("id englishName createdAt ownerUsername", {
+        firstChoice: summary("name").nullish(),
+      }),
+    ),
+    openApps: list(summary("id name status interviewerCount voteCount")),
+    openRequests: list(
+      summary("id kind eligibleAt approvable", { tutor: person }),
+    ),
+    openTuteeRequests: list(
+      summary("id eligibleAt tutorName", { tutee: person }),
+    ),
+    openFlags: list(
+      summary("id date tutor subject expected observed", {}, "decisionNote"),
+    ),
+    openCrewApps: list(summary("id name gradeLevel createdAt")),
+    openCrewReqs: list(
+      summary("id kind member canonicalName username eligibleAt approvable"),
+    ),
+    pendingCards: list(
+      summary(
+        "id color source",
+        { tutee: person, issuedByTutor: person.nullish() },
+        "reason",
+      ),
+    ),
+    recentSessions: list(
+      summary("id date shCount tutorStatus", {
+        tutor: person,
+        pairing: summary("subject"),
+      }),
+    ),
+  }),
   "admin.announcements": list(announcement),
   "admin.announcementCandidates": list(
     summary("id name gradeLevel status activeTutees", { subjects: strings }),

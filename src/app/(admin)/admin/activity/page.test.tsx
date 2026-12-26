@@ -1,52 +1,73 @@
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { useEffect } from "react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { parse } from "postcss";
 import { getCachedTailwindCompiler } from "~/test/tailwind-compiler";
+import { createQueryClient } from "~/trpc/query-client";
 import { afterEach, expect, it, vi } from "vitest";
 
-const state = vi.hoisted((): {
-  role: "ADMIN" | "VIEWER";
-  summaryError: boolean;
-  tuteesError: boolean;
-  meError: boolean;
-  featuresLoading: boolean;
-  featuresError: boolean;
-  disabledFeatureError: boolean;
-  pendingRequests: number;
-  studentReviews: number;
-  unverifiedRequests: number;
-  sharedPendingSignups: number;
-  applicationStatus: string;
-  invalidBacklog: boolean;
-  unverifiedLegacyBacklog: boolean;
-  intakeRows: {
-    id: string;
-    name: string;
-    submittedAt: string;
-    subjects: string[];
-  }[];
+const ACTIVITY_FEED_QUERY_KEY = [["admin", "activityFeed"], { type: "query" }] as const;
+
+type ActivityFeedData = {
+  elevated: boolean;
+  features: { DISCIPLINE: boolean; CREW: boolean };
+  pendingSignupCount: number;
+  summary: {
+    matching: number;
+    studentReviews: number;
+    studentAppeals: number;
+    accountAppeals: number;
+    translationDrafts: number;
+    approvalRequests: number | null;
+    intakeRows: {
+      id: string;
+      name: string;
+      username?: string | null;
+      submittedAt: string;
+      priorityAt: string;
+      stage: "MATCHING";
+      subjects: string[];
+    }[];
+  } | null;
   pendingTutees: {
     id: string;
     englishName: string;
-    status: string;
-    isInvalid: boolean;
-    email: string;
-    createdAt: Date;
-    user: { email: string; emailVerifiedAt: Date | null; username: string } | null;
-    owner: null;
+    createdAt: string;
     firstChoice: { name: string } | null;
+    ownerUsername: string | null;
   }[];
-  crewEnabled: boolean;
-  crewApps: { id: string; name: string; createdAt: string; gradeLevel: number | null }[];
-  crewReqs: { id: string; member: string; kind: string; approvable: boolean; eligibleAt: string | null }[];
-  denied: boolean;
-  summaryRefetch: ReturnType<typeof vi.fn>;
-  tuteesRefetch: ReturnType<typeof vi.fn>;
-  meRefetch: ReturnType<typeof vi.fn>;
-  featuresRefetch: ReturnType<typeof vi.fn>;
-  sessionFlags: {
+  openApps: {
+    id: string;
+    name: string;
+    status: string;
+    interviewerCount: number;
+    voteCount: number;
+  }[];
+  openRequests: {
+    id: string;
+    kind: string;
+    eligibleAt: string | null;
+    approvable: boolean;
+    tutor: { englishName: string };
+  }[];
+  openTuteeRequests: {
+    id: string;
+    eligibleAt: string | null;
+    tutee: { englishName: string };
+    tutorName: string | null;
+  }[];
+  openFlags: {
     id: string;
     date: string;
     tutor: string;
@@ -55,8 +76,30 @@ const state = vi.hoisted((): {
     observed: number;
     decisionNote: string | null;
   }[];
-  sessionFlagsError: boolean;
-  sessions: {
+  openCrewApps: {
+    id: string;
+    name: string;
+    gradeLevel: number | null;
+    createdAt: string;
+  }[];
+  openCrewReqs: {
+    id: string;
+    kind: string;
+    member: string;
+    canonicalName: string | null;
+    username: string | null;
+    eligibleAt: string | null;
+    approvable: boolean;
+  }[];
+  pendingCards: {
+    id: string;
+    color: "YELLOW" | "RED";
+    source: string;
+    reason: string | null;
+    tutee: { englishName: string };
+    issuedByTutor: { englishName: string } | null;
+  }[];
+  recentSessions: {
     id: string;
     date: string;
     tutor: { englishName: string };
@@ -64,35 +107,103 @@ const state = vi.hoisted((): {
     tutorStatus: string;
     shCount: number;
   }[];
+};
+
+const state = vi.hoisted((): {
+  role: "ADMIN" | "VIEWER";
+  features: { DISCIPLINE: boolean; CREW: boolean };
+  loading: boolean;
+  error: unknown;
+  pendingRequests: number;
+  studentReviews: number;
+  sharedPendingSignups: number;
+  pendingTutees: ActivityFeedData["pendingTutees"];
+  intakeRows: NonNullable<ActivityFeedData["summary"]>["intakeRows"];
+  openCrewApps: ActivityFeedData["openCrewApps"];
+  openCrewReqs: ActivityFeedData["openCrewReqs"];
+  applicationStatus: string;
+  feedRefetch: ReturnType<typeof vi.fn>;
+  lastQueryOptions: Record<string, unknown> | undefined;
+  liveQueryFn: (() => Promise<ActivityFeedData>) | null;
+  liveRefetch: (() => Promise<unknown>) | null;
+  useQueryOverride: (() => unknown) | null;
+  sessionFlags: ActivityFeedData["openFlags"];
+  sessions: ActivityFeedData["recentSessions"];
 } => ({
   role: "ADMIN",
-  summaryError: false,
-  tuteesError: false,
-  meError: false,
-  featuresLoading: false,
-  featuresError: false,
-  disabledFeatureError: false,
+  features: { DISCIPLINE: false, CREW: false },
+  loading: false,
+  error: null,
   pendingRequests: 0,
   studentReviews: 0,
-  unverifiedRequests: 0,
   sharedPendingSignups: 0,
-  applicationStatus: "",
-  invalidBacklog: false,
-  unverifiedLegacyBacklog: false,
-  intakeRows: [],
   pendingTutees: [],
-  crewEnabled: false,
-  crewApps: [],
-  crewReqs: [],
-  denied: false,
-  summaryRefetch: vi.fn(),
-  tuteesRefetch: vi.fn(),
-  meRefetch: vi.fn(),
-  featuresRefetch: vi.fn(),
+  intakeRows: [],
+  openCrewApps: [],
+  openCrewReqs: [],
+  applicationStatus: "",
+  feedRefetch: vi.fn(),
+  lastQueryOptions: undefined,
+  liveQueryFn: null,
+  liveRefetch: null,
+  useQueryOverride: null,
   sessionFlags: [],
-  sessionFlagsError: false,
   sessions: [],
 }));
+
+function useLiveActivityFeedQuery() {
+  const result = useQuery<
+    ActivityFeedData,
+    Error & { data?: { code?: string } }
+  >({
+    queryKey: ACTIVITY_FEED_QUERY_KEY,
+    queryFn: () => state.liveQueryFn!(),
+    retry: false,
+  });
+  useEffect(() => {
+    state.liveRefetch = result.refetch;
+  }, [result.refetch]);
+  return result;
+}
+
+function buildFixtureFeedData(): ActivityFeedData {
+  const isElevated = state.role !== "VIEWER";
+  return {
+    elevated: isElevated,
+    features: { ...state.features },
+    pendingSignupCount: state.sharedPendingSignups,
+    summary: isElevated
+      ? {
+          matching: state.pendingRequests,
+          studentReviews: state.studentReviews,
+          studentAppeals: 0,
+          accountAppeals: 0,
+          translationDrafts: 0,
+          approvalRequests: 0,
+          intakeRows: state.intakeRows,
+        }
+      : null,
+    pendingTutees: state.pendingTutees,
+    openApps: state.applicationStatus
+      ? [
+          {
+            id: "application",
+            name: "Synthetic applicant",
+            status: state.applicationStatus,
+            interviewerCount: 0,
+            voteCount: 0,
+          },
+        ]
+      : [],
+    openRequests: [],
+    openTuteeRequests: [],
+    openFlags: state.sessionFlags,
+    openCrewApps: state.openCrewApps,
+    openCrewReqs: state.openCrewReqs,
+    pendingCards: [],
+    recentSessions: state.sessions,
+  };
+}
 
 vi.mock("next-intl", () => ({
   useTimeZone: () => "Asia/Shanghai",
@@ -110,202 +221,46 @@ vi.mock("next-intl", () => ({
 
 vi.mock("~/trpc/react", () => ({
   api: {
-    account: {
-      me: {
-        useQuery: () =>
-          state.meError
-            ? {
-                data: undefined,
-                isLoading: false,
-                error: new Error("account"),
-                refetch: state.meRefetch,
-              }
-            : {
-                data: { role: state.role },
-                isLoading: false,
-                error: null,
-                refetch: state.meRefetch,
-              },
-      },
-    },
     admin: {
-      pendingSignupCount: {
-        useQuery: (_input?: unknown, options?: { enabled?: boolean }) =>
-          options?.enabled === false
-            ? { data: undefined, isLoading: false, error: null, refetch: vi.fn() }
-            : {
-                data: { count: state.sharedPendingSignups },
-                isLoading: false,
-                error: null,
-                refetch: vi.fn(),
-              },
-      },
-      activitySummary: {
-        useQuery: (_input?: unknown, options?: { enabled?: boolean }) =>
-          options?.enabled === false
-            ? {
-                data: undefined,
-                isLoading: false,
-                error: null,
-                refetch: state.summaryRefetch,
-              }
-            : state.summaryError || state.denied
-              ? {
-                  data: undefined,
-                  isLoading: false,
-                  error: Object.assign(new Error("summary"), {
-                    data: state.denied ? { code: "FORBIDDEN" } : undefined,
-                  }),
-                  refetch: state.summaryRefetch,
-                }
-              : {
-                  data: {
-                    linkedTuteeIds: [],
-                    intakeRows: state.intakeRows,
-                    unverified: state.unverifiedRequests,
-                    matching: state.pendingRequests,
-                    studentReviews: state.studentReviews,
-                    studentAppeals: 0,
-                    accountAppeals: 0,
-                    translationDrafts: 0,
-                    approvalRequests: 0,
-                  },
-                  isLoading: false,
-                  error: null,
-                  refetch: state.summaryRefetch,
-                },
-      },
-      tutees: {
-        useQuery: () =>
-          state.tuteesError
-            ? {
-                data: undefined,
-                isLoading: false,
-                error: new Error("tutees"),
-                refetch: state.tuteesRefetch,
-              }
-            : {
-                data: state.invalidBacklog
-                  ? [{ id: "invalid-tutee", status: "PENDING", isInvalid: true }]
-                  : state.unverifiedLegacyBacklog
-                    ? [
-                        {
-                          id: "unverified-legacy-tutee",
-                          englishName: "Unverified Legacy",
-                          status: "PENDING",
-                          isInvalid: false,
-                          email: "unverified-legacy@example.test",
-                          createdAt: new Date("2026-10-01T00:00:00Z"),
-                          user: {
-                            email: "unverified-legacy@example.test",
-                            emailVerifiedAt: null,
-                            username: "unverifiedlegacy",
-                          },
-                          owner: null,
-                        },
-                      ]
-                    : state.pendingTutees,
-                isLoading: false,
-                error: null,
-                refetch: state.tuteesRefetch,
-              },
-      },
-      tutorApplications: {
-        useQuery: () => ({
-          data: state.invalidBacklog
-            ? [{ id: "invalid-app", status: "INTERVIEW", isInvalid: true }]
-            : state.applicationStatus
-              ? [
-                  {
-                    id: "application",
-                    name: "Synthetic applicant",
-                    status: state.applicationStatus,
-                    votes: [],
-                    interviewers: [],
-                  },
-                ]
-              : [],
-          isLoading: false,
-          error: null,
-          refetch: vi.fn(),
-        }),
-      },
-      disciplinaryCards: {
-        useQuery: () => ({
-          data: [],
-          isLoading: false,
-          error: state.disabledFeatureError
-            ? new Error("disabled discipline")
-            : null,
-          refetch: vi.fn(),
-        }),
-      },
-      sessions: {
-        useQuery: () => ({
-          data: state.sessions,
-          isLoading: false,
-          error: null,
-          refetch: vi.fn(),
-        }),
-      },
-      tutorRequests: {
-        useQuery: () => ({ data: [], isLoading: false, error: null, refetch: vi.fn() }),
-      },
-      tuteeRemovalRequests: {
-        useQuery: () => ({
-          data: { pendingOptOuts: [] },
-          isLoading: false,
-          error: null,
-          refetch: vi.fn(),
-        }),
-      },
-      sessionFlags: {
-        useQuery: () => ({
-          data: state.sessionFlags,
-          isLoading: false,
-          error: state.sessionFlagsError ? new Error("flags failed") : null,
-          refetch: vi.fn(),
-        }),
-      },
-      crewApplications: {
-        useQuery: () => ({
-          data: state.crewApps,
-          isLoading: false,
-          error: state.disabledFeatureError ? new Error("disabled crew") : null,
-          refetch: vi.fn(),
-        }),
-      },
-      crewRequests: {
-        useQuery: () => ({
-          data: state.crewReqs,
-          isLoading: false,
-          error: state.disabledFeatureError ? new Error("disabled crew") : null,
-          refetch: vi.fn(),
-        }),
-      },
-    },
-    program: {
-      features: {
-        useQuery: () => {
-          if (state.featuresLoading)
+      activityFeed: {
+        useQuery: (
+          _input?: unknown,
+          options?: Record<string, unknown>,
+        ) => {
+          state.lastQueryOptions = options;
+          if (state.useQueryOverride) {
+            return state.useQueryOverride();
+          }
+          if (state.loading) {
             return {
               data: undefined,
+              status: "pending",
+              isSuccess: false,
               isLoading: true,
+              isFetching: true,
               error: null,
-              refetch: state.featuresRefetch,
+              refetch: state.feedRefetch,
             };
-          if (state.featuresError)
+          }
+          if (state.error) {
             return {
               data: undefined,
+              status: "error",
+              isSuccess: false,
               isLoading: false,
-              error: new Error("features"),
-              refetch: state.featuresRefetch,
+              isFetching: false,
+              error: state.error,
+              refetch: state.feedRefetch,
             };
+          }
           return {
-            data: { DISCIPLINE: false, CREW: state.crewEnabled },
+            data: buildFixtureFeedData(),
+            status: "success",
+            isSuccess: true,
             isLoading: false,
+            isFetching: false,
             error: null,
-            refetch: state.featuresRefetch,
+            refetch: state.feedRefetch,
           };
         },
       },
@@ -318,31 +273,23 @@ import ActivityPage from "./page";
 afterEach(() => {
   cleanup();
   state.role = "ADMIN";
-  state.summaryError = false;
-  state.tuteesError = false;
-  state.meError = false;
-  state.featuresLoading = false;
-  state.featuresError = false;
-  state.disabledFeatureError = false;
+  state.features = { DISCIPLINE: false, CREW: false };
+  state.loading = false;
+  state.error = null;
   state.pendingRequests = 0;
   state.studentReviews = 0;
-  state.unverifiedRequests = 0;
   state.sharedPendingSignups = 0;
-  state.applicationStatus = "";
-  state.invalidBacklog = false;
-  state.unverifiedLegacyBacklog = false;
-  state.intakeRows = [];
   state.pendingTutees = [];
-  state.crewEnabled = false;
-  state.crewApps = [];
-  state.crewReqs = [];
-  state.denied = false;
-  state.summaryRefetch.mockClear();
-  state.tuteesRefetch.mockClear();
-  state.meRefetch.mockClear();
-  state.featuresRefetch.mockClear();
+  state.intakeRows = [];
+  state.openCrewApps = [];
+  state.openCrewReqs = [];
+  state.applicationStatus = "";
+  state.feedRefetch.mockClear();
+  state.lastQueryOptions = undefined;
+  state.liveQueryFn = null;
+  state.liveRefetch = null;
+  state.useQueryOverride = null;
   state.sessionFlags = [];
-  state.sessionFlagsError = false;
   state.sessions = [];
 });
 
@@ -358,8 +305,13 @@ it.each(["PENDING", "INTERVIEW"])(
   },
 );
 
-it("does not claim all clear when the activity summary fails", () => {
-  state.summaryError = true;
+it("always refetches activityFeed on mount so navigating back reflects sibling page mutations", () => {
+  render(<ActivityPage />);
+  expect(state.lastQueryOptions).toMatchObject({ refetchOnMount: "always" });
+});
+
+it("does not claim all clear when the activity feed fails", () => {
+  state.error = new Error("activity-feed-failed");
   render(<ActivityPage />);
 
   expect(screen.getByRole("alert").textContent).toContain(
@@ -370,17 +322,17 @@ it("does not claim all clear when the activity summary fails", () => {
 });
 
 it.each([
-  ["loading", true, false],
-  ["error", false, true],
+  ["loading", true, null],
+  ["error", false, new Error("activity-feed-failed")],
 ] as const)(
-  "does not claim all clear while feature configuration is %s",
-  (_stateName, featuresLoading, featuresError) => {
-    state.featuresLoading = featuresLoading;
-    state.featuresError = featuresError;
+  "does not claim all clear while activityFeed is %s",
+  (_stateName, loading, error) => {
+    state.loading = loading;
+    state.error = error;
     render(<ActivityPage />);
 
     expect(screen.queryByText("admin.activity.hero.allClear")).toBeNull();
-    if (featuresError) {
+    if (error) {
       expect(screen.getByRole("alert").textContent).toContain(
         "admin.activity.hero.incompleteData",
       );
@@ -391,33 +343,133 @@ it.each([
   },
 );
 
-it("shows all clear for successful empty data even when disabled queues error", () => {
-  state.disabledFeatureError = true;
-  render(<ActivityPage />);
-
-  expect(screen.getByText("admin.activity.hero.allClear")).toBeTruthy();
-  expect(screen.getByText("0", { selector: "p" })).toBeTruthy();
-  expect(screen.queryByRole("alert")).toBeNull();
-});
-
-it("excludes invalid tutor and legacy tutee entries from actionable backlog counts", () => {
-  state.invalidBacklog = true;
-  render(<ActivityPage />);
-  expect(screen.getByText("admin.activity.hero.allClear")).toBeTruthy();
-  expect(screen.getByText("0", { selector: "p" })).toBeTruthy();
-});
-
-it("hides unverified signups from Activity hero triage and Tutee Signups panel", () => {
-  state.unverifiedRequests = 6;
-  state.unverifiedLegacyBacklog = true;
-  render(<ActivityPage />);
+it("hides CREW and DISCIPLINE panels when features are disabled and renders them when enabled", () => {
+  state.features = { DISCIPLINE: false, CREW: false };
+  const rendered = render(<ActivityPage />);
 
   expect(screen.getByText("admin.activity.hero.allClear")).toBeTruthy();
   expect(screen.getByText("0", { selector: "p" })).toBeTruthy();
   expect(
-    screen.queryByText("admin.activity.counters.unverifiedSignups"),
+    screen.queryByText("admin.activity.panels.crewApplications.title"),
   ).toBeNull();
-  expect(screen.queryByText("Unverified Legacy")).toBeNull();
+  expect(
+    screen.queryByText("admin.activity.panels.cards.title"),
+  ).toBeNull();
+
+  state.features = { DISCIPLINE: true, CREW: true };
+  rendered.rerender(<ActivityPage />);
+  expect(
+    screen.getByText("admin.activity.panels.crewApplications.title"),
+  ).toBeTruthy();
+  expect(
+    screen.getByText("admin.activity.panels.crewRequests.title"),
+  ).toBeTruthy();
+  expect(
+    screen.getByText("admin.activity.panels.cards.title"),
+  ).toBeTruthy();
+});
+
+it("renders observer pendingTutees alongside shared pendingSignupCount without exposing elevated intake rows", () => {
+  state.role = "VIEWER";
+  state.sharedPendingSignups = 1;
+  state.pendingTutees = [
+    {
+      id: "tutee-1",
+      englishName: "Observer Visible Tutee",
+      createdAt: "2026-10-12T08:00:00.000Z",
+      firstChoice: { name: "Physics" },
+      ownerUsername: "obs-student",
+    },
+  ];
+  render(<ActivityPage />);
+
+  expect(screen.getByText("Observer Visible Tutee")).toBeTruthy();
+  expect(screen.getByText("Physics")).toBeTruthy();
+  expect(
+    screen.queryByText("admin.activity.counters.unmatchedSignups"),
+  ).toBeNull();
+});
+
+it("latches authoritative activityFeed denial across cached success and transport failures until a genuine fresh success", async () => {
+  const client = createQueryClient();
+  const defaults = client.getDefaultOptions();
+  client.setDefaultOptions({
+    ...defaults,
+    queries: {
+      ...defaults.queries,
+      retry: false,
+      staleTime: 30_000,
+      gcTime: Infinity,
+      refetchOnWindowFocus: false,
+      refetchOnReconnect: false,
+    },
+  });
+
+  const remote = vi.fn<() => Promise<ActivityFeedData>>();
+  state.liveQueryFn = remote;
+  state.useQueryOverride = useLiveActivityFeedQuery;
+
+  // 1. Initial authorized load.
+  remote.mockResolvedValueOnce(buildFixtureFeedData());
+  render(
+    <QueryClientProvider client={client}>
+      <ActivityPage />
+    </QueryClientProvider>,
+  );
+  await waitFor(() =>
+    expect(screen.getByText("admin.activity.hero.allClear")).toBeTruthy(),
+  );
+
+  // 2. Authoritative FORBIDDEN denial latches the denied panel.
+  remote.mockRejectedValueOnce(
+    Object.assign(new Error("Denied"), { data: { code: "FORBIDDEN" } }),
+  );
+  await act(async () => {
+    await state.liveRefetch?.();
+  });
+  await waitFor(() =>
+    expect(
+      screen.getByText(
+        'managementRecovery.denied:{"section":"admin.activity.title"}',
+      ),
+    ).toBeTruthy(),
+  );
+
+  // 3. Injecting cached success data without a fresh network receipt must NOT
+  // release the authoritative denial latch.
+  await act(async () => {
+    client.setQueryData(ACTIVITY_FEED_QUERY_KEY, buildFixtureFeedData());
+  });
+  expect(
+    screen.getByText(
+      'managementRecovery.denied:{"section":"admin.activity.title"}',
+    ),
+  ).toBeTruthy();
+  expect(screen.queryByText("admin.activity.hero.allClear")).toBeNull();
+
+  // 4. Subsequent transport failure keeps denial latched.
+  remote.mockRejectedValueOnce(
+    Object.assign(new Error("Offline"), {
+      data: { code: "INTERNAL_SERVER_ERROR" },
+    }),
+  );
+  await act(async () => {
+    await state.liveRefetch?.();
+  });
+  expect(
+    screen.getByText(
+      'managementRecovery.denied:{"section":"admin.activity.title"}',
+    ),
+  ).toBeTruthy();
+
+  // 5. A genuinely fresh authorized fetch recovers and renders Activity.
+  remote.mockResolvedValueOnce(buildFixtureFeedData());
+  await act(async () => {
+    await state.liveRefetch?.();
+  });
+  await waitFor(() =>
+    expect(screen.getByText("admin.activity.hero.allClear")).toBeTruthy(),
+  );
 });
 
 it("bounds the populated mobile hero grid without changing desktop columns or queue links", async () => {
@@ -478,9 +530,8 @@ it("uses the shared pendingSignupCount for read-only observers", () => {
   ).toBeTruthy();
 });
 
-it("offers an accessible Retry button on partial operational queue failures and refetches only failed queries (#1118)", () => {
-  state.summaryError = true;
-  state.tuteesError = true;
+it("offers an accessible Retry button on activityFeed failure and refetches the consolidated feed (#1118)", () => {
+  state.error = new Error("activity-feed-failed");
   render(<ActivityPage />);
 
   const alert = screen.getByRole("alert");
@@ -488,13 +539,10 @@ it("offers an accessible Retry button on partial operational queue failures and 
   const retry = screen.getByRole("button", { name: /^managementRecovery\.retry/ });
   fireEvent.click(retry);
 
-  expect(state.summaryRefetch).toHaveBeenCalledOnce();
-  expect(state.tuteesRefetch).toHaveBeenCalledOnce();
-  expect(state.meRefetch).not.toHaveBeenCalled();
-  expect(state.featuresRefetch).not.toHaveBeenCalled();
+  expect(state.feedRefetch).toHaveBeenCalledOnce();
 });
 
-it("shows submission-warning session flags when CREW is disabled without rendering -1 counts, and blocks all-clear on sessionFlags errors (#1030)", () => {
+it("shows submission-warning session flags when CREW is disabled without rendering -1 counts, and blocks all-clear on activityFeed errors (#1030)", () => {
   state.sessionFlags = [
     {
       id: "warn-1",
@@ -541,9 +589,9 @@ it("shows submission-warning session flags when CREW is disabled without renderi
     screen.queryByText("admin.activity.panels.crewRequests.title"),
   ).toBeNull();
 
-  // Failing sessionFlags query must block all-clear even when CREW is false.
+  // Failing activityFeed query must block all-clear even when CREW is false.
   state.sessionFlags = [];
-  state.sessionFlagsError = true;
+  state.error = new Error("activity-feed-failed");
   rerender(<ActivityPage />);
   expect(screen.getByRole("alert").textContent).toContain(
     "admin.activity.hero.incompleteData",
@@ -588,6 +636,8 @@ it("links signup reviews to ?view=reviews, deep-links supported waiting rows, an
       id: "survey_1",
       name: "Survey Student",
       submittedAt: "2026-10-12T00:00:00.000Z",
+      priorityAt: "2026-10-12T00:00:00.000Z",
+      stage: "MATCHING",
       subjects: ["Math"],
     },
   ];
@@ -595,26 +645,31 @@ it("links signup reviews to ?view=reviews, deep-links supported waiting rows, an
     {
       id: "signup_2",
       englishName: "Legacy Student",
-      status: "PENDING",
-      isInvalid: false,
-      email: "legacy@example.test",
-      createdAt: new Date("2026-10-11T00:00:00.000Z"),
-      user: {
-        email: "legacy@example.test",
-        emailVerifiedAt: new Date("2026-10-11T00:05:00.000Z"),
-        username: "legacystudent",
-      },
-      owner: null,
+      createdAt: "2026-10-11T00:00:00.000Z",
+      ownerUsername: "legacystudent",
       firstChoice: { name: "Physics" },
     },
   ];
   state.applicationStatus = "PENDING";
-  state.crewEnabled = true;
-  state.crewApps = [
-    { id: "capp_1", name: "Crew Applicant", createdAt: "2026-10-10T00:00:00.000Z", gradeLevel: 11 },
+  state.features = { DISCIPLINE: false, CREW: true };
+  state.openCrewApps = [
+    {
+      id: "capp_1",
+      name: "Crew Applicant",
+      createdAt: "2026-10-10T00:00:00.000Z",
+      gradeLevel: 11,
+    },
   ];
-  state.crewReqs = [
-    { id: "creq_1", member: "Crew Member", kind: "OPT_OUT", approvable: true, eligibleAt: null },
+  state.openCrewReqs = [
+    {
+      id: "creq_1",
+      member: "Crew Member",
+      canonicalName: "Crew Member",
+      username: null,
+      kind: "OPT_OUT",
+      approvable: true,
+      eligibleAt: null,
+    },
   ];
   const { rerender } = render(<ActivityPage />);
 
@@ -640,9 +695,11 @@ it("links signup reviews to ?view=reviews, deep-links supported waiting rows, an
     screen.getByText("Crew Member").closest("a")?.getAttribute("href"),
   ).toBe("/admin/crew-review#request-creq_1");
 
-  state.denied = true;
+  state.error = Object.assign(new Error("Denied"), {
+    data: { code: "FORBIDDEN" },
+  });
   rerender(<ActivityPage />);
   const retry = screen.getByRole("button", { name: /^managementRecovery\.retry/ });
   fireEvent.click(retry);
-  expect(state.summaryRefetch).toHaveBeenCalledOnce();
+  expect(state.feedRefetch).toHaveBeenCalledOnce();
 });

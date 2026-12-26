@@ -248,6 +248,7 @@ it("classifies all public signup, invitation, registration, application, and his
     expect(signupLane(path)).toBe("complete");
   }
   for (const path of [
+    "tutee.signupBootstrap",
     "accountInvitation.inspect",
     "application.options",
     "application.policy",
@@ -1038,7 +1039,9 @@ it("prevents forged cookies from starving authInFlight or bypassing trpc-unauth 
 it("enforces procedure-scoped body limits for verified sessions and supports secret rotation and fail-closed missing secrets", async () => {
   const validStaff = await signedSessionCookie("authjs.session-token");
 
-  // recordTransfer.{preview,import} get 32 MiB only as single operations with verified auth.
+  // recordTransfer.{preview,import} get 10 MiB (10,485,760 bytes) at app ingress (Caddy enforces 10MB = 10,000,000 bytes upstream) only as single operations with verified auth.
+  expect(RECORD_TRANSFER_MAX_BODY_BYTES).toBe(10 * 1_048_576);
+  expect(LARGE_TRANSFER_IN_FLIGHT_MAX).toBe(1);
   for (const path of RECORD_TRANSFER_BODY_PATHS) {
     expect(ingressMaxBodyBytes([path], true)).toBe(RECORD_TRANSFER_MAX_BODY_BYTES);
     expect(ingressMaxBodyBytes([path], false)).toBe(DEFAULT_TRPC_MAX_BODY_BYTES);

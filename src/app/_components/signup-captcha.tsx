@@ -183,12 +183,26 @@ function Challenge({
 
 /** Capture an explicit submit intent, then obtain a one-use server grant. Mutable form values
  * remain in their parent. Polling never submits or starts provider work by itself. */
-export function useSignupCaptcha(action: CaptchaAction, email: string) {
+export function useSignupCaptcha(
+  action: CaptchaAction,
+  email: string,
+  options?: {
+    initialSettings?: {
+      enabled: boolean;
+      version: number;
+      ready: boolean;
+      config: CaptchaPublicConfig | null;
+    };
+    skipInitialFetch?: boolean;
+  },
+) {
   const t = useTranslations("captcha");
   const settings = api.program.captchaPublic.useQuery(undefined, {
     staleTime: 0,
     retry: false,
+    enabled: !options?.skipInitialFetch,
   });
+  const currentSettings = settings.data ?? options?.initialSettings;
   const verification = api.program.verifySignupCaptcha.useMutation();
   const [intent, setIntent] = useState<{
     run: (grant?: string) => Promise<unknown>;
@@ -212,8 +226,8 @@ export function useSignupCaptcha(action: CaptchaAction, email: string) {
     currentIntent.current = intent;
     if (
       intent &&
-      (settings.data?.enabled === false ||
-        (settings.data && settings.data.version !== intent.version) ||
+      (currentSettings?.enabled === false ||
+        (currentSettings && currentSettings.version !== intent.version) ||
         email.trim().toLowerCase() !== intent.email)
     ) {
       // External operational settings invalidate widget state; one follow-up render removes it.
@@ -222,7 +236,7 @@ export function useSignupCaptcha(action: CaptchaAction, email: string) {
       currentIntent.current = null;
       busy.current = false;
     }
-  }, [settings.data, email, intent]);
+  }, [currentSettings, email, intent]);
   async function run(work: (grant?: string) => Promise<unknown>) {
     if (busy.current || submitting.current) return;
     busy.current = true;

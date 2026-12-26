@@ -531,23 +531,81 @@ export async function allocateSlotCohort(
   options: { activeOnly?: boolean } = {},
 ) {
   await lockPlannedRoomSchedule(db);
+  const superseded = await supersededPairingIds(db);
   const linked = await db.pairing.findMany({
     // A catalog correction never promotes a legacy awaiting placeholder into a
     // confirmed lesson. Only existing confirmed reservations follow its clocks.
     where: {
-        AND: [{ id: { notIn: await supersededPairingIds(db) } }],
-        timeSlotId: slot.id,
-        scheduleConfirmed: true,
-        ...(options.activeOnly ? { term: { active: true } } : {}),
+      AND: [{ id: { notIn: superseded } }],
+      timeSlotId: slot.id,
+      scheduleConfirmed: true,
+      ...(options.activeOnly ? { term: { active: true } } : {}),
     },
     include: roomUnitInclude,
     orderBy: { id: "asc" },
   });
+  // Batch-load all combined-group siblings once under the held schedule fence
+  // instead of querying roomUnitMembers per linked pairing.
+  const groupIds = [
+    ...new Set(
+      linked.flatMap((member) => (member.groupId ? [member.groupId] : [])),
+    ),
+  ];
+  const groupMembersByKey = new Map<string, RoomUnitMember[]>();
+  if (groupIds.length > 0) {
+    const allGroupMembers = await db.pairing.findMany({
+      where: {
+        AND: [{ id: { notIn: superseded } }],
+        groupId: { in: groupIds },
+      },
+      include: roomUnitInclude,
+      orderBy: { id: "asc" },
+    });
+    for (const row of allGroupMembers) {
+      if (!row.groupId) continue;
+      const key = `${row.groupId}:${row.tutorId}:${row.termId}`;
+      let list = groupMembersByKey.get(key);
+      if (!list) {
+        list = [];
+        groupMembersByKey.set(key, list);
+      }
+      list.push(row);
+    }
+  }
   const units: RoomUnitMember[][] = [];
   const seen = new Set<string>();
   for (const member of linked) {
     if (seen.has(member.id)) continue;
-    const unit = await roomUnitMembers(db, member);
+    let unit: RoomUnitMember[];
+    if (member.groupId) {
+      const members = [
+        ...(groupMembersByKey.get(
+          `${member.groupId}:${member.tutorId}:${member.termId}`,
+        ) ?? [member]),
+      ];
+      const primaryId = member.group?.primaryPairingId ?? member.id;
+      if (
+        member.term.active &&
+        pairingEntries(
+          members.map((row) => ({
+            ...row,
+            tutees: row.tutees.filter((t) => t.tutee.status !== "INACTIVE"),
+          })),
+        )[0]?.groupStatus === "needsRepair"
+      )
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            "This combined group needs repair. Every student must have the same complete set of subjects. Repair or split the group before scheduling it.",
+        });
+      unit = members.sort(
+        (a, b) =>
+          Number(b.id === primaryId) - Number(a.id === primaryId) ||
+          (a.id < b.id ? -1 : 1),
+      );
+    } else {
+      unit = [member];
+    }
     unit.forEach((row) => seen.add(row.id));
     units.push(unit);
   }
@@ -555,7 +613,10 @@ export async function allocateSlotCohort(
     db,
     units.map((unit) => ({
       ...roomUnitSchedule(unit),
-      ...slot,
+      timeSlotId: slot.id,
+      dayOfWeek: slot.dayOfWeek,
+      startMin: slot.startMin,
+      endMin: slot.endMin,
       scheduleConfirmed: true,
       memberIds: unit.map((member) => member.id),
     })),
@@ -592,7 +653,13 @@ export async function allocateSlotCohort(
   for (const unit of fixed) {
     const primary = unit[0]!;
     const roomShortageKey = primary.roomNeedsAssignment
-      ? shortageSignature({ ...roomUnitSchedule(unit), ...slot })
+      ? shortageSignature({
+          ...roomUnitSchedule(unit),
+          timeSlotId: slot.id,
+          dayOfWeek: slot.dayOfWeek,
+          startMin: slot.startMin,
+          endMin: slot.endMin,
+        })
       : null;
     const allocation: AllocationResult = {
       ...primary,
@@ -647,31 +714,257 @@ export async function allocateSlotCohort(
       { ...slot, timeSlotId: slot.id, scheduleConfirmed: true },
     );
   }
-  for (const unit of remaining) {
-    const primary = unit[0]!;
-    const allocation = await allocateRoom(
+
+  // Hoist shared tx-scoped room catalog, blackouts, bookings, and participant
+  // identity keys once under the held schedule fence, then evolve the booking
+  // projection as each remaining unit is assigned and persisted.
+  if (remaining.length > 0) {
+    const remainingTermIds = [
+      ...new Set(remaining.map((unit) => unit[0]!.termId)),
+    ];
+    const [rooms, blocks, initialBookings] = await Promise.all([
+      db.room.findMany({
+        select: {
+          id: true,
+          restrictToAllowedSlots: true,
+          allowedSlots: {
+            select: {
+              slotId: true,
+              slot: {
+                select: {
+                  active: true,
+                  dayOfWeek: true,
+                  startMin: true,
+                  endMin: true,
+                },
+              },
+            },
+          },
+        },
+        orderBy: { id: "asc" },
+      }),
+      db.roomUnavailability.findMany({
+        where: {
+          dayOfWeek: slot.dayOfWeek,
+          startMin: { lt: slot.endMin },
+          endMin: { gt: slot.startMin },
+        },
+        select: { roomId: true },
+      }),
+      db.pairing.findMany({
+        where: {
+          AND: [{ id: { notIn: superseded } }],
+          termId: { in: remainingTermIds },
+          scheduleConfirmed: true,
+          roomId: { not: null },
+        },
+        select: {
+          id: true,
+          termId: true,
+          groupId: true,
+          roomId: true,
+          tutorId: true,
+          dayOfWeek: true,
+          startMin: true,
+          endMin: true,
+          tutees: { select: { tuteeId: true } },
+        },
+      }),
+    ]);
+
+    const baseUnavailable = new Set(blocks.map((block) => block.roomId));
+    for (const room of rooms) {
+      if (
+        !isScheduleAllowedByRoom(room, {
+          timeSlotId: slot.id,
+          dayOfWeek: slot.dayOfWeek,
+          startMin: slot.startMin,
+          endMin: slot.endMin,
+        })
+      ) {
+        baseUnavailable.add(room.id);
+      }
+    }
+    const allRoomIds = rooms.map((room) => room.id);
+
+    const bookingsByTerm = new Map<string, (typeof initialBookings)[number][]>();
+    for (const booking of initialBookings) {
+      let list = bookingsByTerm.get(booking.termId);
+      if (!list) {
+        list = [];
+        bookingsByTerm.set(booking.termId, list);
+      }
+      list.push(booking);
+    }
+
+    const keys = await participantKeys(
       db,
-      {
+      [
+        ...new Set([
+          ...remaining.map((unit) => unit[0]!.tutorId),
+          ...initialBookings.map((row) => row.tutorId),
+        ]),
+      ],
+      [
+        ...new Set([
+          ...remaining.flatMap((unit) =>
+            unit.flatMap((member) => member.tutees.map((t) => t.tuteeId)),
+          ),
+          ...initialBookings.flatMap((row) =>
+            row.tutees.map((tutee) => tutee.tuteeId),
+          ),
+        ]),
+      ],
+    );
+
+    for (const unit of remaining) {
+      const primary = unit[0]!;
+      const schedule: AllocationSchedule = {
         ...roomUnitSchedule(unit),
+        timeSlotId: slot.id,
+        dayOfWeek: slot.dayOfWeek,
+        startMin: slot.startMin,
+        endMin: slot.endMin,
+        scheduleConfirmed: true,
+      };
+      const previousRoom = primary.roomId ?? null;
+      const excludeSet = new Set(schedule.excludePairingIds ?? []);
+      if (schedule.id) excludeSet.add(schedule.id);
+
+      const termBookings = (bookingsByTerm.get(schedule.termId) ?? []).filter(
+        (row) => !excludeSet.has(row.id),
+      );
+
+      const unavailable = new Set(baseUnavailable);
+      for (const id of await datedUnavailableRooms(
+        db,
+        {
+          ...schedule,
+          excludePairingIds: [...excludeSet],
+        },
+        allRoomIds,
+      )) {
+        unavailable.add(id);
+      }
+      for (const booking of termBookings) {
+        if (
+          booking.roomId &&
+          booking.dayOfWeek === schedule.dayOfWeek &&
+          booking.startMin < schedule.endMin &&
+          booking.endMin > schedule.startMin
+        ) {
+          unavailable.add(booking.roomId);
+        }
+      }
+
+      const eligible = rooms.filter((room) => !unavailable.has(room.id));
+      let allocation: AllocationResult;
+      if (previousRoom && eligible.some((room) => room.id === previousRoom)) {
+        allocation = {
+          roomId: previousRoom,
+          roomMode: "AUTO",
+          roomOutcome: "RETAINED",
+          roomNeedsAssignment: false,
+          roomShortageKey: null,
+        };
+      } else if (!eligible.length) {
+        allocation = {
+          roomId: null,
+          roomMode: "AUTO",
+          roomOutcome: "UNAVAILABLE",
+          roomNeedsAssignment: true,
+          roomShortageKey: shortageSignature(schedule),
+        };
+      } else {
+        const tutorKey = keys.tutor.get(schedule.tutorId)!;
+        const tuteeKeys = new Set(
+          schedule.tuteeIds.map((id) => keys.tutee.get(id)!),
+        );
+        const bookingsByRoom = new Map<
+          string,
+          (typeof initialBookings)[number][]
+        >();
+        for (const booking of termBookings) {
+          if (booking.roomId === null) continue;
+          const evidence = bookingsByRoom.get(booking.roomId);
+          if (evidence) evidence.push(booking);
+          else bookingsByRoom.set(booking.roomId, [booking]);
+        }
+        const candidates = eligible.map((room) => {
+          const evidence = bookingsByRoom.get(room.id) ?? [];
+          const familiar = new Set(
+            evidence.flatMap((booking) => [
+              keys.tutor.get(booking.tutorId)!,
+              ...booking.tutees.map((row) => keys.tutee.get(row.tuteeId)!),
+            ]),
+          );
+          return {
+            id: room.id,
+            familiarParticipants:
+              Number(familiar.has(tutorKey)) +
+              [...tuteeKeys].filter((key) => familiar.has(key)).length,
+            familiarTutor: familiar.has(tutorKey),
+            // A combined group's repeated subject rows are one weekly booking, not extra usage.
+            occupiedMinutes: [
+              ...new Map(
+                evidence.map((booking) => [
+                  booking.groupId
+                    ? `group:${booking.groupId}`
+                    : `pairing:${booking.id}`,
+                  booking.endMin - booking.startMin,
+                ]),
+              ).values(),
+            ].reduce((total, minutes) => total + minutes, 0),
+          };
+        });
+        const selected = rankRoomCandidates(candidates)[0]!.id;
+        // Preserve the final DB conflict check before persisting the chosen room.
+        await assertPlannedRoomAvailable(db, {
+          ...schedule,
+          roomId: selected,
+          excludePairingId: schedule.id,
+        });
+        allocation = {
+          roomId: selected,
+          roomMode: "AUTO",
+          roomOutcome: previousRoom ? "MOVED" : "ASSIGNED",
+          roomNeedsAssignment: false,
+          roomShortageKey: null,
+        };
+      }
+
+      await persistRoomUnit(db, unit, allocation, {
         ...slot,
         timeSlotId: slot.id,
         scheduleConfirmed: true,
-      },
-      {},
-      primary,
-      { preserveLegacy: true },
-    );
-    await persistRoomUnit(db, unit, allocation, {
-      ...slot,
-      timeSlotId: slot.id,
-      scheduleConfirmed: true,
-    });
-    await notifyRoomShortage(
-      db,
-      primary.id,
-      allocation,
-      primary.roomShortageKey,
-    );
+      });
+      if (allocation.roomId) {
+        let termList = bookingsByTerm.get(schedule.termId);
+        if (!termList) {
+          termList = [];
+          bookingsByTerm.set(schedule.termId, termList);
+        }
+        for (const member of unit) {
+          termList.push({
+            id: member.id,
+            termId: member.termId,
+            groupId: member.groupId,
+            roomId: allocation.roomId,
+            tutorId: member.tutorId,
+            dayOfWeek: slot.dayOfWeek,
+            startMin: slot.startMin,
+            endMin: slot.endMin,
+            tutees: member.tutees.map((t) => ({ tuteeId: t.tuteeId })),
+          });
+        }
+      }
+      await notifyRoomShortage(
+        db,
+        primary.id,
+        allocation,
+        primary.roomShortageKey,
+      );
+    }
   }
   return linked.length;
 }

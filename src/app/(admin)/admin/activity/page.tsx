@@ -7,8 +7,8 @@ import Link from "next/link";
 import { useFormatter, useTranslations } from "next-intl";
 
 import { api } from "~/trpc/react";
-import { requestEmailStatus } from "~/lib/request-email-status";
 import { requestStaffDestination } from "~/lib/request-notification-destination";
+import { trpcQueryKey } from "~/lib/trpc-query-key";
 import { formatSchoolHours } from "~/lib/school-hours-format";
 import { useSessionAccessDenied, useSessionPageScroll } from "~/app/_components/session-view-state";
 import { Button } from "~/app/_components/ui/button";
@@ -28,73 +28,43 @@ import {
 export default function ActivityPage() {
   const programFormat = useFormatter();
   const t = useTranslations();
-  const me = api.account.me.useQuery();
-  const elevated =
-    me.data != null && ["HEAD", "ADMIN", "COORDINATOR"].includes(me.data.role);
-  const activitySummary = api.admin.activitySummary.useQuery(undefined, {
-    enabled: elevated,
+  const feed = api.admin.activityFeed.useQuery(undefined, {
+    // Always refresh when navigating back to Activity after decisions on sibling
+    // management pages without requiring cross-page cache invalidations.
+    refetchOnMount: "always",
   });
-  const pendingSignupCount = api.admin.pendingSignupCount.useQuery(undefined, {
-    enabled: me.data != null && !elevated,
-  });
-  const tutees = api.admin.tutees.useQuery();
-  const apps = api.admin.tutorApplications.useQuery();
-  const cards = api.admin.disciplinaryCards.useQuery();
-  const sessions = api.admin.sessions.useQuery();
-  const tutorRequests = api.admin.tutorRequests.useQuery();
-  const tuteeRequests = api.admin.tuteeRemovalRequests.useQuery();
-  const sessionFlags = api.admin.sessionFlags.useQuery();
-  const crewApplications = api.admin.crewApplications.useQuery();
-  const crewRequests = api.admin.crewRequests.useQuery();
-  const featuresQuery = api.program.features.useQuery();
-  const features = featuresQuery.data;
+  const data = feed.data;
+  const elevated = Boolean(data?.elevated && data.summary != null);
+  const features = data?.features;
 
-  const linkedSurveyTutees = new Set(
-    activitySummary.data?.linkedTuteeIds ?? [],
-  );
-  const pendingTutees = (tutees.data ?? [])
-    .filter(
-      (x) =>
-        x.status === "PENDING" &&
-        !x.isInvalid &&
-        !(elevated
-          ? requestEmailStatus(x.email, x.user ?? x.owner) === "unverified"
-          : (x.user ?? x.owner)?.emailVerifiedAt === null) &&
-        (!elevated ||
-          (activitySummary.data != null && !linkedSurveyTutees.has(x.id))),
-    )
-    .sort((a, b) => +new Date(a.createdAt) - +new Date(b.createdAt));
-  const intakeRows = activitySummary.data?.intakeRows ?? [];
-  const openApps = (apps.data ?? []).filter(
-    (a) => !a.isInvalid && (a.status === "PENDING" || a.status === "INTERVIEW"),
-  );
-  const pendingCards = (cards.data ?? []).filter(
-    (c) => c.reviewStatus === "PENDING",
-  );
-  const recentSessions = (sessions.data ?? []).slice(0, 10);
-  const openRequests = tutorRequests.data ?? [];
-  const openTuteeRequests = tuteeRequests.data?.pendingOptOuts ?? [];
-  const openFlags = sessionFlags.data ?? [];
-  const openCrewApps = crewApplications.data ?? [];
-  const openCrewReqs = crewRequests.data ?? [];
+  const pendingTutees = data?.pendingTutees ?? [];
+  const intakeRows = data?.summary?.intakeRows ?? [];
+  const openApps = data?.openApps ?? [];
+  const pendingCards = data?.pendingCards ?? [];
+  const recentSessions = data?.recentSessions ?? [];
+  const openRequests = data?.openRequests ?? [];
+  const openTuteeRequests = data?.openTuteeRequests ?? [];
+  const openFlags = data?.openFlags ?? [];
+  const openCrewApps = data?.openCrewApps ?? [];
+  const openCrewReqs = data?.openCrewReqs ?? [];
 
   // Triage: every actionable queue, sized by backlog and tinted by urgency (red = a problem to
   // resolve, amber = a member-initiated request on a clock, accent = an inbound waiting to process).
   // Unverified signups are excluded so Activity matches nav badges and /admin/requests' Open view.
   const triage: BarItem[] = [
-    ...(elevated && activitySummary.data
+    ...(elevated && data?.summary
       ? [
           {
             key: "matching",
             label: t("admin.activity.counters.unmatchedSignups"),
-            value: activitySummary.data.matching,
+            value: data.summary.matching,
             tone: "teal" as const,
             href: "/admin/requests",
           },
           {
             key: "studentReviews",
             label: t("admin.activity.counters.signupReviews"),
-            value: activitySummary.data.studentReviews,
+            value: data.summary.studentReviews,
             tone: "amber" as const,
             href: "/admin/requests?view=reviews",
           },
@@ -103,7 +73,7 @@ export default function ActivityPage() {
                 {
                   key: "studentAppeals",
                   label: t("admin.activity.counters.studentAppeals"),
-                  value: activitySummary.data.studentAppeals,
+                  value: data.summary.studentAppeals,
                   tone: "red" as const,
                   href: "/admin/student-support",
                 },
@@ -112,23 +82,23 @@ export default function ActivityPage() {
           {
             key: "accountAppeals",
             label: t("admin.activity.counters.accountAppeals"),
-            value: activitySummary.data.accountAppeals,
+            value: data.summary.accountAppeals,
             tone: "red" as const,
             href: "/admin/users",
           },
           {
             key: "translationDrafts",
             label: t("admin.activity.counters.translationDrafts"),
-            value: activitySummary.data.translationDrafts,
+            value: data.summary.translationDrafts,
             tone: "amber" as const,
             href: "/localization?view=review",
           },
-          ...(activitySummary.data.approvalRequests != null
+          ...(data.summary.approvalRequests != null
             ? [
                 {
                   key: "approvals",
                   label: t("admin.activity.counters.approvals"),
-                  value: activitySummary.data.approvalRequests,
+                  value: data.summary.approvalRequests,
                   tone: "amber" as const,
                   href: "/admin/approvals",
                 },
@@ -139,7 +109,7 @@ export default function ActivityPage() {
           {
             key: "signups",
             label: t("admin.activity.counters.pendingSignups"),
-            value: pendingSignupCount.data?.count ?? pendingTutees.length,
+            value: data?.pendingSignupCount ?? pendingTutees.length,
             tone: "teal" as const,
             href: "/admin/requests",
           },
@@ -242,46 +212,24 @@ export default function ActivityPage() {
         .reduce((n, x) => n + x.value, 0),
     },
   ].filter((segment) => segment.value > 0);
-  // Optional queues are relevant only when their feature is enabled. Their disabled queries may
-  // legitimately be absent or forbidden, so they must not prevent a trustworthy all-clear state.
-  const requiredQueries = [
-    tutees,
-    apps,
-    sessions,
-    tutorRequests,
-    tuteeRequests,
-    sessionFlags,
-    ...(features?.DISCIPLINE ? [cards] : []),
-    ...(features?.CREW ? [crewApplications, crewRequests] : []),
-  ];
-  const loading =
-    me.isLoading ||
-    featuresQuery.isLoading ||
-    (elevated && activitySummary.isLoading) ||
-    (me.data != null && !elevated && pendingSignupCount.isLoading) ||
-    requiredQueries.some((q) => q.isLoading);
-  const dataIncomplete =
-    me.error != null ||
-    featuresQuery.error != null ||
-    (elevated && activitySummary.error != null) ||
-    (me.data != null && !elevated && pendingSignupCount.error != null) ||
-    requiredQueries.some((q) => q.error != null);
-  const dataReady = !loading && !dataIncomplete;
-  const ownedQueries = [
-    me,
-    featuresQuery,
-    ...requiredQueries,
-    ...(elevated ? [activitySummary] : []),
-    ...(me.data != null && !elevated ? [pendingSignupCount] : []),
-  ];
-  const denied = useSessionAccessDenied(...ownedQueries);
-  useSessionPageScroll({ id: "activity", scope: JSON.stringify([elevated, !!features?.DISCIPLINE, !!features?.CREW]),
-    ready: ownedQueries.every((query) => query.data !== undefined), enabled: !denied });
+  const loading = feed.isLoading;
+  const dataIncomplete = feed.error != null;
+  const dataReady = !loading && !dataIncomplete && data !== undefined;
+  const denied = useSessionAccessDenied({
+    ...feed,
+    denialKey: "activity-feed",
+    queryKey: trpcQueryKey(api.admin.activityFeed, ["admin", "activityFeed"]),
+  });
+  useSessionPageScroll({
+    id: "activity",
+    scope: JSON.stringify([elevated, !!features?.DISCIPLINE, !!features?.CREW]),
+    ready: data !== undefined,
+    enabled: !denied,
+  });
 
   const section = t("admin.activity.title");
   const retryFailedQueries = () => {
-    const failed = ownedQueries.filter((q) => q.error != null);
-    for (const q of failed.length > 0 ? failed : ownedQueries) void q.refetch();
+    void feed.refetch();
   };
   if (denied)
     return (
@@ -292,7 +240,7 @@ export default function ActivityPage() {
         action={
           <Button
             size="compact"
-            disabled={ownedQueries.some((q) => q.isFetching)}
+            disabled={feed.isFetching}
             onClick={retryFailedQueries}
           >
             {t("managementRecovery.retry", { section })}
@@ -300,7 +248,7 @@ export default function ActivityPage() {
         }
       />
     );
-  const hasAnyData = ownedQueries.some((q) => q.data !== undefined);
+  const hasAnyData = data !== undefined;
   return (
     <div className="space-y-6">
       <div>
@@ -312,7 +260,7 @@ export default function ActivityPage() {
         hasData={hasAnyData}
         loading={loading}
         error={dataIncomplete}
-        retrying={ownedQueries.some((q) => q.isFetching)}
+        retrying={feed.isFetching}
         loadingTitle={t("managementRecovery.loading", { section })}
         errorTitle={
           hasAnyData
@@ -414,7 +362,7 @@ export default function ActivityPage() {
         count={
           elevated
             ? pendingTutees.length + intakeRows.length
-            : (pendingSignupCount.data?.count ?? pendingTutees.length)
+            : (data?.pendingSignupCount ?? pendingTutees.length)
         }
         href="/admin/requests"
         empty={t("admin.activity.panels.tuteeSignups.empty")}
@@ -458,7 +406,7 @@ export default function ActivityPage() {
             <span className="font-medium text-slate-800">
               <ParticipantName
                 name={tutee.englishName}
-                username={tutee.owner?.username ?? tutee.user?.username}
+                username={tutee.ownerUsername}
               />
             </span>
             <span className="muted text-xs">
@@ -481,7 +429,7 @@ export default function ActivityPage() {
             key={a.id}
             href={requestStaffDestination({ kind: "application", id: a.id })}
             trailing={t("admin.activity.panels.tutorApplications.panelists", {
-              count: a.interviewers.length,
+              count: a.interviewerCount,
             })}
           >
             <span className="font-medium text-slate-800">
@@ -492,7 +440,7 @@ export default function ActivityPage() {
             </span>
             <span className="muted text-xs">
               {t("admin.activity.panels.tutorApplications.votes", {
-                count: a.votes.length,
+                count: a.voteCount,
               })}
             </span>
           </Row>

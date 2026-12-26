@@ -108,6 +108,13 @@ vi.mock("../(admin)/admin/dashboard-triage", () => ({
 vi.mock("~/trpc/server", () => ({
   api: {
     admin: {
+      dashboardSummary: async () => ({
+        pairingsCount: mocks.pairings.length,
+        activeTutees: 0,
+        inactiveTutees: 0,
+        pendingTutees: 0,
+        recentSessions: mocks.sessions.slice(0, 8),
+      }),
       pairings: async () => mocks.pairings,
       tutees: async () => [],
       pendingSignupCount: async () => ({ count: 0 }),

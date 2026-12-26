@@ -23,10 +23,11 @@ import {
   supersededPairingIds,
 } from "../participant-execution";
 import {
+  accountPolicyIds,
   currentPolicy,
   findAccountPolicy,
   lockPolicy,
-  publishedPolicy,
+  publishedPoliciesBatch,
   requirePolicy,
 } from "../policy-acceptance";
 import { getSignupSettingsBundle } from "../program/signup-fields";
@@ -311,22 +312,58 @@ export async function studentPolicyStatus(
     return null;
   // An unpublished membership must not hide another membership's published review.
   // Only publication absence is a setup state; database errors still propagate.
+  const slugs = tuteeEntry
+    ? (["tutee-policy"] as const)
+    : applicablePolicySlugs(user);
+  if (slugs.length === 0) return null;
+
+  const [publishedBySlug, policyUserIds] = await Promise.all([
+    publishedPoliciesBatch(db, slugs),
+    accountPolicyIds(db, userId),
+  ]);
+  const publishedPairs = slugs.flatMap((slug) => {
+    const policy = publishedBySlug.get(slug);
+    return policy ? [{ slug: policy.slug, revision: policy.revision }] : [];
+  });
+  const acceptedKeys = new Set<string>();
+  const canBatchAcceptances =
+    typeof db.policyAcceptance?.findMany === "function";
+  if (
+    canBatchAcceptances &&
+    policyUserIds.length > 0 &&
+    publishedPairs.length > 0
+  ) {
+    const acceptances = await db.policyAcceptance.findMany({
+      where: {
+        userId: { in: policyUserIds },
+        OR: publishedPairs.map(({ slug, revision }) => ({ slug, revision })),
+      },
+      select: { slug: true, revision: true },
+    });
+    for (const row of acceptances) {
+      acceptedKeys.add(`${row.slug}:${row.revision}`);
+    }
+  }
+
   const missingSlugs: PolicySlug[] = [];
-  for (const slug of tuteeEntry
-    ? ["tutee-policy" as const]
-    : applicablePolicySlugs(user)) {
-    const policy = await publishedPolicy(db, slug);
+  for (const slug of slugs) {
+    const policy = publishedBySlug.get(slug);
     if (!policy) {
       missingSlugs.push(slug);
       continue;
     }
-    const acceptance = await findAccountPolicy(
-      db,
-      userId,
-      policy.slug,
-      policy.revision,
-    );
-    if (!acceptance || (tuteeEntry && !user.tuteeMember))
+    const accepted = canBatchAcceptances
+      ? acceptedKeys.has(`${policy.slug}:${policy.revision}`)
+      : Boolean(
+          await findAccountPolicy(
+            db,
+            userId,
+            policy.slug,
+            policy.revision,
+            policyUserIds,
+          ),
+        );
+    if (!accepted || (tuteeEntry && !user.tuteeMember))
       return { state: "review" as const, ...policy };
   }
   if (missingSlugs.length)

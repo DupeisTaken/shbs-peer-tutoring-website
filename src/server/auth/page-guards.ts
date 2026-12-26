@@ -5,7 +5,7 @@ import { isMessageManager, isMessageSupervisor } from "~/lib/messaging";
 import { auth } from "~/server/auth";
 import { getRequestUser, REQUEST_USER_SELECT } from "~/server/auth/request-user";
 import { db } from "~/server/db";
-import { findAccountPolicy } from "~/server/policy-acceptance";
+import { hasAccountPolicy } from "~/server/policy-acceptance";
 import type { DomainDb } from "~/server/transactions";
 
 export type GuardedActorRecord = {
@@ -264,7 +264,7 @@ export async function requireStudentPageAccess() {
   const needsPolicyCheck =
     !access.departed && Boolean(actor.tuteeMember) && Boolean(actor.tutorId);
   const pastAcceptance = needsPolicyCheck
-    ? await findAccountPolicy(db, actor.id, "tutee-policy")
+    ? await hasAccountPolicy(db, actor.id, "tutee-policy")
     : null;
   const hasTuteePortalAccess =
     access.departed ||
