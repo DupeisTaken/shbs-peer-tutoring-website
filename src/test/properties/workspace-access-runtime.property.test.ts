@@ -1261,8 +1261,8 @@ describe("Cluster 1: Cross-chunk Prisma runtime & flat Prisma.Sql composition in
     expect(instanceofPrismaViolations).toEqual([]);
 
     // (c) Verify next.config.js externalizes @prisma/client-runtime-utils,
-    // scripts/assemble-runtime.mjs retains @prisma/client and never excludes
-    // @prisma/client-runtime-utils, and Node resolves it cleanly.
+    // scripts/assemble-runtime.mjs retains @prisma/client-runtime-utils (plus
+    // prisma migrations) and never excludes it, and Node resolves it cleanly.
     const nextConfigSource = readFileSync(
       resolve(REPO_ROOT, "next.config.js"),
       "utf8",
@@ -1275,7 +1275,10 @@ describe("Cluster 1: Cross-chunk Prisma runtime & flat Prisma.Sql composition in
       "utf8",
     );
     expect(assembleSource).toMatch(
-      /MIGRATION_AND_RUNTIME_ROOT_PACKAGES[\s\S]*?"@prisma\/client"/,
+      /MIGRATION_AND_RUNTIME_ROOT_PACKAGES[\s\S]*?"@prisma\/client-runtime-utils"/,
+    );
+    expect(assembleSource).toMatch(
+      /MIGRATION_AND_RUNTIME_ROOT_PACKAGES[\s\S]*?"prisma"/,
     );
     const excludedBlock =
       /EXCLUDED_RUNTIME_PACKAGES\s*=\s*new Set\(\[([\s\S]*?)\]\)/.exec(

@@ -26,8 +26,12 @@ async function UIGalleryWithAdminMessages() {
   notFound();
 }
 
-/** Synthetic examples belong to development; this gate executes synchronously on the server. */
+/** Synthetic examples belong to development; this gate executes synchronously on
+ * the server and forms a compile-time DCE boundary so production builds drop
+ * the dev-only client gallery bundle. */
 export default function UIGalleryPage() {
-  if (process.env.NODE_ENV === "production") notFound();
-  return <UIGalleryWithAdminMessages />;
+  if (process.env.NODE_ENV !== "production") {
+    return <UIGalleryWithAdminMessages />;
+  }
+  notFound();
 }

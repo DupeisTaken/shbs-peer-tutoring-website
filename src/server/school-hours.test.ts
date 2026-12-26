@@ -9,6 +9,8 @@ import {
   findSchoolHoursTutorLinkConflict,
   foldSchoolHoursPreviousPeople,
   generateSchoolHours,
+  getSchoolHoursReport,
+  getSchoolHoursSettings,
   mergeSchoolHoursOpeningPeople,
   previewSchoolHours,
   reconcileSchoolHoursAccountMapping,
@@ -17,6 +19,7 @@ import {
   reviewSchoolHoursBaseline,
   schoolHoursBaselinePreview,
   sumSchoolHoursPreviousMonthAmount,
+  sweepSchoolHours,
   validateSchoolHoursBaselineSources,
   type SchoolHoursAccountKeyReconciliation,
   type SchoolHoursBaselinePerson,
@@ -144,7 +147,31 @@ function makeMockDb(params: {
 
   const mock = {
     $executeRaw: vi.fn(async () => 0),
-    $queryRaw: vi.fn(async () => [{ id: "admin-1" }]),
+    $queryRaw: vi.fn(async (strings: TemplateStringsArray) => {
+      const sql = Array.isArray(strings) ? strings.join("?") : String(strings);
+      if (sql.includes('"SchoolHoursSchedule"')) {
+        const head = schedule.headReportId
+          ? (reports.get(schedule.headReportId) ?? null)
+          : null;
+        const stripSources = (val: unknown) => {
+          if (val && typeof val === "object" && !Array.isArray(val)) {
+            const copy = { ...(val as Record<string, unknown>) };
+            delete copy.sources;
+            return copy;
+          }
+          return val ?? null;
+        };
+        return [
+          {
+            headReportId: schedule.headReportId,
+            openingBaseline: stripSources(schedule.openingBaseline),
+            headId: head?.id ?? null,
+            sourceBaseline: head ? stripSources(head.sourceBaseline) : null,
+          },
+        ];
+      }
+      return [{ id: "admin-1" }];
+    }),
     schoolHoursSchedule: {
       findUnique: vi.fn(async () => schedule),
       upsert: vi.fn(
@@ -2762,5 +2789,313 @@ describe("account-key reconciliation and conflict prevention (#1443)", () => {
       if (previousAuthSecret === undefined) delete process.env.AUTH_SECRET;
       else process.env.AUTH_SECRET = previousAuthSecret;
     }
+  });
+});
+
+describe("school-hours JSONB projection and select pruning (W1-1)", () => {
+  it("getSchoolHoursSettings omits openingBaseline, snapshot, and sourceBaseline via explicit select", async () => {
+    const scheduleFindUnique = vi.fn(async () => ({
+      enabled: true,
+      recipientEmails: ["school@example.edu"],
+      recipientLabels: {},
+      timeZone: "Asia/Shanghai",
+      includeStatistics: false,
+      dateOverrides: {},
+      version: 2,
+      baselineVersion: 1,
+      openingReviewedAt: new Date("2025-09-01T00:00:00.000Z"),
+      nextMonth: "2025-11",
+      nextDueAt: new Date("2025-11-30T15:59:59.000Z"),
+      headReportId: "rep-1",
+    }));
+    const reportFindMany = vi.fn(async () => [
+      {
+        id: "rep-1",
+        month: "2025-10",
+        revision: 1,
+        generatedAt: new Date("2025-10-31T15:59:59.000Z"),
+        predecessorId: null,
+        supersedesId: null,
+        supersededById: null,
+        linkRevokedAt: null,
+        linkVersion: 1,
+        deliveries: [{ status: "SENT", attempts: 1 }],
+      },
+    ]);
+    const db = {
+      schoolHoursSchedule: { findUnique: scheduleFindUnique },
+      schoolHoursReport: { findMany: reportFindMany },
+      programSettings: {
+        findUnique: vi.fn(async () => ({
+          timeZone: "Asia/Shanghai",
+          emailNotificationsEnabled: true,
+        })),
+      },
+      programFeature: {
+        findMany: vi.fn(async () => [{ key: "SERVICE_HOURS", enabled: true }]),
+      },
+    } as unknown as DomainDb;
+
+    const settings = await getSchoolHoursSettings(db, "HEAD");
+    expect(settings.headReportId).toBe("rep-1");
+    expect(settings.recentReports).toHaveLength(1);
+    expect(settings.recentReports[0]?.deliveryCounts.sent).toBe(1);
+
+    const scheduleArgs = (
+      scheduleFindUnique.mock.calls[0] as unknown as [
+        { select?: Record<string, unknown> },
+      ]
+    )[0];
+    expect(scheduleArgs?.select).toBeDefined();
+    expect(scheduleArgs?.select).not.toHaveProperty("openingBaseline");
+
+    const reportArgs = (
+      reportFindMany.mock.calls[0] as unknown as [
+        { select?: Record<string, unknown>; include?: unknown },
+      ]
+    )[0];
+    expect(reportArgs?.select).toBeDefined();
+    expect(reportArgs?.include).toBeUndefined();
+    expect(reportArgs?.select).not.toHaveProperty("snapshot");
+    expect(reportArgs?.select).not.toHaveProperty("sourceBaseline");
+  });
+
+  it("getSchoolHoursReport omits sourceBaseline via explicit select", async () => {
+    const reportFindUnique = vi.fn(async () => ({
+      snapshot: {
+        schemaVersion: 1,
+        month: "2025-10",
+        revision: 1,
+        generatedAt: "2025-10-31T15:59:59.000Z",
+        timeZone: "Asia/Shanghai",
+        predecessorId: null,
+        supersedesId: null,
+        includeStatistics: false,
+        rows: [],
+        totals: {
+          people: 0,
+          tutoringChange: 0,
+          crewChange: 0,
+          hoursToAdd: 0,
+          monthAmount: 0,
+        },
+      },
+      generatedAt: new Date("2025-10-31T15:59:59.000Z"),
+      configVersion: 1,
+      baselineVersion: 1,
+      reason: null,
+      linkVersion: 1,
+      linkRevokedAt: new Date("2025-11-01T00:00:00.000Z"),
+      linkTokenHash: "hash",
+      supersededById: null,
+      deliveries: [],
+    }));
+    const db = {
+      schoolHoursReport: { findUnique: reportFindUnique },
+    } as unknown as DomainDb;
+
+    const report = await getSchoolHoursReport(db, "rep-1");
+    expect(report.id).toBe("rep-1");
+    expect(report.month).toBe("2025-10");
+    const reportArgs = (
+      reportFindUnique.mock.calls[0] as unknown as [
+        { select?: Record<string, unknown>; include?: unknown },
+      ]
+    )[0];
+    expect(reportArgs?.select).toBeDefined();
+    expect(reportArgs?.include).toBeUndefined();
+    expect(reportArgs?.select).toHaveProperty("snapshot", true);
+    expect(reportArgs?.select).not.toHaveProperty("sourceBaseline");
+  });
+
+  it("sweepSchoolHours omits openingBaseline on idle ticks and omits snapshot/sourceBaseline on existing-month check", async () => {
+    const scheduleFindUnique = vi.fn(async () => ({
+      enabled: true,
+      nextMonth: "2025-12",
+      nextDueAt: new Date("2025-12-31T15:59:59.000Z"),
+    }));
+    const db = {
+      schoolHoursSchedule: { findUnique: scheduleFindUnique },
+      programFeature: {
+        findMany: vi.fn(async () => [{ key: "SERVICE_HOURS", enabled: true }]),
+      },
+    } as unknown as DomainDb;
+
+    const idle = await sweepSchoolHours(db, new Date("2025-12-01T00:00:00.000Z"));
+    expect(idle.generated).toBe(false);
+    const idleArgs = (
+      scheduleFindUnique.mock.calls[0] as unknown as [
+        { select?: Record<string, unknown> },
+      ]
+    )[0];
+    expect(idleArgs?.select).toEqual({
+      enabled: true,
+      nextMonth: true,
+      nextDueAt: true,
+    });
+
+    // Due tick enters the transaction and must also omit openingBaseline on the
+    // locked schedule read and omit snapshot/sourceBaseline on the existing-month check.
+    const dueDb = makeMockDb({
+      users: [{ id: "u1", name: "Alice One" }],
+      patrols: [{ id: "p1", crewUserId: "u1", hours: 1 }],
+      openingBaseline: {
+        people: [
+          {
+            beneficiaryId: "user:u1",
+            schoolAccountKey: "S001",
+            components: ZERO_COMPONENTS,
+            carryHours: "0",
+            provenanceUserIds: ["u1"],
+            provenanceTutorIds: [],
+          },
+        ],
+        sources: [],
+      },
+      headReport: {
+        id: "rep-nov",
+        month: "2025-11",
+        revision: 1,
+        sourceBaseline: {
+          people: [
+            {
+              beneficiaryId: "user:u1",
+              schoolAccountKey: "S001",
+              components: ZERO_COMPONENTS,
+              carryHours: "0",
+              provenanceUserIds: ["u1"],
+              provenanceTutorIds: [],
+            },
+          ],
+          sources: [],
+          consumedOpeningIds: ["user:u1"],
+        },
+        snapshot: {
+          schemaVersion: 1,
+          month: "2025-11",
+          revision: 1,
+          generatedAt: "2025-11-30T15:59:59.000Z",
+          timeZone: "Asia/Shanghai",
+          predecessorId: null,
+          supersedesId: null,
+          includeStatistics: false,
+          rows: [],
+          totals: {
+            people: 0,
+            tutoringChange: 0,
+            crewChange: 0,
+            hoursToAdd: 0,
+            monthAmount: 0,
+          },
+        },
+      },
+    });
+    const reportFindFirst = vi.fn(async () => ({ id: "rep-nov" }));
+    (
+      dueDb.schoolHoursReport as unknown as {
+        findFirst: typeof reportFindFirst;
+      }
+    ).findFirst = reportFindFirst;
+
+    const dueResult = await sweepSchoolHours(
+      dueDb,
+      new Date("2025-12-01T00:00:00.000Z"),
+    );
+    expect(dueResult.generated).toBe(false);
+
+    const scheduleCalls = (
+      dueDb.schoolHoursSchedule.findUnique as ReturnType<typeof vi.fn>
+    ).mock.calls as unknown as [{ select?: Record<string, unknown> }][];
+    // Call 0: pre-tx due check; Call 1: locked in-tx schedule read.
+    expect(scheduleCalls.length).toBeGreaterThanOrEqual(2);
+    expect(scheduleCalls[0]?.[0]?.select).toEqual({
+      enabled: true,
+      nextMonth: true,
+      nextDueAt: true,
+    });
+    expect(scheduleCalls[1]?.[0]?.select).toBeDefined();
+    expect(scheduleCalls[1]?.[0]?.select).not.toHaveProperty("openingBaseline");
+
+    expect(reportFindFirst).toHaveBeenCalledTimes(1);
+    const existingMonthArgs = (
+      reportFindFirst.mock.calls[0] as unknown as [
+        { select?: Record<string, unknown> },
+      ]
+    )[0];
+    expect(existingMonthArgs?.select).toEqual({ id: true });
+    expect(existingMonthArgs?.select).not.toHaveProperty("snapshot");
+    expect(existingMonthArgs?.select).not.toHaveProperty("sourceBaseline");
+  });
+
+  it("findSchoolHoursIdentityCollapseConflict strips sources via SQL JSONB projection and resolves multi-owner tutors cleanly", async () => {
+    const queryRaw = vi.fn(async () => [
+      {
+        headReportId: "rep-1",
+        openingBaseline: {
+          people: [
+            {
+              beneficiaryId: "tutor:t1",
+              schoolAccountKey: "S-T1",
+              components: ZERO_COMPONENTS,
+              carryHours: "0",
+              provenanceUserIds: [],
+              provenanceTutorIds: ["t1"],
+            },
+          ],
+          // sources omitted by SQL `- 'sources'`
+        },
+        headId: "rep-1",
+        sourceBaseline: {
+          people: [
+            {
+              beneficiaryId: "user:u2",
+              schoolAccountKey: "S-U2",
+              components: ZERO_COMPONENTS,
+              carryHours: "0",
+              provenanceUserIds: ["u2"],
+              provenanceTutorIds: [],
+            },
+          ],
+          consumedOpeningIds: [],
+          // sources omitted by SQL `- 'sources'`
+        },
+      },
+    ]);
+    const scheduleFindUnique = vi.fn();
+    const reportFindUnique = vi.fn();
+    const db = {
+      $queryRaw: queryRaw,
+      schoolHoursSchedule: { findUnique: scheduleFindUnique },
+      schoolHoursReport: { findUnique: reportFindUnique },
+      user: {
+        findMany: vi.fn(async () => [
+          { id: "u1-dup", tutorId: "t1", mergedIntoId: "u1" },
+          { id: "u1", tutorId: "t1", mergedIntoId: null },
+          { id: "u2", tutorId: null, mergedIntoId: null },
+        ]),
+      },
+      tutor: {
+        findMany: vi.fn(async () => [
+          { id: "t1", retainedOwner: { userId: "u1" } },
+        ]),
+      },
+    } as unknown as DomainDb;
+
+    // Repeated calls resolve t1 -> user:u1 without mutating indexed owner lists.
+    const conflict = await findSchoolHoursIdentityCollapseConflict(db, {
+      userIds: ["u1", "u2"],
+      tutorIds: ["t1"],
+    });
+    expect(conflict).toMatchObject({
+      combinedKeys: ["S-T1", "S-U2"],
+      hasCommittedEntry: true,
+    });
+    expect(queryRaw).toHaveBeenCalledTimes(1);
+    const sqlText = (
+      queryRaw.mock.calls[0] as unknown as [TemplateStringsArray]
+    )[0].join("?");
+    expect(sqlText).toContain(`- 'sources'`);
+    expect(scheduleFindUnique).not.toHaveBeenCalled();
+    expect(reportFindUnique).not.toHaveBeenCalled();
   });
 });

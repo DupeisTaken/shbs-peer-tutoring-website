@@ -463,10 +463,16 @@ bash scripts/deploy.sh ghcr.io/<owner>/shbs-peer-tutoring-website:sha-<7-char>
 ### Retain current and previous tested images
 
 Keep both the current and previous verified images on disk (`docker inspect`
-image ID + `RepoDigests`, not mutable `:latest`). Retaining an old image does not
-make non-reversible migrations safe to downgrade — test rollback against a backup
-or deploy a corrective release. When pruning approved unreferenced images, remove
-exact full IDs with `docker image rm` (no `--force`, no broad prune).
+image ID + `RepoDigests`, not mutable `:latest`). After a confirmed blue/green
+cutover to a new image ID, `scripts/deploy.sh` automatically removes older
+unreferenced images strictly within the deployed repository by exact full image
+ID (`docker image rm`, never `--force` and never broad prune) while preserving
+the current image, previous/legacy rollback slot image IDs, and every image
+referenced by any running or stopped container; it skips cleanup on rollback,
+uncertain routing state, same-image redeployment, or incomplete inspection and
+never fails a confirmed deploy on cleanup errors. Retaining an old image does
+not make non-reversible migrations safe to downgrade — test rollback against a
+backup or deploy a corrective release.
 
 ### App runtime settings and branding
 
@@ -612,8 +618,9 @@ bash scripts/restore-rehearsal.sh backups/<file>.sql.gz
     network isolation.
 - **PostgreSQL diagnostics & 2 GiB RAM budget:** `docker-compose.yml` budgets
   explicit container and runtime memory ceilings (`app: 1024m` with
-  `NODE_OPTIONS=--max-old-space-size=640`, `MALLOC_ARENA_MAX=2`,
-  `DATABASE_POOL_MAX=15`, Next.js `cacheMaxMemorySize=8 MiB`; `db: 512m` with
+  `NODE_OPTIONS=--max-old-space-size=640`, `DATABASE_POOL_MAX=15`, Next.js
+  `cacheMaxMemorySize=8 MiB`, and lightweight BusyBox `wget` healthchecks;
+  `db: 512m` with
   `shm_size=128m`, `max_connections=40`, `shared_buffers=128MB`,
   `effective_cache_size=384MB`, `work_mem=4MB`, `maintenance_work_mem=64MB`,
   `temp_buffers=8MB`, `wal_buffers=4MB`; `caddy: 192m` with
@@ -637,7 +644,16 @@ bash scripts/restore-rehearsal.sh backups/<file>.sql.gz
   directly to `app`; override with `OPS_STATUS_URL`) and inspects
   `$BACKUP_DIR/.backup-status.prom` for missing status, lock-blocked runs,
   non-zero exit codes, or stale backups older than `OPS_BACKUP_MAX_AGE_SECONDS`
-  (default `93600` s / 26 h; set `OPS_CHECK_BACKUP=0` to skip). Exits non-zero
+  (default `93600` s / 26 h; set `OPS_CHECK_BACKUP=0` to skip). It also runs a
+  bounded, read-only scan of `$BACKUP_DIR/*.hold` (up to
+  `OPS_BACKUP_HOLD_SCAN_LIMIT`, default `100` entries) and alerts on excess
+  hold count (`OPS_BACKUP_HOLD_MAX_COUNT`, default `3` ->
+  `backup_hold_count_high`), scan truncation (`backup_hold_scan_truncated`),
+  scan unavailability/failure (`backup_hold_scan_unavailable` /
+  `backup_hold_scan_failed`), or
+  stale holds (`OPS_BACKUP_HOLD_MAX_AGE_SECONDS`, default `604800` s / 7 days ->
+  `backup_hold_stale`) without ever auto-deleting holds or exposing filenames or
+  file contents. Exits non-zero
   while any alert is active, deduplicates identical alert signatures in
   `$BACKUP_DIR/.ops-watchdog-state` for `OPS_ALERT_COOLDOWN_SECONDS` (default
   `1800` s / 30 m), and posts sanitized JSON `alert` / `resolved` payloads (zero

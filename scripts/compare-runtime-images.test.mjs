@@ -11,10 +11,12 @@ import {
   buildIdentity,
   compareInventories,
   identityDiagnostics,
+  materializeBaselineRuntimeScripts,
   needsStorageComparison,
   pinBase,
   runtimeConfig,
   withAppProbe,
+  withBaselineRuntimeScripts,
   withCommonOperatorPayload,
   withCommonRuntimeOsUpgrades,
   withExportNextStage,
@@ -472,32 +474,46 @@ test("application-only edits skip duplicate packaging comparison while packaging
     assert.equal(needsStorageComparison([file]), true, file);
 });
 
-test("inventory audit allows only explicitly pruned node_modules bloat and rejects any runtime dependency or app removals", () => {
+test("inventory audit allows only explicitly pruned node_modules and generated/prisma non-runtime artifacts and rejects any runtime dependency or app removals", () => {
   const base = [
     { path: "server.js", type: "file", sha256: "a", mode: 0o644 },
     { path: "entrypoint.sh", type: "file", sha256: "b", mode: 0o755 },
+    { path: "generated/prisma/index.js", type: "file", sha256: "g1", mode: 0o644 },
+    { path: "generated/prisma/index.d.ts", type: "file", sha256: "g2", mode: 0o644 },
+    { path: "generated/prisma/query_compiler_fast_bg.wasm", type: "file", sha256: "g3", mode: 0o644 },
+    { path: "generated/prisma/edge.js", type: "file", sha256: "g4", mode: 0o644 },
     { path: "node_modules/pg/lib/index.js", type: "file", sha256: "p", mode: 0o644 },
+    { path: "node_modules/@prisma/client-runtime-utils/dist/index.js", type: "file", sha256: "ru", mode: 0o644 },
+    { path: "node_modules/@prisma/client/default.js", type: "file", sha256: "pc", mode: 0o644 },
     { path: "node_modules/elkjs/lib/elk.js", type: "file", sha256: "c", mode: 0o644 },
   ];
-  const cleanPruned = base.slice(0, 3);
+  const cleanPruned = [base[0], base[1], base[2], base[6], base[7]];
   assert.deepEqual(auditRuntimeInventoryDelta(base, cleanPruned), {
     added: [],
     modified: [],
-    removedAllowed: ["node_modules/elkjs/lib/elk.js"],
+    removedAllowed: [
+      "generated/prisma/edge.js",
+      "generated/prisma/index.d.ts",
+      "generated/prisma/query_compiler_fast_bg.wasm",
+      "node_modules/@prisma/client/default.js",
+      "node_modules/elkjs/lib/elk.js",
+    ],
     removedUnexpected: [],
   });
-  const missingRuntimeDep = base.slice(0, 2);
-  assert.deepEqual(auditRuntimeInventoryDelta(base, missingRuntimeDep), {
-    added: [],
-    modified: [],
-    removedAllowed: ["node_modules/elkjs/lib/elk.js"],
-    removedUnexpected: ["node_modules/pg/lib/index.js"],
-  });
-  const missingApp = [base[0], base[2]];
+  const missingRuntimeDep = [base[0], base[1], base[2]];
+  assert.deepEqual(auditRuntimeInventoryDelta(base, missingRuntimeDep).removedUnexpected, [
+    "node_modules/@prisma/client-runtime-utils/dist/index.js",
+    "node_modules/pg/lib/index.js",
+  ]);
+  const missingGeneratedRuntime = [base[0], base[1], base[6], base[7]];
+  assert.deepEqual(auditRuntimeInventoryDelta(base, missingGeneratedRuntime).removedUnexpected, [
+    "generated/prisma/index.js",
+  ]);
+  const missingApp = [base[0], base[2], base[6], base[7]];
   assert.deepEqual(auditRuntimeInventoryDelta(base, missingApp).removedUnexpected, [
     "entrypoint.sh",
   ]);
-  const modifiedApp = [{ ...base[0], sha256: "tampered" }, base[1], base[2]];
+  const modifiedApp = [{ ...base[0], sha256: "tampered" }, base[1], base[2], base[6], base[7]];
   assert.deepEqual(auditRuntimeInventoryDelta(base, modifiedApp).modified, [
     "server.js",
   ]);
@@ -582,10 +598,91 @@ test("withAppProbe preserves BuildKit cache mounts and inline NODE_OPTIONS heap 
   const sharedHeap = withSharedNextBuild(heapLayout);
   assert.ok(!sharedHeap.includes("npm run build"));
   assert.ok(sharedHeap.includes("COPY --from=shared-next /.next /app/.next"));
+  const baselineWithScripts = withBaselineRuntimeScripts(sharedHeap, [
+    "scripts/assemble-runtime.mjs",
+    "scripts/runtime-cli-graph.mjs",
+  ]);
+  assert.ok(
+    baselineWithScripts.includes(
+      "COPY --from=baseline-scripts /scripts/assemble-runtime.mjs /app/scripts/assemble-runtime.mjs\nCOPY --from=baseline-scripts /scripts/runtime-cli-graph.mjs /app/scripts/runtime-cli-graph.mjs\nRUN node scripts/assemble-runtime.mjs",
+    ),
+  );
+  assert.throws(
+    () => withBaselineRuntimeScripts(sharedHeap, []),
+    /historical baseline assembler script must be supplied/,
+  );
+  assert.equal(withBaselineRuntimeScripts(dockerfile, []), dockerfile);
+  assert.ok(withAppProbe(baselineWithScripts).includes("/app/.next/standalone/server.js"));
   assert.throws(() =>
     withAppProbe(
       "RUN --mount=type=cache,target=/app/.next/cache npm run build\nRUN npm run build",
     ),
+  );
+});
+
+test("materializeBaselineRuntimeScripts explicitly checks historical existence and fails closed on missing or unreadable scripts", (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), "shbs-baseline-scripts-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const rev = "a".repeat(40);
+
+  // Revision with both scripts materializes both cleanly.
+  const bothDir = path.join(dir, "both");
+  const both = materializeBaselineRuntimeScripts({
+    revision: rev,
+    baselineScriptsDir: bothDir,
+    baselineDockerfile: automatedLayout,
+    git: (args) => {
+      if (args[0] === "ls-tree") {
+        return "scripts/assemble-runtime.mjs\nscripts/runtime-cli-graph.mjs\n";
+      }
+      return `// ${args[1]}\n`;
+    },
+  });
+  assert.deepEqual(both, [
+    "scripts/assemble-runtime.mjs",
+    "scripts/runtime-cli-graph.mjs",
+  ]);
+  assert.equal(
+    readFileSync(path.join(bothDir, "scripts/assemble-runtime.mjs"), "utf8"),
+    `// ${rev}:scripts/assemble-runtime.mjs\n`,
+  );
+
+  // Older revision predating runtime-cli-graph.mjs materializes only assemble-runtime.mjs.
+  const onlyAssemblerDir = path.join(dir, "only-assembler");
+  const onlyAssembler = materializeBaselineRuntimeScripts({
+    revision: rev,
+    baselineScriptsDir: onlyAssemblerDir,
+    baselineDockerfile: automatedLayout,
+    git: (args) =>
+      args[0] === "ls-tree" ? "scripts/assemble-runtime.mjs\n" : "// legacy\n",
+  });
+  assert.deepEqual(onlyAssembler, ["scripts/assemble-runtime.mjs"]);
+
+  // Missing assemble-runtime.mjs when baseline Dockerfile invokes it fails closed.
+  assert.throws(
+    () =>
+      materializeBaselineRuntimeScripts({
+        revision: rev,
+        baselineScriptsDir: path.join(dir, "missing"),
+        baselineDockerfile: automatedLayout,
+        git: () => "",
+      }),
+    /missing scripts\/assemble-runtime\.mjs/,
+  );
+
+  // Git retrieval errors propagate instead of silently falling back to candidate scripts.
+  assert.throws(
+    () =>
+      materializeBaselineRuntimeScripts({
+        revision: rev,
+        baselineScriptsDir: path.join(dir, "git-err"),
+        baselineDockerfile: automatedLayout,
+        git: (args) => {
+          if (args[0] === "ls-tree") return "scripts/assemble-runtime.mjs\n";
+          throw new Error("git show timeout");
+        },
+      }),
+    /git show timeout/,
   );
 });
 

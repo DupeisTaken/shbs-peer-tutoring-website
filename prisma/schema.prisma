@@ -201,7 +201,6 @@ model MessageOverride {
   updatedAt     DateTime @updatedAt
 
   @@unique([locale, key])
-  @@index([locale])
 }
 
 /// Optional program modules a HEAD can switch off to fit a different program (extend usability).
@@ -363,7 +362,6 @@ model Notification {
   readAt    DateTime?
   createdAt DateTime  @default(now())
 
-  @@index([userId, readAt])
   @@index([userId, readAt, category])
   @@index([userId, createdAt])
   @@index([event, createdAt])
@@ -1808,7 +1806,6 @@ model EmailVerificationCode {
   attempts   Int                 @default(0)
   createdAt  DateTime            @default(now())
 
-  @@index([userId])
   @@index([userId, purpose, consumedAt])
   @@index([expiresAt])
 }
@@ -1828,7 +1825,6 @@ model PasswordResetToken {
   consumedAt DateTime?
   createdAt  DateTime  @default(now())
 
-  @@index([userId])
   @@index([userId, consumedAt])
   @@index([expiresAt])
 }

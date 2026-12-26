@@ -14,7 +14,6 @@ x-app-slot: &app-slot
   environment:
     NODE_ENV: production
     NODE_OPTIONS: ${APP_NODE_OPTIONS:---max-old-space-size=640}
-    MALLOC_ARENA_MAX: "2"
     DATABASE_POOL_MAX: ${DATABASE_POOL_MAX:-15}
     # Let src/instrumentation.ts drain background workers and close DB/SMTP pools
     # on SIGTERM/SIGINT before exiting inside the 20s stop_grace_period.
@@ -34,9 +33,13 @@ x-app-slot: &app-slot
     test:
       [
         "CMD",
-        "node",
-        "-e",
-        "fetch('http://127.0.0.1:3000/api/trpc/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+        "wget",
+        "-q",
+        "-T",
+        "4",
+        "-O",
+        "/dev/null",
+        "http://127.0.0.1:3000/api/trpc/health",
       ]
     interval: 10s
     timeout: 5s

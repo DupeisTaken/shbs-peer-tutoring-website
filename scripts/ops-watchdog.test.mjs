@@ -8,6 +8,8 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import http from "node:http";
@@ -98,7 +100,7 @@ function fixture(t, options = {}) {
   writeFileSync(path.join(directory, ".env"), envLines.join("\n"));
 
   const stubs = {};
-  for (const cmd of ["bash", "dirname", "mkdir", "rm", "mv"]) {
+  for (const cmd of ["bash", "dirname", "mkdir", "rm", "mv", "stat", "find"]) {
     stubs[cmd] = `#!/bin/bash\nexec /usr/bin/${cmd} "$@"\n`;
   }
 
@@ -817,4 +819,249 @@ test("ignores comment lines in .caddy-state/upstream.caddy when selecting Compos
   const calls = f.dockerCalls();
   assert.equal(calls.length, 1);
   assert.ok(calls[0].includes("exec -T app-green"));
+});
+
+test("warns on excessive or stale .hold backup markers without exposing filenames/contents, preserves deduplication, and never deletes holds", (t) => {
+  const f = fixture(t, {
+    statusUrl: "http://127.0.0.1:3000/api/internal/status",
+    webhookUrl: "https://alerts.invalid/hook",
+  });
+  const nowEpoch = 1793700000;
+  f.writeBackupProm({ lastSuccess: nowEpoch - 600, exitCode: 0, lockBlocked: 0 });
+  const healthyBody = JSON.stringify(makeHealthyStatusPayload({ ready: true }));
+
+  const writeHold = (name, content, ageSeconds) => {
+    const filePath = path.join(f.backupDir, name);
+    writeFileSync(filePath, content);
+    const mtime = new Date((nowEpoch - ageSeconds) * 1000);
+    utimesSync(filePath, mtime, mtime);
+    return filePath;
+  };
+
+  // Up to 3 recent holds (<= 7 days) remain healthy with zero alerts.
+  const hold1 = writeHold("secret-student-backup-1.sql.gz.hold", "PRIVATE_HOLD_CONTENT_1", 3600);
+  const hold2 = writeHold("secret-student-backup-2.sql.gz.hold", "PRIVATE_HOLD_CONTENT_2", 7200);
+  const okRes = f.run({ STUB_NOW: String(nowEpoch), STUB_STATUS_BODY: healthyBody });
+  assert.equal(okRes.status, 0, okRes.stderr);
+  assert.deepEqual(f.webhooks(), []);
+
+  // Adding a 4th hold AND an >7d stale hold emits sanitized backup_hold_count_high + backup_hold_stale.
+  const hold3 = writeHold("secret-student-backup-3.sql.gz.hold", "PRIVATE_HOLD_CONTENT_3", 10800);
+  const hold4 = writeHold("secret-student-backup-4.sql.gz.hold", "PRIVATE_HOLD_CONTENT_4", 700000);
+  const alertRes = f.run({ STUB_NOW: String(nowEpoch), STUB_STATUS_BODY: healthyBody });
+  assert.notEqual(alertRes.status, 0);
+  const hooks = f.webhooks();
+  assert.equal(hooks.length, 1);
+  assert.equal(hooks[0].status, "alert");
+  assert.deepEqual(hooks[0].alerts, ["backup_hold_count_high", "backup_hold_stale"]);
+  assert.equal(hooks[0].backup_hold_count, 4);
+  assert.ok(hooks[0].backup_hold_oldest_age_seconds >= 699998);
+
+  // Never leak hold filenames or contents into webhook payload or stdout/stderr.
+  const rawWebhook = JSON.stringify(hooks[0]);
+  for (const secret of ["secret-student-backup", "PRIVATE_HOLD_CONTENT"]) {
+    assert.equal(rawWebhook.includes(secret), false, `webhook must not expose ${secret}`);
+    assert.equal(alertRes.stdout.includes(secret), false, `stdout must not expose ${secret}`);
+    assert.equal(alertRes.stderr.includes(secret), false, `stderr must not expose ${secret}`);
+  }
+  // Never auto-delete any .hold files!
+  for (const filePath of [hold1, hold2, hold3, hold4]) {
+    assert.equal(existsSync(filePath), true, `watchdog must never delete ${filePath}`);
+  }
+
+  // Deduplication suppresses duplicate webhook within cooldown.
+  const dedupRes = f.run({ STUB_NOW: String(nowEpoch + 60), STUB_STATUS_BODY: healthyBody });
+  assert.notEqual(dedupRes.status, 0);
+  assert.equal(f.webhooks().length, 1);
+
+  // Bounded scan cap still triggers explicit truncation + high-count alerts without unbounded work.
+  const cappedRes = f.run({
+    STUB_NOW: String(nowEpoch + 120),
+    STUB_STATUS_BODY: healthyBody,
+    OPS_BACKUP_HOLD_SCAN_LIMIT: "2",
+    OPS_BACKUP_HOLD_MAX_COUNT: "10",
+    OPS_BACKUP_HOLD_MAX_AGE_SECONDS: "9999999",
+  });
+  assert.notEqual(cappedRes.status, 0);
+  const cappedHook = f.webhooks().at(-1);
+  assert.deepEqual(cappedHook.alerts, ["backup_hold_count_high", "backup_hold_scan_truncated"]);
+  assert.equal(cappedHook.backup_hold_count, 2);
+
+  // Operator manually clearing excess/stale holds resolves the incident cleanly.
+  rmSync(hold3);
+  rmSync(hold4);
+  const resolvedRes = f.run({ STUB_NOW: String(nowEpoch + 180), STUB_STATUS_BODY: healthyBody });
+  assert.equal(resolvedRes.status, 0, resolvedRes.stderr);
+  assert.equal(f.webhooks().at(-1).status, "resolved");
+  assert.deepEqual(f.webhooks().at(-1).alerts, []);
+});
+
+test("dangling symlinks and non-regular .hold entries do not hide subsequent stale holds and count toward bounded scan limit", (t) => {
+  const f = fixture(t, {
+    statusUrl: "http://127.0.0.1:3000/api/internal/status",
+    webhookUrl: "https://alerts.invalid/hook",
+  });
+  const nowEpoch = 1793700000;
+  f.writeBackupProm({ lastSuccess: nowEpoch - 600, exitCode: 0, lockBlocked: 0 });
+  const healthyBody = JSON.stringify(makeHealthyStatusPayload({ ready: true }));
+
+  // Create a non-regular directory and (when permitted) a dangling symlink sorting before the valid stale hold.
+  mkdirSync(path.join(f.backupDir, "00-dir.hold"));
+  let createdDanglingSymlink = false;
+  try {
+    symlinkSync(
+      path.join(f.backupDir, "does-not-exist.sql.gz"),
+      path.join(f.backupDir, "01-dangling.hold"),
+    );
+    createdDanglingSymlink = true;
+  } catch (error) {
+    if (!["EPERM", "EACCES"].includes(error.code)) throw error;
+  }
+  const staleHold = path.join(f.backupDir, "zz-valid-stale.sql.gz.hold");
+  writeFileSync(staleHold, "PRIVATE_STALE_HOLD");
+  const oldMtime = new Date((nowEpoch - 700000) * 1000);
+  utimesSync(staleHold, oldMtime, oldMtime);
+
+  // Dangling symlink / directory before valid hold must NOT terminate the scan early.
+  const staleRes = f.run({ STUB_NOW: String(nowEpoch), STUB_STATUS_BODY: healthyBody });
+  assert.notEqual(staleRes.status, 0);
+  const hook = f.webhooks().at(-1);
+  assert.deepEqual(hook.alerts, ["backup_hold_stale"]);
+  assert.equal(hook.backup_hold_count, 1);
+  assert.ok(hook.backup_hold_oldest_age_seconds >= 699998);
+  assert.equal(JSON.stringify(hook).includes("PRIVATE_STALE_HOLD"), false);
+  assert.equal(JSON.stringify(hook).includes("zz-valid-stale"), false);
+
+  // Non-regular entries count toward OPS_BACKUP_HOLD_SCAN_LIMIT so an attacker cannot bypass the bound.
+  mkdirSync(path.join(f.backupDir, "02-dir.hold"));
+  const limitRes = f.run({
+    STUB_NOW: String(nowEpoch + 60),
+    STUB_STATUS_BODY: healthyBody,
+    OPS_BACKUP_HOLD_SCAN_LIMIT: createdDanglingSymlink ? "2" : "1",
+    OPS_BACKUP_HOLD_MAX_COUNT: "10",
+    OPS_BACKUP_HOLD_MAX_AGE_SECONDS: "9999999",
+  });
+  assert.notEqual(limitRes.status, 0);
+  assert.deepEqual(f.webhooks().at(-1).alerts, [
+    "backup_hold_count_high",
+    "backup_hold_scan_truncated",
+  ]);
+});
+
+test("monitors holds through a symlinked BACKUP_DIR and alerts when find is missing or fails", (t) => {
+  const nowEpoch = 1793700000;
+  const healthyBody = JSON.stringify(makeHealthyStatusPayload({ ready: true }));
+
+  // 1) Symlinked/junctioned BACKUP_DIR must still surface stale holds.
+  const symFixture = fixture(t, {
+    statusUrl: "http://127.0.0.1:3000/api/internal/status",
+    webhookUrl: "https://alerts.invalid/hook",
+  });
+  symFixture.writeBackupProm({ lastSuccess: nowEpoch - 600, exitCode: 0, lockBlocked: 0 });
+  const staleHold = path.join(symFixture.backupDir, "symlinked-dir-stale.sql.gz.hold");
+  writeFileSync(staleHold, "PRIVATE_SYMLINK_DIR_HOLD");
+  const oldMtime = new Date((nowEpoch - 700000) * 1000);
+  utimesSync(staleHold, oldMtime, oldMtime);
+
+  const linkedBackupDir = path.join(symFixture.directory, "backups-link");
+  symlinkSync(
+    symFixture.backupDir,
+    linkedBackupDir,
+    process.platform === "win32" ? "junction" : "dir",
+  );
+  const symRes = symFixture.run({
+    BACKUP_DIR: linkedBackupDir,
+    STUB_NOW: String(nowEpoch),
+    STUB_STATUS_BODY: healthyBody,
+  });
+  assert.notEqual(symRes.status, 0);
+  assert.deepEqual(symFixture.webhooks().at(-1).alerts, ["backup_hold_stale"]);
+  assert.equal(symFixture.webhooks().at(-1).backup_hold_count, 1);
+
+  // 2) Failing `find` emits sanitized backup_hold_scan_failed and never silently resolves an active incident.
+  const failFindFixture = fixture(t, {
+    statusUrl: "http://127.0.0.1:3000/api/internal/status",
+    webhookUrl: "https://alerts.invalid/hook",
+  });
+  failFindFixture.writeBackupProm({ lastSuccess: nowEpoch - 600, exitCode: 0, lockBlocked: 0 });
+  writeFileSync(
+    path.join(failFindFixture.directory, "bin", "find"),
+    "#!/bin/bash\necho 'find: permission denied secret-file.hold' >&2\nexit 1\n",
+  );
+  chmodSync(path.join(failFindFixture.directory, "bin", "find"), 0o755);
+  const failRes = failFindFixture.run({
+    STUB_NOW: String(nowEpoch),
+    STUB_STATUS_BODY: healthyBody,
+  });
+  assert.notEqual(failRes.status, 0);
+  assert.deepEqual(failFindFixture.webhooks().at(-1).alerts, ["backup_hold_scan_failed"]);
+  assert.equal(JSON.stringify(failFindFixture.webhooks().at(-1)).includes("secret-file"), false);
+
+  // 3) Missing `find` emits sanitized backup_hold_scan_unavailable instead of unbounded shell globbing.
+  const missingFindFixture = fixture(t, {
+    statusUrl: "http://127.0.0.1:3000/api/internal/status",
+    webhookUrl: "https://alerts.invalid/hook",
+  });
+  missingFindFixture.writeBackupProm({ lastSuccess: nowEpoch - 600, exitCode: 0, lockBlocked: 0 });
+  rmSync(path.join(missingFindFixture.directory, "bin", "find"));
+  const missingRes = missingFindFixture.run({
+    STUB_NOW: String(nowEpoch),
+    STUB_STATUS_BODY: healthyBody,
+  });
+  assert.notEqual(missingRes.status, 0);
+  assert.deepEqual(missingFindFixture.webhooks().at(-1).alerts, ["backup_hold_scan_unavailable"]);
+
+  // 4) Transition from active backup_hold_stale alert to failing stat must emit
+  // backup_hold_scan_failed instead of falsely resolving the active alert.
+  const statFailFixture = fixture(t, {
+    statusUrl: "http://127.0.0.1:3000/api/internal/status",
+    webhookUrl: "https://alerts.invalid/hook",
+  });
+  statFailFixture.writeBackupProm({ lastSuccess: nowEpoch - 600, exitCode: 0, lockBlocked: 0 });
+  const staleForStat = path.join(statFailFixture.backupDir, "active-stale.sql.gz.hold");
+  writeFileSync(staleForStat, "PRIVATE_STAT_HOLD");
+  utimesSync(staleForStat, oldMtime, oldMtime);
+
+  const initialStale = statFailFixture.run({
+    STUB_NOW: String(nowEpoch),
+    STUB_STATUS_BODY: healthyBody,
+  });
+  assert.notEqual(initialStale.status, 0);
+  assert.deepEqual(statFailFixture.webhooks().at(-1).alerts, ["backup_hold_stale"]);
+
+  // Replace stat with a failing stub; must NOT resolve the active incident.
+  writeFileSync(
+    path.join(statFailFixture.directory, "bin", "stat"),
+    "#!/bin/bash\nexit 1\n",
+  );
+  chmodSync(path.join(statFailFixture.directory, "bin", "stat"), 0o755);
+
+  const afterStatFail = statFailFixture.run({
+    STUB_NOW: String(nowEpoch + 60),
+    STUB_STATUS_BODY: healthyBody,
+  });
+  assert.notEqual(afterStatFail.status, 0);
+  assert.equal(statFailFixture.webhooks().some((h) => h.status === "resolved"), false);
+  assert.deepEqual(statFailFixture.webhooks().at(-1).alerts, ["backup_hold_scan_failed"]);
+  assert.equal(statFailFixture.webhooks().at(-1).backup_hold_count, 1);
+  assert.equal(statFailFixture.webhooks().at(-1).backup_hold_oldest_age_seconds, -1);
+});
+
+test("rejects invalid numeric values for OPS_BACKUP_HOLD_* env vars", (t) => {
+  const f = fixture(t, {
+    statusUrl: "http://127.0.0.1:3000/api/internal/status",
+  });
+  f.writeBackupProm({ lastSuccess: 1793690000, exitCode: 0, lockBlocked: 0 });
+  for (const [key, value] of [
+    ["OPS_BACKUP_HOLD_MAX_COUNT", "-1"],
+    ["OPS_BACKUP_HOLD_MAX_AGE_SECONDS", "abc"],
+    ["OPS_BACKUP_HOLD_SCAN_LIMIT", "0"],
+  ]) {
+    const res = f.run({
+      [key]: value,
+      STUB_STATUS_BODY: JSON.stringify(makeHealthyStatusPayload()),
+    });
+    assert.notEqual(res.status, 0, `expected rejection for ${key}=${value}`);
+    assert.match(res.stderr, new RegExp(`\\[ops-watchdog\\] ${key} must be`));
+  }
 });

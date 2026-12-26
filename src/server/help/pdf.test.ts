@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { readdir } from "node:fs/promises";
 import os from "node:os";
+import { Writable } from "node:stream";
 import PDFDocument from "pdfkit";
 import { beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { layoutHelpCallouts } from "~/app/help/screenshot-annotations";
@@ -11,11 +12,14 @@ import type { HelpScreenshot } from "~/lib/help/screenshots";
 import { getHelpScreenshot, getScreenshotSource } from "~/lib/help/screenshots";
 import type { HelpLocale } from "~/lib/help/types";
 import {
+  awaitWritableClose,
   formatDownloadFilenameStamp,
   formatDownloadTimestamp,
   pdfImageHeight,
   renderHelpPdf,
   renderHelpPdfToStream,
+  resetHelpPdfPageCountCacheForTest,
+  setHelpPdfPageCountForTest,
 } from "./pdf";
 
 const primary = "observe-program-step-1";
@@ -243,6 +247,7 @@ beforeEach(() => {
   mock.narrow = false;
   mock.noScreenshots = false;
   mock.pagination = undefined;
+  resetHelpPdfPageCountCacheForTest();
 });
 
 it.each(["en", "zh"] as const)(
@@ -291,49 +296,154 @@ async function traceRendering(
   downloadedAt?: Date,
   audience: HelpHandbookId = "observer",
 ) {
-  const text: { value: string; page: number; finishPage: number }[] = [];
-  const images: { page: number; sha256: string }[] = [];
+  type TextRow = {
+    value: string;
+    page: number;
+    finishPage: number;
+    x?: number;
+    y?: number;
+    options?: PDFKit.Mixins.TextOptions;
+    fontBefore?: string;
+    fontAfter?: string;
+    fontSizeBefore?: number;
+    fontSizeAfter?: number;
+    fillColorBefore?: unknown;
+    fillColorAfter?: unknown;
+  };
+  type ImageRow = { page: number; sha256: string };
+  type DocTrace = {
+    text: TextRow[];
+    images: ImageRow[];
+    destinations: { name: string; page: number }[];
+    pages: { id: number; height: number }[];
+  };
+  const docs: PDFKit.PDFDocument[] = [];
+  const traces = new Map<PDFKit.PDFDocument, DocTrace>();
+  const ensureTrace = (doc: PDFKit.PDFDocument): DocTrace => {
+    let entry = traces.get(doc);
+    if (!entry) {
+      entry = { text: [], images: [], destinations: [], pages: [] };
+      traces.set(doc, entry);
+      docs.push(doc);
+    }
+    return entry;
+  };
   const prototype = PDFDocument.prototype as Pick<
     PDFKit.PDFDocument,
-    "text" | "image"
+    "text" | "image" | "addNamedDestination" | "addPage"
   >;
   const writeText = prototype.text;
   const drawImage = prototype.image;
+  const addDest = prototype.addNamedDestination;
+  const addPage = prototype.addPage;
+
+  const pageSpy = vi.spyOn(prototype, "addPage").mockImplementation(function (
+    this: PDFKit.PDFDocument,
+    ...args
+  ) {
+    const result = Reflect.apply(addPage, this, args);
+    const trace = ensureTrace(this);
+    trace.pages.push({
+      id: this.page.dictionary.id,
+      height: this.page.height,
+    });
+    return result;
+  });
   const textSpy = vi.spyOn(prototype, "text").mockImplementation(function (
     this: PDFKit.PDFDocument,
     ...args
   ) {
+    const trace = ensureTrace(this);
     const page = this.page.dictionary.id;
+    const rawArgs: readonly unknown[] = args;
+    const x = typeof rawArgs[1] === "number" ? rawArgs[1] : undefined;
+    const y = typeof rawArgs[2] === "number" ? rawArgs[2] : undefined;
+    const rawOptions =
+      typeof rawArgs[1] === "object" && rawArgs[1] !== null
+        ? rawArgs[1]
+        : typeof rawArgs[3] === "object" && rawArgs[3] !== null
+          ? rawArgs[3]
+          : undefined;
+    const options = rawOptions as PDFKit.Mixins.TextOptions | undefined;
+    const internal = this as unknown as {
+      _font?: { name?: string };
+      _fontSize?: number;
+      _fillColor?: unknown;
+    };
+    const fontBefore = internal._font?.name;
+    const fontSizeBefore = internal._fontSize;
+    const fillColorBefore = Array.isArray(internal._fillColor)
+      ? [...(internal._fillColor as readonly unknown[])]
+      : internal._fillColor;
     const result = Reflect.apply(writeText, this, args);
-    text.push({ value: args[0], page, finishPage: this.page.dictionary.id });
+    const fontAfter = internal._font?.name;
+    const fontSizeAfter = internal._fontSize;
+    const fillColorAfter = Array.isArray(internal._fillColor)
+      ? [...(internal._fillColor as readonly unknown[])]
+      : internal._fillColor;
+    trace.text.push({
+      value: args[0],
+      page,
+      finishPage: this.page.dictionary.id,
+      x,
+      y,
+      options,
+      fontBefore,
+      fontAfter,
+      fontSizeBefore,
+      fontSizeAfter,
+      fillColorBefore,
+      fillColorAfter,
+    });
     return result;
   });
   const imageSpy = vi.spyOn(prototype, "image").mockImplementation(function (
     this: PDFKit.PDFDocument,
     ...args
   ) {
+    const trace = ensureTrace(this);
     const source = args[0];
     if (!Buffer.isBuffer(source))
       throw new Error("Expected original JPEG bytes");
-    images.push({
+    trace.images.push({
       page: this.page.dictionary.id,
       sha256: createHash("sha256").update(source).digest("hex"),
     });
     return Reflect.apply(drawImage, this, args);
   });
+  const destSpy = vi
+    .spyOn(prototype, "addNamedDestination")
+    .mockImplementation(function (this: PDFKit.PDFDocument, ...args) {
+      const trace = ensureTrace(this);
+      trace.destinations.push({
+        name: String(args[0]),
+        page: this.page.dictionary.id,
+      });
+      return Reflect.apply(addDest, this, args);
+    });
   try {
-    await renderHelpPdf(audience, locale, downloadedAt);
+    const bytes = await renderHelpPdf(audience, locale, downloadedAt);
+    const finalDoc = docs.at(-1);
+    const finalTrace = finalDoc
+      ? traces.get(finalDoc)!
+      : { text: [], images: [], destinations: [], pages: [] };
     return {
-      images,
-      text,
+      bytes,
+      docCount: docs.length,
+      pages: finalTrace.pages,
+      images: finalTrace.images,
+      text: finalTrace.text,
+      destinations: finalTrace.destinations,
       completeRowsOn: (page: number) =>
-        text
+        finalTrace.text
           .filter((row) => row.page === page && row.finishPage === page)
           .map((row) => row.value),
     };
   } finally {
+    pageSpy.mockRestore();
     textSpy.mockRestore();
     imageSpy.mockRestore();
+    destSpy.mockRestore();
   }
 }
 
@@ -428,19 +538,28 @@ it.each(["en", "zh"] as const)(
   },
 );
 
-it("allows an oversized step to flow before its named figure continuation", async () => {
-  mock.pagination = "oversized";
-  const rendered = await traceRendering("en");
-  expect(rendered.images).toHaveLength(1);
-  const prose = rendered.text.find(
-    (row) => row.value === oversizedDirections("en"),
-  );
-  expect(prose?.page).toBeDefined();
-  expect(prose?.finishPage).not.toBe(prose?.page);
-  expect(rendered.completeRowsOn(rendered.images[0]!.page)).toContain(
-    "Step 1 · View 1 (continued)",
-  );
-});
+it.each(["en", "zh"] as const)(
+  "allows an oversized %s step to flow across pages while preserving resumed typography and named figure continuation",
+  async (locale) => {
+    mock.pagination = "oversized";
+    const rendered = await traceRendering(locale);
+    expect(rendered.images).toHaveLength(1);
+    const prose = rendered.text.find(
+      (row) => row.value === oversizedDirections(locale),
+    );
+    expect(prose?.page).toBeDefined();
+    expect(prose?.finishPage).not.toBe(prose?.page);
+    // Inline pageAdded footer must restore font, fontSize, and fillColor across
+    // automatic mid-paragraph page breaks (never leaving footer Geist-Mono 7.5pt muted).
+    expect(prose?.fontAfter).toBe(prose?.fontBefore);
+    expect(prose?.fontSizeAfter).toBe(prose?.fontSizeBefore);
+    expect(prose?.fontSizeAfter).toBe(10);
+    expect(prose?.fillColorAfter).toEqual(prose?.fillColorBefore);
+    expect(rendered.completeRowsOn(rendered.images[0]!.page)).toContain(
+      locale === "zh" ? "步骤 1 · 视图 1（续）" : "Step 1 · View 1 (continued)",
+    );
+  },
+);
 
 it("gives tall full-page screenshots full-page vertical height instead of microscopic 300pt thumbnails", () => {
   const width = 595.28 - 100;
@@ -568,4 +687,189 @@ it("renders the Account Setup & Program Conventions PDF cleanly without screensh
   expect(pdf).toContain("/FontFile2");
   expect(pdf).toContain("/FontFile3");
   expect(pdf).not.toContain("/Subtype /Image");
+});
+
+it.each([
+  { audience: "observer" as const, footerOffset: 32 },
+  { audience: "account-setup" as const, footerOffset: 28 },
+])(
+  "streams $audience PDFs without bufferPages, emitting exact page totals, cover-distinct footer positions, and valid link destinations for EN and ZH",
+  async ({ audience, footerOffset }) => {
+    const downloadedAt = new Date("2026-11-24T04:55:00Z");
+    for (const locale of ["en", "zh"] as const) {
+      resetHelpPdfPageCountCacheForTest();
+      const cold = await traceRendering(locale, downloadedAt, audience);
+      expect(cold.docCount).toBe(2); // Cold miss: 1 measure pass + 1 streaming render pass
+
+      const pdf = cold.bytes.toString("latin1");
+      const renderedPageCount = pdf.match(/\/Type \/Page\b/g)?.length ?? 0;
+      expect(renderedPageCount).toBe(cold.pages.length);
+      expect(renderedPageCount).toBeGreaterThanOrEqual(2);
+
+      // Every page has an exact right footer `PP / TT` at the expected Y position.
+      const totalLabel = String(renderedPageCount).padStart(2, "0");
+      for (const [idx, page] of cold.pages.entries()) {
+        const expectedPageNum = String(idx + 1).padStart(2, "0");
+        const pageTexts = cold.text.filter((row) => row.page === page.id);
+        const rightFooter = pageTexts.find(
+          (row) =>
+            row.value.startsWith("2026-11-24 12:55 UTC+8 ·") &&
+            row.value.endsWith(`· ${expectedPageNum} / ${totalLabel}`),
+        );
+        expect(rightFooter).toBeDefined();
+        expect(rightFooter?.y).toBeCloseTo(page.height - footerOffset, 2);
+
+        const leftFooter = pageTexts.find((row) =>
+          row.value.startsWith("SHBS Peer Tutoring · "),
+        );
+        if (idx === 0) {
+          // Cover page omits the left running header/footer.
+          expect(leftFooter).toBeUndefined();
+        } else {
+          expect(leftFooter).toBeDefined();
+          expect(leftFooter?.y).toBeCloseTo(page.height - footerOffset, 2);
+        }
+      }
+
+      // Every TOC `goTo` link points to an emitted named destination on a content
+      // page after the cover, in matching document page order.
+      const pageIndexById = new Map(
+        cold.pages.map((p, index) => [p.id, index]),
+      );
+      const destPageIndexByName = new Map(
+        cold.destinations.map((d) => [d.name, pageIndexById.get(d.page) ?? -1]),
+      );
+      expect(destPageIndexByName.size).toBeGreaterThanOrEqual(1);
+      const goToTargets = cold.text
+        .map((row) => row.options?.goTo)
+        .filter((target): target is string => typeof target === "string");
+      expect(goToTargets.length).toBeGreaterThanOrEqual(1);
+      let previousDestPageIndex = 0;
+      for (const target of goToTargets) {
+        const destPageIndex = destPageIndexByName.get(target);
+        expect(destPageIndex).toBeDefined();
+        expect(destPageIndex!).toBeGreaterThan(0); // Always after cover page (index 0)
+        expect(destPageIndex!).toBeGreaterThanOrEqual(previousDestPageIndex);
+        previousDestPageIndex = destPageIndex!;
+      }
+      expect(pdf).toContain("/Dests");
+      expect(pdf).toContain("/Outlines");
+
+      // Warm cache hit renders in a single streaming PDFDocument pass.
+      const warm = await traceRendering(locale, downloadedAt, audience);
+      expect(warm.docCount).toBe(1);
+      expect(warm.pages.length).toBe(renderedPageCount);
+    }
+  },
+);
+
+it("recovers safely when cached page total mismatches emitted pages in both renderHelpPdf and renderHelpPdfToStream", async () => {
+  const downloadedAt = new Date("2026-11-24T04:55:00Z");
+  const beforeTempDirs = new Set(
+    (await readdir(os.tmpdir())).filter((name) =>
+      name.startsWith("shbs-help-pdf-"),
+    ),
+  );
+
+  // Seed a deliberately stale page count for both standard and account-setup handbooks.
+  for (const audience of ["observer", "account-setup"] as const) {
+    setHelpPdfPageCountForTest(audience, "en", 99);
+    const traced = await traceRendering("en", downloadedAt, audience);
+    // Attempt 1 (with 99) detects mismatch -> regenerates cleanly with exact count (2 docs).
+    expect(traced.docCount).toBe(2);
+    const actualPages = traced.pages.length;
+    const totalLabel = String(actualPages).padStart(2, "0");
+    expect(
+      traced.text.some((row) => row.value.endsWith(`· 01 / ${totalLabel}`)),
+    ).toBe(true);
+    expect(
+      traced.text.some((row) => row.value.endsWith("· 01 / 99")),
+    ).toBe(false);
+
+    // Also verify disk-spooled stream regeneration does not serve stale bytes or leak temp dirs.
+    setHelpPdfPageCountForTest(audience, "en", 99);
+    const { stream, byteLength } = await renderHelpPdfToStream(
+      audience,
+      "en",
+      downloadedAt,
+    );
+    const streamed = Buffer.from(await new Response(stream).arrayBuffer());
+    expect(streamed.byteLength).toBe(byteLength);
+    expect(streamed.byteLength).toBe(traced.bytes.byteLength);
+  }
+
+  await vi.waitFor(async () => {
+    const remaining = (await readdir(os.tmpdir())).filter(
+      (name) => name.startsWith("shbs-help-pdf-") && !beforeTempDirs.has(name),
+    );
+    expect(remaining).toEqual([]);
+  });
+});
+
+it("keys account-setup page count cache on conditional screenshot availability", async () => {
+  const downloadedAt = new Date("2026-11-24T04:55:00Z");
+  mock.noScreenshots = false;
+  const withShots = await traceRendering("en", downloadedAt, "account-setup");
+  expect(withShots.images.length).toBeGreaterThanOrEqual(1);
+
+  mock.noScreenshots = true;
+  const withoutShots = await traceRendering(
+    "en",
+    downloadedAt,
+    "account-setup",
+  );
+  expect(withoutShots.images).toHaveLength(0);
+  // Distinct cache key triggered fresh measurement rather than reusing the with-screenshots count.
+  expect(withoutShots.docCount).toBe(2);
+  const pdf = withoutShots.bytes.toString("latin1");
+  const actualPages = pdf.match(/\/Type \/Page\b/g)?.length ?? 0;
+  const totalLabel = String(actualPages).padStart(2, "0");
+  expect(
+    withoutShots.text.some((row) => row.value.endsWith(`· 01 / ${totalLabel}`)),
+  ).toBe(true);
+});
+
+it("deduplicates concurrent cold-cache page-count measurement via single-flight promise", async () => {
+  resetHelpPdfPageCountCacheForTest();
+  const downloadedAt = new Date("2026-11-24T04:55:00Z");
+  const seenDocs = new Set<PDFKit.PDFDocument>();
+  const prototype = PDFDocument.prototype as Pick<
+    PDFKit.PDFDocument,
+    "addPage"
+  >;
+  const addPageOrig = prototype.addPage;
+  const spy = vi
+    .spyOn(prototype, "addPage")
+    .mockImplementation(function (this: PDFKit.PDFDocument, ...args) {
+      seenDocs.add(this);
+      return Reflect.apply(addPageOrig, this, args);
+    });
+  try {
+    const [first, second] = await Promise.all([
+      renderHelpPdf("observer", "en", downloadedAt),
+      renderHelpPdf("observer", "en", downloadedAt),
+    ]);
+    expect(first.byteLength).toBe(second.byteLength);
+    // 1 shared measurement doc + 2 actual render docs = 3 (not 4).
+    expect(seenDocs.size).toBe(3);
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+it("awaitWritableClose propagates late post-finish close errors instead of swallowing them", async () => {
+  const writer = new Writable({
+    autoDestroy: false,
+    write(_chunk, _enc, cb) {
+      cb();
+    },
+  });
+  const closed = awaitWritableClose(writer);
+  writer.end(() => {
+    queueMicrotask(() => {
+      writer.emit("error", new Error("ENOSPC on close"));
+      writer.emit("close");
+    });
+  });
+  await expect(closed).rejects.toThrow("ENOSPC on close");
 });

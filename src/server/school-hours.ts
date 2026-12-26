@@ -111,13 +111,22 @@ const accountKeyReconciliationSchema = z.object({
   reconciledAt: z.string().optional(),
   reason: z.string().trim().min(1).max(1000).optional(),
 });
-const baselineSchema = z.object({
+const peopleOnlyBaselineSchema = z.object({
   people: z.array(personSchema),
-  sources: z.array(sourceSchema),
   consumedOpeningIds: z.array(z.string()).optional(),
   accountKeyReconciliations: z
     .array(accountKeyReconciliationSchema)
     .optional(),
+});
+type PeopleOnlyBaseline = z.infer<typeof peopleOnlyBaselineSchema>;
+const emptyPeopleOnlyBaseline = (): PeopleOnlyBaseline => ({ people: [] });
+const parsePeopleOnlyBaseline = (value: unknown): PeopleOnlyBaseline =>
+  value == null
+    ? emptyPeopleOnlyBaseline()
+    : peopleOnlyBaselineSchema.parse(value);
+
+const baselineSchema = peopleOnlyBaselineSchema.extend({
+  sources: z.array(sourceSchema),
 });
 type Baseline = z.infer<typeof baselineSchema>;
 export type SchoolHoursBaselineSource = z.infer<typeof sourceSchema>;
@@ -527,6 +536,16 @@ function createSchoolHoursBeneficiaryResolver(
 ) {
   const userMap = new Map(users.map((user) => [user.id, user]));
   const tutorMap = new Map(tutors.map((tutor) => [tutor.id, tutor]));
+  const usersByTutorId = new Map<string, string[]>();
+  for (const user of users) {
+    if (!user.tutorId) continue;
+    let list = usersByTutorId.get(user.tutorId);
+    if (!list) {
+      list = [];
+      usersByTutorId.set(user.tutorId, list);
+    }
+    list.push(user.id);
+  }
   const rootUser = (id: string): string | null => {
     const seen = new Set<string>();
     let user = userMap.get(id);
@@ -540,9 +559,7 @@ function createSchoolHoursBeneficiaryResolver(
   const tutorKey = (id: string): string | null => {
     const tutor = tutorMap.get(id);
     if (!tutor) return null;
-    const owners = users
-      .filter((user) => user.tutorId === id)
-      .map((user) => user.id);
+    const owners = [...(usersByTutorId.get(id) ?? [])];
     if (tutor.retainedOwner) owners.push(tutor.retainedOwner.userId);
     const roots = [...new Set(owners.map(rootUser))];
     if (roots.includes(null) || roots.length > 1) return null;
@@ -571,20 +588,65 @@ export async function findSchoolHoursIdentityCollapseConflict(
 ) {
   const scheduleTable = (db as Partial<DomainDb>).schoolHoursSchedule;
   if (!scheduleTable?.findUnique) return null;
-  const config = await scheduleTable.findUnique({
-    where: { id: "program" },
-    select: { openingBaseline: true, headReportId: true },
-  });
-  if (!config) return null;
-  const opening = parseBaseline(config.openingBaseline);
-  if (!config.headReportId && opening.people.length === 0) return null;
-  const head = config.headReportId
-    ? await db.schoolHoursReport.findUnique({
-        where: { id: config.headReportId },
-        select: { id: true, sourceBaseline: true },
-      })
-    : null;
-  const committed = head ? parseBaseline(head.sourceBaseline) : emptyBaseline();
+
+  const rawQuery = (db as Partial<DomainDb>).$queryRaw;
+  let opening: PeopleOnlyBaseline;
+  let headId: string | null = null;
+  let committed: PeopleOnlyBaseline;
+
+  if (typeof rawQuery === "function") {
+    const [row] = await db.$queryRaw<
+      {
+        headReportId: string | null;
+        openingBaseline: unknown;
+        headId: string | null;
+        sourceBaseline: unknown;
+      }[]
+    >`
+      SELECT
+        s."headReportId" AS "headReportId",
+        CASE
+          WHEN jsonb_typeof(s."openingBaseline") = 'object'
+            THEN s."openingBaseline" - 'sources'
+          ELSE s."openingBaseline"
+        END AS "openingBaseline",
+        r."id" AS "headId",
+        CASE
+          WHEN jsonb_typeof(r."sourceBaseline") = 'object'
+            THEN r."sourceBaseline" - 'sources'
+          ELSE r."sourceBaseline"
+        END AS "sourceBaseline"
+      FROM "SchoolHoursSchedule" s
+      LEFT JOIN "SchoolHoursReport" r ON r."id" = s."headReportId"
+      WHERE s."id" = 'program'
+    `;
+    if (!row) return null;
+    opening = parsePeopleOnlyBaseline(row.openingBaseline);
+    if (!row.headReportId && opening.people.length === 0) return null;
+    headId = row.headId;
+    committed =
+      row.headId != null
+        ? parsePeopleOnlyBaseline(row.sourceBaseline)
+        : emptyPeopleOnlyBaseline();
+  } else {
+    const config = await scheduleTable.findUnique({
+      where: { id: "program" },
+      select: { openingBaseline: true, headReportId: true },
+    });
+    if (!config) return null;
+    opening = parsePeopleOnlyBaseline(config.openingBaseline);
+    if (!config.headReportId && opening.people.length === 0) return null;
+    const head = config.headReportId
+      ? await db.schoolHoursReport.findUnique({
+          where: { id: config.headReportId },
+          select: { id: true, sourceBaseline: true },
+        })
+      : null;
+    headId = head?.id ?? null;
+    committed = head
+      ? parsePeopleOnlyBaseline(head.sourceBaseline)
+      : emptyPeopleOnlyBaseline();
+  }
   if (committed.people.length === 0 && opening.people.length === 0) return null;
 
   const [users, tutors] = await Promise.all([
@@ -610,7 +672,7 @@ export async function findSchoolHoursIdentityCollapseConflict(
     openingPeople: opening.people,
     consumedOpeningIds,
     accountKeyReconciliations: opening.accountKeyReconciliations,
-    headReportId: head?.id ?? null,
+    headReportId: headId,
     resolveBeneficiary: resolve,
     candidateBeneficiaryIds,
   });
@@ -1361,8 +1423,23 @@ export async function reconcileSchoolHoursAccountMapping(
   });
 }
 
+type SchoolHoursConfigRow = Pick<
+  SchoolHoursSchedule,
+  | "enabled"
+  | "recipientEmails"
+  | "recipientLabels"
+  | "timeZone"
+  | "includeStatistics"
+  | "dateOverrides"
+  | "version"
+  | "baselineVersion"
+  | "openingReviewedAt"
+  | "nextMonth"
+  | "nextDueAt"
+>;
+
 export function schoolHoursConfig(
-  row: SchoolHoursSchedule | null,
+  row: SchoolHoursConfigRow | null,
   zone: string,
 ) {
   return {
@@ -1698,7 +1775,10 @@ export async function previewSchoolHours(db: DomainDb, month: string) {
 
 async function createReport(
   tx: TransactionDb,
-  config: SchoolHoursSchedule,
+  config: Pick<
+    SchoolHoursSchedule,
+    "version" | "baselineVersion" | "headReportId" | "timeZone" | "recipientEmails"
+  >,
   month: string,
   generationKey: string,
   generationHash: string,
@@ -1749,9 +1829,7 @@ async function createReport(
     consumedOpeningIds: [
       ...new Set([
         ...result.state.consumedOpeningIds,
-        ...parseBaseline(config.openingBaseline).people.map(
-          (person) => person.beneficiaryId,
-        ),
+        ...result.state.opening.people.map((person) => person.beneficiaryId),
       ]),
     ].sort(),
   };
@@ -1917,6 +1995,11 @@ export async function generateSchoolHours(
 export async function sweepSchoolHours(db: DomainDb, now = new Date()) {
   const due = await db.schoolHoursSchedule.findUnique({
     where: { id: "program" },
+    select: {
+      enabled: true,
+      nextMonth: true,
+      nextDueAt: true,
+    },
   });
   if (
     !due?.enabled ||
@@ -1943,6 +2026,18 @@ export async function sweepSchoolHours(db: DomainDb, now = new Date()) {
     await lockEntity(tx, schoolHoursLock);
     const config = await tx.schoolHoursSchedule.findUnique({
       where: { id: "program" },
+      select: {
+        enabled: true,
+        nextMonth: true,
+        nextDueAt: true,
+        lastGenerationError: true,
+        timeZone: true,
+        dateOverrides: true,
+        headReportId: true,
+        version: true,
+        baselineVersion: true,
+        recipientEmails: true,
+      },
     });
     if (
       !config?.enabled ||
@@ -1954,6 +2049,7 @@ export async function sweepSchoolHours(db: DomainDb, now = new Date()) {
       return { generated: false };
     const existing = await tx.schoolHoursReport.findFirst({
       where: { scheduleId: "program", month: config.nextMonth },
+      select: { id: true },
     });
     const result = await preview(tx, config.nextMonth);
     const covered =
@@ -2036,11 +2132,36 @@ function deliveryCounts(deliveries: { status: string; attempts: number }[]) {
 }
 export async function getSchoolHoursSettings(db: DomainDb, role: string) {
   const [row, reports, zone, features, program] = await Promise.all([
-    db.schoolHoursSchedule.findUnique({ where: { id: "program" } }),
+    db.schoolHoursSchedule.findUnique({
+      where: { id: "program" },
+      select: {
+        enabled: true,
+        recipientEmails: true,
+        recipientLabels: true,
+        timeZone: true,
+        includeStatistics: true,
+        dateOverrides: true,
+        version: true,
+        baselineVersion: true,
+        openingReviewedAt: true,
+        nextMonth: true,
+        nextDueAt: true,
+        headReportId: true,
+      },
+    }),
     db.schoolHoursReport.findMany({
       orderBy: { generatedAt: "desc" },
       take: 24,
-      include: {
+      select: {
+        id: true,
+        month: true,
+        revision: true,
+        generatedAt: true,
+        predecessorId: true,
+        supersedesId: true,
+        supersededById: true,
+        linkRevokedAt: true,
+        linkVersion: true,
         deliveries: {
           where: { schoolHoursReminderSourceId: null },
           select: { status: true, attempts: true },
@@ -2086,7 +2207,16 @@ export async function getSchoolHoursSettings(db: DomainDb, role: string) {
 export async function getSchoolHoursReport(db: DomainDb, id: string) {
   const report = await db.schoolHoursReport.findUnique({
     where: { id },
-    include: {
+    select: {
+      snapshot: true,
+      generatedAt: true,
+      configVersion: true,
+      baselineVersion: true,
+      reason: true,
+      linkVersion: true,
+      linkRevokedAt: true,
+      linkTokenHash: true,
+      supersededById: true,
       deliveries: {
         select: {
           id: true,
