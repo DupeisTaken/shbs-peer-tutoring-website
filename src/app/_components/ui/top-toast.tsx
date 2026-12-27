@@ -13,6 +13,7 @@ import {
 import { createPortal } from "react-dom";
 import * as nextIntl from "next-intl";
 import { localizeAccountError } from "~/lib/account-error-message";
+import { errorRecoveryKey } from "~/lib/client-error-message";
 import { useIdentityChecking } from "../identity-curtain";
 
 export type ToastTone = "success" | "error" | "warning" | "info" | "accent";
@@ -31,6 +32,56 @@ const DISMISS_NOTIFICATION_LABELS: Record<string, string> = {
   ko: "알림 닫기",
   el: "Απόρριψη ειδοποίησης",
 };
+
+const NETWORK_ERROR_LABELS: Record<string, string> = {
+  en: "Could not reach the server. Check your connection and try again.",
+  zh: "无法连接到服务器，请检查网络连接后重试。",
+  es: "No se pudo conectar con el servidor. Comprueba tu conexión e inténtalo de nuevo.",
+  fr: "Impossible de joindre le serveur. Vérifiez votre connexion et réessayez.",
+  de: "Der Server konnte nicht erreicht werden. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut.",
+  ja: "サーバーに接続できませんでした。接続を確認してからもう一度お試しください。",
+  ko: "서버에 연결할 수 없습니다. 연결 상태를 확인한 후 다시 시도하세요.",
+  el: "Δεν ήταν δυνατή η σύνδεση με τον διακομιστή. Ελέγξτε τη σύνδεσή σας και προσπαθήστε ξανά.",
+};
+
+type OptionalTranslator = {
+  (key: string): string;
+  has?: (key: string) => boolean;
+};
+
+const readErrorRecoveryTranslations: () => OptionalTranslator | null = (() => {
+  try {
+    return typeof nextIntl.useTranslations === "function"
+      ? () => nextIntl.useTranslations("errorRecovery")
+      : () => null;
+  } catch {
+    return () => null;
+  }
+})();
+
+function isToastNetworkErrorMessage(message: string): boolean {
+  const trimmed = message.trim();
+  if (!trimmed) return false;
+  if (/^offline$/i.test(trimmed)) return true;
+  if (/\breload\s+failed\b/i.test(trimmed)) return false;
+  return errorRecoveryKey({ message: trimmed }) === "errorRecovery.network";
+}
+
+function useSafeToastNetworkError(locale: string): string {
+  try {
+    const t = readErrorRecoveryTranslations();
+    if (t && (typeof t.has !== "function" || t.has("network"))) {
+      const value = t("network");
+      if (value && value !== "network" && value !== "errorRecovery.network") {
+        return value;
+      }
+    }
+  } catch {
+    // Provider-less tests fall back to NETWORK_ERROR_LABELS.
+  }
+  const primary = locale.trim().toLowerCase().split(/[-_]/)[0] ?? "en";
+  return NETWORK_ERROR_LABELS[primary] ?? NETWORK_ERROR_LABELS.en!;
+}
 
 const readToastLocale: () => string = (() => {
   try {
@@ -119,7 +170,7 @@ export function normalizeErrorToastIdentity(
   value: string | null | undefined,
 ): string | null {
   if (typeof value !== "string") return null;
-  const normalized = value.trim().replace(/\s+/g, " ").toLocaleLowerCase();
+  const normalized = value.trim().replace(/\s+/g, " ").toLowerCase();
   return normalized.length > 0 ? normalized : null;
 }
 
@@ -1029,9 +1080,12 @@ export function StatusToast({
   );
 
   const locale = useSafeToastLocale();
+  const networkCopy = useSafeToastNetworkError(locale);
   const resolvedChildren =
     tone === "error" && typeof children === "string"
-      ? localizeAccountError(children, locale)
+      ? isToastNetworkErrorMessage(children)
+        ? networkCopy
+        : localizeAccountError(children, locale)
       : children;
   const rawStringMessage = typeof children === "string" ? children : null;
   const resolvedStringMessage =

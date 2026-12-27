@@ -639,7 +639,10 @@
     "expandAll": "すべて展開",
     "loading": "読み込み中…",
     "retry": "再試行",
-    "skipToContent": "メインコンテンツへ移動"
+    "skipToContent": "メインコンテンツへ移動",
+    "hoursCompact": "{hours} 時間",
+    "hourUnit": "時間",
+    "opensInNewTab": "新しいタブで開きます"
   },
   "auth": {
     "signinTitle": "サインイン",
@@ -1205,7 +1208,8 @@
           "status": "ステータス",
           "sh": "奉仕時間"
         },
-        "empty": "まだ提出がありません。"
+        "empty": "まだ提出がありません。",
+        "shDetail": "奉仕時間：{hours}"
       },
       "hours": {
         "unit": "奉仕時間",
@@ -2338,7 +2342,11 @@
       },
       "hoursCaption": "合計 = 獲得 + 追加 − 減点。",
       "attendanceCaption": "出席 / 公欠 / 欠席 = 各セッションの生徒の出席。",
-      "crewCaption": "巡回と出席フラグ"
+      "crewCaption": "巡回と出席フラグ",
+      "q1": "第1四半期",
+      "q2": "第2四半期",
+      "q3": "第3四半期",
+      "q4": "第4四半期"
     },
     "crew": {
       "title": "巡回班名簿",
@@ -2648,7 +2656,14 @@
           "addBlock": "この段に追加…",
           "addBlockLabel": "この段に追加"
         },
-        "addBlockLabel": "ブロックを追加"
+        "addBlockLabel": "ブロックを追加",
+        "presetDefaults": {
+          "ctaHeading": "## はじめる準備はできましたか？",
+          "ctaButton": "チューターを申し込む",
+          "cardOne": "**カード 1**\n\n簡単な説明文。",
+          "cardTwo": "**カード 2**\n\n簡単な説明文。",
+          "cardThree": "**カード 3**\n\n簡単な説明文。"
+        }
       },
       "pages": {
         "new": {
@@ -4041,7 +4056,7 @@
     "dropSubjectAction": "科目を辞退…",
     "dropSubjectAria": "{subject} を辞退",
     "subjectDropTitle": "{subject} を辞退",
-    "subjectDropConsequences": "{subject} のみが終了し、もう一方の科目は有効なまま維持されます。承認されるまでセッションは継続します。承認後、{subject} は {days} 日間ロックされます。{days} 日後にはご自身で再開または変更できますが、マッチング優先順位はその時点にリセットされます。",
+    "subjectDropConsequences": "{days, plural, =0 {{subject} のみが終了し、もう一方の科目は有効なまま維持されます。承認されるまでセッションは継続します。承認後はすぐに再開または変更できますが、マッチング優先順位はその時点にリセットされます。} other {{subject} のみが終了し、もう一方の科目は有効なまま維持されます。承認されるまでセッションは継続します。承認後、{subject} は # 日間ロックされます。# 日後にはご自身で再開または変更できますが、マッチング優先順位はその時点にリセットされます。}}",
     "subjectDropPending": "辞退申請を審査待ち",
     "subjectDropSubmitted": "{subject} の辞退申請を送信しました。",
     "droppedSubjectsHeading": "辞退した科目",
@@ -4057,7 +4072,7 @@
     "reopenSubjectConsequences": "{subject} を再開するとマッチング待ちに戻り、待機順位が現在時刻にリセットされます（当初の申込優先順位は失われます）。もう一方の有効な割り当ては変更されません。",
     "reopenSubjectSubmitted": "{subject} を再開しました。マッチング優先順位が現在時刻にリセットされました。",
     "subjectActionSavedRefresh": "保存しましたが、ページを更新できませんでした。再読み込みをお試しください。",
-    "approveSubjectDropConsequences": "この科目のペアリングのみを解除し、生徒のもう一方の科目は有効なまま維持します。この選択は {days} 日間ロックされ、その後再開または変更するとマッチング優先順位がリセットされます。",
+    "approveSubjectDropConsequences": "{days, plural, =0 {この科目のペアリングのみを解除し、生徒のもう一方の科目は有効なまま維持します。その後再開または変更するとマッチング優先順位がリセットされます。} other {この科目のペアリングのみを解除し、生徒のもう一方の科目は有効なまま維持します。この選択は # 日間ロックされ、その後再開または変更するとマッチング優先順位がリセットされます。}}",
     "priorityResetBadge": "優先順位リセット",
     "priorityReset": "マッチング優先順位（再開済み）：{time}",
     "changeSubjectAction": "科目を変更…"
@@ -5620,7 +5635,8 @@
     "loadingReads": "監査履歴とフィルター選択肢を読み込んでいます…",
     "loadFailed": "監査履歴またはフィルター選択肢を読み込めませんでした。",
     "refreshFailed": "監査履歴またはフィルター選択肢を更新できませんでした。未適用のフィルターは保持されています。",
-    "accessDenied": "監査履歴へのアクセス権がなくなりました。"
+    "accessDenied": "監査履歴へのアクセス権がなくなりました。",
+    "invalidDate": "有効な日付を入力してください。"
   },
   "userMultiFilters": {
     "all": "すべて",
@@ -6554,7 +6570,8 @@
     "unverified": "未確認",
     "invalid": "無効",
     "emptyUnverified": "未確認の学習パートナー記録はありません。",
-    "emptyInvalid": "無効な学習パートナー記録はありません。"
+    "emptyInvalid": "無効な学習パートナー記録はありません。",
+    "supportNoticeLabel": "履歴サポート"
   },
   "schoolDeparture": {
     "reportTransfer": "他校へ転校しました",
@@ -9389,7 +9406,17 @@
     "observedEmailHelp": "配信状況：{status}。開始済み・送信済み・結果不明の控えは元の証拠を保持し取り消せません。",
     "originalSourceRestrictionHelp": "元のアカウントの停止・退学制限は引き続き有効です。ここで元の退学記録を確認し、事実修正後に履歴確認を再読み込みしてください。",
     "reviewOriginalDeparture": "{name} の元の退学・卒業記録を確認",
-    "pendingEmailConflict": "保存済み宛先はこの通知へのアクセスを失います。確定前に保留中のメール控えを隔離してください。"
+    "pendingEmailConflict": "保存済み宛先はこの通知へのアクセスを失います。確定前に保留中のメール控えを隔離してください。",
+    "deliveryStatus": {
+      "PENDING": "送信待ち",
+      "SENDING": "送信中",
+      "SENT": "送信済み",
+      "FAILED": "送信失敗",
+      "CANCELLED": "キャンセル済み",
+      "SUPERSEDED": "置換済み",
+      "UNCERTAIN": "不明",
+      "UNKNOWN": "不明"
+    }
   },
   "personParticipationTransfer": {
     "title": "有効な参加記録を統合",
@@ -9811,5 +9838,10 @@
     "semesterHelp": "学期の更新とは独立して {period} の最終日を設定します。追加セッションの登録や新規予定は当日以前のみ可能で、変更しても更新は実行・中止されません。",
     "semesterClearedDate": "学期終了日をクリアしました。",
     "semesterExtraCutoffHint": "この日付までは、学期中の複数週にわたる休暇期間を含めてセッションと追加セッションの登録が利用できます。"
+  },
+  "interviewPanel": {
+    "picker": {
+      "panelGroupLabel": "面接パネルおよび進行役の選択"
+    }
   }
 }

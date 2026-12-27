@@ -27,9 +27,10 @@ vi.mock("next-intl/server", () => ({
   getLocale: async () => state.locale,
   getTranslations: async () => (key: string) => {
     const messages = state.locale === "zh" ? zh : en;
-    return key === "tutor.nav.handbook"
-      ? messages.tutor.nav.handbook
-      : messages.tutor.handbook.empty;
+    if (key === "tutor.nav.handbook") return messages.tutor.nav.handbook;
+    if (key === "tutor.settings.backToDashboard")
+      return messages.tutor.settings.backToDashboard;
+    return messages.tutor.handbook.empty;
   },
 }));
 vi.mock("~/app/_components/markdown", () => ({

@@ -32,7 +32,10 @@ import {
   useSessionViewState,
 } from "./session-view-state";
 import { viewEnum } from "~/lib/session-view-state";
+import { localizeClientError } from "~/lib/account-error-message";
+import { formatClientError } from "~/lib/client-error-message";
 import { participantNameLabel } from "./participant-name";
+import { useSafeLocale } from "./use-safe-locale";
 
 type Flag = RouterOutputs["admin"]["sessionFlags"][number];
 type Decision = "DISMISS" | "WARN" | "PENALIZE" | "ESCALATE";
@@ -73,6 +76,7 @@ export function SessionFlagBoard() {
       ? participantNameLabel(flag.tutor, undefined, names("unnamed"))
       : flag.tutor;
   const ui = useTranslations("uiPatterns");
+  const locale = useSafeLocale();
   const readOnly = useReadOnly();
   const utils = api.useUtils();
   const queryClient = useQueryClient();
@@ -229,7 +233,7 @@ export function SessionFlagBoard() {
       {denied ? (
         <StatePanel
           kind="denied"
-          title={flags.error?.message ?? ui("loadFailed")}
+          title={localizeClientError(flags.error, locale, ui("loadFailed"))}
           action={
             <Button
               size="compact"
@@ -247,7 +251,7 @@ export function SessionFlagBoard() {
           error={!!flags.error}
           retrying={pending || flags.isFetching}
           loadingTitle={common("loading")}
-          errorTitle={flags.error?.message ?? ui("loadFailed")}
+          errorTitle={localizeClientError(flags.error, locale, ui("loadFailed"))}
           retryLabel={ui("retry")}
           onRetry={() => void flags.refetch()}
         />
@@ -442,6 +446,8 @@ function SessionFlagDecisionModal({
   const ui = useTranslations("uiPatterns");
   const interventions = useTranslations("admin.interventions");
   const validationText = useTranslations("formValidation");
+  const errorRecovery = useTranslations("errorRecovery");
+  const locale = useSafeLocale();
   const noteId = useId();
   const noteHintId = `${noteId}-hint`;
   const noteErrorId = `${noteId}-error`;
@@ -560,7 +566,13 @@ function SessionFlagDecisionModal({
             </InlineNotice>
           ) : (
             <p role="alert" className="text-red-700">
-              {decideError.message}
+              {localizeClientError(
+                decideError,
+                locale,
+                formatClientError(decideError, (key) =>
+                  errorRecovery(key.replace(/^errorRecovery\./, "")),
+                ),
+              )}
             </p>
           ))}
         {refreshFailed && (

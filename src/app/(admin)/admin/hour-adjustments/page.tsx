@@ -44,12 +44,16 @@ import {
 import { settleRefreshes } from "~/lib/settle-refreshes";
 import { queuedApprovalId } from "~/lib/approval-outcome";
 import { formatSchoolHours } from "~/lib/school-hours-format";
+import { useSafeLocale } from "~/app/_components/use-safe-locale";
+import { localizeClientError } from "~/lib/account-error-message";
+import { formatClientError } from "~/lib/client-error-message";
 
 const invalidateIfPresent = (target?: InvalidationTarget) =>
   target ? invalidateAndReport(target) : Promise.resolve();
 
 export default function AdjustmentsPage() {
   const t = useTranslations();
+  const locale = useSafeLocale();
   const readOnly = useReadOnly();
   const utils = api.useUtils();
   const tutors = api.admin.tutors.useQuery();
@@ -259,7 +263,15 @@ export default function AdjustmentsPage() {
               onAmountChange={setAmount}
               reason={reason}
               onReasonChange={setReason}
-              errorMessage={create.error?.message}
+              errorMessage={
+                create.error
+                  ? localizeClientError(
+                      create.error,
+                      locale,
+                      formatClientError(create.error, (key) => t(key)),
+                    )
+                  : undefined
+              }
               onSubmit={() => {
                 if (readOnly || busy || admitted.current || accepted.current)
                   return;
@@ -429,7 +441,9 @@ export default function AdjustmentsPage() {
                               <p>
                                 {a.month} ·{" "}
                                 {t(`admin.adjustments.typeLabel.${a.type}`)} ·{" "}
-                                {formatSchoolHours(a.amount)} h
+                                {t("common.hoursCompact", {
+                                  hours: formatSchoolHours(a.amount),
+                                })}
                               </p>
                               <p className="whitespace-pre-wrap">
                                 {a.reason ?? "—"}

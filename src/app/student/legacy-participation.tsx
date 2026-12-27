@@ -10,6 +10,9 @@ import { Button } from "~/app/_components/ui/button";
 import { StatePanel } from "~/app/_components/ui/patterns";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
 import { StatusToast } from "~/app/_components/ui/top-toast";
+import { useSafeLocale } from "~/app/_components/use-safe-locale";
+import { localizeClientError } from "~/lib/account-error-message";
+import { formatClientError } from "~/lib/client-error-message";
 
 type Enrollment =
   RouterOutputs["studentWorkflow"]["legacyParticipation"][number];
@@ -94,8 +97,10 @@ function Participation({
   readBlocked: boolean;
   readFeedback: ReactNode;
 }) {
+  const rootT = useTranslations();
   const t = useTranslations("workflow");
   const workflows = useTranslations("workflows");
+  const locale = useSafeLocale();
   const utils = api.useUtils();
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState("");
@@ -123,6 +128,7 @@ function Participation({
         </p>
       ) : row.status !== "INACTIVE" ? (
         <button
+          type="button"
           className="btn-danger btn-sm"
           disabled={readBlocked}
           onClick={() => {
@@ -157,7 +163,11 @@ function Participation({
           announcement="alert"
           onDismiss={() => mutation.reset?.()}
         >
-          {mutation.error.message}
+          {localizeClientError(
+            mutation.error,
+            locale,
+            formatClientError(mutation.error, (key) => rootT(key)),
+          )}
         </StatusToast>
       )}
       {open && (

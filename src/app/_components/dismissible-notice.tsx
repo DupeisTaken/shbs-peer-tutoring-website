@@ -4,6 +4,7 @@ import {
   createContext,
   useContext,
   useEffect,
+  useId,
   useRef,
   useState,
   useSyncExternalStore,
@@ -36,6 +37,7 @@ export function DismissibleNotice({
   children: React.ReactNode;
 }) {
   const userId = useContext(Identity);
+  const titleId = useId();
   const key = userId ? `shbs:notice:${userId}:${noticeId}` : null;
   const [fallback, setFallback] = useState<{
     key: string | null;
@@ -92,9 +94,14 @@ export function DismissibleNotice({
       {helpLabel}
     </button>
   ) : (
-    <aside className="rounded-lg border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-950">
+    <aside
+      aria-labelledby={titleId}
+      className="rounded-lg border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-950"
+    >
       <div className="flex items-center justify-between gap-4">
-        <p className="font-semibold">{title}</p>
+        <p id={titleId} className="font-semibold">
+          {title}
+        </p>
         <button
           ref={dismissRef}
           type="button"

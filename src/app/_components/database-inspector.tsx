@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import { useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
 import type {
@@ -178,7 +178,7 @@ function RecordReader({
       </Button>
       <div>
         <h3 className="font-medium">{t("reference")}</h3>
-        <pre className="mt-2 overflow-x-auto rounded bg-slate-50 p-3 text-xs [overflow-wrap:anywhere] whitespace-pre-wrap">
+        <pre className="mt-2 rounded bg-slate-50 p-3 text-xs [overflow-wrap:anywhere] whitespace-pre-wrap">
           {JSON.stringify(record.reference, null, 2)}
         </pre>
         <Button
@@ -204,13 +204,18 @@ function RecordReader({
           </p>
         )}
         <p className="muted mt-2">{t("cliHelp")}</p>
-        <pre className="mt-2 overflow-x-auto rounded bg-slate-50 p-3 text-xs">
+        <pre
+          tabIndex={0}
+          role="region"
+          aria-label={t("cliHelp")}
+          className="mt-2 overflow-x-auto rounded bg-slate-50 p-3 text-xs focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:outline-hidden"
+        >
           {"npm run recovery -- records inspect --table MODEL --key '<JSON>'"}
         </pre>
       </div>
       <div>
         <h3 className="font-medium">{t("persisted")}</h3>
-        <pre className="mt-2 overflow-x-auto rounded bg-slate-50 p-3 text-xs [overflow-wrap:anywhere] whitespace-pre-wrap">
+        <pre className="mt-2 rounded bg-slate-50 p-3 text-xs [overflow-wrap:anywhere] whitespace-pre-wrap">
           {JSON.stringify(record.fields, null, 2)}
         </pre>
       </div>
@@ -263,6 +268,7 @@ function RecordBrowser({
   onDenied: () => void;
 }) {
   const t = useTranslations("recordInspector");
+  const keyFieldId = useId();
   // URL state is only a convenience. The server validates the same exact key
   // against trusted metadata before any record query; it never grants authority.
   const [initial] = useState(() => {
@@ -313,18 +319,18 @@ function RecordBrowser({
             }
           }}
         >
-          <label className="block font-medium" htmlFor="record-key">
+          <label className="block font-medium" htmlFor={keyFieldId}>
             {t("exactKey")}
           </label>
           <textarea
-            id="record-key"
+            id={keyFieldId}
             className="input min-h-24 w-full font-mono text-base lg:text-xs"
             value={keyText}
             onChange={(event) => setKeyText(event.target.value)}
-            aria-describedby="record-key-help"
+            aria-describedby={`${keyFieldId}-help`}
             aria-invalid={invalid}
           />
-          <p id="record-key-help" className="muted">
+          <p id={`${keyFieldId}-help`} className="muted">
             {t("keyHelp", { fields: table.keyFields.join(", ") })}
           </p>
           {invalid && (
@@ -365,8 +371,8 @@ function RecordBrowser({
           <SummaryTable label={table.name}>
             <thead>
               <tr>
-                <th>{t("primaryKey")}</th>
-                <th className="table-actions-heading">{t("actions")}</th>
+                <th scope="col">{t("primaryKey")}</th>
+                <th scope="col" className="table-actions-heading">{t("actions")}</th>
               </tr>
             </thead>
             <tbody>
@@ -431,6 +437,7 @@ export function DatabaseInspector({
 }) {
   const t = useTranslations("recordInspector");
   const interventions = useTranslations("admin.interventions");
+  const tableFieldId = useId();
   const [selected, setSelected] = useState(initialTable);
   const [readerDenied, setReaderDenied] = useState(false);
   const denyReader = useCallback(() => setReaderDenied(true), []);
@@ -466,11 +473,11 @@ export function DatabaseInspector({
       {tables && (
         <div className="card space-y-4 p-4 sm:p-5">
           <div>
-            <label className="mb-1 block font-medium" htmlFor="record-table">
+            <label className="mb-1 block font-medium" htmlFor={tableFieldId}>
               {t("table")}
             </label>
             <select
-              id="record-table"
+              id={tableFieldId}
               className="select w-full"
               value={selected}
               onChange={(event) => setSelected(event.target.value)}

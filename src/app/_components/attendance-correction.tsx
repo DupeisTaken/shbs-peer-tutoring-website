@@ -1,7 +1,8 @@
 "use client";
 import { useRef, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
-import { localizeAccountError } from "~/lib/account-error-message";
+import { localizeClientError } from "~/lib/account-error-message";
+import { formatClientError } from "~/lib/client-error-message";
 import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 import { isNoActualSession } from "~/lib/attendance-submission";
 import { api, type RouterInputs, type RouterOutputs } from "~/trpc/react";
@@ -41,6 +42,7 @@ const parseTimeMinutes = (value: string): number | null => {
 export function AttendanceCorrection({ id }: { id: string }) {
   const locale = useLocale();
   const t = useTranslations("corrections");
+  const errorRecovery = useTranslations("errorRecovery");
   const [open, setOpen] = useState(true);
   const [closeRequested, setCloseRequested] = useState(false);
   const [reloading, setReloading] = useState(false);
@@ -168,7 +170,13 @@ export function AttendanceCorrection({ id }: { id: string }) {
       )}
       {expanded && records.error && (
         <p role="alert" className="mt-2 text-sm text-red-600">
-          {localizeAccountError(records.error.message, locale)}
+          {localizeClientError(
+            records.error,
+            locale,
+            formatClientError(records.error, (key) =>
+              errorRecovery(key.replace(/^errorRecovery\./, "")),
+            ),
+          )}
         </p>
       )}
     </details>
@@ -829,7 +837,11 @@ function AttendanceCorrectionForm({
               </p>
             ) : (
               <p role="alert" className="text-sm text-red-600">
-                {localizeAccountError(saveError.message, locale)}
+                {localizeClientError(
+                  saveError,
+                  locale,
+                  formatClientError(saveError, common),
+                )}
               </p>
             ))}
         </div>

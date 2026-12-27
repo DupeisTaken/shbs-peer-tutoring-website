@@ -37,8 +37,8 @@ export function notificationSchedule(
 export function notificationCard(color: string, locale: "en" | "zh") {
   return locale === "zh"
     ? color === "RED"
-      ? "红卡"
-      : "黄卡"
+      ? "红牌"
+      : "黄牌"
     : color === "RED"
       ? "red card"
       : "yellow card";

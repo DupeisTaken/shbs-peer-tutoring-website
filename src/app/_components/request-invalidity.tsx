@@ -10,8 +10,14 @@ import {
 } from "react";
 import { useFormatter, useTranslations } from "next-intl";
 import { queuedApprovalId } from "~/lib/approval-outcome";
+import {
+  localizeClientError,
+  type LocalizableClientError,
+} from "~/lib/account-error-message";
+import { errorRecoveryKey } from "~/lib/client-error-message";
 import { FieldRequirement } from "./field-requirement";
 import { useReadOnly } from "./read-only";
+import { useSafeLocale } from "./use-safe-locale";
 import { Button } from "./ui/button";
 import { FieldError, useFormValidation } from "./ui/form-validation";
 import { Modal, useDialogPending } from "./ui/modal";
@@ -152,8 +158,19 @@ function RequestInvalidityReview({
   const t = useTranslations("requestInvalidity");
   const validationText = useTranslations("formValidation");
   const common = useTranslations("common");
+  const errorRecovery = useTranslations("errorRecovery");
+  const locale = useSafeLocale();
   const format = useFormatter();
   const emailText = useTranslations("requestEmail");
+  const failureMessage = (failure: unknown) =>
+    localizeClientError(
+      failure as LocalizableClientError,
+      locale,
+      errorRecoveryKey(failure as LocalizableClientError) ===
+        "errorRecovery.network"
+        ? errorRecovery("network")
+        : t("failed"),
+    );
   const {
     formRef: reasonContainerRef,
     attempted: reasonAttempted,
@@ -222,7 +239,7 @@ function RequestInvalidityReview({
         setApprovalId(undefined);
       }
     } catch (failure) {
-      setRefreshError(failure instanceof Error ? failure.message : t("failed"));
+      setRefreshError(failureMessage(failure));
     } finally {
       admitted.current = false;
       setPending(false);
@@ -253,7 +270,7 @@ function RequestInvalidityReview({
         setAccepted(true);
         setApprovalId(queued);
       } else {
-        setError(failure instanceof Error ? failure.message : t("failed"));
+        setError(failureMessage(failure));
       }
       admitted.current = false;
       setPending(false);

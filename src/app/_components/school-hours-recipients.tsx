@@ -92,7 +92,7 @@ export function SchoolHoursRecipients({
           size="compact"
           className="w-full sm:w-auto"
           aria-expanded={editing}
-          aria-controls={`${id}-editor`}
+          aria-controls={editor ? `${id}-editor` : undefined}
           disabled={editing || value.length >= 100}
           onClick={(event) => {
             opener.current = event.currentTarget;

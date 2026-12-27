@@ -39,6 +39,8 @@ import {
 import { api, type RouterOutputs } from "~/trpc/react";
 import { useReadOnly } from "./read-only";
 import { localizedPatrolCorrectionError } from "~/lib/patrol-correction-error";
+import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
+import { formatClientError } from "~/lib/client-error-message";
 import { QueryFeedback } from "./ui/query-feedback";
 import { queuedApprovalId } from "~/lib/approval-outcome";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
@@ -234,6 +236,7 @@ function PatrolEditor({
   const t = useTranslations("corrections");
   const approvals = useTranslations("approvals");
   const recovery = useTranslations("managementRecovery");
+  const errorRecovery = useTranslations("errorRecovery");
   const timeZone = useTimeZone() ?? "Asia/Shanghai";
   const locale = useLocale();
   // This snapshot owns both field values and the optimistic token. Only a
@@ -659,7 +662,16 @@ function PatrolEditor({
             <p className="muted">{t("patrolHelp", { zone: draftZone })}</p>
             {inputError && (
               <p role="alert">
-                {localizedPatrolCorrectionError(inputError, t) ?? inputError}
+                {localizedPatrolCorrectionError(inputError, t) ??
+                  (inputError === t("invalidPatrolTime")
+                    ? inputError
+                    : localizeAccountErrorOrFallback(
+                        inputError,
+                        locale,
+                        formatClientError({ message: inputError }, (key) =>
+                          errorRecovery(key.replace(/^errorRecovery\./, "")),
+                        ),
+                      ))}
               </p>
             )}
             <fieldset
@@ -849,6 +861,7 @@ export function PatrolCorrections({
 }: { onViewReadState?: (state: PatrolViewReadState) => void } = {}) {
   const programFormat = useFormatter();
   const t = useTranslations("corrections");
+  const commonT = useTranslations("common");
   const readOnly = useReadOnly();
   const queryClient = useContext(QueryClientContext);
   const recovery = useTranslations("managementRecovery");
@@ -1074,7 +1087,7 @@ export function PatrolCorrections({
                   dateStyle: "medium",
                   timeStyle: "short",
                 })}{" "}
-                · {row.hours} h
+                · {commonT("hoursCompact", { hours: row.hours })}
               </p>
               <p className="muted">
                 {row.observations
@@ -1113,6 +1126,7 @@ export function PatrolCorrections({
         )}
       <div className="flex gap-2">
         <button
+          type="button"
           className="btn-secondary"
           disabled={busy || !ready || !cursors.length}
           onClick={() => {
@@ -1123,6 +1137,7 @@ export function PatrolCorrections({
           {t("newer")}
         </button>
         <button
+          type="button"
           className="btn-secondary"
           disabled={busy || !ready || rowData?.length !== 50}
           onClick={() => {

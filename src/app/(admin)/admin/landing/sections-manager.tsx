@@ -165,7 +165,9 @@ export function SectionsManager({
         />
       )}
       {sections.isLoading && (
-        <p className="muted text-sm">{t("admin.landing.loading")}</p>
+        <p role="status" className="muted text-sm">
+          {t("admin.landing.loading")}
+        </p>
       )}
       {!sections.isLoading && sections.error && (
         <StatePanel
@@ -422,7 +424,7 @@ function SectionCard({
           );
         }}
         saving={owner.blocked}
-        saveError={saveTr.error?.message}
+        saveError={saveTr.error}
         onRemove={(locale) =>
           removeTr.mutateAsync({ sectionId: section.id, locale })
         }

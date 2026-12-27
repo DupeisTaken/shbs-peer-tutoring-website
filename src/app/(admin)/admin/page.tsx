@@ -77,7 +77,9 @@ export default async function AdminHome() {
       key: r.tutorId,
       label: r.englishName,
       value: sh ? Math.max(r.total, 0) : r.sessions,
-      display: sh ? `${formatMonthlyHours(r.total)} h` : String(r.sessions),
+      display: sh
+        ? t("common.hoursCompact", { hours: formatMonthlyHours(r.total) })
+        : String(r.sessions),
     }));
 
   const { present, excused, unexcused } = summary.totals;
@@ -292,14 +294,22 @@ export default async function AdminHome() {
         <SummaryTable label={t("admin.dashboard.recentSubmissions.title")}>
           <thead>
             <tr>
-              <th>{t("admin.dashboard.recentSubmissions.columns.date")}</th>
-              <th>{t("admin.dashboard.recentSubmissions.columns.tutor")}</th>
-              <th>{t("admin.dashboard.recentSubmissions.columns.subject")}</th>
-              <th>{t("admin.dashboard.recentSubmissions.columns.status")}</th>
-              <th className="text-right">
+              <th scope="col">
+                {t("admin.dashboard.recentSubmissions.columns.date")}
+              </th>
+              <th scope="col">
+                {t("admin.dashboard.recentSubmissions.columns.tutor")}
+              </th>
+              <th scope="col">
+                {t("admin.dashboard.recentSubmissions.columns.subject")}
+              </th>
+              <th scope="col">
+                {t("admin.dashboard.recentSubmissions.columns.status")}
+              </th>
+              <th scope="col" className="text-right">
                 {t("admin.dashboard.recentSubmissions.columns.sh")}
               </th>
-              <th className="table-actions-heading">
+              <th scope="col" className="table-actions-heading">
                 {t("tablePatterns.actions")}
               </th>
             </tr>
@@ -345,8 +355,9 @@ export default async function AdminHome() {
                       ))}
                     </ul>
                     <p>
-                      {t("admin.dashboard.recentSubmissions.columns.sh")}:{" "}
-                      {formatMonthlyHours(s.shCount)}
+                      {t("admin.dashboard.recentSubmissions.shDetail", {
+                        hours: formatMonthlyHours(s.shCount),
+                      })}
                     </p>
                     <Link
                       href="/admin/attendance"

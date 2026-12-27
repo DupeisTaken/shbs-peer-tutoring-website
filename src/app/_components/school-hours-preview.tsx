@@ -294,13 +294,13 @@ export function SchoolHoursIndividuals({
         <SummaryTable sortable label={t("individualAmounts")}>
           <thead>
             <tr>
-              <th>{t("individual")}</th>
-              <th className="text-right">{t("carryIn")}</th>
-              <th className="text-right">{t("rawChange")}</th>
-              <th className="text-right">{t("hours")}</th>
-              <th className="text-right">{t("carryOut")}</th>
+              <th scope="col">{t("individual")}</th>
+              <th scope="col" className="text-right">{t("carryIn")}</th>
+              <th scope="col" className="text-right">{t("rawChange")}</th>
+              <th scope="col" className="text-right">{t("hours")}</th>
+              <th scope="col" className="text-right">{t("carryOut")}</th>
               {showEvidence && (
-                <th className="table-actions-heading">{t("details")}</th>
+                <th scope="col" className="table-actions-heading">{t("details")}</th>
               )}
             </tr>
           </thead>

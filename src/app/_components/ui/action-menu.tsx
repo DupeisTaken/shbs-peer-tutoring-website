@@ -393,7 +393,7 @@ export function ActionMenu({
                           {item.icon}
                         </span>
                       )}
-                      <span className="min-w-0 flex-1 break-words whitespace-normal sm:whitespace-nowrap">
+                      <span className="min-w-0 flex-1 break-words whitespace-normal">
                         {item.label}
                       </span>
                     </button>

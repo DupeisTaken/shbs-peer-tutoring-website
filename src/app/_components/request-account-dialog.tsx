@@ -343,16 +343,28 @@ export function RequestAccountDialog({
                             label={`${hp.subject} · ${hp.termName}`}
                             hint={t("uiPatterns.scrollTable")}
                           >
-                            <table className="w-full text-start text-xs">
+                            <table
+                              aria-label={`${hp.subject} · ${hp.termName}`}
+                              className="w-full text-start text-xs"
+                            >
                               <thead>
                                 <tr className="border-b border-slate-200 text-slate-500">
-                                  <th className="py-1.5 pe-3 text-start font-medium">
+                                  <th
+                                    scope="col"
+                                    className="py-1.5 pe-3 text-start font-medium"
+                                  >
                                     {t("tuteeHistory.date")}
                                   </th>
-                                  <th className="py-1.5 pe-3 text-start font-medium">
+                                  <th
+                                    scope="col"
+                                    className="py-1.5 pe-3 text-start font-medium"
+                                  >
                                     {ra("timeColumn")}
                                   </th>
-                                  <th className="py-1.5 text-start font-medium">
+                                  <th
+                                    scope="col"
+                                    className="py-1.5 text-start font-medium"
+                                  >
                                     {t("tuteeHistory.attendance")}
                                   </th>
                                 </tr>

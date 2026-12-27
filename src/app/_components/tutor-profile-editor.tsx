@@ -37,6 +37,7 @@ import {
 import {
   useContext,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -49,6 +50,11 @@ import { queuedApprovalId } from "~/lib/approval-outcome";
 import { GRADUATED_GRADE } from "~/lib/academics";
 import { TutorHistorySection } from "./tutor-history-link";
 import { isHistoricalTutor } from "~/lib/historical-academics";
+import { useSafeLocale } from "./use-safe-locale";
+import {
+  localizeClientError,
+  type LocalizableClientError,
+} from "~/lib/account-error-message";
 
 /** One deliberate save avoids racing field-by-field corrections of the same person. */
 export function TutorProfileEditor({
@@ -81,6 +87,8 @@ function TutorProfileForm({
   canApply = true,
 }: Omit<ComponentProps<typeof TutorProfileEditor>, "onClose">) {
   const t = useTranslations();
+  const locale = useSafeLocale();
+  const emailErrorId = useId();
   const [row, setRow] = useState(initialRow);
   // Independent editors keep their original lifetime and version ownership.
   const [siblingRow] = useState(initialRow);
@@ -182,7 +190,11 @@ function TutorProfileForm({
     } catch (error) {
       if (afterSave) setRefreshFailed(true);
       setReloadError(
-        error instanceof Error ? error.message : t("uiPatterns.loadFailed"),
+        localizeClientError(
+          error as LocalizableClientError,
+          locale,
+          t("uiPatterns.loadFailed"),
+        ),
       );
       return false;
     } finally {
@@ -530,7 +542,7 @@ function TutorProfileForm({
                       }
                       aria-describedby={
                         validationAttempted && emailInvalid
-                          ? "tutor-profile-email-error"
+                          ? emailErrorId
                           : undefined
                       }
                     />
@@ -540,7 +552,7 @@ function TutorProfileForm({
                       </span>
                     )}
                   </label>
-                  <FieldError id="tutor-profile-email-error">
+                  <FieldError id={emailErrorId}>
                     {validationAttempted && emailInvalid
                       ? t("formValidation.enterValidEmail")
                       : null}

@@ -45,20 +45,28 @@ export function ReportSummarySection({
           >
             <Stat
               label={t("admin.reports.stat.total")}
-              value={`${formatSchoolHours(r.summary.hours.total)} h`}
+              value={t("common.hoursCompact", {
+                hours: formatSchoolHours(r.summary.hours.total),
+              })}
               primary
             />
             <Stat
               label={t("admin.reports.stat.earned")}
-              value={`${formatSchoolHours(r.summary.hours.earned)} h`}
+              value={t("common.hoursCompact", {
+                hours: formatSchoolHours(r.summary.hours.earned),
+              })}
             />
             <Stat
               label={t("admin.reports.stat.extras")}
-              value={`+${formatSchoolHours(r.summary.hours.extras)} h`}
+              value={t("common.hoursCompact", {
+                hours: `+${formatSchoolHours(r.summary.hours.extras)}`,
+              })}
             />
             <Stat
               label={t("admin.reports.stat.penalties")}
-              value={`−${formatSchoolHours(r.summary.hours.punishments)} h`}
+              value={t("common.hoursCompact", {
+                hours: `−${formatSchoolHours(r.summary.hours.punishments)}`,
+              })}
             />
           </StatGroup>
         )}

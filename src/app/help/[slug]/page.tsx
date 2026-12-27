@@ -76,10 +76,10 @@ export default async function HelpArticlePage({
         href="/help"
         className="link inline-flex min-h-11 items-center text-sm"
       >
-        ← {copy.catalogue}
+        <span aria-hidden="true">←</span> {copy.catalogue}
       </Link>
       <div className="mt-4 grid gap-6 lg:grid-cols-[13rem_minmax(0,1fr)] lg:gap-10">
-        <aside className="self-start lg:sticky lg:top-20">
+        <div className="self-start lg:sticky lg:top-20">
           <PageContentsNav
             label={copy.contents}
             items={contents}
@@ -88,7 +88,7 @@ export default async function HelpArticlePage({
             ordered
             sticky={false}
           />
-        </aside>
+        </div>
         <article
           aria-labelledby="guide-title"
           className="max-w-3xl min-w-0 space-y-7"

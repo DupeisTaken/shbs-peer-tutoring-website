@@ -50,6 +50,47 @@ export function compareLocaleStrings(
   return getLocaleCollator(locale).compare(a, b);
 }
 
+const listFormatCache = new Map<string | undefined, Intl.ListFormat>();
+
+/** Safely lowercase a string for the active locale, normalizing `_` tags and falling back to `.toLowerCase()`. */
+export function toLocaleLowerCaseSafe(text: string, locale?: string): string {
+  const tag = locale?.trim().replaceAll("_", "-");
+  if (!tag) return text.toLowerCase();
+  try {
+    return text.toLocaleLowerCase(tag);
+  } catch {
+    return text.toLowerCase();
+  }
+}
+
+/** Format a list of localized labels using locale-appropriate punctuation (e.g., `、` in ZH, `, ` in EN). */
+export function formatLocaleList(
+  items: readonly string[],
+  locale?: string,
+): string {
+  if (items.length === 0) return "";
+  if (items.length === 1) return items[0]!;
+  const normalized = locale?.trim().replaceAll("_", "-");
+  const tag = normalized && normalized.length > 0 ? normalized : undefined;
+  try {
+    let formatter = listFormatCache.get(tag);
+    if (!formatter) {
+      formatter = new Intl.ListFormat(tag, {
+        style: "narrow",
+        type: "conjunction",
+      });
+      if (listFormatCache.size >= MAX_COLLATOR_CACHE_ENTRIES) {
+        const oldest = listFormatCache.keys().next();
+        if (!oldest.done) listFormatCache.delete(oldest.value);
+      }
+      listFormatCache.set(tag, formatter);
+    }
+    return formatter.format(items);
+  } catch {
+    return items.join(", ");
+  }
+}
+
 /** Test-only inspection helper. */
 export function _collatorCacheSizeForTests(): number {
   return collatorCache.size;

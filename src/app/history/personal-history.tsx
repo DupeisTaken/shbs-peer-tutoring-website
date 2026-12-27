@@ -48,10 +48,10 @@ export function PersonalTuteeHistory() {
         <SummaryTable label={t("tuteeHistory")}>
           <thead>
             <tr>
-              <th>{t("historyRecord")}</th>
-              <th>{t("period")}</th>
-              <th>{t("sessionsHeading")}</th>
-              <th>{t("actionsHeading")}</th>
+              <th scope="col">{t("historyRecord")}</th>
+              <th scope="col">{t("period")}</th>
+              <th scope="col">{t("sessionsHeading")}</th>
+              <th scope="col">{t("actionsHeading")}</th>
             </tr>
           </thead>
           <tbody>
@@ -65,7 +65,7 @@ export function PersonalTuteeHistory() {
                   <td>
                     <p className="font-semibold">{record.englishName}</p>
                     {duplicateName && (
-                      <p className="muted text-xs break-all">
+                      <p className="muted text-xs [overflow-wrap:anywhere]">
                         {t("recordId", { id: record.id })}
                       </p>
                     )}

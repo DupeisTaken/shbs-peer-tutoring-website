@@ -34,6 +34,11 @@ import { useVersionedDraft } from "./use-versioned-snapshot";
 import { useDialogPending } from "./ui/modal";
 import { useTranslations } from "next-intl";
 import { ProfilePolicyError } from "~/app/_components/profile-policy";
+import { useSafeLocale } from "./use-safe-locale";
+import {
+  localizeClientError,
+  type LocalizableClientError,
+} from "~/lib/account-error-message";
 import { api } from "~/trpc/react";
 import { ProfileDialog } from "~/app/_components/profile-dialog";
 
@@ -94,6 +99,7 @@ function AccountProfileForm({
   const common = useTranslations("uiPatterns");
   const approvals = useTranslations("approvals");
   const actionReview = useTranslations("actionReview");
+  const locale = useSafeLocale();
   const [saved, setSaved] = useState(false);
   const [reason, setReason] = useState("");
   const [needsRefresh, setNeedsRefresh] = useState(false);
@@ -222,7 +228,11 @@ function AccountProfileForm({
     } catch (error) {
       if (afterSave) setRefreshFailed(true);
       setReloadError(
-        error instanceof Error ? error.message : common("loadFailed"),
+        localizeClientError(
+          error as LocalizableClientError,
+          locale,
+          common("loadFailed"),
+        ),
       );
       return false;
     } finally {

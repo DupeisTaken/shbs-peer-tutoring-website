@@ -1,7 +1,8 @@
 "use client";
 
 import { useTranslations } from "next-intl";
-import { localizeAccountError } from "~/lib/account-error-message";
+import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
+import { errorRecoveryKey } from "~/lib/client-error-message";
 import { useSafeLocale } from "./use-safe-locale";
 
 const errorKeys = {
@@ -17,13 +18,15 @@ const errorKeys = {
 /** Share translations between inline errors and global notifications without importing tRPC. */
 export function ProfilePolicyError({ message }: { message?: string }) {
   const t = useTranslations("profilePolicy");
+  const errorRecovery = useTranslations("errorRecovery");
   const locale = useSafeLocale();
   if (!message) return null;
-  return (
-    <>
-      {Object.hasOwn(errorKeys, message)
-        ? t(errorKeys[message as keyof typeof errorKeys])
-        : localizeAccountError(message, locale)}
-    </>
-  );
+  if (Object.hasOwn(errorKeys, message)) {
+    return <>{t(errorKeys[message as keyof typeof errorKeys])}</>;
+  }
+  const fallback =
+    errorRecoveryKey({ message }) === "errorRecovery.network"
+      ? errorRecovery("network")
+      : errorRecovery("generic");
+  return <>{localizeAccountErrorOrFallback(message, locale, fallback)}</>;
 }

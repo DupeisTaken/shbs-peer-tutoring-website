@@ -24,7 +24,11 @@ import { Pager } from "./ui/pager";
 import Link from "next/link";
 import { useProgramWriteAdmission } from "./program-write-admission";
 import { useSafeLocale } from "./use-safe-locale";
-import { localizeAccountError } from "~/lib/account-error-message";
+import {
+  localizeAccountErrorOrFallback,
+  localizeClientError,
+} from "~/lib/account-error-message";
+import { formatClientError } from "~/lib/client-error-message";
 
 export function MessageAdmin() {
   const t = useTranslations("messaging");
@@ -71,7 +75,7 @@ function Reason({
       <FieldError id={`${id}-error`}>
         {invalid
           ? value.trim()
-            ? validationText("minCharacters", { count: 5 })
+            ? validationText("minCharacters", { min: 5 })
             : validationText("enterReason")
           : null}
       </FieldError>
@@ -81,9 +85,12 @@ function Reason({
 function Supervision() {
   const t = useTranslations("messaging");
   const ui = useTranslations("uiPatterns");
+  const errorRecovery = useTranslations("errorRecovery");
   const interventions = useTranslations("admin.interventions");
   const actionReview = useTranslations("actionReview");
   const locale = useSafeLocale();
+  const recoveryText = (key: string) =>
+    errorRecovery(key.replace(/^errorRecovery\./, ""));
   const format = useFormatter();
   const queryClient = useContext(QueryClientContext);
   const [search, setSearch] = useState("");
@@ -178,8 +185,12 @@ function Supervision() {
       <StatePanel
         kind="denied"
         title={
-          rows.error?.message
-            ? localizeAccountError(rows.error.message, locale)
+          rows.error
+            ? localizeClientError(
+                rows.error,
+                locale,
+                formatClientError(rows.error, recoveryText),
+              )
             : ui("loadFailed")
         }
         action={
@@ -271,7 +282,13 @@ function Supervision() {
         </StatusToast>
       )}
       {rows.error && (
-        <p role="alert">{localizeAccountError(rows.error.message, locale)}</p>
+        <p role="alert">
+          {localizeClientError(
+            rows.error,
+            locale,
+            formatClientError(rows.error, recoveryText),
+          )}
+        </p>
       )}
       {mutationError && (
         <StatusToast
@@ -284,7 +301,11 @@ function Supervision() {
               moderate.reset?.();
           }}
         >
-          {localizeAccountError(mutationError.message, locale)}
+          {localizeClientError(
+            mutationError,
+            locale,
+            formatClientError(mutationError, recoveryText),
+          )}
         </StatusToast>
       )}
       {rows.isLoading && <p role="status">{t("loading")}</p>}
@@ -447,7 +468,10 @@ function Supervision() {
 export function MessagePermissions() {
   const t = useTranslations("messaging");
   const ui = useTranslations("uiPatterns");
+  const errorRecovery = useTranslations("errorRecovery");
   const locale = useSafeLocale();
+  const recoveryText = (key: string) =>
+    errorRecovery(key.replace(/^errorRecovery\./, ""));
   const approvals = useTranslations("approvals");
   const roles = useTranslations("admin.users.roles");
   const queryClient = useContext(QueryClientContext);
@@ -509,10 +533,18 @@ export function MessagePermissions() {
       <StatePanel
         kind="denied"
         title={
-          settings.error?.message
-            ? localizeAccountError(settings.error.message, locale)
-            : people.error?.message
-              ? localizeAccountError(people.error.message, locale)
+          settings.error
+            ? localizeClientError(
+                settings.error,
+                locale,
+                formatClientError(settings.error, recoveryText),
+              )
+            : people.error
+              ? localizeClientError(
+                  people.error,
+                  locale,
+                  formatClientError(people.error, recoveryText),
+                )
               : ui("loadFailed")
         }
         action={
@@ -538,7 +570,11 @@ export function MessagePermissions() {
         <p className="muted text-sm">{approvals("sensitiveHelp")}</p>
         {settings.error && (
           <p role="alert">
-            {localizeAccountError(settings.error.message, locale)}
+            {localizeClientError(
+              settings.error,
+              locale,
+              formatClientError(settings.error, recoveryText),
+            )}
           </p>
         )}
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
@@ -572,7 +608,11 @@ export function MessagePermissions() {
         </label>
         {people.error && (
           <p role="alert">
-            {localizeAccountError(people.error.message, locale)}
+            {localizeClientError(
+              people.error,
+              locale,
+              formatClientError(people.error, recoveryText),
+            )}
           </p>
         )}
         {people.isLoading && <p role="status">{t("loading")}</p>}
@@ -627,7 +667,18 @@ function UserPermission({
   const t = useTranslations("messaging");
   const ui = useTranslations("uiPatterns");
   const approvals = useTranslations("approvals");
+  const errorRecovery = useTranslations("errorRecovery");
   const locale = useSafeLocale();
+  const recoveryText = (key: string) =>
+    errorRecovery(key.replace(/^errorRecovery\./, ""));
+  const localizeStringError = (msg: string) =>
+    msg === ui("loadFailed")
+      ? msg
+      : localizeAccountErrorOrFallback(
+          msg,
+          locale,
+          formatClientError({ message: msg }, recoveryText),
+        );
   const queryClient = useContext(QueryClientContext);
   const [deniedState, setDeniedState] = useState(false);
   const [reason, setReason] = useState("");
@@ -790,8 +841,12 @@ function UserPermission({
       <StatePanel
         kind="denied"
         title={
-          permission.error?.message
-            ? localizeAccountError(permission.error.message, locale)
+          permission.error
+            ? localizeClientError(
+                permission.error,
+                locale,
+                formatClientError(permission.error, recoveryText),
+              )
             : ui("loadFailed")
         }
         action={
@@ -824,10 +879,14 @@ function UserPermission({
               </Button>
             }
           >
-            {localizeAccountError(permission.error.message, locale)}
+            {localizeClientError(
+              permission.error,
+              locale,
+              formatClientError(permission.error, recoveryText),
+            )}
           </InlineNotice>
           {reloadError && (
-            <p role="alert">{localizeAccountError(reloadError, locale)}</p>
+            <p role="alert">{localizeStringError(reloadError)}</p>
           )}
         </div>
       );
@@ -862,7 +921,11 @@ function UserPermission({
             </Button>
           }
         >
-          {localizeAccountError(permission.error.message, locale)}
+          {localizeClientError(
+            permission.error,
+            locale,
+            formatClientError(permission.error, recoveryText),
+          )}
         </InlineNotice>
       )}
       {permission.data.suspended && (
@@ -940,9 +1003,9 @@ function UserPermission({
               repeatAfterRefresh: true,
               renderError: (message) => (
                 <div className="space-y-2">
-                  <p>{localizeAccountError(message, locale)}</p>
+                  <p>{localizeStringError(message)}</p>
                   {reloadErrorRef.current && (
-                    <p>{localizeAccountError(reloadErrorRef.current, locale)}</p>
+                    <p>{localizeStringError(reloadErrorRef.current)}</p>
                   )}
                   {restrictConflictRef.current && (
                     <Button
@@ -1029,7 +1092,11 @@ function UserPermission({
                 </Button>
               }
             >
-              {localizeAccountError(restrict.error.message, locale)}
+              {localizeClientError(
+                restrict.error,
+                locale,
+                formatClientError(restrict.error, recoveryText),
+              )}
             </InlineNotice>
           ) : (
             <StatusToast
@@ -1037,12 +1104,16 @@ function UserPermission({
               announcement="alert"
               onDismiss={() => restrict.reset?.()}
             >
-              {localizeAccountError(restrict.error.message, locale)}
+              {localizeClientError(
+                restrict.error,
+                locale,
+                formatClientError(restrict.error, recoveryText),
+              )}
             </StatusToast>
           ))}
         {reloadError && !restrictReview.alertActive && (
           <InlineNotice tone="error" announcement="alert">
-            {localizeAccountError(reloadError, locale)}
+            {localizeStringError(reloadError)}
           </InlineNotice>
         )}
         {!restrictReview.alertActive && restrict.isSuccess && (
@@ -1079,7 +1150,10 @@ function PermissionEditor({
 }) {
   const t = useTranslations("messaging");
   const ui = useTranslations("uiPatterns");
+  const errorRecovery = useTranslations("errorRecovery");
   const locale = useSafeLocale();
+  const recoveryText = (key: string) =>
+    errorRecovery(key.replace(/^errorRecovery\./, ""));
   const identity = api.account.me.useQuery();
   const canEdit =
     !identity.error && ["HEAD", "ADMIN"].includes(identity.data?.role ?? "");
@@ -1321,7 +1395,11 @@ function PermissionEditor({
               </Button>
             }
           >
-            {localizeAccountError(save.error.message, locale)}
+            {localizeClientError(
+              save.error,
+              locale,
+              formatClientError(save.error, recoveryText),
+            )}
           </InlineNotice>
         ) : (
           <StatusToast
@@ -1329,7 +1407,11 @@ function PermissionEditor({
             announcement="alert"
             onDismiss={() => save.reset?.()}
           >
-            {localizeAccountError(save.error.message, locale)}
+            {localizeClientError(
+              save.error,
+              locale,
+              formatClientError(save.error, recoveryText),
+            )}
           </StatusToast>
         ))}
       {reloadError && (
@@ -1348,7 +1430,13 @@ function PermissionEditor({
             ) : undefined
           }
         >
-          {localizeAccountError(reloadError, locale)}
+          {reloadError === ui("loadFailed")
+            ? reloadError
+            : localizeAccountErrorOrFallback(
+                reloadError,
+                locale,
+                formatClientError({ message: reloadError }, recoveryText),
+              )}
         </InlineNotice>
       )}
       {save.isSuccess && (

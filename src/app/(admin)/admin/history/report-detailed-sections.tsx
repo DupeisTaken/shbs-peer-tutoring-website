@@ -22,6 +22,10 @@ export function ReportDetailedSections({
   canExport: boolean;
 }) {
   const { t, d, calendarDate, enumLabel } = useReportFormatters();
+  const cardColorLabel = (color: "YELLOW" | "RED") =>
+    color === "RED"
+      ? t("disciplineIndicators.redCard")
+      : t("disciplineIndicators.yellowCard");
   const cardSourceLabel = (source: string) =>
     source === "AUTO" ? t("admin.cards.auto") : t("admin.cards.tutor");
   const cardStatusLabel = (status: string) =>
@@ -118,7 +122,7 @@ export function ReportDetailedSections({
               ...r.cards.map((c) => [
                 d(c.date),
                 c.tutee,
-                c.color,
+                cardColorLabel(c.color),
                 cardSourceLabel(c.source),
                 cardStatusLabel(c.reviewStatus),
                 c.issuedBy,
@@ -223,7 +227,7 @@ export function ReportDetailedSections({
           >
             {r.meetingStats.map((x) => (
               <tr key={x.tutorId}>
-                <td className="whitespace-nowrap">{x.tutor}</td>
+                <td>{x.tutor}</td>
                 <td className="text-right text-green-700">{x.present}</td>
                 <td
                   className={`text-right ${x.excused > 0 ? "text-amber-700" : "text-slate-600"}`}
@@ -315,7 +319,7 @@ export function ReportDetailedSections({
         >
           {r.crewStats.map((x) => (
             <tr key={x.userId}>
-              <td className="whitespace-nowrap">{x.member}</td>
+              <td>{x.member}</td>
               <td className="text-right">{x.patrols}</td>
               <td className="text-right font-semibold">
                 {formatSchoolHours(x.hours)}

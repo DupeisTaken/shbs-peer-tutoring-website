@@ -255,7 +255,7 @@ it("previews exact drafts, retains them on close and requires acknowledgement be
   fireEvent.click(
     within(reopened).getByRole("button", { name: "Apply entire batch" }),
   );
-  await screen.findByText("Saved 1 historical corrections.");
+  await screen.findByText("Saved 1 historical correction.");
   expect(mocks.apply).toHaveBeenCalledWith(
     expect.objectContaining({
       method: "WEBSITE",
@@ -360,7 +360,7 @@ it("uses the same preview for CSV and rejects missing stable columns", async () 
   fireEvent.change(screen.getByLabelText("Upload correction CSV"), {
     target: { files: [file] },
   });
-  await screen.findByText("1 CSV rows ready for preview");
+  await screen.findByText("1 CSV row ready for preview");
   expect(screen.getByText("corrections.csv")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Preview CSV" }));
   await screen.findByRole("dialog");
@@ -411,7 +411,7 @@ it("guards pending dialog dismissal and renders the Chinese workflow", async () 
   fireEvent(dialog, new Event("cancel", { cancelable: true }));
   expect(screen.getByRole("dialog")).toBeTruthy();
   finish({ count: 1 });
-  await screen.findByText("Saved 1 historical corrections.");
+  await screen.findByText("Saved 1 historical correction.");
   cleanup();
   mocks.pending = false;
   mount(false, "zh");
@@ -441,7 +441,7 @@ it("preserves separate website edits when a CSV batch is saved", async () => {
   fireEvent.change(screen.getByLabelText("Upload correction CSV"), {
     target: { files: [file] },
   });
-  await screen.findByText("1 CSV rows ready for preview");
+  await screen.findByText("1 CSV row ready for preview");
   expect(screen.getByText("corrections.csv")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Preview CSV" }));
   const dialog = await screen.findByRole("dialog");
@@ -450,12 +450,12 @@ it("preserves separate website edits when a CSV batch is saved", async () => {
   fireEvent.click(
     within(dialog).getByRole("button", { name: "Apply entire batch" }),
   );
-  await screen.findByText("Saved 1 historical corrections.");
+  await screen.findByText("Saved 1 historical correction.");
   expect(
     screen.getByLabelText<HTMLInputElement>("Historical grade (raw text)")
       .value,
   ).toBe("初三");
-  expect(screen.queryByText("1 CSV rows ready for preview")).toBeNull();
+  expect(screen.queryByText("1 CSV row ready for preview")).toBeNull();
 });
 
 it("preserves a separate CSV draft when website corrections are saved", async () => {
@@ -478,7 +478,7 @@ it("preserves a separate CSV draft when website corrections are saved", async ()
   fireEvent.change(screen.getByLabelText("Upload correction CSV"), {
     target: { files: [file] },
   });
-  await screen.findByText("1 CSV rows ready for preview");
+  await screen.findByText("1 CSV row ready for preview");
   expect(screen.getByText("corrections.csv")).toBeTruthy();
   const dialog = await preview();
   fireEvent.click(within(dialog).getByRole("checkbox"));
@@ -486,9 +486,9 @@ it("preserves a separate CSV draft when website corrections are saved", async ()
   fireEvent.click(
     within(dialog).getByRole("button", { name: "Apply entire batch" }),
   );
-  await screen.findByText("Saved 1 historical corrections.");
+  await screen.findByText("Saved 1 historical correction.");
   expect(screen.queryByLabelText("Historical grade (raw text)")).toBeNull();
-  expect(screen.getByText("1 CSV rows ready for preview")).toBeTruthy();
+  expect(screen.getByText("1 CSV row ready for preview")).toBeTruthy();
   await waitFor(() =>
     expect(
       screen.getByRole<HTMLButtonElement>("button", { name: "Preview CSV" })
@@ -538,7 +538,7 @@ it("admits only one same-frame write and protects the review without waiting for
   fireEvent(dialog, new Event("cancel", { cancelable: true }));
   expect(screen.getByRole("dialog")).toBe(dialog);
   await act(async () => write.resolve({ count: 1 }));
-  await screen.findByText("Saved 1 historical corrections.");
+  await screen.findByText("Saved 1 historical correction.");
   expect(mocks.apply).toHaveBeenCalledTimes(1);
 });
 
@@ -555,7 +555,7 @@ it.each(["failure-first", "failure-last", "synchronous-failure"] as const)(
     mount();
     edit();
     fireEvent.click(await applyPreview());
-    await screen.findByText("Saved 1 historical corrections.");
+    await screen.findByText("Saved 1 historical correction.");
     expect(mocks.historyInvalidate).toHaveBeenCalledTimes(1);
     if (order === "failure-first")
       await act(async () => first.reject(new Error("offline")));
@@ -636,7 +636,7 @@ it("reports a real QueryClient read error only after both active record variants
     mount();
     edit();
     fireEvent.click(await applyPreview());
-    await screen.findByText("Saved 1 historical corrections.");
+    await screen.findByText("Saved 1 historical correction.");
     await act(async () => first.reject(new Error("actual read failure")));
     expect(
       screen.queryByText(/Corrections were saved, but refreshing failed/),

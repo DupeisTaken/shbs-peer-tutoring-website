@@ -83,6 +83,7 @@ function PanelEditorDraft({
   onSavedRefresh,
 }: InterviewPanelEditorProps) {
   const t = useTranslations("admin.applications");
+  const panelT = useTranslations("interviewPanel");
   const workflow = useTranslations("workflows");
   const saveErrors = useTranslations("saveErrors");
   const errorRecovery = useTranslations("errorRecovery");
@@ -269,10 +270,13 @@ function PanelEditorDraft({
           {t("picker.retry")}
         </button>
       )}
-      <div
-        className="space-y-3"
+      <fieldset
+        className="min-w-0 space-y-3"
         data-invalid={chairMissing ? "true" : undefined}
       >
+        <legend className="sr-only">
+          {panelT("picker.panelGroupLabel")}
+        </legend>
         {picks.map((pick, index) => {
           const selectedTutor = eligible.find((tutor) => tutor.id === pick);
           // Preserve the label of historical/inactive selections instead of silently
@@ -384,7 +388,7 @@ function PanelEditorDraft({
             </div>
           );
         })}
-      </div>
+      </fieldset>
       <FieldError id={panelErrorId}>
         {chairMissing ? t("pickRangeHint", { min: 3, max: 8 }) : null}
       </FieldError>

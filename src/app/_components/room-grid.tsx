@@ -314,11 +314,11 @@ export function RoomGrid(data: ScheduleData) {
           <SummaryTable sortable label={t("schedule")}>
             <thead>
               <tr>
-                <th className="table-sticky-start">{t("slot")}</th>
+                <th scope="col" className="table-sticky-start">{t("slot")}</th>
                 {selected.map((room) => (
-                  <th key={room.id}>{room.name}</th>
+                  <th scope="col" key={room.id}>{room.name}</th>
                 ))}
-                <th className="table-actions-heading">{t("actions")}</th>
+                <th scope="col" className="table-actions-heading">{t("actions")}</th>
               </tr>
             </thead>
             <tbody>
@@ -364,13 +364,13 @@ export function RoomGrid(data: ScheduleData) {
                 <SummaryTable sortable label={`${t("schedule")}: ${room.name}`}>
                   <thead>
                     <tr>
-                      <th className="table-sticky-start">
+                      <th scope="col" className="table-sticky-start">
                         {scheduleText("time")}
                       </th>
                       {[1, 2, 3, 4, 5, 6, 7].map((day) => (
-                        <th key={day}>{formatWeekday(day, locale)}</th>
+                        <th scope="col" key={day}>{formatWeekday(day, locale)}</th>
                       ))}
-                      <th className="table-actions-heading">{t("actions")}</th>
+                      <th scope="col" className="table-actions-heading">{t("actions")}</th>
                     </tr>
                   </thead>
                   <tbody>

@@ -1,9 +1,10 @@
 "use client";
 
 import { useMemo } from "react";
-import { useLocale } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { formatWeekday, minToHm } from "~/lib/time";
-import { localizeAccountError } from "~/lib/account-error-message";
+import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
+import { formatClientError } from "~/lib/client-error-message";
 import { Button, ChoiceButton } from "~/app/_components/ui/button";
 import { FormActions, StatePanel } from "~/app/_components/ui/patterns";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
@@ -40,7 +41,6 @@ export function SlotAvailabilityEditor({
   saved,
   saveError,
   saveErrorCode,
-  localizeSaveError = false,
   sync,
   className = "space-y-3",
   emptyClassName = "muted",
@@ -66,7 +66,6 @@ export function SlotAvailabilityEditor({
   saved: boolean;
   saveError: string | null;
   saveErrorCode?: string | null;
-  localizeSaveError?: boolean;
   sync: AvailabilitySyncState;
   className?: string;
   emptyClassName?: string;
@@ -94,6 +93,9 @@ export function SlotAvailabilityEditor({
   onDismissFeedback?: () => void;
 }) {
   const locale = useLocale();
+  const errorRecovery = useTranslations("errorRecovery");
+  const recoveryText = (key: string) =>
+    errorRecovery(key.replace(/^errorRecovery\./, ""));
 
   const slotsByDay = useMemo(() => {
     const map = new Map<number, AvailabilitySlotOption[]>();
@@ -231,9 +233,14 @@ export function SlotAvailabilityEditor({
                 : onDismissFeedback
             }
           >
-            {localizeSaveError
-              ? localizeAccountError(saveError, locale)
-              : saveError}
+            {localizeAccountErrorOrFallback(
+              saveError,
+              locale,
+              formatClientError(
+                { message: saveError, data: { code: saveErrorCode } },
+                recoveryText,
+              ),
+            )}
           </StatusToast>
         )}
       </FormActions>
@@ -241,7 +248,16 @@ export function SlotAvailabilityEditor({
       {sync.status === "failed" && (
         <div role="alert" className="space-y-2 text-sm text-red-700">
           <p>{labels.refreshFailed}</p>
-          <p>{localizeAccountError(sync.message, locale)}</p>
+          <p>
+            {sync.message === labels.loadFailed ||
+            sync.message === labels.refreshQueryFailed
+              ? sync.message
+              : localizeAccountErrorOrFallback(
+                  sync.message,
+                  locale,
+                  formatClientError({ message: sync.message }, recoveryText),
+                )}
+          </p>
           <Button onClick={onRetrySync}>{labels.retry}</Button>
         </div>
       )}

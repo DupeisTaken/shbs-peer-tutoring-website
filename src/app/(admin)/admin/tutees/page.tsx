@@ -1117,7 +1117,7 @@ const TuteePairingsTable = memo(function TuteePairingsTable({
             <th>{t("admin.tutees.colSubject")}</th>
             <th>{t("admin.tutees.colTutor")}</th>
             <th>{t("admin.tutees.colDayTime")}</th>
-            <th className="table-actions-heading">
+            <th scope="col" className="table-actions-heading">
               {t("tablePatterns.actions")}
             </th>
           </tr>
@@ -1162,7 +1162,7 @@ const TuteePairingsTable = memo(function TuteePairingsTable({
               <tr key={row.key}>
                 <td
                   data-sort-value={row.tutee?.englishName ?? ""}
-                  className="font-medium text-slate-900 whitespace-nowrap"
+                  className="font-medium text-slate-900"
                 >
                   {row.tutee ? (
                     <ParticipantName name={row.tutee.englishName} />
@@ -1170,13 +1170,11 @@ const TuteePairingsTable = memo(function TuteePairingsTable({
                     <span className="font-normal text-slate-500">—</span>
                   )}
                 </td>
-                <td className="font-medium text-slate-800 whitespace-nowrap">
-                  {p.subject}
-                </td>
-                <td className="text-slate-700 whitespace-nowrap">{tutorName}</td>
+                <td className="font-medium text-slate-800">{p.subject}</td>
+                <td className="text-slate-700">{tutorName}</td>
                 <td
                   data-sort-value={pairingScheduleSortValue(p)}
-                  className="text-slate-600 whitespace-nowrap"
+                  className="text-slate-600"
                 >
                   {scheduleLabel}
                 </td>
@@ -1294,7 +1292,7 @@ const TuteesRosterTable = memo(function TuteesRosterTable({
             <SortHeader sort={sort} sortKey="status">
               {t("admin.tutees.colStatus")}
             </SortHeader>
-            <th className="table-actions-heading">
+            <th scope="col" className="table-actions-heading">
               {t("tablePatterns.actions")}
             </th>
           </tr>

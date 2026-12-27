@@ -93,7 +93,10 @@ export default async function HistoryClaimPage({
             {!invitationId && <HistoryAccountSetup key={token} token={token} />}
           </>
         )}
-        <aside className="space-y-2 border-t border-slate-200 pt-4 text-sm">
+        <aside
+          aria-label={t("supportNoticeLabel")}
+          className="space-y-2 border-t border-slate-200 pt-4 text-sm"
+        >
           <p>{t("historySupport")}</p>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
             {SUPPORT_EMAIL && (

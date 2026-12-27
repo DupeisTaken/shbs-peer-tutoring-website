@@ -152,8 +152,13 @@ vi.mock("next-intl/server", () => ({
   getFormatter: async () => ({
     dateTime: (date: Date) => date.toISOString().slice(0, 10),
   }),
-  getTranslations: async () => (key: string, values?: { count?: number }) =>
-    values?.count !== undefined ? `${key}:${values.count}` : key,
+  getTranslations: async () =>
+    (key: string, values?: { count?: number; hours?: string | number }) => {
+      if (key === "common.hoursCompact" && values?.hours !== undefined) {
+        return `${values.hours} h`;
+      }
+      return values?.count !== undefined ? `${key}:${values.count}` : key;
+    },
 }));
 
 vi.mock("~/trpc/server", () => ({

@@ -13,7 +13,9 @@ import {
   useNotificationRecordReveal,
   type NotificationRecordArrival,
 } from "~/app/_components/use-notification-record-reveal";
+import { useSafeLocale } from "~/app/_components/use-safe-locale";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
+import { formatLocaleList } from "~/lib/locale-collator";
 import { REFERENCE_STALE_TIME } from "~/lib/query";
 import { viewEnum, viewSearch } from "~/lib/session-view-state";
 import { settleRefreshes } from "~/lib/settle-refreshes";
@@ -27,6 +29,7 @@ import {
 
 export function usePairingsData() {
   const t = useTranslations();
+  const locale = useSafeLocale();
   const utils = api.useUtils();
   const queryClient = useQueryClient();
   const [denialLatch, setDenialLatch] = useState(false);
@@ -139,12 +142,13 @@ export function usePairingsData() {
   });
 
   const section =
-    (readErrors.length
-      ? readErrors
-      : reads.filter(({ query }) => query.data === undefined)
-    )
-      .map(({ section }) => section)
-      .join(", ") || t("admin.pairings.title");
+    formatLocaleList(
+      (readErrors.length
+        ? readErrors
+        : reads.filter(({ query }) => query.data === undefined)
+      ).map(({ section }) => section),
+      locale,
+    ) || t("admin.pairings.title");
 
   const retry = () => {
     for (const { query } of reads)

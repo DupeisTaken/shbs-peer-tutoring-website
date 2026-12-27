@@ -10,7 +10,7 @@
   }
 
   .table .kind {
-    white-space: nowrap;
+    min-width: 6rem;
   }
 
   .table .operation {

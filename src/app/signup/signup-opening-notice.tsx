@@ -52,6 +52,7 @@ export function SignupOpeningNotice({
   const t = useTranslations("public.signup.gate");
   const transition = useTranslations("signupTransition");
   const banner = useTranslations("signupBanner");
+  const commonT = useTranslations("common");
   const format = useFormatter();
   const locale = useLocale();
   const contextTimeZone = useTimeZone();
@@ -187,10 +188,11 @@ export function SignupOpeningNotice({
           <a
             href={previewUrl}
             target="_blank"
-            rel="noreferrer"
+            rel="noopener noreferrer"
             className="public-form-link"
           >
             {banner("previewLink")}
+            <span className="sr-only"> ({commonT("opensInNewTab")})</span>
           </a>
         )}
       </div>

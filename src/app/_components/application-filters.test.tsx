@@ -95,7 +95,7 @@ it.each(["en", "zh"] as const)(
       screen.getByRole("option", { name: labels.sortOptions.COMPLETED_DESC }),
     ).toBeTruthy();
     const countText = (count: number) =>
-      labels.count.replace("{count}", String(count)).replace("{total}", "3");
+      locale === "en" ? `${count} of 3 applications` : `显示 ${count} / 3 份申请`;
     expect(screen.getByRole("region", { name: labels.heading })).toBeTruthy();
     expect(reset.disabled).toBe(true);
     expect(screen.getByRole("status").textContent).toBe(countText(3));

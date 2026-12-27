@@ -129,7 +129,7 @@ export function TranslationIntentRecovery({
               {t(`operations.${metadata.operation}`)} ·{" "}
               {t(`modes.${metadata.mode}`)}
             </p>
-            <p className="muted text-xs break-all">
+            <p className="muted text-xs [overflow-wrap:anywhere]">
               {t("reference", { id: metadata.id })}
             </p>
             <p role="status">

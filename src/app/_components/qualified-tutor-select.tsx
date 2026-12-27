@@ -262,9 +262,7 @@ export function QualifiedTutorSelect({
               </option>
             ))}
           </optgroup>
-          <option disabled aria-hidden="true">
-            ──────────
-          </option>
+          <option disabled>──────────</option>
           <optgroup label={t("unqualified")}>
             {groups.unqualified.map((tu) => (
               <option key={tu.id} value={tu.id}>

@@ -740,6 +740,33 @@ export function isKnownLocalizedAccountError(
   return false;
 }
 
+function isResolvedForTargetLocale(
+  trimmed: string,
+  localized: string,
+  locale: string,
+): boolean {
+  if (isEnglishErrorLocale(locale)) {
+    return localized !== trimmed;
+  }
+  const primary = locale.trim().toLowerCase().split(/[-_]/)[0];
+  // For bundled non-English locales, require an actual target-locale match so
+  // an EN_ACCOUNT_ERRORS fallthrough when the locale table is unhydrated never
+  // masks the caller's localized fallback.
+  if (primary && Object.hasOwn(ICU_VALIDATION_COPY, primary)) {
+    return isKnownLocalizedAccountError(localized, locale);
+  }
+  // For custom non-bundled non-English locales, only treat as resolved if a
+  // registered locale table explicitly matched; otherwise fall back to the
+  // caller's translated fallback rather than leaking EN_ACCOUNT_ERRORS.
+  if (primary) {
+    const table = getLocaleErrorTable(primary);
+    if (table && Object.hasOwn(table, trimmed)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Localizes a server or transport error message and falls back to `fallback` in
  * non-English locales whenever `message` is empty or unmapped raw English text
@@ -754,7 +781,7 @@ export function localizeAccountErrorOrFallback(
   const trimmed = message?.trim();
   if (!trimmed) return fallback;
   const localized = localizeAccountError(trimmed, locale);
-  if (localized !== trimmed || isKnownLocalizedAccountError(trimmed, locale)) {
+  if (isResolvedForTargetLocale(trimmed, localized, locale)) {
     return localized;
   }
   if (isEnglishErrorLocale(locale)) {
@@ -788,7 +815,7 @@ export function localizeClientError(
   const trimmed = rawMessage?.trim();
   if (trimmed) {
     const localized = localizeAccountError(trimmed, locale);
-    if (localized !== trimmed || isKnownLocalizedAccountError(trimmed, locale)) {
+    if (isResolvedForTargetLocale(trimmed, localized, locale)) {
       return localized;
     }
     if (isEnglishErrorLocale(locale)) {
@@ -801,10 +828,7 @@ export function localizeClientError(
       : undefined;
   if (code) {
     const localizedCode = localizeAccountError(code, locale);
-    if (
-      localizedCode !== code ||
-      isKnownLocalizedAccountError(code, locale)
-    ) {
+    if (isResolvedForTargetLocale(code, localizedCode, locale)) {
       return localizedCode;
     }
   }

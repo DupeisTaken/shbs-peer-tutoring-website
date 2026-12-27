@@ -203,6 +203,7 @@ export default function TuteeRequestsPage() {
                   </div>
                   {!readOnly && (
                     <button
+                      type="button"
                       className="btn-danger btn-sm"
                       disabled={
                         readBlocked ||
@@ -295,6 +296,7 @@ export default function TuteeRequestsPage() {
                   </div>
                   {!readOnly && (
                     <button
+                      type="button"
                       className="btn-secondary btn-sm"
                       disabled={
                         readBlocked ||

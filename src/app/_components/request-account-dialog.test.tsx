@@ -167,7 +167,7 @@ describe("RequestAccountDialog", () => {
     );
 
     expect(screen.getByText("Aaron Webb · Account & History")).toBeTruthy();
-    expect(screen.getByText("Returning student")).toBeTruthy();
+    expect(screen.getByText("Returning tutee")).toBeTruthy();
     expect(screen.getByText("Account registered")).toBeTruthy();
     expect(screen.getByText("Registered")).toBeTruthy();
     expect(screen.getByText("@awebb29")).toBeTruthy();

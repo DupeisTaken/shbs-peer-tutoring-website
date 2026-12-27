@@ -494,6 +494,7 @@ export function StudentSupport({
                         {[true, false].map((overturn) => (
                           <button
                             key={String(overturn)}
+                            type="button"
                             className="btn-secondary"
                             disabled={
                               decide.isPending ||

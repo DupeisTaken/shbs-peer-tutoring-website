@@ -5,11 +5,14 @@ import { useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
 import { REFERENCE_STALE_TIME } from "~/lib/query";
 import { useReadOnly } from "~/app/_components/read-only";
+import { useSafeLocale } from "~/app/_components/use-safe-locale";
 import { useActionReview } from "~/app/_components/ui/action-review";
 import {
   FieldError,
   useFormValidation,
 } from "~/app/_components/ui/form-validation";
+import { localizeClientError } from "~/lib/account-error-message";
+import { formatClientError } from "~/lib/client-error-message";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { RoomOrderEditor } from "~/app/_components/room-order-editor";
 import { PatrolOrderSection } from "~/app/_components/patrol-order-section";
@@ -29,8 +32,10 @@ import { SharedBlockedPeriodsCard } from "./shared-blocked-periods-card";
 import { CONTROL_CLASS, type Feedback, type Room } from "./types";
 
 export default function RoomsPage() {
+  const rootT = useTranslations();
   const t = useTranslations("admin.rooms");
   const recovery = useTranslations("managementRecovery");
+  const locale = useSafeLocale();
   const viewer = useReadOnly();
   const utils = api.useUtils();
   // Deleting a room or shared rule can remove its card; review & recovery belong to the list.
@@ -83,7 +88,14 @@ export default function RoomsPage() {
       setFeedback(
         error.data?.approvalId
           ? { message: t("queued"), requestId: error.data.approvalId }
-          : { message: error.message, error: true },
+          : {
+              message: localizeClientError(
+                error,
+                locale,
+                formatClientError(error, (key) => rootT(key)),
+              ),
+              error: true,
+            },
       ),
   });
 
@@ -208,9 +220,14 @@ export default function RoomsPage() {
       {(rooms.error ?? timeSlots.error ?? me.error) && (
         <div role="alert" className="space-y-2 text-sm text-red-700">
           <p>
-            {rooms.error?.message ??
-              timeSlots.error?.message ??
-              me.error?.message}
+            {(() => {
+              const queryError = rooms.error ?? timeSlots.error ?? me.error;
+              return localizeClientError(
+                queryError,
+                locale,
+                formatClientError(queryError, (key) => rootT(key)),
+              );
+            })()}
           </p>
           <button
             type="button"

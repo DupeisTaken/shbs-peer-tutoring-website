@@ -32,6 +32,8 @@ export function MyInterviews({
   const t = useTranslations();
   const locale = useSafeLocale();
   const headingId = useId();
+  const contentId = `${headingId}-content`;
+  const followupsId = `${headingId}-followups`;
   const utils = api.useUtils();
   const interviews = api.tutor.myInterviews.useQuery();
   const [approvalSaved, setApprovalSaved] = useState(false);
@@ -45,8 +47,17 @@ export function MyInterviews({
   const accessDenied = useSessionAccessDenied(interviews);
   const [expanded, setExpanded] = useState(true);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [sectionNode, setSectionNode] = useState<HTMLElement | null>(null);
   // Destination focus is explicit navigation (including same-hash task links).
   // Internal field focus never expands a manually collapsed section.
+  useEffect(() => {
+    if (!sectionNode) return;
+    const onFocus = (event: FocusEvent) => {
+      if (event.target === sectionNode) setExpanded(true);
+    };
+    sectionNode.addEventListener("focus", onFocus);
+    return () => sectionNode.removeEventListener("focus", onFocus);
+  }, [sectionNode]);
   useEffect(() => {
     const arrive = () => {
       if (
@@ -159,11 +170,9 @@ export function MyInterviews({
 
   return (
     <section
+      ref={setSectionNode}
       id="tutor-interviews"
       aria-labelledby={headingId}
-      onFocus={(event) => {
-        if (event.target === event.currentTarget) setExpanded(true);
-      }}
       tabIndex={-1}
       className="card scroll-mt-6 p-5"
     >
@@ -176,7 +185,7 @@ export function MyInterviews({
           <Button
             size="compact"
             aria-expanded={expanded}
-            aria-controls="interview-section-content"
+            aria-controls={contentId}
             onClick={() => setExpanded(!expanded)}
           >
             {t(expanded ? "interviewReview.collapse" : "interviewReview.expand")}
@@ -224,6 +233,7 @@ export function MyInterviews({
         <p role="alert">
           {localizeInterviewError(interviews.error, locale, t)}{" "}
           <button
+            type="button"
             className="btn-secondary btn-sm"
             onClick={() => void interviews.refetch()}
           >
@@ -232,7 +242,7 @@ export function MyInterviews({
         </p>
       )}
       <div
-        id="interview-section-content"
+        id={contentId}
         hidden={!expanded}
         className="space-y-3 max-lg:[&_button]:min-h-11"
       >
@@ -249,9 +259,7 @@ export function MyInterviews({
               <div key="completed-menu">
                 <Button
                   aria-expanded={historyOpen}
-                  aria-describedby={
-                    followups ? "interview-completion-followups" : undefined
-                  }
+                  aria-describedby={followups ? followupsId : undefined}
                   aria-controls={
                     history
                       .map((row) => `completed-interview-${row.id}`)
@@ -266,10 +274,7 @@ export function MyInterviews({
                   <DisclosureIcon open={historyOpen} />
                 </Button>
                 {followups > 0 && (
-                  <p
-                    id="interview-completion-followups"
-                    className="muted mt-2 text-sm"
-                  >
+                  <p id={followupsId} className="muted mt-2 text-sm">
                     {t("interviewReview.historyFollowups", {
                       count: followups,
                     })}

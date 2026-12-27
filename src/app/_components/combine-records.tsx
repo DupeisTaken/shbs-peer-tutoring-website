@@ -15,9 +15,11 @@ import { SummaryTable, TableAction, TableActions } from "./ui/summary-table";
 import { useDialogPending } from "./ui/modal";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
+import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
 import { PersonParticipationReview } from "./person-participation-review";
 import { HistoricalRecordInvitation, type HistoricalInvitationSource } from "./historical-record-invitation";
 import { DisclosureSection } from "./ui/disclosure-section";
+import { useSafeLocale } from "./use-safe-locale";
 
 type Preview = RouterOutputs["personCombine"]["preview"];
 type Receipt = RouterOutputs["personCombine"]["combine"];
@@ -58,6 +60,7 @@ export function CombineRecords({
 }) {
   const t = useTranslations("combineRecords");
   const common = useTranslations("uiPatterns");
+  const locale = useSafeLocale();
   const regionId = useId();
   const utils = api.useUtils();
   const initial = (): SelectedRecord[] =>
@@ -341,7 +344,7 @@ export function CombineRecords({
         </div>
         <Button
           aria-expanded={open}
-          aria-controls={regionId}
+          aria-controls={open ? regionId : undefined}
           disabled={busy || reviewing || checkingOutcome || outcomeUnknown}
           onClick={() => setOpen(!open)}
         >
@@ -364,7 +367,7 @@ export function CombineRecords({
                     : "saved",
                 )}
               </p>
-              <p className="muted mt-1 text-xs break-all">
+              <p className="muted mt-1 text-xs [overflow-wrap:anywhere]">
                 {t("receipt", { id: receipt.receiptId })}
               </p>
             </InlineNotice>
@@ -412,7 +415,7 @@ export function CombineRecords({
           {!receipt && (
             <>
               {submittedOperation && (
-                <p className="muted text-xs break-all">
+                <p className="muted text-xs [overflow-wrap:anywhere]">
                   {t("operationReference", { id: submittedOperation })}
                 </p>
               )}
@@ -476,10 +479,10 @@ export function CombineRecords({
                   <SummaryTable label={t("searchResults")}>
                     <thead>
                       <tr>
-                        <th>{t("select")}</th>
-                        <th>{t("record")}</th>
-                        <th>{t("type")}</th>
-                        <th>{t("login")}</th>
+                        <th scope="col">{t("select")}</th>
+                        <th scope="col">{t("record")}</th>
+                        <th scope="col">{t("type")}</th>
+                        <th scope="col">{t("login")}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -544,9 +547,9 @@ export function CombineRecords({
                     >
                       <thead>
                         <tr>
-                          <th>{t("record")}</th>
-                          <th>{t("type")}</th>
-                          <th>{t("actions")}</th>
+                          <th scope="col">{t("record")}</th>
+                          <th scope="col">{t("type")}</th>
+                          <th scope="col">{t("actions")}</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -616,7 +619,7 @@ export function CombineRecords({
               )}
               {error && (
                 <InlineNotice tone="error" announcement="alert">
-                  {error}
+                  {localizeAccountErrorOrFallback(error, locale, t("failed"))}
                 </InlineNotice>
               )}
               {!denied && preview && (
@@ -632,11 +635,11 @@ export function CombineRecords({
                         <SummaryTable label={t("reviewSources")}>
                           <thead>
                             <tr>
-                              <th>{t("record")}</th>
-                              <th>{t("type")}</th>
-                              <th>{t("reference")}</th>
-                              <th>{t("sourcePeriods")}</th>
-                              <th>{t("sourceEvidence")}</th>
+                              <th scope="col">{t("record")}</th>
+                              <th scope="col">{t("type")}</th>
+                              <th scope="col">{t("reference")}</th>
+                              <th scope="col">{t("sourcePeriods")}</th>
+                              <th scope="col">{t("sourceEvidence")}</th>
                             </tr>
                           </thead>
                           <tbody>

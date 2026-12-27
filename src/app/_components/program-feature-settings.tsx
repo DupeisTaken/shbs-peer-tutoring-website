@@ -9,7 +9,11 @@ import { useSessionAccessDenied } from "./session-view-state";
 import { useProgramWriteAdmission } from "./program-write-admission";
 import { Button, Switch } from "./ui/button";
 import { useSafeLocale } from "./use-safe-locale";
-import { localizeAccountError } from "~/lib/account-error-message";
+import {
+  localizeAccountErrorOrFallback,
+  localizeClientError,
+} from "~/lib/account-error-message";
+import { formatClientError } from "~/lib/client-error-message";
 import type { FeatureKey } from "~/server/program/features";
 
 /**
@@ -162,7 +166,15 @@ export function FeatureToggles() {
     return (
       <StatePanel
         kind={settings.error ? "error" : "loading"}
-        title={settings.error?.message ?? t("admin.program.loading")}
+        title={
+          settings.error
+            ? localizeClientError(
+                settings.error,
+                locale,
+                t("admin.program.features.readFailed"),
+              )
+            : t("admin.program.loading")
+        }
         action={
           settings.error ? (
             <Button disabled={busy} onClick={() => void reload()}>
@@ -194,8 +206,13 @@ export function FeatureToggles() {
         >
           {accepted
             ? t("admin.program.features.savedRefreshFailed")
-            : (settings.error?.message ??
-              t("admin.program.features.readFailed"))}
+            : settings.error
+              ? localizeClientError(
+                  settings.error,
+                  locale,
+                  t("admin.program.features.readFailed"),
+                )
+              : t("admin.program.features.readFailed")}
         </InlineNotice>
       )}
       {hasConflict && !refreshFailed && !settings.error && (
@@ -208,9 +225,10 @@ export function FeatureToggles() {
             </Button>
           }
         >
-          {localizeAccountError(
+          {localizeAccountErrorOrFallback(
             conflictError ?? setPending.error?.message ?? "CONFLICT",
             locale,
+            t("errorRecovery.conflict"),
           )}
         </InlineNotice>
       )}
@@ -292,7 +310,11 @@ export function FeatureToggles() {
       )}
       {setPending.error && !setPending.error.data?.approvalId && !hasConflict && (
         <p role="alert" className="mt-2 text-sm text-red-600">
-          {localizeAccountError(setPending.error.message, locale)}
+          {localizeClientError(
+            setPending.error,
+            locale,
+            formatClientError(setPending.error, t),
+          )}
         </p>
       )}
     </section>

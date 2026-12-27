@@ -11,6 +11,7 @@ import {
 import { trpcQueryKey } from "~/lib/trpc-query-key";
 import { invalidateAssignmentMatchingContext } from "~/lib/invalidate-matching-context";
 import { useSafeLocale } from "~/app/_components/use-safe-locale";
+import { toLocaleLowerCaseSafe } from "~/lib/locale-collator";
 import { ProfileDialog } from "~/app/_components/profile-dialog";
 import { useDialogPending } from "~/app/_components/ui/modal";
 import { Button } from "~/app/_components/ui/button";
@@ -217,6 +218,7 @@ function WillingnessEditor() {
       <div role="alert">
         <p>{localizeError(query.error)}</p>
         <button
+          type="button"
           className="btn-secondary mt-3 min-h-11 lg:min-h-10"
           disabled={busy}
           onClick={() => void query.refetch()}
@@ -226,13 +228,13 @@ function WillingnessEditor() {
       </div>
     );
   if (!query.data) return <p role="status">{workflow("loading")}</p>;
-  const needle = search.trim().toLocaleLowerCase();
+  const needle = toLocaleLowerCaseSafe(search.trim(), locale);
   // Also exclude unqualified entries from any previously cached catalogue response.
   const rows = query.data.rows.filter(
     (row) =>
       row.qualified &&
       [row.name, row.group?.name ?? "", row.level?.name ?? ""].some((value) =>
-        value.toLocaleLowerCase().includes(needle),
+        toLocaleLowerCaseSafe(value, locale).includes(needle),
       ),
   );
   return (

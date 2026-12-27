@@ -1,9 +1,14 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useFormatter, useLocale, useTranslations } from "next-intl";
 import { api, type RouterOutputs } from "~/trpc/react";
 import { formatWeekday } from "~/lib/time";
+import {
+  localizeClientError,
+  type LocalizableClientError,
+} from "~/lib/account-error-message";
+import { errorRecoveryKey } from "~/lib/client-error-message";
 import {
   schoolCalendarHolidayUnionDates,
   schoolCalendarRangeDates,
@@ -234,9 +239,9 @@ export function SchoolCalendar() {
               <SummaryTable label={t("weekdayOverridesTitle")} sortable>
                 <thead>
                   <tr>
-                    <th className="whitespace-nowrap">{t("date")}</th>
-                    <th className="whitespace-nowrap">{t("timetable")}</th>
-                    <th className="table-actions-heading">{t("actions")}</th>
+                    <th scope="col" className="whitespace-nowrap">{t("date")}</th>
+                    <th scope="col">{t("timetable")}</th>
+                    <th scope="col" className="table-actions-heading">{t("actions")}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -248,7 +253,7 @@ export function SchoolCalendar() {
                       >
                         <SchoolCalendarDate date={day.date} />
                       </td>
-                      <td className="whitespace-nowrap">{description(day)}</td>
+                      <td>{description(day)}</td>
                       <TableActions>
                         <TableDetails
                           title={`${t("weekdayOverridesTitle")} · ${day.date}`}
@@ -404,6 +409,8 @@ function WeekdayOverrideEditor({
 }) {
   const t = useTranslations("schoolCalendar");
   const approvals = useTranslations("approvals");
+  const errorRecovery = useTranslations("errorRecovery");
+  const weekdayId = useId();
   const admission = useProgramWriteAdmission(!disabled);
   const locale = useLocale();
   const save = api.student.setCalendarDay.useMutation();
@@ -477,7 +484,14 @@ function WeekdayOverrideEditor({
             onAccepted(date, expectedVersion, "queued");
           } else {
             setError(
-              failure instanceof Error ? failure.message : t("saveFailed"),
+              localizeClientError(
+                failure as LocalizableClientError,
+                locale,
+                errorRecoveryKey(failure as LocalizableClientError) ===
+                  "errorRecovery.network"
+                  ? errorRecovery("network")
+                  : t("saveFailed"),
+              ),
             );
             if (
               typeof failure === "object" &&
@@ -519,13 +533,13 @@ function WeekdayOverrideEditor({
           </p>
         )}
         <div>
-          <label className="label" htmlFor="school-calendar-weekday">
+          <label className="label" htmlFor={weekdayId}>
             {t("timetable")}
           </label>
           <select
-            id="school-calendar-weekday"
+            id={weekdayId}
             className="select w-full"
-            aria-describedby="school-calendar-weekday-help"
+            aria-describedby={`${weekdayId}-help`}
             value={weekday}
             onChange={(event) => setWeekday(event.target.value)}
           >
@@ -537,7 +551,7 @@ function WeekdayOverrideEditor({
             ))}
           </select>
           <span
-            id="school-calendar-weekday-help"
+            id={`${weekdayId}-help`}
             className="muted mt-1 block text-sm"
           >
             {t("timetableHelp")}
@@ -699,6 +713,8 @@ export function SchoolHolidayEditor({
   const [removedExternally, setRemovedExternally] = useState(false);
   const [readFailed, setReadFailed] = useState(false);
   const [working, setWorking] = useState(false);
+  const errorRecovery = useTranslations("errorRecovery");
+  const rangeId = useId();
   const admitted = useRef(false);
   const committed = useRef(false);
   const pending = useDialogPending(
@@ -805,7 +821,14 @@ export function SchoolHolidayEditor({
             );
           } else {
             setError(
-              failure instanceof Error ? failure.message : t("saveFailed"),
+              localizeClientError(
+                failure as LocalizableClientError,
+                locale,
+                errorRecoveryKey(failure as LocalizableClientError) ===
+                  "errorRecovery.network"
+                  ? errorRecovery("network")
+                  : t("saveFailed"),
+              ),
             );
             if (
               typeof failure === "object" &&
@@ -830,7 +853,7 @@ export function SchoolHolidayEditor({
         aria-busy={pending}
       >
         <p className="muted text-sm">{approvals("sensitiveHelp")}</p>
-        <p id="school-calendar-range-help" className="muted text-sm">
+        <p id={`${rangeId}-help`} className="muted text-sm">
           {t("holidayHelp")}
         </p>
         <div className="grid gap-4 sm:grid-cols-2">
@@ -844,8 +867,8 @@ export function SchoolHolidayEditor({
                 aria-invalid={fromInvalid || undefined}
                 aria-describedby={
                   fromInvalid
-                    ? "school-calendar-range-help school-calendar-from-error"
-                    : "school-calendar-range-help"
+                    ? `${rangeId}-help ${rangeId}-from-error`
+                    : `${rangeId}-help`
                 }
                 value={date}
                 onChange={(event) => {
@@ -856,7 +879,7 @@ export function SchoolHolidayEditor({
                 }}
               />
             </label>
-            <FieldError id="school-calendar-from-error">
+            <FieldError id={`${rangeId}-from-error`}>
               {fromInvalid ? validationText("selectDate") : null}
             </FieldError>
           </div>
@@ -871,14 +894,14 @@ export function SchoolHolidayEditor({
                 aria-invalid={toInvalid || undefined}
                 aria-describedby={
                   toInvalid
-                    ? "school-calendar-range-help school-calendar-to-error"
-                    : "school-calendar-range-help"
+                    ? `${rangeId}-help ${rangeId}-to-error`
+                    : `${rangeId}-help`
                 }
                 value={endDate}
                 onChange={(event) => setEndDate(event.target.value)}
               />
             </label>
-            <FieldError id="school-calendar-to-error">
+            <FieldError id={`${rangeId}-to-error`}>
               {toInvalid
                 ? invalidRange
                   ? t("invalidRange")

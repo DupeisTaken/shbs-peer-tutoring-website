@@ -14,6 +14,9 @@ import {
 import { StatusToast } from "./ui/top-toast";
 import { QueryFeedback } from "./ui/query-feedback";
 import { useSessionAccessDenied } from "./session-view-state";
+import { useSafeLocale } from "./use-safe-locale";
+import { localizeClientError } from "~/lib/account-error-message";
+import { formatClientError } from "~/lib/client-error-message";
 
 export function NotificationLockFields({
   rows,
@@ -94,6 +97,8 @@ export function ProgramNotificationLocks() {
   const t = useTranslations("notificationLocks");
   const ui = useTranslations("uiPatterns");
   const recovery = useTranslations("participantRecovery");
+  const errorRecovery = useTranslations("errorRecovery");
+  const locale = useSafeLocale();
   const settings = api.program.notificationLockSettings.useQuery();
   const save = api.program.setNotificationLocks.useMutation();
   const utils = api.useUtils();
@@ -261,7 +266,13 @@ export function ProgramNotificationLocks() {
           )}
           {save.error && (
             <StatusToast tone="error" announcement="alert">
-              {save.error.message}
+              {localizeClientError(
+                save.error,
+                locale,
+                formatClientError(save.error, (key) =>
+                  errorRecovery(key.replace(/^errorRecovery\./, "")),
+                ),
+              )}
             </StatusToast>
           )}
         </form>

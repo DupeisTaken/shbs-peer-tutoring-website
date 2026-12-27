@@ -261,7 +261,6 @@ function TuteeAvailabilityEditorForm({
         saved={save.isSuccess}
         saveError={save.error?.message ?? null}
         saveErrorCode={save.error?.data?.code ?? null}
-        localizeSaveError
         sync={sync}
         className="space-y-4"
         emptyClassName="muted text-sm"

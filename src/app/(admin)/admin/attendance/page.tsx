@@ -308,13 +308,15 @@ export default function SubmissionsPage() {
           <SummaryTable label={t("admin.submissions.title")}>
             <thead>
               <tr>
-                <th>{t("admin.submissions.colDate")}</th>
-                <th>{t("admin.submissions.colTutor")}</th>
-                <th>{t("admin.submissions.colSubject")}</th>
-                <th>{t("admin.submissions.colStatus")}</th>
-                <th>{t("admin.submissions.colTutees")}</th>
-                <th className="text-right">{t("admin.submissions.colSH")}</th>
-                <th className="table-actions-heading">
+                <th scope="col">{t("admin.submissions.colDate")}</th>
+                <th scope="col">{t("admin.submissions.colTutor")}</th>
+                <th scope="col">{t("admin.submissions.colSubject")}</th>
+                <th scope="col">{t("admin.submissions.colStatus")}</th>
+                <th scope="col">{t("admin.submissions.colTutees")}</th>
+                <th scope="col" className="text-right">
+                  {t("admin.submissions.colSH")}
+                </th>
+                <th scope="col" className="table-actions-heading">
                   {t("tablePatterns.actions")}
                 </th>
               </tr>

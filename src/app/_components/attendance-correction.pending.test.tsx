@@ -256,7 +256,7 @@ it.each(["en", "zh"] as const)(
     expect(reason.value).toBe("Retain my correction reason");
     expect(comments.value).toBe("Edited comment");
     expect(within(dialog).getByRole("alert").textContent).toBe(
-      "Correction failed",
+      locale === "zh" ? zh.errorRecovery.generic : "Correction failed",
     );
     fireEvent.submit(form);
     expect(state.mutate).toHaveBeenCalledTimes(2);

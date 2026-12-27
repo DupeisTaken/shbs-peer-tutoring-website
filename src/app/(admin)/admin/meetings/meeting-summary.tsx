@@ -10,6 +10,8 @@ import {
   TableActions,
   TableDetails,
 } from "~/app/_components/ui/summary-table";
+import { useSafeLocale } from "~/app/_components/use-safe-locale";
+import { compareLocaleStrings } from "~/lib/locale-collator";
 import { resolveEffectiveMeetingStatus } from "~/lib/meeting-quarter";
 import type { MeetingRecord, TutorOption } from "./meeting-types";
 
@@ -64,6 +66,7 @@ export function TutorMeetingStats({
   now: Date;
 }) {
   const t = useTranslations();
+  const locale = useSafeLocale();
   const tally = new Map<
     string,
     { present: number; excused: number; unexcused: number }
@@ -91,11 +94,11 @@ export function TutorMeetingStats({
       (a, b) =>
         b.unexcused - a.unexcused ||
         b.excused - a.excused ||
-        a.englishName.localeCompare(b.englishName),
+        compareLocaleStrings(a.englishName, b.englishName, locale),
     );
 
   return (
-    <div className="card min-w-0 overflow-x-auto">
+    <div className="card min-w-0 overflow-hidden">
       <div className="border-b border-slate-100 px-4 py-3 sm:px-5">
         <h2 className="section-title">{t("admin.meetings.stats.title")}</h2>
         <p className="muted mt-0.5 text-xs">{t("admin.meetings.stats.help")}</p>
@@ -143,7 +146,7 @@ export function TutorMeetingStats({
                   {t("admin.meetings.status.unexcusedAbsent")}
                 </span>
               </th>
-              <th className="table-actions-heading">
+              <th scope="col" className="table-actions-heading">
                 {t("tablePatterns.actions")}
               </th>
             </tr>
@@ -157,7 +160,7 @@ export function TutorMeetingStats({
                     r.username,
                     "",
                   )}
-                  className="font-medium whitespace-nowrap text-slate-700"
+                  className="font-medium text-slate-700"
                 >
                   <ParticipantName name={r.englishName} username={r.username} />
                   {!r.active && (
@@ -302,7 +305,7 @@ export function MeetingSummary({
                 })}
               </th>
             ))}
-            <th className="table-actions-heading">
+            <th scope="col" className="table-actions-heading">
               {t("tablePatterns.actions")}
             </th>
           </tr>

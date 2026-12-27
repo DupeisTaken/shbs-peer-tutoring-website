@@ -1,7 +1,7 @@
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useForm, useWatch } from "react-hook-form";
 import { useTranslations, useTimeZone } from "next-intl";
@@ -28,7 +28,8 @@ import {
 } from "~/app/_components/ui/form-validation";
 import { StatusToast } from "~/app/_components/ui/top-toast";
 import { useSafeLocale } from "~/app/_components/use-safe-locale";
-import { localizeAccountError } from "~/lib/account-error-message";
+import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
+import { formatClientError } from "~/lib/client-error-message";
 import { DisciplineSlots } from "~/app/_components/discipline-slots";
 import { FieldRequirement } from "~/app/_components/field-requirement";
 import {
@@ -107,6 +108,7 @@ export function AttendanceForm({
   const t = useTranslations();
   const planning = useTranslations("sessionPlanning");
   const locale = useSafeLocale();
+  const idPrefix = useId();
   const timeZone = useTimeZone();
   const nowHm = () => programDateTimeInput(new Date(), timeZone).slice(11);
   const router = useRouter();
@@ -695,26 +697,26 @@ export function AttendanceForm({
               {tutorStatus === "TUTOR_ABSENT" && (
                 <div className="space-y-1">
                   <label
-                    htmlFor="attendance-tutor-absent-reason"
+                    htmlFor={`${idPrefix}-tutor-absent-reason`}
                     className="label"
                   >
                     {t("tutor.attendance.tutorAbsentReason")}{" "}
                     <FieldRequirement state="required" />
                   </label>
                   <input
-                    id="attendance-tutor-absent-reason"
+                    id={`${idPrefix}-tutor-absent-reason`}
                     {...register("tutorAbsentReason")}
                     aria-invalid={
                       attempted && tutorAbsentReasonMissing ? true : undefined
                     }
                     aria-describedby={
                       attempted && tutorAbsentReasonMissing
-                        ? "attendance-tutor-absent-error"
+                        ? `${idPrefix}-tutor-absent-error`
                         : undefined
                     }
                     className="input"
                   />
-                  <FieldError id="attendance-tutor-absent-error">
+                  <FieldError id={`${idPrefix}-tutor-absent-error`}>
                     {attempted && tutorAbsentReasonMissing
                       ? t("tutor.attendance.errors.absenceReason")
                       : null}
@@ -837,12 +839,12 @@ export function AttendanceForm({
             <div className="space-y-4 border-t border-slate-200 pt-5">
               <div className="grid gap-4 sm:grid-cols-2">
                 <div className="space-y-1">
-                  <label htmlFor="attendance-start" className="label">
+                  <label htmlFor={`${idPrefix}-start`} className="label">
                     {t("tutor.attendance.start")}
                   </label>
                   <div className="flex gap-2">
                     <input
-                      id="attendance-start"
+                      id={`${idPrefix}-start`}
                       type="time"
                       {...register("startTime")}
                       aria-invalid={
@@ -850,7 +852,7 @@ export function AttendanceForm({
                       }
                       aria-describedby={
                         attempted && startTimeMissing
-                          ? "attendance-start-error"
+                          ? `${idPrefix}-start-error`
                           : undefined
                       }
                       className="input min-w-0 flex-1"
@@ -864,19 +866,19 @@ export function AttendanceForm({
                       {t("tutor.attendance.now")}
                     </button>
                   </div>
-                  <FieldError id="attendance-start-error">
+                  <FieldError id={`${idPrefix}-start-error`}>
                     {attempted && startTimeMissing
                       ? validationText("requiredField")
                       : null}
                   </FieldError>
                 </div>
                 <div className="space-y-1">
-                  <label htmlFor="attendance-end" className="label">
+                  <label htmlFor={`${idPrefix}-end`} className="label">
                     {t("tutor.attendance.end")}
                   </label>
                   <div className="flex gap-2">
                     <input
-                      id="attendance-end"
+                      id={`${idPrefix}-end`}
                       type="time"
                       {...register("endTime")}
                       aria-invalid={
@@ -884,7 +886,7 @@ export function AttendanceForm({
                       }
                       aria-describedby={
                         attempted && endTimeInvalid
-                          ? "attendance-end-error"
+                          ? `${idPrefix}-end-error`
                           : undefined
                       }
                       className="input min-w-0 flex-1"
@@ -898,7 +900,7 @@ export function AttendanceForm({
                       {t("tutor.attendance.now")}
                     </button>
                   </div>
-                  <FieldError id="attendance-end-error">
+                  <FieldError id={`${idPrefix}-end-error`}>
                     {attempted && endTimeMissing
                       ? validationText("requiredField")
                       : attempted && endTimeInvalidRange
@@ -911,12 +913,12 @@ export function AttendanceForm({
               {/* Where the session ran — shown only when an actual session occurred. */}
               {selectedPairing && (
                 <div className="space-y-1">
-                  <label className="label" htmlFor="attendance-room-used">
+                  <label className="label" htmlFor={`${idPrefix}-room-used`}>
                     {t("tutor.attendance.roomUsed")}
                   </label>
                   <div className="flex flex-wrap items-center gap-3">
                     <select
-                      id="attendance-room-used"
+                      id={`${idPrefix}-room-used`}
                       value={actualRoomId}
                       onChange={(e) => setActualRoomId(e.target.value)}
                       disabled={online}
@@ -972,8 +974,8 @@ export function AttendanceForm({
                   {RATING_FIELDS.map((name) => {
                     const ratingMissing =
                       attempted && missingRatingFields.has(name);
-                    const labelId = `attendance-rating-${name}-label`;
-                    const errorId = `attendance-rating-${name}-error`;
+                    const labelId = `${idPrefix}-rating-${name}-label`;
+                    const errorId = `${idPrefix}-rating-${name}-error`;
                     return (
                       <div
                         key={name}
@@ -1026,13 +1028,13 @@ export function AttendanceForm({
 
           {/* Comments (required) */}
           <div className="space-y-1 border-t border-slate-200 pt-5">
-            <label className="label" htmlFor="attendance-comments">
+            <label className="label" htmlFor={`${idPrefix}-comments`}>
               {t("tutor.attendance.comments")}{" "}
               <FieldRequirement state="required" />
             </label>
             <textarea
               {...register("comments")}
-              id="attendance-comments"
+              id={`${idPrefix}-comments`}
               rows={3}
               aria-invalid={
                 attempted && (commentsMissing || Boolean(errors.comments))
@@ -1041,12 +1043,12 @@ export function AttendanceForm({
               }
               aria-describedby={
                 attempted && (commentsMissing || Boolean(errors.comments))
-                  ? "attendance-comments-error"
+                  ? `${idPrefix}-comments-error`
                   : undefined
               }
               className="textarea"
             />
-            <FieldError id="attendance-comments-error">
+            <FieldError id={`${idPrefix}-comments-error`}>
               {attempted && (commentsMissing || Boolean(errors.comments))
                 ? validationText("enterComment")
                 : null}
@@ -1116,7 +1118,7 @@ export function AttendanceForm({
                             <div className="min-w-0 space-y-1 sm:min-w-52 sm:flex-1">
                               <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-2">
                                 <label
-                                  htmlFor={`attendance-card-${t2.tuteeId}-reason`}
+                                  htmlFor={`${idPrefix}-card-${t2.tuteeId}-reason`}
                                   className="label relative mb-0 shrink-0 text-xs text-slate-600 sm:whitespace-nowrap"
                                 >
                                   <span className="sr-only">{tuteeLabel} </span>
@@ -1126,14 +1128,14 @@ export function AttendanceForm({
                                   </span>
                                 </label>
                                 <input
-                                  id={`attendance-card-${t2.tuteeId}-reason`}
+                                  id={`${idPrefix}-card-${t2.tuteeId}-reason`}
                                   className="input min-w-0 flex-1"
                                   aria-invalid={
                                     cardReasonMissing ? true : undefined
                                   }
                                   aria-describedby={
                                     cardReasonMissing
-                                      ? `attendance-card-${t2.tuteeId}-error`
+                                      ? `${idPrefix}-card-${t2.tuteeId}-error`
                                       : undefined
                                   }
                                   value={cards[t2.tuteeId]?.reason ?? ""}
@@ -1143,7 +1145,7 @@ export function AttendanceForm({
                                 />
                               </div>
                               <FieldError
-                                id={`attendance-card-${t2.tuteeId}-error`}
+                                id={`${idPrefix}-card-${t2.tuteeId}-error`}
                               >
                                 {cardReasonMissing
                                   ? validationText("enterReason")
@@ -1198,7 +1200,11 @@ export function AttendanceForm({
               autoDismiss={!onReload}
               onDismiss={onReload ? undefined : () => submit.reset?.()}
             >
-              {localizeAccountError(submit.error.message, locale)}
+              {localizeAccountErrorOrFallback(
+                submit.error.message,
+                locale,
+                formatClientError(submit.error, (key) => t(key)),
+              )}
             </StatusToast>
           )
         )}

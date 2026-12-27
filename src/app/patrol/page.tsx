@@ -16,7 +16,8 @@ import { useActionReview } from "~/app/_components/ui/action-review";
 import { useSessionAccessDenied } from "~/app/_components/session-view-state";
 import { useUnsavedChangesGuard } from "~/app/_components/use-unsaved-changes-guard";
 import { useSafeLocale } from "~/app/_components/use-safe-locale";
-import { localizeAccountError } from "~/lib/account-error-message";
+import { localizeClientError } from "~/lib/account-error-message";
+import { formatClientError } from "~/lib/client-error-message";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { formatSchoolHours } from "~/lib/school-hours-format";
 
@@ -398,6 +399,7 @@ export default function PatrolPage() {
               : t("crew.patrol.optOut.pending")}
           </span>
           <button
+            type="button"
             className="btn-secondary btn-sm"
             disabled={membershipBusy || !!myStatus.error}
             onClick={() => {
@@ -484,7 +486,9 @@ export default function PatrolPage() {
                 })}
               </p>
               <span className="badge-slate tabular-nums">
-                {formatSchoolHours(p.hours)} h
+                {t("common.hoursCompact", {
+                  hours: formatSchoolHours(p.hours),
+                })}
               </span>
             </div>
             <div className="flex flex-wrap gap-1.5">
@@ -538,7 +542,8 @@ export default function PatrolPage() {
                   )}
                 </div>
                 <p className="mt-2 text-4xl leading-none font-bold tracking-tight [overflow-wrap:anywhere] text-slate-900 tabular-nums">
-                  {formatSchoolHours(config.data.myHours)} <span>h</span>
+                  {formatSchoolHours(config.data.myHours)}{" "}
+                  <span>{t("common.hourUnit")}</span>
                 </p>
                 <p className="mt-3 border-t border-slate-100 pt-2 text-sm leading-5 text-slate-600 tabular-nums">
                   {t("crew.patrol.patrolCount", {
@@ -591,6 +596,7 @@ export default function PatrolPage() {
               </span>
             ) : (
               <button
+                type="button"
                 className="btn-primary btn-sm"
                 disabled={reentry.isPending || !!myStatus.error}
                 onClick={() => {
@@ -744,7 +750,7 @@ export default function PatrolPage() {
                               {String(i + 1).padStart(2, "0")}
                             </span>
                             <div className="min-w-0">
-                              <span className="block truncate text-[15px] font-semibold text-slate-900">
+                              <span className="block break-words leading-snug text-[15px] font-semibold text-slate-900">
                                 {room.name}
                               </span>
                               {entry && (
@@ -872,6 +878,7 @@ export default function PatrolPage() {
                 <div className="space-y-2">
                   <button
                     ref={submitButtonRef}
+                    type="button"
                     className="btn-primary w-full"
                     disabled={
                       recorded === 0 || submit.isPending || !canEditPatrol
@@ -902,7 +909,11 @@ export default function PatrolPage() {
                       announcement="alert"
                       onDismiss={() => submit.reset?.()}
                     >
-                      {localizeAccountError(submit.error.message, locale)}
+                      {localizeClientError(
+                        submit.error,
+                        locale,
+                        formatClientError(submit.error, (key) => t(key)),
+                      )}
                     </StatusToast>
                   )}
                 </div>
@@ -951,7 +962,11 @@ export default function PatrolPage() {
           announcement="alert"
           onDismiss={() => optOut.reset?.()}
         >
-          {localizeAccountError(optOut.error.message, locale)}
+          {localizeClientError(
+            optOut.error,
+            locale,
+            formatClientError(optOut.error, (key) => t(key)),
+          )}
         </StatusToast>
       )}
       {recall.error && (
@@ -960,7 +975,11 @@ export default function PatrolPage() {
           announcement="alert"
           onDismiss={() => recall.reset?.()}
         >
-          {localizeAccountError(recall.error.message, locale)}
+          {localizeClientError(
+            recall.error,
+            locale,
+            formatClientError(recall.error, (key) => t(key)),
+          )}
         </StatusToast>
       )}
       {reentry.error && (

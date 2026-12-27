@@ -9,8 +9,11 @@ import { programTimeZoneInputLabel } from "~/lib/program-time-zone-label";
 import { queuedApprovalId } from "~/lib/approval-outcome";
 import type { RecruitmentAudience } from "~/lib/recruitment";
 import { sameNextRecruitmentTarget, type NextRecruitmentPreparationEvidence } from "~/lib/next-recruitment";
+import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
+import { errorRecoveryKey } from "~/lib/client-error-message";
 import { InlineNotice, StatePanel } from "./ui/patterns";
 import { StatusToast } from "./ui/top-toast";
+import { useSafeLocale } from "./use-safe-locale";
 import { useSessionAccessDenied } from "./session-view-state";
 import { useProgramWriteAdmission } from "./program-write-admission";
 import { NextRecruitmentReview } from "./next-recruitment-review";
@@ -24,8 +27,26 @@ function editorIdentity(data: NextRecruitmentSettingsData, audience: Recruitment
 
 export function NextRecruitmentError({ message }: { message: string }) {
   const t = useTranslations("nextRecruitment");
+  const errorRecovery = useTranslations("errorRecovery");
+  const locale = useSafeLocale();
   const key = message.startsWith("NEXT_RECRUITMENT_") ? message : null;
-  return <>{key && t.has(`errors.${key}`) ? t(`errors.${key}`) : message}</>;
+  if (key && t.has(`errors.${key}`)) {
+    return <>{t(`errors.${key}`)}</>;
+  }
+  if (
+    message === t("invalidTime") ||
+    message === t("savedChanged") ||
+    message === t("savedReadFailed") ||
+    message === t("loadFailed") ||
+    message === t("saveFailed")
+  ) {
+    return <>{message}</>;
+  }
+  const fallback =
+    errorRecoveryKey({ message }) === "errorRecovery.network"
+      ? errorRecovery("network")
+      : errorRecovery("generic");
+  return <>{localizeAccountErrorOrFallback(message, locale, fallback)}</>;
 }
 
 /** The page grants entry; the query independently supplies live editing authority. */
@@ -39,7 +60,7 @@ export function NextRecruitmentSettings({
   const denied = useSessionAccessDenied(query);
   if (denied) return <StatePanel kind="denied" title={t("readOnly")} />;
   if (!query.data)
-    return <StatePanel kind={query.error ? "error" : "loading"} title={t(query.error ? "loadFailed" : "loading")} action={query.error && <button className="btn-secondary" disabled={query.isFetching} onClick={() => void query.refetch()}>{t("retry")}</button>} />;
+    return <StatePanel kind={query.error ? "error" : "loading"} title={t(query.error ? "loadFailed" : "loading")} action={query.error && <button type="button" className="btn-secondary" disabled={query.isFetching} onClick={() => void query.refetch()}>{t("retry")}</button>} />;
   return (
     <section className={embedded ? "space-y-3" : "space-y-4"} aria-label={t("title")}>
       <div>
@@ -54,7 +75,7 @@ export function NextRecruitmentSettings({
           {t(embedded ? "embeddedHelp" : "help")}
         </p>
       </div>
-      {query.error && <InlineNotice tone="error" announcement="alert" action={<button className="btn-secondary" disabled={query.isFetching} onClick={() => void query.refetch()}>{t("retry")}</button>}>{t("loadFailed")}</InlineNotice>}
+      {query.error && <InlineNotice tone="error" announcement="alert" action={<button type="button" className="btn-secondary" disabled={query.isFetching} onClick={() => void query.refetch()}>{t("retry")}</button>}>{t("loadFailed")}</InlineNotice>}
       <div className={embedded ? "grid items-start gap-3 lg:grid-cols-2" : "grid items-start gap-4 lg:grid-cols-2"}>
         {(["tutor", "tutee"] as const).map((audience) => <NextRecruitmentEditor key={audience} audience={audience} data={query.data} readFailed={!!query.error} embedded={embedded} />)}
       </div>

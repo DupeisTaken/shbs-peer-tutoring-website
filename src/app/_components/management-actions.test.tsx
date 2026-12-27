@@ -400,9 +400,7 @@ it.each([false, true])(
       screen.getByRole("button", { name: en.approvals.reviewerNoticesRefresh }),
     );
     await screen.findByText(
-      en.approvals.reviewerNoticesResult
-        .replace("{created}", "1")
-        .replace("{pending}", "2"),
+      "Sent 1 missing reviewer notification across 2 pending requests.",
     );
     expect(mocks.reconcileNotices).toHaveBeenCalledExactlyOnceWith();
     expect(mocks.decide).not.toHaveBeenCalled();

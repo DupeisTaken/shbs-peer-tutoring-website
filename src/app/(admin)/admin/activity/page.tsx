@@ -573,7 +573,9 @@ export default function ActivityPage() {
                   <ParticipantName name={a.name} />
                 </span>
                 {a.gradeLevel != null && (
-                  <span className="badge-slate">G{a.gradeLevel}</span>
+                  <span className="badge-slate">
+                    {t("admin.requests.grade", { grade: a.gradeLevel })}
+                  </span>
                 )}
               </Row>
             ))}
@@ -648,7 +650,9 @@ export default function ActivityPage() {
               <span className="font-medium text-slate-800">
                 <ParticipantName name={c.tutee.englishName} />
               </span>
-              <span className="muted truncate text-xs">{c.reason ?? "—"}</span>
+              <span className="muted text-xs [overflow-wrap:anywhere]">
+                {c.reason ?? "—"}
+              </span>
             </Row>
           ))}
         </Panel>

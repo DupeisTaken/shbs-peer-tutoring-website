@@ -2,6 +2,7 @@
 import { useContext, useId, useLayoutEffect, useRef, useState } from "react";
 import { QueryClientContext } from "@tanstack/react-query";
 import { useLocale, useTranslations } from "next-intl";
+import { localeDirection } from "~/i18n/config";
 import { api } from "~/trpc/react";
 import { getQueryKey } from "@trpc/react-query";
 import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
@@ -742,7 +743,12 @@ export function TranslationComposer({
             required
           >
             {(languages.data ?? []).map((language) => (
-              <option key={language.code} value={language.code}>
+              <option
+                key={language.code}
+                value={language.code}
+                lang={language.code}
+                translate="no"
+              >
                 {language.label}
               </option>
             ))}
@@ -841,6 +847,8 @@ export function TranslationComposer({
             <span className="label">{t("title")}</span>
             <input
               className="input w-full"
+              lang={locale}
+              dir={localeDirection(locale)}
               value={title}
               aria-label={t("title")}
               aria-invalid={attempted && titleInvalid ? true : undefined}
@@ -884,6 +892,7 @@ export function TranslationComposer({
         {titleRequired && previewMarkdown ? (
           <div
             lang={locale}
+            dir={localeDirection(locale)}
             className="min-h-40 rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 text-sm text-slate-800"
           >
             {body.trim() ? (
@@ -896,6 +905,8 @@ export function TranslationComposer({
           <textarea
             id={`${fieldIds}-body`}
             className="input min-h-40 w-full"
+            lang={locale}
+            dir={localeDirection(locale)}
             value={body}
             aria-label={t("translation")}
             disabled={pending || controller.blocked}

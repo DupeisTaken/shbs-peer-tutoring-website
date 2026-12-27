@@ -77,7 +77,7 @@ describe("announcement recipient interaction", () => {
     fireEvent.change(screen.getByLabelText("Choose recipients"), {
       target: { value: "filtered" },
     });
-    fireEvent.click(screen.getByLabelText("G12"));
+    fireEvent.click(screen.getByLabelText("Grade 12"));
     expect(screen.getByRole("status").textContent).toBe("1 recipient");
     fireEvent.change(screen.getByLabelText("Recipient selection for Bo"), {
       target: { value: "include" },

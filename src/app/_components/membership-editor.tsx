@@ -11,7 +11,11 @@ import {
 } from "./use-review-delay";
 import { useSafeLocale } from "./use-safe-locale";
 import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
-import { localizeAccountError } from "~/lib/account-error-message";
+import {
+  localizeAccountErrorOrFallback,
+  localizeClientError,
+} from "~/lib/account-error-message";
+import { formatClientError } from "~/lib/client-error-message";
 import { settleRefreshes } from "~/lib/settle-refreshes";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
 
@@ -61,7 +65,10 @@ export function MembershipEditor({
   const accountProfile = useTranslations("accountProfile");
   const academics = useTranslations("academics");
   const common = useTranslations("uiPatterns");
+  const errorRecovery = useTranslations("errorRecovery");
   const locale = useSafeLocale();
+  const recoveryText = (key: string) =>
+    errorRecovery(key.replace(/^errorRecovery\./, ""));
   const [baseline, setBaseline] = useState<{
     version: number | undefined;
     value: AccountMembership;
@@ -529,7 +536,11 @@ export function MembershipEditor({
                 }
           }
         >
-          {localizeAccountError(error.message, locale)}
+          {localizeClientError(
+            error,
+            locale,
+            formatClientError(error, recoveryText),
+          )}
         </StatusToast>
       )}
       {reloadError && !refreshFailed && (
@@ -538,7 +549,13 @@ export function MembershipEditor({
           announcement="alert"
           onDismiss={() => setReloadError(null)}
         >
-          {localizeAccountError(reloadError, locale)}
+          {reloadError === common("loadFailed")
+            ? reloadError
+            : localizeAccountErrorOrFallback(
+                reloadError,
+                locale,
+                formatClientError({ message: reloadError }, recoveryText),
+              )}
         </StatusToast>
       )}
     </section>

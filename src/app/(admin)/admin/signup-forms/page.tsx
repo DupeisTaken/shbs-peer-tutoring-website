@@ -107,6 +107,7 @@ export default function SignupFormsPage() {
             {query.error ? localizeError(query.error) : t("loadFailed")}
           </p>
           <button
+            type="button"
             className="btn-secondary min-h-11 lg:min-h-10"
             onClick={() => void query.refetch()}
           >

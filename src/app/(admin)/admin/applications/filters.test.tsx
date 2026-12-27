@@ -24,6 +24,7 @@ vi.mock("next/link", () => ({
     href,
     onNavigate,
     scroll: _scroll,
+    children,
     ...props
   }: ComponentProps<typeof Link>) => (
     <a
@@ -41,7 +42,9 @@ vi.mock("next/link", () => ({
         )
           onNavigate?.({ preventDefault: () => event.preventDefault() });
       }}
-    />
+    >
+      {children}
+    </a>
   ),
 }));
 vi.mock("~/app/_components/confirm-dialog", () => ({

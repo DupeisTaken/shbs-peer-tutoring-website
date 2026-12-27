@@ -27,7 +27,7 @@ export default async function HandbookPage() {
           href="/dashboard"
           className="link inline-flex min-h-11 items-center text-sm lg:min-h-8"
         >
-          ← {t("tutor.settings.backToDashboard")}
+          <span aria-hidden="true">←</span> {t("tutor.settings.backToDashboard")}
         </Link>
         <h1 className="page-title">
           {policy?.title ?? t("tutor.nav.handbook")}

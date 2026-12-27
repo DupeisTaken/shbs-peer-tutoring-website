@@ -165,11 +165,13 @@ it.each(["en", "zh"] as const)(
       screen.getByRole<HTMLSelectElement>("combobox", { name: t.timetable })
         .value,
     ).toBe("1");
-    expect(
-      screen
-        .getByRole("combobox", { name: t.timetable })
-        .getAttribute("aria-describedby"),
-    ).toBe("school-calendar-weekday-help");
+    const timetableHelpId = screen
+      .getByRole("combobox", { name: t.timetable })
+      .getAttribute("aria-describedby");
+    expect(timetableHelpId).toBeTruthy();
+    expect(document.getElementById(timetableHelpId!)?.textContent).toBe(
+      t.timetableHelp,
+    );
     expect(screen.queryByRole("combobox", { name: t.schoolStatus })).toBeNull();
   },
 );

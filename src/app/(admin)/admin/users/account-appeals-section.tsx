@@ -287,6 +287,7 @@ export function AccountAppealsSection({
                   )}
                 </div>
                 <button
+                  type="button"
                   className="table-action-link self-start sm:ms-auto sm:self-center"
                   disabled={
                     appealReadBlocked ||

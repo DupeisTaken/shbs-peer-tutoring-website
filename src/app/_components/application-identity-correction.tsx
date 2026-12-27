@@ -8,6 +8,10 @@ import { nameDraft, personNameEdit, unsplitLegacyName } from "~/lib/person-name"
 import { queuedApprovalId } from "~/lib/approval-outcome";
 import { settleRefreshes } from "~/lib/settle-refreshes";
 import {
+  localizeClientError,
+  type LocalizableClientError,
+} from "~/lib/account-error-message";
+import {
   ConfiguredPersonNameFields,
   hasPersonNameErrors,
   useNameFieldPresentation,
@@ -15,6 +19,7 @@ import {
 import { ProfileDialog } from "./profile-dialog";
 import { ProfilePolicyError } from "./profile-policy-error";
 import { useProfileReloadFocus } from "./use-profile-reload-focus";
+import { useSafeLocale } from "./use-safe-locale";
 import { useSessionAccessDenied } from "./session-view-state";
 import { Button } from "./ui/button";
 import { FieldError, focusFirstInvalid } from "./ui/form-validation";
@@ -138,6 +143,7 @@ function IdentityCorrectionEditor({
   initial, open, onClose, readFailed, readPending, onActive, ...props
 }: Props & { initial: IdentitySnapshot; open: boolean; onClose: () => void; readFailed: boolean; readPending: boolean }) {
   const t = useTranslations("applicationIdentity");
+  const locale = useSafeLocale();
   const utils = api.useUtils();
   const [snapshot, setSnapshot] = useState(initial);
   const [names, setNames] = useState(() => nameDraft(initial.current));
@@ -213,7 +219,13 @@ function IdentityCorrectionEditor({
       if (outcome !== "queued") committed.current = false;
       succeeded = true;
     } catch (failure) {
-      setRefreshError(failure instanceof Error ? failure.message : t("loadFailed"));
+      setRefreshError(
+        localizeClientError(
+          failure as LocalizableClientError,
+          locale,
+          t("loadFailed"),
+        ),
+      );
     } finally {
       inFlight.current = false;
       setReloading(false);
@@ -281,7 +293,7 @@ function IdentityCorrectionEditor({
           {feedback}
           {!props.canCorrect && <InlineNotice tone="warning">{t("authorityChanged")}</InlineNotice>}
           {!initial.eligible && <InlineNotice tone="warning">{t(`ineligible.${initial.ineligibleReason ?? "APPLICATION_IDENTITY_NOT_OPEN"}`)}</InlineNotice>}
-          {readFailed && <InlineNotice tone="error">{t("readFailedRetained")}</InlineNotice>}
+          {readFailed && <InlineNotice tone="error" announcement="alert">{t("readFailedRetained")}</InlineNotice>}
           <fieldset disabled={writing || reloading || needsRefresh || accepted === "queued" || !props.canCorrect || !initial.eligible || readFailed || readPending} className="min-w-0 space-y-4">
             <RecordedNames value={snapshot.original} title={t("original")} />
             <ConfiguredPersonNameFields accountType="TUTOR" management preserveLegacyRequiredFields value={names} originalValue={originalNames} legacyName={legacyName} showValidation={validationAttempted} onChange={(next) => { setNames(next); setAccepted(null); }} onPolicyAvailabilityChange={nameFields.observe} />

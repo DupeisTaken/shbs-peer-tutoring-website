@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import Link from "next/link";
 
 import { DisclosureIcon } from "~/app/_components/icons";
@@ -30,6 +30,7 @@ export function LandingSections({
 }: {
   sections: LandingSectionItem[];
 }) {
+  const panelPrefix = useId();
   const [open, setOpen] = useState<Set<string>>(
     () => new Set(sections.filter((s) => s.openByDefault).map((s) => s.id)),
   );
@@ -70,12 +71,14 @@ export function LandingSections({
           );
         }
         const isOpen = open.has(s.id);
+        const panelId = `${panelPrefix}-${s.id}`;
         return (
           <li key={s.id}>
             <button
               type="button"
               onClick={() => toggle(s.id)}
               aria-expanded={isOpen}
+              aria-controls={isOpen ? panelId : undefined}
               className="flex w-full items-center gap-3 py-4 text-left"
             >
               <DisclosureIcon open={isOpen} />
@@ -89,6 +92,7 @@ export function LandingSections({
             </button>
             {isOpen && (
               <div
+                id={panelId}
                 lang={s.lang}
                 className="pb-5 pl-7 text-sm leading-relaxed text-slate-600"
               >

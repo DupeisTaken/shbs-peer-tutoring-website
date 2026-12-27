@@ -5,6 +5,7 @@ import GlobalError from "./global-error";
 
 afterEach(() => {
   cleanup();
+  document.cookie = "NEXT_LOCALE=; max-age=0; path=/";
   vi.restoreAllMocks();
 });
 
@@ -63,5 +64,26 @@ describe("GlobalError", () => {
 
     expect(consoleError).not.toHaveBeenCalled();
     expect(screen.queryByText("secret")).toBeNull();
+  });
+
+  it("localizes copy and html lang/dir from NEXT_LOCALE cookie", () => {
+    document.cookie = "NEXT_LOCALE=zh; path=/";
+    const reset = vi.fn();
+
+    render(
+      <GlobalError error={new Error("boom")} reset={reset} />,
+      { container: document.documentElement },
+    );
+
+    expect(document.documentElement.getAttribute("lang")).toBe("zh");
+    expect(document.documentElement.getAttribute("dir")).toBe("ltr");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(
+      "页面加载出错",
+    );
+    expect(screen.getByRole("link", { name: "首页" }).getAttribute("href")).toBe(
+      "/",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "重试" }));
+    expect(reset).toHaveBeenCalledTimes(1);
   });
 });

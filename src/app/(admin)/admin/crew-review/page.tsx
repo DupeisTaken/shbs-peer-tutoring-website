@@ -310,7 +310,9 @@ export default function CrewReviewPage() {
                       {nameFor(a.name)}
                     </span>
                     {a.gradeLevel != null && (
-                      <span className="badge-slate">G{a.gradeLevel}</span>
+                      <span className="badge-slate">
+                        {t("admin.requests.grade", { grade: a.gradeLevel })}
+                      </span>
                     )}
                     {a.preferredContact && a.preferredContact !== a.email && (
                       <span className="muted max-w-64 text-xs [overflow-wrap:anywhere]">
@@ -346,6 +348,7 @@ export default function CrewReviewPage() {
                     !readOnly && (
                       <span className="flex flex-wrap gap-2 sm:ms-auto">
                         <button
+                          type="button"
                           className="btn-primary btn-sm"
                           disabled={
                             busy ||
@@ -392,6 +395,7 @@ export default function CrewReviewPage() {
                           {t("admin.crew.accept")}
                         </button>
                         <button
+                          type="button"
                           className="btn-danger btn-sm"
                           disabled={
                             busy ||
@@ -552,6 +556,7 @@ export default function CrewReviewPage() {
                     {!readOnly && (
                       <span className="flex gap-2">
                         <button
+                          type="button"
                           className="btn-primary btn-sm"
                           disabled={
                             busy ||
@@ -603,6 +608,7 @@ export default function CrewReviewPage() {
                           {t("admin.crew.approve")}
                         </button>
                         <button
+                          type="button"
                           className="btn-danger btn-sm"
                           disabled={
                             busy ||

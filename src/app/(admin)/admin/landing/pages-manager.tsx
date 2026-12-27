@@ -208,7 +208,9 @@ export function PagesManager({
               rel="noopener noreferrer"
               className="link inline-flex min-h-11 items-center text-xs lg:min-h-8"
             >
-              {t("admin.landing.pages.about.viewLive")} ↗
+              {t("admin.landing.pages.about.viewLive")}{" "}
+              <span aria-hidden="true">↗</span>
+              <span className="sr-only"> ({t("common.opensInNewTab")})</span>
             </a>
             {customAboutPage && !customAboutActive && (
               <a
@@ -217,7 +219,9 @@ export function PagesManager({
                 rel="noopener noreferrer"
                 className="link inline-flex min-h-11 items-center text-xs lg:min-h-8"
               >
-                {t("admin.landing.pages.about.previewCustom")} ↗
+                {t("admin.landing.pages.about.previewCustom")}{" "}
+                <span aria-hidden="true">↗</span>
+                <span className="sr-only"> ({t("common.opensInNewTab")})</span>
               </a>
             )}
           </div>
@@ -328,7 +332,9 @@ export function PagesManager({
         />
       )}
       {pages.isLoading && (
-        <p className="muted text-sm">{t("admin.landing.loading")}</p>
+        <p role="status" className="muted text-sm">
+          {t("admin.landing.loading")}
+        </p>
       )}
       {!pages.isLoading && pages.error && (
         <StatePanel

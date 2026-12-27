@@ -29,6 +29,7 @@ export function SchoolHoursReport({ id }: { id: string }) {
 
 function SchoolReportReader({ id }: { id: string }) {
   const t = useTranslations("schoolHours");
+  const commonT = useTranslations("common");
   const format = useFormatter();
   const utils = api.useUtils();
   const client = useQueryClient();
@@ -154,9 +155,10 @@ function SchoolReportReader({ id }: { id: string }) {
         className="link inline-flex min-h-11 items-center"
         href={result.url}
         target="_blank"
-        rel="noreferrer"
+        rel="noopener noreferrer"
       >
         {t("viewMonthReport")}
+        <span className="sr-only"> ({commonT("opensInNewTab")})</span>
       </a>
     ) : null;
   return (
@@ -246,7 +248,9 @@ function SchoolReportReader({ id }: { id: string }) {
               {t("downloadCsv")}
             </Button>
             {downloadError && (
-              <InlineNotice tone="error">{t("csvFailed")}</InlineNotice>
+              <InlineNotice tone="error" announcement="alert">
+                {t("csvFailed")}
+              </InlineNotice>
             )}
           </section>
           <section
@@ -264,9 +268,10 @@ function SchoolReportReader({ id }: { id: string }) {
                   className="btn-secondary control-compact"
                   href={data.linkUrl}
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                 >
                   {t("viewMonthReport")}
+                  <span className="sr-only"> ({commonT("opensInNewTab")})</span>
                 </a>
                 <Button
                   size="compact"
@@ -298,6 +303,7 @@ function SchoolReportReader({ id }: { id: string }) {
             {settings.error && (
               <InlineNotice
                 tone="error"
+                announcement="alert"
                 action={
                   <Button
                     size="compact"

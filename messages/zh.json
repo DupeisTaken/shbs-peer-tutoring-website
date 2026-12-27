@@ -639,7 +639,10 @@
     "expandAll": "全部展开",
     "loading": "正在加载…",
     "retry": "重试",
-    "skipToContent": "跳到主要内容"
+    "skipToContent": "跳到主要内容",
+    "hoursCompact": "{hours} 小时",
+    "hourUnit": "小时",
+    "opensInNewTab": "在新标签页打开"
   },
   "auth": {
     "signinTitle": "登录",
@@ -1197,7 +1200,8 @@
           "status": "状态",
           "sh": "时数"
         },
-        "empty": "暂无提交。"
+        "empty": "暂无提交。",
+        "shDetail": "服务时数：{hours}"
       },
       "hours": {
         "unit": "服务时数",
@@ -1589,7 +1593,7 @@
       "saveAttendance": "保存出勤",
       "saved": "已保存。",
       "timeLabel": "时间",
-      "exempt": "豁免 (X)",
+      "exempt": "豁免（X）",
       "selfExcused": "自助请假（{count}）",
       "status": {
         "present": "出席",
@@ -2338,7 +2342,11 @@
       },
       "hoursCaption": "合计 = 获得 + 额外 − 扣减。",
       "attendanceCaption": "出席 / 请假 / 缺席 = 各课次的学习伙伴出勤。",
-      "crewCaption": "巡查与考勤标记"
+      "crewCaption": "巡查与考勤标记",
+      "q1": "第一季度",
+      "q2": "第二季度",
+      "q3": "第三季度",
+      "q4": "第四季度"
     },
     "crew": {
       "title": "巡查队名册",
@@ -2648,7 +2656,14 @@
           "addBlock": "向此栏添加…",
           "addBlockLabel": "添加到此栏"
         },
-        "addBlockLabel": "添加区块"
+        "addBlockLabel": "添加区块",
+        "presetDefaults": {
+          "ctaHeading": "## 准备好开始了吗？",
+          "ctaButton": "申请辅导伙伴",
+          "cardOne": "**卡片一**\n\n简短介绍。",
+          "cardTwo": "**卡片二**\n\n简短介绍。",
+          "cardThree": "**卡片三**\n\n简短介绍。"
+        }
       },
       "pages": {
         "new": {
@@ -2781,7 +2796,7 @@
       "confirmSchedule": "将{subject}设为“{slot}”？选择时段会更新配对的日期和时间。解除时段关联会保留已确认的时间。",
       "confirmActivate": "确认本期可以参与辅导？你的账号将立即设为参与中。",
       "confirmOptOut": "本期不参与辅导？辅导操作将不可用。重新参与需要提交申请并经管理人员批准。",
-      "confirmDecision": "确认提交对 {name} 的「{outcome}」决定吗？如需管理员复核，将在批准后生效。",
+      "confirmDecision": "确认提交对 {name} 的“{outcome}”决定吗？如需管理员复核，将在批准后生效。",
       "completedInterview": "已完成面试 · {name}（{count}）",
       "savedRefreshError": "出勤已保存，但未能刷新时数。请勿重复提交此记录。",
       "verificationDeadline": "验证截止时间：{date}",
@@ -2856,8 +2871,8 @@
       "ratings": "自我评价",
       "rating": {
         "ratingPreparedness": "我对本次辅导的准备有多充分？",
-        "ratingParticipation": "学生在辅导过程中的投入程度如何？",
-        "ratingUnderstanding": "学生对本节课重点内容的理解程度如何？",
+        "ratingParticipation": "学习伙伴在辅导过程中的投入程度如何？",
+        "ratingUnderstanding": "学习伙伴对本次辅导重点内容的理解程度如何？",
         "ratingBehavior": "我对课堂环境的管理效果如何？",
         "ratingProgress": "我的讲解和指导有多清晰？"
       },
@@ -3018,7 +3033,7 @@
       "reentryHelp": "想重新加入项目？提交重新加入申请，管理员将进行审核。",
       "reentryBtn": "申请重新加入",
       "recall": "撤回申请",
-      "statusNote": "你的辅导伙伴状态为「{status}」，仅供查看——如需变更请联系管理员。",
+      "statusNote": "你的辅导伙伴状态为“{status}”，仅供查看——如需变更请联系管理员。",
       "profileSyncFailed": "已保存，但重新加载失败，请点击重试。",
       "pwTooLong": "请勿超过 {max} 个字符。",
       "backToDashboard": "返回主页"
@@ -3039,7 +3054,7 @@
       },
       "inactive": {
         "title": "仅限查看",
-        "body": "你的辅导伙伴账号状态为「{status}」。你可以查看历史记录，但无法提交考勤或接受新的学习伙伴配对。",
+        "body": "你的辅导伙伴账号状态为“{status}”。你可以查看历史记录，但无法提交考勤或接受新的学习伙伴配对。",
         "reentryHint": "想回来吗？请在账号设置中申请重新加入。"
       },
       "crew": {
@@ -3561,7 +3576,7 @@
     "room": "教室",
     "none": "无",
     "ratingPreparedness": "准备情况",
-    "ratingParticipation": "学生投入度",
+    "ratingParticipation": "学习伙伴投入度",
     "ratingUnderstanding": "理解程度",
     "ratingBehavior": "课堂管理",
     "ratingProgress": "讲解清晰度",
@@ -3868,7 +3883,7 @@
     "qrAlt": "学习伙伴登录页面二维码",
     "saveQr": "保存二维码",
     "unverified": "等待邮箱验证",
-    "awaitingHelp": "可按原始提交顺序分配辅导伙伴。首次分配后须在七天内完成邮箱验证。",
+    "awaitingHelp": "可按原始提交顺序为该学习伙伴分配辅导伙伴。首次分配后须在七天内完成邮箱验证。",
     "portalTitle": "我的辅导",
     "pending": "等待安排辅导伙伴",
     "noRequest": "暂无已确认的申请，请查收报名邮件并确认问卷。",
@@ -3980,7 +3995,7 @@
     "recallConsequences": "此操作会立即且永久撤回尚未分配辅导伙伴的申请。申请将移至“已关闭”并标记“已撤回”，管理员会收到通知。此申请无法重新启用；再次申请将获得新的提交时间和优先顺序。",
     "reason": "原因",
     "boardTitle": "学习伙伴申请工作流程",
-    "boardHelp": "所有申请按提交时间排序。「待匹配」包含部分已配对的申请；「待审核」包含待处理决定与申诉。",
+    "boardHelp": "所有申请按提交时间排序。“待匹配”包含部分已配对的申请；“待审核”包含待处理决定与申诉。",
     "matching": "待匹配",
     "assigned": "已分配",
     "reviews": "待审核",
@@ -4041,23 +4056,23 @@
     "dropSubjectAction": "退出此科目…",
     "dropSubjectAria": "申请退出 {subject}",
     "subjectDropTitle": "退出 {subject} 辅导",
-    "subjectDropConsequences": "仅会退出 {subject}，你的其他科目将继续有效。管理审批前 {subject} 辅导照常进行。审批通过后，{subject} 将在你的报名选择中锁定 {days} 天，期间无法修改或替换。{days} 天后你可以自行重新开启或修改此科目，并会将匹配优先级重置为届时时间。",
+    "subjectDropConsequences": "{days, plural, =0 {仅会退出 {subject}，你的其他科目将继续有效。管理审批前 {subject} 辅导照常进行。审批通过后，你可以立即自行重新开启或修改此科目，并会将匹配优先级重置为届时时间。} other {仅会退出 {subject}，你的其他科目将继续有效。管理审批前 {subject} 辅导照常进行。审批通过后，{subject} 将在你的报名选择中锁定 # 天，期间无法修改或替换。# 天后你可以自行重新开启或修改此科目，并会将匹配优先级重置为届时时间。}}",
     "subjectDropPending": "单科退出申请待审核",
     "subjectDropSubmitted": "你退出 {subject} 的申请已提交审核。",
     "droppedSubjectsHeading": "已退出科目",
     "subjectDroppedBadge": "已退出",
-    "subjectDropLockedUntil": "锁定至 {date}。冷却期结束后可重新开启或修改科目（将重置匹配优先级）。",
-    "subjectDropLockedGeneric": "冷却期内已锁定，冷却期结束后可重新开启或修改科目。",
-    "subjectDropReopenReady": "冷却期已结束。你可以重新开启此科目或在“修改报名信息”中更换科目（将重置排队优先级）。",
-    "subjectDropCooldownEnded": "冷却期已结束。学习伙伴现在可以重新开启或更换此科目。",
-    "subjectDropReopenBlockedByAbort": "冷却期已结束。你的退出申请正在审核中，暂无法重新开启或更换此科目。",
+    "subjectDropLockedUntil": "锁定至 {date}。冷静期结束后可重新开启或修改科目（将重置匹配优先级）。",
+    "subjectDropLockedGeneric": "冷静期内已锁定，冷静期结束后可重新开启或修改科目。",
+    "subjectDropReopenReady": "冷静期已结束。你可以重新开启此科目，或在“编辑报名回答”中更换科目（将重置匹配优先级）。",
+    "subjectDropCooldownEnded": "冷静期已结束。学习伙伴现在可以重新开启或更换此科目。",
+    "subjectDropReopenBlockedByAbort": "冷静期已结束。你的退出申请正在审核中，暂无法重新开启或更换此科目。",
     "reopenSubjectAction": "重新开启科目…",
     "reopenSubjectAria": "重新开启 {subject} 匹配",
     "reopenSubjectTitle": "重新开启 {subject} 辅导",
     "reopenSubjectConsequences": "重新开启 {subject} 会将其放回本期匹配队列。你的匹配优先级将重置为当前时间（不再保留原始报名优先级），你的其他有效分配保持不变。",
     "reopenSubjectSubmitted": "已重新开启 {subject} 匹配，你的排队优先级已重置为当前时间。",
     "subjectActionSavedRefresh": "已保存，但页面未能刷新。请尝试刷新。",
-    "approveSubjectDropConsequences": "通过后将仅解除此科目的分配，学习伙伴的其他科目保持有效。该退出科目将在报名选择中锁定 {days} 天；冷却期后重新开启或修改科目会将匹配优先级重置为届时时间。",
+    "approveSubjectDropConsequences": "{days, plural, =0 {通过后将仅解除此科目的分配，学习伙伴的其他科目保持有效。之后重新开启或修改科目会将匹配优先级重置为届时时间。} other {通过后将仅解除此科目的分配，学习伙伴的其他科目保持有效。该退出科目将在报名选择中锁定 # 天；冷静期后重新开启或修改科目会将匹配优先级重置为届时时间。}}",
     "priorityResetBadge": "优先级已重置",
     "priorityReset": "当前匹配优先级（重新开启）：{time}",
     "changeSubjectAction": "修改科目…"
@@ -4179,7 +4194,7 @@
         "subjectId": "科目",
         "subjectIds": "科目",
         "subject": "科目",
-        "groupId": "课程组",
+        "groupId": "科目组",
         "levelId": "科目等级",
         "pairingId": "辅导分配",
         "meetingId": "会议",
@@ -4275,7 +4290,7 @@
         "effective": "提交时生效值",
         "pending": "提交时待生效值",
         "recruitmentAudience": "招募对象",
-        "periodName": "项目学期",
+        "periodName": "项目周期",
         "participant": "参与者",
         "textDestination": "文字发布位置",
         "pendingOverride": "待生效设置",
@@ -4301,7 +4316,7 @@
         "prefix": "等级前缀",
         "qualified": "科目资格获批",
         "ratingBehavior": "课堂管理评分",
-        "ratingParticipation": "学生投入度评分",
+        "ratingParticipation": "学习伙伴投入度评分",
         "ratingPreparedness": "准备情况评分",
         "ratingProgress": "讲解清晰度评分",
         "ratingUnderstanding": "理解程度评分",
@@ -4458,7 +4473,7 @@
         "home_setSectionTranslation": "更改栏目翻译",
         "home_setPageTitle": "更改页面标题翻译",
         "localization_setString": "更改界面翻译",
-        "admin_saveCourseGroup": "保存课程组及其等级",
+        "admin_saveCourseGroup": "保存科目组及其等级",
         "admin_reorderCatalogue": "调整课程目录顺序",
         "admin_createSubjectLevel": "添加科目等级",
         "admin_updateSubjectLevel": "编辑科目等级",
@@ -4484,7 +4499,7 @@
         "admin_deleteSubject": "归档科目开设项",
         "admin_batchUpdateSubjects": "批量更新科目",
         "admin_importSubjects": "导入科目",
-        "admin_importCourseGroups": "导入课程组及等级",
+        "admin_importCourseGroups": "导入科目组及等级",
         "admin_createTimeSlot": "添加辅导时段",
         "admin_updateTimeSlot": "编辑辅导时段",
         "admin_deleteTimeSlot": "删除辅导时段",
@@ -4723,7 +4738,7 @@
         "StudentContinuationReceipt": "续课提交回执",
         "SessionPlanContinuationMember": "续课课次报名",
         "SessionPlan": "单次课程计划",
-        "SessionPlanAssignment": "课程配对快照",
+        "SessionPlanAssignment": "已记录辅导配对",
         "SessionPlanCohort": "单次辅导安排",
         "SessionPlanParticipant": "学习伙伴单次课程约定",
         "SessionPlanningSuggestion": "课程时间建议",
@@ -4749,7 +4764,7 @@
         "TutorStatusRequest": "辅导伙伴身份变更申请",
         "RegistrationCode": "注册邀请",
         "AccountInvitation": "账号邀请",
-        "CourseGroup": "课程组",
+        "CourseGroup": "科目组",
         "Subject": "学科",
         "TutorSubjectWillingness": "辅导伙伴学科辅导意愿",
         "Tutee": "学习伙伴",
@@ -4875,11 +4890,11 @@
         "publicSignupEmailConfirmedAt": "公开报名邮箱确认时间",
         "signupOpeningStateSince": "报名状态生效时间",
         "signupFirstOpenedAt": "首次开放报名时间",
-        "continuationSourceTermId": "续课来源学期",
+        "continuationSourceTermId": "延续来源周期",
         "continuationQuarterTransition": "符合条件的季度转换",
         "sourcePairingId": "原配对",
         "sourceTuteeId": "原学习伙伴档案",
-        "targetTermId": "目标学期",
+        "targetTermId": "目标周期",
         "targetPairingId": "续课配对",
         "assignedAt": "分配时间",
         "joinedAt": "加入时间",
@@ -4969,7 +4984,7 @@
         "confirmedAt": "确认时间",
         "consumedAt": "消耗时间",
         "count": "数量",
-        "courseGroupId": "课程组",
+        "courseGroupId": "科目组",
         "createdAt": "创建时间",
         "createdById": "创建人",
         "creditAwardedAt": "服务时数计入时间",
@@ -5065,7 +5080,7 @@
         "pending": "提交时待生效值",
         "pendingEnabled": "待生效的功能状态",
         "pendingOverride": "待生效设置",
-        "periodName": "项目学期",
+        "periodName": "项目周期",
         "pinned": "置顶",
         "points": "分值",
         "postId": "新闻",
@@ -5083,7 +5098,7 @@
         "quarter": "项目周期",
         "rank": "管理角色",
         "ratingBehavior": "课堂管理评分",
-        "ratingParticipation": "学生投入度评分",
+        "ratingParticipation": "学习伙伴投入度评分",
         "ratingPreparedness": "准备情况评分",
         "ratingProgress": "讲解清晰度评分",
         "ratingUnderstanding": "理解程度评分",
@@ -5279,8 +5294,8 @@
         "meetingExcuseCutoffMinutes": "辅导伙伴会议请假提前截止时间（分钟）",
         "sessionResponseWindowHours": "调课与加课方案回复期限（小时）",
         "cardAppealWindowSchoolDays": "纪律卡片申诉期限（上课日）",
-        "subjectDropCooldownDays": "单科退出冷却期（天）",
-        "optOutCooldownDays": "退出申请冷却期（天）",
+        "subjectDropCooldownDays": "单科退出冷静期（天）",
+        "optOutCooldownDays": "退出申请冷静期（天）",
         "signupVerificationWindowDays": "已匹配学习伙伴验证期限（天）",
         "tuteeConsecutiveExcuseAlertThreshold": "连续请假无考勤提醒阈值",
         "timingIntervalsVersion": "时间间隔设置版本",
@@ -5473,8 +5488,8 @@
           "HIGHER_LEVEL": "更高级别资格申请"
         },
         "CardColor": {
-          "YELLOW": "黄卡",
-          "RED": "红卡"
+          "YELLOW": "黄牌",
+          "RED": "红牌"
         },
         "CardSource": {
           "TUTOR": "辅导伙伴申请",
@@ -5569,7 +5584,7 @@
         "combinedGroup": "合并辅导组"
       },
       "reference": "{name}（标识：{id}）",
-      "record": "「{entity}」{name}",
+      "record": "{entity} · {name}",
       "fieldsChanged": "{fields}已变更",
       "fullRecord": "整条记录",
       "recordedPath": "记录路径：{path}",
@@ -5620,7 +5635,8 @@
     "loadingReads": "正在加载审计历史和筛选选项…",
     "loadFailed": "无法加载审计历史或筛选选项。",
     "refreshFailed": "无法刷新审计历史或筛选选项，未应用的筛选条件已保留。",
-    "accessDenied": "你已无权访问审计历史。"
+    "accessDenied": "你已无权访问审计历史。",
+    "invalidDate": "请输入有效的日期。"
   },
   "userMultiFilters": {
     "all": "全部",
@@ -6084,7 +6100,7 @@
     "empty": "添加第一个科目组并选择开设级别。",
     "loading": "正在加载科目…",
     "import": "导入科目",
-    "importHelp": "使用 JSON 导入包含多个级别的科目组。输入不含前缀的基础名称及已有级别名称（无级别时用 null）。完全相同的科目组会跳过；冲突需手动编辑。仍支持 CSV（name,level），每个新行创建独立科目组。最多 500 个科目，文件不超过 1 MB。",
+    "importHelp": "支持通过 JSON（最多 500 个科目，不超过 1 MB）或 CSV（name,level）导入科目组。完全重复的项会自动跳过；冲突请手动编辑。",
     "csvFile": "CSV 文件",
     "importResult": "已创建 {created} 条，共 {received} 条。",
     "granted": "已记录资格",
@@ -6134,9 +6150,9 @@
     "closes": "结束时间"
   },
   "courseCatalogue": {
-    "title": "开设课程目录",
-    "help": "按名称、级别或状态查找课程。在下方课程组中编辑课程名称。",
-    "search": "搜索课程名称",
+    "title": "开设科目目录",
+    "help": "按名称、级别或状态查找科目。请在下方“科目组”中编辑科目名称。",
+    "search": "搜索科目名称",
     "level": "级别",
     "status": "状态",
     "allLevels": "所有级别",
@@ -6145,20 +6161,20 @@
     "active": "启用",
     "inactive": "停用",
     "clearFilters": "清除筛选",
-    "count": "显示 {count} / {total} 门课程",
-    "selectAll": "全选当前可见课程",
+    "count": "显示 {count} / {total} 门科目",
+    "selectAll": "全选当前可见科目",
     "selected": "已选 {count} 门 · 隐藏 {hidden} 门",
     "clearSelection": "清除选择",
     "batchLevel": "设置级别",
     "batchStatus": "设置状态",
     "keep": "保持不变",
-    "apply": "应用于 {count} 门可见已选课程",
-    "batchHelp": "仅修改当前可见且已选择的课程。隐藏的选择将保留，直到清除选择。",
+    "apply": "应用于 {count} 门可见已选科目",
+    "batchHelp": "仅修改当前可见且已选择的科目。隐藏的选择将保留，直到清除选择。",
     "selection": "选择",
-    "name": "课程名称",
+    "name": "科目名称",
     "select": "选择 {name}",
-    "noMatches": "没有符合筛选条件的课程。",
-    "empty": "暂无课程。",
+    "noMatches": "没有符合筛选条件的科目。",
+    "empty": "暂无科目。",
     "emptyHelp": "尝试其他关键词，或清除筛选以查看完整目录。"
   },
   "uiPatterns": {
@@ -6424,14 +6440,14 @@
     "enrollmentEvidence": "原始报名信息",
     "details": "查看历史",
     "loading": "加载中…",
-    "periodUnknown": "未记录报名学期",
+    "periodUnknown": "未记录报名周期",
     "originalAcademics": "原始报名信息",
     "currentAcademics": "账号当前学业信息",
     "linkedAccount": "已关联账号",
     "noAccountHelp": "历史记录可以保留而无需登录账号，也无需确认当前学业信息。",
     "sessionCount": "共 {count} 次辅导记录",
     "date": "日期",
-    "period": "学期",
+    "period": "周期",
     "subject": "科目",
     "tutor": "辅导伙伴",
     "attendance": "出勤",
@@ -6468,7 +6484,7 @@
     "claimTitle": "领取你的辅导历史",
     "signInHelp": "已有登录账号？请使用已验证受邀主邮箱或附加邮箱的账号登录。否则，可在下方创建仅供历史记录访问的账号。",
     "signIn": "登录",
-    "signup": "申请当前学期辅导",
+    "signup": "申请当前周期辅导",
     "signupHelp": "当前辅导报名与个人历史记录访问是独立流程。",
     "claimed": "已关联你的历史记录。",
     "claimConfirm": "我确认这些辅导记录属于我。",
@@ -6483,7 +6499,7 @@
     "historyHelp": "历史包括已停用的报名及非当前学期的报名记录。无账号记录可独立保留，无需创建登录账号。",
     "searchRecords": "搜索学习伙伴记录",
     "visibleCount": "显示 {count} 条，共 {total} 条",
-    "allPeriods": "出勤统计涵盖所有已记录学期",
+    "allPeriods": "出勤统计涵盖所有已记录周期",
     "noAccount": "参与者记录 · 无登录账号",
     "showHistorical": "显示历史记录",
     "hideHistorical": "隐藏历史记录",
@@ -6538,7 +6554,7 @@
     "historyRecord": "记录",
     "sessionsHeading": "辅导记录",
     "actionsHeading": "操作",
-    "recordedPeriods": "记录所属学期",
+    "recordedPeriods": "记录所属周期",
     "periodRange": "{first} 至 {last}",
     "sessionHoursHeading": "已记录辅导时数",
     "sessionHoursHelp": "辅导时数来自各次辅导已保存的服务时数。会议出勤和时数调整分别列出；此处并非重新计算的服务时数总计。",
@@ -6554,7 +6570,8 @@
     "unverified": "未验证",
     "invalid": "无效",
     "emptyUnverified": "暂无未验证的学习伙伴记录。",
-    "emptyInvalid": "暂无无效的学习伙伴记录。"
+    "emptyInvalid": "暂无无效的学习伙伴记录。",
+    "supportNoticeLabel": "历史记录支持"
   },
   "schoolDeparture": {
     "reportTransfer": "我已转学离校",
@@ -6638,8 +6655,8 @@
   },
   "historicalAcademics": {
     "graduatedRecorded": "原始资料另有已毕业标记；本次更正不会改变参与资格或离校状态。",
-    "invalidRow": "第 {row} 条记录：请检查「{field}」。",
-    "HISTORICAL_EDITOR_REQUIRED": "请使用「历史学业资料更正」，以保留原始依据及对应学年。",
+    "invalidRow": "第 {row} 条记录：请检查“{field}”。",
+    "HISTORICAL_EDITOR_REQUIRED": "请使用“历史学业资料更正”，以保留原始依据及对应学年。",
     "allCorrections": "查看全部更正",
     "revision": "第 {revision} 次更正",
     "title": "历史学业资料更正",
@@ -6697,7 +6714,7 @@
     "working": "处理中…",
     "saved": "已保存 {count} 条历史更正。",
     "queued": "已提交审核。现有记录尚未更改；草稿已保留。",
-    "refreshFailed": "更正已保存，但刷新失败。请点击「刷新记录」，不要重复提交。",
+    "refreshFailed": "更正已保存，但刷新失败。请点击“刷新记录”，不要重复提交。",
     "failed": "无法完成此更正。",
     "invalid": "请检查 CSV 列名、年级、学年、更正依据和原因。草稿已保留。",
     "HISTORICAL_YEAR_INVALID": "请使用相邻学年（如 24-25），或留空表示未知。",
@@ -6760,8 +6777,8 @@
     "invitations": "打开注册码",
     "pathwaysTutee": "新学习伙伴提交申请，通过邮件链接确认并完成账号设置。启用公开观察员注册后，观察员也可自行注册。",
     "pathwaysInvite": "辅导伙伴和巡查成员通过申请审核及兑换邀请注册。管理员／协调员邀请仅创建管理账号。",
-    "pathwaysExisting": "已有账号登录后可申请参与或同意政策；管理员可在“编辑资料”中调整身份。忘记密码请在登录页找回。",
-    "pathwaysHistory": "请在“编辑资料”中关联历史记录，或通过管理员审核的“合并账号”合并两个用户账号。",
+    "pathwaysExisting": "已有账号登录后可申请参与或同意政策；管理员可在“编辑个人资料”中调整身份。忘记密码请在登录页找回。",
+    "pathwaysHistory": "请在“编辑个人资料”中关联历史记录，或通过管理员审核的“合并账号”合并两个用户账号。",
     "visibility": "默认隐藏未验证账号和仅含历史记录的条目，可通过下方开关或状态筛选显示。",
     "count": "显示 {count} / {total} 条记录 · 筛选隐藏 {hidden} 条",
     "login": "登录信息",
@@ -6781,7 +6798,7 @@
     "rosterMeaning": "未直接关联登录账号的名册档案；历史归属与直接关联互相独立。",
     "currentAcademics": "当前账号学业信息",
     "originalAcademics": "原始入学学业信息",
-    "historyMeaning": "关联历史档案可让该账号查看过往记录，不影响当前角色或报名。请在“编辑资料”中进行关联。",
+    "historyMeaning": "关联历史档案可让该账号查看过往记录，不影响当前角色或报名。请在“编辑个人资料”中进行关联。",
     "noProfiles": "此部分暂无记录。",
     "profileRecords": "参与档案",
     "lifecycle": "生命周期",
@@ -7211,10 +7228,10 @@
     "submittedAlternativeNames": "本次提交的其他姓名",
     "submittedLatinName": "本次提交的拉丁字母姓名",
     "submittedConsent": "本次提交的同意记录及签名",
-    "droppedLocked": "此科目已退出并锁定至 {date}。冷却期结束后可在“申请”页面重新开启或在此修改（将重置匹配优先级）。",
-    "droppedLockedGeneric": "此科目已退出并在冷却期内锁定。冷却期结束后可重新开启或在此修改（将重置匹配优先级）。",
+    "droppedLocked": "此科目已退出并锁定至 {date}。冷静期结束后可在“申请”页面重新开启或在此修改（将重置匹配优先级）。",
+    "droppedLockedGeneric": "此科目已退出并在冷静期内锁定。冷静期结束后可重新开启或在此修改（将重置匹配优先级）。",
     "managedDroppedNote": "此科目目前已被学习伙伴退出并锁定。在此修改属于管理人员最终强制覆盖操作。",
-    "droppedEditable": "冷却期已结束。保持不变将继续保持已退出状态；可在此更换其他科目，或在“申请”页面重新开启原科目（更换或重新开启均会重置匹配优先级）。",
+    "droppedEditable": "冷静期已结束。保持不变将继续保持已退出状态；可在此更换其他科目，或在“申请”页面重新开启原科目（更换或重新开启均会重置匹配优先级）。",
     "droppedEditPriorityWarning": "保存对已退出科目的修改将解锁该科目槽位，并将你的匹配优先级重置为当前时间。",
     "managedNotice": "最后手段管理覆盖：常规情况请让学习伙伴在学习伙伴工作区自行修改信息、可用时间或未分配科目；仅在常规流程无法解决时使用此编辑器。",
     "managedReasonLabel": "管理员修改原因",
@@ -7299,7 +7316,7 @@
       "audits": "原始操作者审计记录",
       "approvals": "审核决定和申请",
       "studentRequests": "学习伙伴审核申请",
-      "quarterBlocks": "学期退出限制"
+      "quarterBlocks": "周期退出限制"
     }
   },
   "notificationEvents": {
@@ -7601,7 +7618,7 @@
       "action": "查看辅导伙伴名单"
     },
     "tutor_opted_out": {
-      "title": "辅导伙伴已退出本学期",
+      "title": "辅导伙伴已退出",
       "body": "一位辅导伙伴已退出本周期。",
       "action": "查看辅导伙伴名单"
     },
@@ -7704,7 +7721,7 @@
     },
     "student_subject_reopened": {
       "title": "已退科目重新开放匹配",
-      "body": "一位学习伙伴在冷却期后重新开启了已退出科目，排队优先级已重置。",
+      "body": "一位学习伙伴在冷静期后重新开启了已退出科目，排队优先级已重置。",
       "action": "查看匹配申请"
     },
     "tutee_session_excused": {
@@ -8100,7 +8117,7 @@
     "changed": "面试资料已更改，请重新加载并核对最新信息。",
     "retainedService": "此次批准将沿用已记录的面试完成、出席和服务时数信息，包括已授权的更正。当前评审小组可能与已记录的出席人员不同。此次批准不会增加或扣除服务时数。",
     "subjectsLabel": "确认科目资格",
-    "subjectsHelp": "选中的科目将随本次批准立即生效，同课程组中的较低级别也会自动继承。未勾选的科目可稍后在“科目可用性”中确认。",
+    "subjectsHelp": "选中的科目将随本次批准立即生效，同科目组中的较低级别也会自动继承。未勾选的科目可稍后在“科目辅导意愿”中确认。",
     "subjectsReview": "将确认的科目：{subjects}"
   },
   "personPartition": {
@@ -8652,7 +8669,7 @@
     "ATTEMPT": "尝试进行的变更"
   },
   "legacyContinuation": {
-    "title": "延续上一季度的辅导配对",
+    "title": "延续上一周期的辅导配对",
     "help": "选择要从{source}延续至{target}的辅导配对。",
     "deadline": "请在{time}（{zone}）前加入。",
     "remaining": "剩余 {minutes} 分钟",
@@ -8675,7 +8692,7 @@
     "cancel": "取消",
     "checkRequest": "查询提交结果",
     "join": "加入所选配对",
-    "consequence": "提交报名并沿用上一季度的辅导时间继续配对；暂不可用的科目将进入待匹配列表。",
+    "consequence": "提交报名并沿用你原先每周的辅导时间继续配对；暂不可用的科目将进入待匹配列表。",
     "stale": "配对信息已变化。请关闭此窗口并重新核对选择。",
     "uncertain": "无法确认提交结果。更改选择或再次提交前，请先查询申请结果。",
     "notSubmitted": "未找到已受理的提交。已保留你的选择，请核对后重试。",
@@ -8687,7 +8704,7 @@
       "scheduled": "报名尚未开放。",
       "paused": "报名已暂停，重新开放不会重置一小时窗口。",
       "expired": "一小时延续窗口已结束，你仍可使用常规报名表。",
-      "unavailable": "本学期不开放配对延续。"
+      "unavailable": "当前周期不开放配对延续。"
     },
     "result": {
       "assigned": "已分配",
@@ -9181,7 +9198,7 @@
     "plainText": "纯文本",
     "settings": "报告计划",
     "title": "学校月度报告",
-    "help": "每位个人尚未报告的账号变动仅报告一次。辅导与巡查时数是该时数的组成部分；生成报告不代表学校已入账。",
+    "help": "每位成员尚未报告的账号变动仅报告一次。辅导与巡查时数是该时数的组成部分；生成报告不代表学校已入账。",
     "baselineTitle": "审核起始已报告余额",
     "baselineSummary": "{review} 人待核查 · {committed} 人已保存",
     "baselineIssues": "{count} 项问题待解决",
@@ -9215,7 +9232,7 @@
     "baselineAcknowledgement": "我已核查本次选中的人员及其已经报送学校的时数。",
     "confirmBaseline": "确认已审核的起始余额",
     "baselineReviewHelp": "此操作保存逐人的已报告基准，不发送邮件，也不更改来源时数或学校账号。",
-    "baselineCount": "已核对 {count} 位个人的起始余额",
+    "baselineCount": "已核对 {count} 人的起始余额",
     "staleBaseline": "来源依据或报告基准已变化，请重新加载并再次核对相关个人。",
     "enable": "启用学校月度报告",
     "activationHelp": "启用前请审核所有起始余额，并开启服务时数、可选邮件及邮件投递配置。",
@@ -9232,7 +9249,7 @@
     "recipientCount": "{count} 位学校收件人",
     "stale": "此草稿打开后配置已更改，请先重新加载再保存。",
     "previewTitle": "预览与生成报告",
-    "previewHelp": "预览每位个人尚未报告的变动。月份仅标识本次报告，不会过滤此前仍符合条件的记录。预览不发送邮件，也不推进已报告基准。",
+    "previewHelp": "预览每位成员尚未报告的变动。月份仅标识本次报告，不会过滤此前仍符合条件的记录。预览不发送邮件，也不推进已报告基准。",
     "saveBeforePreview": "预览前请保存或重新加载配置。",
     "issue": "生成学校报告",
     "revise": "生成修订版",
@@ -9262,7 +9279,7 @@
     "monthDifference": "仅供参考的跨月差额",
     "editionCorrection": "本版增量更正",
     "statistics": "可选项目统计",
-    "statisticsValue": "{count} 位个人 · 合计变动 {hours} 小时",
+    "statisticsValue": "{count} 人 · 合计变动 {hours} 小时",
     "statisticsHelp": "此处仅汇总个人行，不得将项目合计计入任一个人账号或再次计数。",
     "noChanges": "本版暂无个人变动。",
     "previewOnly": "仅供预览，不推进已报告基准，也不发送邮件；预览报告链接不可用。",
@@ -9309,7 +9326,7 @@
       "OWNER_MISSING": "有来源记录尚未确认所属个人，请先处理归属。",
       "OWNERSHIP_CONFLICT": "来源归属不明确，请先解决个人记录冲突。",
       "ACCOUNT_MAPPING_CONFLICT": "请先确认此人的学校账号对应关系。",
-      "DUPLICATE_ACCOUNT_MAPPING": "两个个人使用了同一学校账号，请先解决重复对应。",
+      "DUPLICATE_ACCOUNT_MAPPING": "有两位成员关联了同一学校账号，请先解决重复对应。",
       "SOURCE_OWNER_CHANGED": "已报告的来源记录改变了归属，请先处理该变化。",
       "ANCESTOR_MONTH": "仅最新报告月份可生成修订版。",
       "FUTURE_MONTH": "暂不能生成未来月份的报告。",
@@ -9376,7 +9393,7 @@
       "QUARANTINE": "隔离并等待归属审核"
     },
     "activeProfile": "此记录有当前参与账号。请在此保留，并通过参与记录转移流程处理进行中的安排。",
-    "restrictionHelp": "归属未明确时，隔离仍会保留限制的效力。此操作不会删除原始退出记录或申请学季。",
+    "restrictionHelp": "归属未明确时，隔离仍会保留限制的效力。此操作不会删除原始退出记录或申请周期。",
     "privateRowHelp": "隔离后，个人账号无法读取此记录。保留会维持已审核的当前归属；分配只授予这一条记录的读取权限。",
     "consequences": "只更改所选原始账号的历史归属和逐项确认的记录。原始操作人、已完成辅导、出勤、签署和时数保持不变。已停用的登录凭据仍然无效。受影响的读取账号须重新登录；读取历史不代表已同意当前政策或取得参与资格。",
     "acknowledge": "我已审核每个原始账号、更正前后的读取账号、全部记录的处理方式及仍然有效的限制。",
@@ -9389,7 +9406,17 @@
     "observedEmailHelp": "邮件状态：{status}。已开始发送、已发送或结果不确定的副本保留原始记录，无法撤回。",
     "originalSourceRestrictionHelp": "原始来源的停用或离校限制仍然有效。管理员可以检查原始离校记录，并在事实更正后重新审查历史转移。",
     "reviewOriginalDeparture": "查看 {name} 的原始离校记录",
-    "pendingEmailConflict": "此通知的原接收者将失去访问权。请将对应的待发送邮件副本设为隔离后再确认。"
+    "pendingEmailConflict": "此通知的原接收者将失去访问权。请将对应的待发送邮件副本设为隔离后再确认。",
+    "deliveryStatus": {
+      "PENDING": "待发送",
+      "SENDING": "发送中",
+      "SENT": "已发送",
+      "FAILED": "发送失败",
+      "CANCELLED": "已取消",
+      "SUPERSEDED": "已替代",
+      "UNCERTAIN": "结果不确定",
+      "UNKNOWN": "未知"
+    }
   },
   "personParticipationTransfer": {
     "title": "合并当前参与记录",
@@ -9421,7 +9448,7 @@
     "blockers": "请先处理以下具体记录",
     "blocker": {
       "INACTIVE_SOURCE": "请选择当前参与记录，或明确恢复此前被合并的原始记录作为当前记录。",
-      "TUTOR_REQUEST": "请通过原流程处理此辅导伙伴状态申请；原冷却期继续有效。",
+      "TUTOR_REQUEST": "请通过原流程处理此辅导伙伴状态申请；原冷静期继续有效。",
       "TUTEE_REMOVAL_REQUEST": "更改后续安排的执行记录前，请先处理此学习伙伴移除申请。",
       "STUDENT_QUARTER_BLOCK": "请通过所属流程审核此退出限制。转移参与记录不能绕过限制。",
       "UNCONFIRMED_SURVEY": "请完成此原始申请的邮箱验证。转移不能代替同意或确认。",
@@ -9450,7 +9477,7 @@
     "availabilityResult": "可用时间来源：{source}",
     "willing": "愿意辅导",
     "unwilling": "不愿意辅导",
-    "intake": "原始申请学季及优先顺序",
+    "intake": "原始申请周期及优先顺序",
     "submittedAt": "原始提交时间：{date}",
     "surveyDates": "提交时间：{submitted}。首次安排时间：{assigned}。",
     "state": {
@@ -9679,7 +9706,7 @@
   },
   "requestAccount": {
     "title": "{name} · 账号与参与记录",
-    "newStudent": "新生",
+    "newStudent": "新学习伙伴",
     "returningStudent": "往期学习伙伴",
     "suspended": "已停用",
     "accountStatus": {
@@ -9694,10 +9721,10 @@
     "sessionTotals": "共 {total} 次辅导（{present} 次出勤）",
     "noSessionsYet": "暂无辅导记录",
     "priorTermsCount": "曾参与 {count} 个往期学期",
-    "unlinkedAwaitingHint": "学生完成邮箱确认后将自动关联账号。",
+    "unlinkedAwaitingHint": "学习伙伴完成邮箱确认后将自动关联账号。",
     "unlinkedLegacyHint": "该报名记录尚未关联到已注册账号。",
     "otherRoles": "同时担任：{roles}",
-    "currentPairingsLabel": "本学期配对",
+    "currentPairingsLabel": "当前配对",
     "historicalPairingsTitle": "历史配对（按考勤记录）",
     "sessionsTruncated": "仅显示最近 200 次辅导记录",
     "noHistoricalPairings": "暂无已记录的考勤辅导。",
@@ -9730,7 +9757,7 @@
   },
   "programTiming": {
     "title": "截止时间与时间间隔",
-    "help": "配置提前通知截止时间、响应窗口、冷却期以及自动纪律处罚阈值。",
+    "help": "配置提前通知截止时间、响应窗口、冷静期以及自动纪律处罚阈值。",
     "loading": "正在加载时间间隔设置…",
     "save": "保存更改",
     "saving": "正在保存…",
@@ -9770,11 +9797,11 @@
         "help": "纪律卡片开出后学习伙伴可提交申诉的上课日数。"
       },
       "subjectDropCooldownDays": {
-        "label": "单科退出冷却期",
+        "label": "单科退出冷静期",
         "help": "单科退出获批后学习伙伴可重新开启该科目的等待天数。"
       },
       "optOutCooldownDays": {
-        "label": "退出申请冷却期",
+        "label": "退出申请冷静期",
         "help": "辅导伙伴或巡查成员退出申请可供管理员批准前的等待天数。"
       },
       "signupVerificationWindowDays": {
@@ -9808,8 +9835,13 @@
     "beforeStartDate": "结束日期不能早于周期开始日期（{startDate}）。",
     "periodTitle": "周期结束日期",
     "periodLoading": "正在加载周期结束日期…",
-    "semesterHelp": "独立于学期刷新设定 {period} 的最后一天。添加额外课程和新建课程排期仅在该日期及之前可用，修改该日期不会触发或取消项目刷新。",
+    "semesterHelp": "独立于学期刷新设定 {period} 的最后一天。添加额外辅导和新建辅导排期仅在该日期及之前可用，修改此日期不会触发或取消项目刷新。",
     "semesterClearedDate": "已清除学期结束日期。",
-    "semesterExtraCutoffHint": "在该日期之前（含学期内跨周假期），课程与添加额外课程均保持可用。"
+    "semesterExtraCutoffHint": "在该日期及之前（含学期内跨周假期），辅导安排与添加额外辅导均保持可用。"
+  },
+  "interviewPanel": {
+    "picker": {
+      "panelGroupLabel": "面试小组与主考官选择"
+    }
   }
 }

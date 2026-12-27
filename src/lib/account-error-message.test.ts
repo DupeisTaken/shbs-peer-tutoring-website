@@ -7,6 +7,7 @@ import {
 } from "~/server/i18n/account-error-catalog";
 import {
   EN_ACCOUNT_ERRORS,
+  getAccountErrorRegistry,
   isEnglishErrorLocale,
   isKnownLocalizedAccountError,
   localizeAccountError,
@@ -2896,5 +2897,61 @@ describe("localizeAccountError", () => {
         `Missing ACCOUNT_ERROR_CATALOG entry for EN_ACCOUNT_ERRORS key: ${key}`,
       ).toBe(true);
     }
+  });
+
+  it("returns the localized fallback instead of leaking English when the target locale error table is unhydrated", () => {
+    const registry = getAccountErrorRegistry();
+    const savedZh = registry.zh;
+    try {
+      delete registry.zh;
+      expect(
+        localizeAccountErrorOrFallback("UNAUTHORIZED", "zh", "请稍后再试"),
+      ).toBe("请稍后再试");
+      expect(
+        localizeClientError(
+          { message: "UNAUTHORIZED", data: { code: "UNAUTHORIZED" } },
+          "zh",
+          "请稍后再试",
+        ),
+      ).toBe("请稍后再试");
+      expect(
+        localizeClientError(
+          { message: "Unmapped English error", data: { code: "CONFLICT" } },
+          "zh",
+          "请稍后再试",
+        ),
+      ).toBe("请稍后再试");
+      expect(
+        localizeAccountErrorOrFallback("UNAUTHORIZED", "en", "Try again later"),
+      ).toBe("Sign in again to continue.");
+    } finally {
+      if (savedZh !== undefined) {
+        registry.zh = savedZh;
+      }
+    }
+
+    expect(
+      localizeAccountErrorOrFallback("UNAUTHORIZED", "zh", "请稍后再试"),
+    ).toBe("请重新登录以继续。");
+    expect(
+      localizeClientError(
+        { message: "UNAUTHORIZED", data: { code: "UNAUTHORIZED" } },
+        "zh",
+        "请稍后再试",
+      ),
+    ).toBe("请重新登录以继续。");
+
+    // Custom non-bundled non-English locales also fall back to the caller's
+    // localized fallback instead of leaking EN_ACCOUNT_ERRORS.
+    expect(
+      localizeAccountErrorOrFallback("UNAUTHORIZED", "pt", "Tente novamente"),
+    ).toBe("Tente novamente");
+    expect(
+      localizeClientError(
+        { message: "UNAUTHORIZED", data: { code: "UNAUTHORIZED" } },
+        "pt",
+        "Tente novamente",
+      ),
+    ).toBe("Tente novamente");
   });
 });

@@ -417,7 +417,7 @@ export function TwoFactorSettings({
                     });
                   }}
                 >
-                  <p className="text-sm font-medium break-all text-slate-900">
+                  <p className="text-sm font-medium [overflow-wrap:anywhere] text-slate-900">
                     {t("stepUpSent", { email: stepUpSentTo })}
                   </p>
                   <div>

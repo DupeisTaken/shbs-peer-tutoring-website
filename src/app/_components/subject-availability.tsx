@@ -24,7 +24,10 @@ import {
   useSessionViewState,
 } from "./session-view-state";
 import { viewEnum, viewSearch } from "~/lib/session-view-state";
-import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
+import {
+  localizeAccountErrorOrFallback,
+  localizeClientError,
+} from "~/lib/account-error-message";
 import { formatClientError } from "~/lib/client-error-message";
 import { useSafeLocale } from "./use-safe-locale";
 import { participantNameLabel } from "./participant-name";
@@ -218,7 +221,15 @@ export function SubjectAvailability() {
     willingness: intents,
     pendingRequests,
   } = data.data;
-  const needle = search.trim().toLocaleLowerCase();
+  const bcp47Locale = locale.replaceAll("_", "-");
+  const lower = (text: string) => {
+    try {
+      return text.toLocaleLowerCase(bcp47Locale);
+    } catch {
+      return text.toLowerCase();
+    }
+  };
+  const needle = lower(search.trim());
   const groups = tutors
     .map((tutor) => ({
       ...tutor,
@@ -248,7 +259,7 @@ export function SubjectAvailability() {
               row.name,
               row.group?.name ?? "",
               row.level?.name ?? "",
-            ].some((text) => text.toLocaleLowerCase().includes(needle))) &&
+            ].some((text) => lower(text).includes(needle))) &&
           (filter === "ALL" ||
             (filter === "QUALIFIED" && row.qualified) ||
             (filter === "WILLING" && row.willing === true) ||
@@ -360,7 +371,11 @@ export function SubjectAvailability() {
                 announcement="alert"
                 onDismiss={dismissPlainError}
               >
-                {plainError.message}
+                {localizeClientError(
+                  plainError,
+                  locale,
+                  formatClientError(plainError, allText),
+                )}
               </StatusToast>
             )}
             {showSaved && (
@@ -405,7 +420,7 @@ export function SubjectAvailability() {
             <button
               type="button"
               aria-expanded={open}
-              aria-controls={id}
+              aria-controls={open ? id : undefined}
               onClick={() => toggle(tutor.id)}
               className="flex min-h-11 w-full items-center gap-3 p-4 text-left"
             >

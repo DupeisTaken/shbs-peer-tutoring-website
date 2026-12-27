@@ -373,6 +373,7 @@ export function CurrentRequestCard({
           </p>
         ) : (
           <button
+            type="button"
             className="btn-danger btn-sm mt-4"
             disabled={readBlocked || actionAccepted}
             aria-label={

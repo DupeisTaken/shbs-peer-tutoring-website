@@ -5,7 +5,8 @@ import { useTranslations } from "next-intl";
 
 import { FieldError, useFormValidation } from "~/app/_components/ui/form-validation";
 import { useSafeLocale } from "~/app/_components/use-safe-locale";
-import { localizeAccountError } from "~/lib/account-error-message";
+import { localizeClientError } from "~/lib/account-error-message";
+import { formatClientError } from "~/lib/client-error-message";
 import { api } from "~/trpc/react";
 
 /** Appeal form for a suspended account. Hidden once an appeal is pending; re-shown if a prior one
@@ -69,11 +70,15 @@ export function SuspendedAppeal({
       </div>
       {submit.error && (
         <p role="alert" className="text-sm text-red-600">
-          {localizeAccountError(submit.error.message, locale) ||
-            t("errorRecovery.generic")}
+          {localizeClientError(
+            submit.error,
+            locale,
+            formatClientError(submit.error, (key) => t(key)),
+          )}
         </p>
       )}
       <button
+        type="button"
         className="btn-primary"
         disabled={submit.isPending}
         onClick={() => {

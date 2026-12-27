@@ -34,6 +34,8 @@ import { FilterToolbar } from "./ui/patterns";
 import { StatusToast } from "./ui/top-toast";
 import { Markdown } from "./markdown";
 import { TranslationReviewError } from "./translation-review-error";
+import { useSafeLocale } from "./use-safe-locale";
+import { localizeClientError } from "~/lib/account-error-message";
 
 const REVIEW_FILTERS = ["PENDING", "APPROVED", "REJECTED", "ALL"] as const;
 type ReviewFilter = (typeof REVIEW_FILTERS)[number];
@@ -54,6 +56,7 @@ export function TranslationReview({
   concealed = false,
 }: { concealed?: boolean } = {}) {
   const t = useTranslations("translationEditor");
+  const locale = useSafeLocale();
   const queryClient = useContext(QueryClientContext);
   const workflow = useTranslations("workflows");
   const format = useFormatter();
@@ -782,24 +785,33 @@ export function TranslationReview({
           </article>
         );
       })}
-      {(readError != null || refreshError != null) && (
-        <div className="space-y-2">
-          <p role="alert" className="text-red-700">
-            {(readError ?? refreshError)?.message}
-          </p>
-          <p className="text-sm">
-            {t(refreshError ? "acceptedRefreshFailed" : "readFailed")}
-          </p>
-          <button
-            type="button"
-            className="btn-secondary"
-            disabled={decide.isPending || refreshing}
-            onClick={retryRead}
-          >
-            {t("retryRead")}
-          </button>
-        </div>
-      )}
+      {(readError != null || refreshError != null) &&
+        (() => {
+          const fallback = t(
+            refreshError ? "acceptedRefreshFailed" : "readFailed",
+          );
+          const detail = localizeClientError(
+            readError ?? refreshError,
+            locale,
+            fallback,
+          );
+          return (
+            <div className="space-y-2">
+              <p role="alert" className="text-red-700">
+                {detail}
+              </p>
+              {detail !== fallback && <p className="text-sm">{fallback}</p>}
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={decide.isPending || refreshing}
+                onClick={retryRead}
+              >
+                {t("retryRead")}
+              </button>
+            </div>
+          );
+        })()}
       {!!items?.length && (
         <Pager page={page} setPage={setPage} more={hasMore} />
       )}

@@ -24,6 +24,14 @@ import {
   resolveTrpcQueryKey,
 } from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
+import {
+  localizeClientError,
+  type LocalizableClientError,
+} from "~/lib/account-error-message";
+import {
+  formatClientError,
+  type ClientErrorLike,
+} from "~/lib/client-error-message";
 import { FilterToolbar, InlineNotice } from "~/app/_components/ui/patterns";
 import { Button, ChoiceButton } from "~/app/_components/ui/button";
 import { useSessionAccessDenied } from "./session-view-state";
@@ -188,11 +196,14 @@ const StringRow = memo(function StringRow({
       </div>
       <p className="muted mt-0.5 text-xs">
         <span className="font-medium">{t("localization.english")}:</span>{" "}
-        {item.en}
+        <span lang="en">{item.en}</span>
       </p>
       {item.refs?.map((r) => (
         <p key={r.locale} className="muted text-xs">
-          <span className="font-medium">{labelFor(r.locale)}:</span> {r.value}
+          <span className="font-medium" lang={r.locale} translate="no">
+            {labelFor(r.locale)}:
+          </span>{" "}
+          <span lang={r.locale}>{r.value}</span>
         </p>
       ))}
       <textarea
@@ -442,6 +453,7 @@ export function TranslationStrings({
   });
   const liveRef = useRef({
     t,
+    displayLocale,
     utils,
     me,
     languages,
@@ -453,6 +465,7 @@ export function TranslationStrings({
   useLayoutEffect(() => {
     liveRef.current = {
       t,
+      displayLocale,
       utils,
       me,
       languages,
@@ -645,6 +658,7 @@ export function TranslationStrings({
     ) => {
       const {
         t: translate,
+        displayLocale: currentDisplayLocale,
         controller: currentController,
         setString: currentSetString,
         canPublish,
@@ -693,10 +707,11 @@ export function TranslationStrings({
               // Its error belongs only to the lease that originally sent it.
               if (admissions.current.get(key) === lease)
                 updateDraft(key, {
-                  error:
-                    error instanceof Error
-                      ? error.message
-                      : translate("translationEditor.readFailed"),
+                  error: localizeClientError(
+                    error as LocalizableClientError,
+                    currentDisplayLocale,
+                    formatClientError(error as ClientErrorLike, translate),
+                  ),
                 });
               throw error;
             }
@@ -800,7 +815,11 @@ export function TranslationStrings({
             onChange={(e) => setLocale(e.target.value)}
           >
             {langOptions.map((l) => (
-              <option key={l.code} value={l.code}>
+              <option
+                key={l.code}
+                value={l.code}
+                lang={l.enabled ? l.code : undefined}
+              >
                 {l.label}
                 {!l.enabled ? ` — ${t("localization.disabled")}` : ""}
               </option>
@@ -880,7 +899,9 @@ export function TranslationStrings({
                     )
                   }
                 >
-                  {l.label}
+                  <span lang={l.code} translate="no">
+                    {l.label}
+                  </span>
                 </ChoiceButton>
               );
             })}

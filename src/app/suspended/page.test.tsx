@@ -143,6 +143,8 @@ it.each(["en", "zh"])(
     expect(screen.getByRole<HTMLTextAreaElement>("textbox").maxLength).toBe(
       1000,
     );
-    expect(screen.getByRole("alert").textContent).toBe("Synthetic failure");
+    expect(screen.getByRole("alert").textContent).toBe(
+      locale === "zh" ? messages.errorRecovery.generic : "Synthetic failure",
+    );
   },
 );

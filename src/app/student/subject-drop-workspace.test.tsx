@@ -8,6 +8,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type * as NextIntl from "next-intl";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import en from "../../../messages/en.json";
@@ -67,24 +68,23 @@ vi.mock("./signup-restriction", () => ({
   }),
 }));
 
-vi.mock("next-intl", () => ({
-  useLocale: () => "en",
-  useTranslations: (ns?: string) => (key: string, values?: Record<string, unknown>) => {
-    const root = ns
-      ? (ns.split(".").reduce<unknown>((acc, part) => (acc as Record<string, unknown>)?.[part], en) as Record<string, string>)
-      : (en as unknown as Record<string, string>);
-    let text = root?.[key] ?? key;
-    if (values) {
-      for (const [k, v] of Object.entries(values)) {
-        text = text.replaceAll(`{${k}}`, String(v));
-      }
-    }
-    return text;
-  },
-  useFormatter: () => ({
-    dateTime: (d: Date) => d.toISOString().slice(0, 10),
-  }),
-}));
+vi.mock("next-intl", async () => {
+  const actual = await vi.importActual<typeof NextIntl>("next-intl");
+  return {
+    useLocale: () => "en",
+    useTranslations: (ns?: string) => {
+      const messages: NextIntl.AbstractIntlMessages = en;
+      return actual.createTranslator({
+        locale: "en",
+        messages,
+        namespace: ns,
+      });
+    },
+    useFormatter: () => ({
+      dateTime: (d: Date) => d.toISOString().slice(0, 10),
+    }),
+  };
+});
 
 vi.mock("~/trpc/react", () => ({
   api: {

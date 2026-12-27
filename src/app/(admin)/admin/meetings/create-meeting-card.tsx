@@ -10,8 +10,14 @@ import {
   FieldError,
   useFormValidation,
 } from "~/app/_components/ui/form-validation";
+import { useSafeLocale } from "~/app/_components/use-safe-locale";
 import { StatusToast } from "~/app/_components/ui/top-toast";
+import {
+  localizeAccountErrorOrFallback,
+  localizeClientError,
+} from "~/lib/account-error-message";
 import { queuedApprovalId } from "~/lib/approval-outcome";
+import { formatClientError } from "~/lib/client-error-message";
 import {
   resolveTermForMeetingDate,
   type MeetingTermWindow,
@@ -36,6 +42,7 @@ export function CreateMeetingCard({
   currentPeriodLabel: string | null;
 }) {
   const t = useTranslations();
+  const locale = useSafeLocale();
   const validationText = useTranslations("formValidation");
   const timeZone = useTimeZone();
   const utils = api.useUtils();
@@ -149,9 +156,11 @@ export function CreateMeetingCard({
             );
           } catch (error) {
             setInputError(
-              error instanceof Error
-                ? error.message
-                : t("workflows.invalidDate"),
+              localizeAccountErrorOrFallback(
+                error instanceof Error ? error.message : null,
+                locale,
+                t("workflows.invalidDate"),
+              ),
             );
             return;
           }
@@ -269,7 +278,11 @@ export function CreateMeetingCard({
       ) : (
         create.error && (
           <StatusToast tone="error" announcement="alert">
-            {create.error.message}
+            {localizeClientError(
+              create.error,
+              locale,
+              formatClientError(create.error, (key) => t(key)),
+            )}
           </StatusToast>
         )
       )}

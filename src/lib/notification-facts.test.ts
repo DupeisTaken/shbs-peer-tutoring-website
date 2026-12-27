@@ -44,7 +44,8 @@ describe("notification facts", () => {
     expect(notificationSchedule(slot, "en")).toBe("Sunday 09:05–10:10");
     expect(notificationSchedule(slot, "zh")).toBe("周日 09:05–10:10");
     expect(notificationCard("RED", "en")).toBe("red card");
-    expect(notificationCard("YELLOW", "zh")).toBe("黄卡");
+    expect(notificationCard("YELLOW", "zh")).toBe("黄牌");
+    expect(notificationCard("RED", "zh")).toBe("红牌");
     expect(notificationAttendanceStatus("EXCUSED_ABSENT", "en")).toBe(
       "Excused absence",
     );

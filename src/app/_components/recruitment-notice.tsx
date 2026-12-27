@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslations, useLocale, useTimeZone } from "next-intl";
 import { recruitmentStatus, type RecruitmentWindow } from "~/lib/recruitment";
+import { formatLocaleList } from "~/lib/locale-collator";
 import { Markdown } from "~/app/_components/markdown";
 
 const MAX_TIMEOUT_MS = 2_147_483_647;
@@ -82,6 +83,7 @@ export function RecruitmentNotice({
   policy?: { title: string; body: string } | null;
 }) {
   const t = useTranslations("recruitment");
+  const commonT = useTranslations("common");
   const locale = useLocale();
   const timeZone = useTimeZone();
   const dateFormat = new Intl.DateTimeFormat(locale, {
@@ -99,7 +101,12 @@ export function RecruitmentNotice({
         <p className="mt-2 text-sm text-slate-700">{t("readOnly")}</p>
         {missing.length > 0 && (
           <p className="mt-2 text-sm text-slate-700">
-            {t("missing", { items: missing.map((key) => t(key)).join(", ") })}
+            {t("missing", {
+              items: formatLocaleList(
+                missing.map((key) => t(key)),
+                locale,
+              ),
+            })}
           </p>
         )}
       </div>
@@ -113,12 +120,13 @@ export function RecruitmentNotice({
       )}
       {window?.previewUrl && (
         <a
-          className="link inline-flex min-h-11 items-center break-all"
+          className="link inline-flex min-h-11 items-center break-words"
           href={window.previewUrl}
           target="_blank"
-          rel="noreferrer"
+          rel="noopener noreferrer"
         >
           {t("sheet")}
+          <span className="sr-only"> ({commonT("opensInNewTab")})</span>
         </a>
       )}
       {policy && (

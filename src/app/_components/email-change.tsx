@@ -8,7 +8,8 @@ import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { PASSWORD_MAX_LENGTH } from "~/lib/password-contract";
 import { settleRefreshes } from "~/lib/settle-refreshes";
 import { trpcQueryKey } from "~/lib/trpc-query-key";
-import { localizeAccountError } from "~/lib/account-error-message";
+import { localizeClientError } from "~/lib/account-error-message";
+import { formatClientError } from "~/lib/client-error-message";
 import { CodeInput } from "./ui/code-field";
 import { Button } from "./ui/button";
 import {
@@ -30,6 +31,7 @@ export function EmailChange({ embedded = false }: { embedded?: boolean }) {
   const recovery = useTranslations("participantRecovery");
   const ui = useTranslations("uiPatterns");
   const validationText = useTranslations("formValidation");
+  const errorRecovery = useTranslations("errorRecovery");
   const {
     containerRef: requestFormRef,
     attempted: requestAttempted,
@@ -400,7 +402,7 @@ export function EmailChange({ embedded = false }: { embedded?: boolean }) {
                 });
               }}
             >
-              <p className="text-sm font-medium break-all">
+              <p className="text-sm font-medium [overflow-wrap:anywhere]">
                 {t("stepUpSent", { email: stepUpSentTo })}
               </p>
               <fieldset
@@ -506,7 +508,7 @@ export function EmailChange({ embedded = false }: { embedded?: boolean }) {
             >
               {/* Confirmation consumes the server's latest challenge, so its
                * displayed destination cannot follow an editable email draft. */}
-              <p className="text-sm break-all">
+              <p className="text-sm [overflow-wrap:anywhere]">
                 {t("sentTo", { email: destination! })}
               </p>
               <fieldset
@@ -574,7 +576,13 @@ export function EmailChange({ embedded = false }: { embedded?: boolean }) {
             confirm.reset?.();
           }}
         >
-          {localizeAccountError(activeError.message, locale)}
+          {localizeClientError(
+            activeError,
+            locale,
+            formatClientError(activeError, (key) =>
+              errorRecovery(key.replace(/^errorRecovery\./, "")),
+            ),
+          )}
         </StatusToast>
       )}
       {saved && (

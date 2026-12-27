@@ -17,6 +17,7 @@ import { InlineNotice, StatePanel } from "~/app/_components/ui/patterns";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
 import { useActionReview } from "~/app/_components/ui/action-review";
 import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
+import { compareLocaleStrings } from "~/lib/locale-collator";
 import { useSafeLocale } from "~/app/_components/use-safe-locale";
 import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 import { queuedApprovalId } from "~/lib/approval-outcome";
@@ -227,9 +228,12 @@ function ApplicationCard({
           translated labels never compete for the same narrow flex space. */}
       <div className="flex flex-wrap items-center gap-3">
         <button
+          type="button"
           className="grid min-h-11 w-full min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 text-left lg:min-h-8 lg:w-auto lg:flex-1"
           aria-expanded={open}
-          aria-controls={`application-panel-${app.id}`}
+          aria-controls={
+            disclosure !== "new" ? `application-panel-${app.id}` : undefined
+          }
           onClick={() => setDisclosure(open ? "closed" : "open")}
         >
           <DisclosureIcon open={open} />
@@ -989,7 +993,7 @@ export default function ApplicationsPage() {
         ),
       ),
     ).values(),
-  ).sort((a, b) => a.label.localeCompare(b.label));
+  ).sort((a, b) => compareLocaleStrings(a.label, b.label, locale));
 
   if (denied)
     return (

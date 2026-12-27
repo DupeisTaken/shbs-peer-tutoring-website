@@ -46,24 +46,117 @@ export function makeColumnsBlock(count: number): Block {
   };
 }
 
-function richTextLeaf(text: string): LeafBlock {
+export type PresetCopy = {
+  ctaHeading: string;
+  ctaButton: string;
+  cardOne: string;
+  cardTwo: string;
+  cardThree: string;
+};
+
+const PRESET_DEFAULTS_BY_LOCALE: Record<string, PresetCopy> = {
+  en: {
+    ctaHeading: "## Ready to Get Started?",
+    ctaButton: "Request a Tutor",
+    cardOne: "**Card One**\n\nA short description.",
+    cardTwo: "**Card Two**\n\nA short description.",
+    cardThree: "**Card Three**\n\nA short description.",
+  },
+  zh: {
+    ctaHeading: "## 准备好开始了吗？",
+    ctaButton: "申请辅导伙伴",
+    cardOne: "**卡片一**\n\n简短介绍。",
+    cardTwo: "**卡片二**\n\n简短介绍。",
+    cardThree: "**卡片三**\n\n简短介绍。",
+  },
+  es: {
+    ctaHeading: "## ¿Listo para empezar?",
+    ctaButton: "Solicitar un tutor",
+    cardOne: "**Tarjeta uno**\n\nUna breve descripción.",
+    cardTwo: "**Tarjeta dos**\n\nUna breve descripción.",
+    cardThree: "**Tarjeta tres**\n\nUna breve descripción.",
+  },
+  fr: {
+    ctaHeading: "## Prêt à commencer ?",
+    ctaButton: "Demander un tuteur",
+    cardOne: "**Carte un**\n\nUne courte description.",
+    cardTwo: "**Carte deux**\n\nUne courte description.",
+    cardThree: "**Carte trois**\n\nUne courte description.",
+  },
+  de: {
+    ctaHeading: "## Bereit loszulegen?",
+    ctaButton: "Tutor anfragen",
+    cardOne: "**Karte eins**\n\nEine kurze Beschreibung.",
+    cardTwo: "**Karte zwei**\n\nEine kurze Beschreibung.",
+    cardThree: "**Karte drei**\n\nEine kurze Beschreibung.",
+  },
+  ja: {
+    ctaHeading: "## はじめる準備はできましたか？",
+    ctaButton: "チューターを申し込む",
+    cardOne: "**カード 1**\n\n簡単な説明文。",
+    cardTwo: "**カード 2**\n\n簡単な説明文。",
+    cardThree: "**カード 3**\n\n簡単な説明文。",
+  },
+  ko: {
+    ctaHeading: "## 시작할 준비가 되셨나요?",
+    ctaButton: "튜터 신청하기",
+    cardOne: "**카드 1**\n\n간단한 설명입니다.",
+    cardTwo: "**카드 2**\n\n간단한 설명입니다.",
+    cardThree: "**카드 3**\n\n간단한 설명입니다.",
+  },
+  el: {
+    ctaHeading: "## Έτοιμοι να ξεκινήσετε;",
+    ctaButton: "Αίτημα βοηθού",
+    cardOne: "**Κάρτα ένα**\n\nΜια σύντομη περιγραφή.",
+    cardTwo: "**Κάρτα δύο**\n\nΜια σύντομη περιγραφή.",
+    cardThree: "**Κάρτα τρία**\n\nΜια σύντομη περιγραφή.",
+  },
+};
+
+function resolvePresetCopy(
+  locale: string,
+  uiLocale?: string,
+  uiCopy?: PresetCopy,
+): PresetCopy {
+  const normalized = locale.trim().toLowerCase();
+  const normalizedUi = uiLocale?.trim().toLowerCase();
+  if (uiCopy && normalizedUi && normalized === normalizedUi) {
+    return uiCopy;
+  }
+  const primary = normalized.split(/[-_]/)[0] ?? "";
+  if (Object.hasOwn(PRESET_DEFAULTS_BY_LOCALE, normalized)) {
+    return PRESET_DEFAULTS_BY_LOCALE[normalized]!;
+  }
+  if (Object.hasOwn(PRESET_DEFAULTS_BY_LOCALE, primary)) {
+    return PRESET_DEFAULTS_BY_LOCALE[primary]!;
+  }
+  return PRESET_DEFAULTS_BY_LOCALE.en!;
+}
+
+function richTextLeaf(text: string, locale: string): LeafBlock {
   return {
     id: newBlockId(),
     type: "RICH_TEXT",
     align: "center",
-    text: { en: text },
+    text: { [locale]: text },
   };
 }
 
 /** Predefined block stacks the editor can drop in at once. */
-export function makePreset(name: string): Block[] {
+export function makePreset(
+  name: string,
+  locale: string,
+  uiCopy?: PresetCopy,
+  uiLocale?: string,
+): Block[] {
+  const copy = resolvePresetCopy(locale, uiLocale, uiCopy);
   if (name === "cta") {
     return [
       {
         id: newBlockId(),
         type: "RICH_TEXT",
         align: "center",
-        text: { en: "## Ready to get started?" },
+        text: { [locale]: copy.ctaHeading },
       },
       {
         id: newBlockId(),
@@ -71,7 +164,7 @@ export function makePreset(name: string): Block[] {
         align: "center",
         buttons: [
           {
-            label: { en: "Request a tutor" },
+            label: { [locale]: copy.ctaButton },
             href: "/tutee",
             style: "primary",
           },
@@ -86,9 +179,9 @@ export function makePreset(name: string): Block[] {
         type: "COLUMNS",
         card: true,
         columns: [
-          [richTextLeaf("**Card one**\n\nA short description.")],
-          [richTextLeaf("**Card two**\n\nA short description.")],
-          [richTextLeaf("**Card three**\n\nA short description.")],
+          [richTextLeaf(copy.cardOne, locale)],
+          [richTextLeaf(copy.cardTwo, locale)],
+          [richTextLeaf(copy.cardThree, locale)],
         ],
       },
     ];

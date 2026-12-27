@@ -23,7 +23,8 @@ import { StatusToast } from "~/app/_components/ui/top-toast";
 import { AcademicError } from "~/app/_components/academic-error";
 import { useSafeLocale } from "~/app/_components/use-safe-locale";
 import { useSessionAccessDenied } from "~/app/_components/session-view-state";
-import { localizeAccountError } from "~/lib/account-error-message";
+import { localizeClientError } from "~/lib/account-error-message";
+import { formatClientError } from "~/lib/client-error-message";
 
 /**
  * Self-service Crew membership controls (opt-out with 3-second named review,
@@ -417,7 +418,11 @@ export function CrewMembershipSection({
           announcement="alert"
           onDismiss={() => optOut.reset?.()}
         >
-          {localizeAccountError(optOut.error.message, locale)}
+          {localizeClientError(
+            optOut.error,
+            locale,
+            formatClientError(optOut.error, t),
+          )}
         </StatusToast>
       )}
       {recall.error && (
@@ -426,7 +431,11 @@ export function CrewMembershipSection({
           announcement="alert"
           onDismiss={() => recall.reset?.()}
         >
-          {localizeAccountError(recall.error.message, locale)}
+          {localizeClientError(
+            recall.error,
+            locale,
+            formatClientError(recall.error, t),
+          )}
         </StatusToast>
       )}
       {reentry.error && (

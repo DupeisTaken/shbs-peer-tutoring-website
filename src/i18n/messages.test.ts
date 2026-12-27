@@ -267,7 +267,7 @@ describe("bundled header translations", () => {
         expect(copy, `${locale}: required workflow copy`).toMatch(/\S/);
       }
       expect(messages.rosterSearch.results).toContain("{count}");
-      expect(messages.rosterSearch.results).toContain("{total}");
+      expect(messages.rosterSearch.results).toMatch(/\{total(?:\b|,)/);
       expect(messages.admin.pairings.selectedTutees).toContain("{count}");
       expect(messages.admin.pairings.removeSelected).toContain("{name}");
     }

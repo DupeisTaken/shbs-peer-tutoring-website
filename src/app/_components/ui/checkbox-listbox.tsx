@@ -241,17 +241,25 @@ export function CheckboxListbox({
   );
 
   const visibleOptions = useMemo(() => {
-    const needle = query.trim().toLocaleLowerCase();
+    const bcp47Locale = locale.replaceAll("_", "-");
+    const lower = (text: string) => {
+      try {
+        return text.toLocaleLowerCase(bcp47Locale);
+      } catch {
+        return text.toLowerCase();
+      }
+    };
+    const needle = lower(query.trim());
     return options.filter((opt) => {
       if (selectedOnly && !selectedSet.has(opt.value)) return false;
       if (!needle) return true;
       return (
-        opt.label.toLocaleLowerCase().includes(needle) ||
-        (opt.description?.toLocaleLowerCase().includes(needle) ?? false) ||
-        (opt.group?.toLocaleLowerCase().includes(needle) ?? false)
+        lower(opt.label).includes(needle) ||
+        (opt.description ? lower(opt.description).includes(needle) : false) ||
+        (opt.group ? lower(opt.group).includes(needle) : false)
       );
     });
-  }, [options, query, selectedOnly, selectedSet]);
+  }, [locale, options, query, selectedOnly, selectedSet]);
 
   const groupedVisibleOptions = useMemo(() => {
     const sections: Array<{

@@ -14,12 +14,12 @@
 .type {
   min-width: 8rem;
   overflow-wrap: normal;
-  word-break: keep-all;
+  word-break: normal;
 }
 
 .records th {
   overflow-wrap: normal;
-  word-break: keep-all;
+  word-break: normal;
 }
 
 .form {

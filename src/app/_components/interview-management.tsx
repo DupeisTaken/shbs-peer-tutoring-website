@@ -22,9 +22,14 @@ import {
 } from "./interview-completion-review";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
+import {
+  localizeAccountErrorOrFallback,
+  localizeClientError,
+} from "~/lib/account-error-message";
 import { api } from "~/trpc/react";
 import { DisclosureIcon } from "./icons";
 import { InvalidityBadge, InvalidityNotice } from "./request-invalidity";
+import { useSafeLocale } from "./use-safe-locale";
 import {
   useSessionAccessDenied,
   useSessionViewState,
@@ -99,6 +104,7 @@ export function InterviewManagement({
   const t = useTranslations("workflows");
   const allT = useTranslations();
   const format = useFormatter();
+  const locale = useSafeLocale();
   const [review, setReview] = useState<InterviewRecord | null>(null);
   const [arrival, setArrival] = useState<{
     id: string;
@@ -435,7 +441,13 @@ export function InterviewManagement({
             </Button>
           }
         >
-          {data.data ? allT("uiPatterns.loadFailed") : data.error.message}
+          {data.data
+            ? allT("uiPatterns.loadFailed")
+            : localizeClientError(
+                data.error,
+                locale,
+                allT("uiPatterns.loadFailed"),
+              )}
         </InlineNotice>
       )}
       <section className="space-y-3" aria-labelledby="interview-heading">
@@ -760,7 +772,11 @@ export function InterviewManagement({
                     </Button>
                   }
                 >
-                  {evidenceError.message}
+                  {localizeAccountErrorOrFallback(
+                    evidenceError.message,
+                    locale,
+                    allT("uiPatterns.loadFailed"),
+                  )}
                 </InlineNotice>
               )}
             </InterviewDisclosure>

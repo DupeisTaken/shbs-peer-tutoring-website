@@ -275,7 +275,11 @@ export function ImageLibrary({
         {copied ? t("admin.landing.images.copied") : ""}
       </span>
 
-      {loading && <p className="muted text-sm">{t("admin.landing.loading")}</p>}
+      {loading && (
+        <p role="status" className="muted text-sm">
+          {t("admin.landing.loading")}
+        </p>
+      )}
       {!loading && !loadError && images.length === 0 && (
         <p className="muted text-sm">{t("admin.landing.images.empty")}</p>
       )}
@@ -289,7 +293,7 @@ export function ImageLibrary({
               alt={img.alt ?? ""}
               className="h-36 w-full rounded-md border border-slate-200 object-cover"
             />
-            <p className="truncate text-xs text-slate-600">
+            <p className="text-xs text-slate-600 [overflow-wrap:anywhere]">
               {img.alt ?? img.id.slice(0, 8)}
             </p>
             {!readOnly && (

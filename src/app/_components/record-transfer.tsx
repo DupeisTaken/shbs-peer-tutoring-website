@@ -10,12 +10,19 @@ import {
 } from "~/lib/record-transfer";
 import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
+import {
+  localizeAccountErrorOrFallback,
+  localizeClientError,
+  type LocalizableClientError,
+} from "~/lib/account-error-message";
+import { formatClientError } from "~/lib/client-error-message";
 import { Button } from "./ui/button";
 import { InlineNotice, ScrollTable } from "./ui/patterns";
 import { StatusToast } from "./ui/top-toast";
 import { useActionReview } from "./ui/action-review";
 import { FieldError } from "./ui/form-validation";
 import { FieldRequirement } from "./field-requirement";
+import { useSafeLocale } from "./use-safe-locale";
 import {
   ReviewCountdown,
   ReviewDelayLabel,
@@ -29,6 +36,10 @@ export function RecordTransfer() {
   const interventions = useTranslations("admin.interventions");
   const actionReview = useTranslations("actionReview");
   const profileCompletion = useTranslations("profileCompletion");
+  const errorRecovery = useTranslations("errorRecovery");
+  const locale = useSafeLocale();
+  const recoveryText = (key: string) =>
+    errorRecovery(key.replace(/^errorRecovery\./, ""));
   const utils = api.useUtils();
   const [files, setFiles] = useState<TransferFile[]>([]);
   const [fileError, setFileError] = useState<string | null>(null);
@@ -116,11 +127,19 @@ export function RecordTransfer() {
     importer.mutate(input);
   }
   const summary = importer.data?.summary ?? preview.data?.summary;
+  const mutationError =
+    preview.error ??
+    importer.error ??
+    (exportReview.alertActive ? undefined : exporter.error);
   const error =
     fileError ??
-    preview.error?.message ??
-    importer.error?.message ??
-    (exportReview.alertActive ? undefined : exporter.error?.message);
+    (mutationError
+      ? localizeClientError(
+          mutationError,
+          locale,
+          formatClientError(mutationError, recoveryText),
+        )
+      : undefined);
   const dismissError = () => {
     if (fileError) {
       setFileError(null);
@@ -194,7 +213,15 @@ export function RecordTransfer() {
       if (generation === selection.current) setFiles(parsed);
     } catch (err) {
       if (generation === selection.current)
-        setFileError(err instanceof Error ? err.message : t("readError"));
+        setFileError(
+          err instanceof Error && err.message === t("limits")
+            ? t("limits")
+            : localizeAccountErrorOrFallback(
+                err instanceof Error ? err.message : undefined,
+                locale,
+                t("readError"),
+              ),
+        );
     } finally {
       if (generation === selection.current) setReading(false);
     }
@@ -223,6 +250,7 @@ export function RecordTransfer() {
         <p className="muted mt-2 text-sm">{t("exportHelp")}</p>
         <div className="mt-4 flex flex-wrap gap-3">
           <button
+            type="button"
             className="btn-secondary min-h-11 lg:min-h-10"
             disabled={busy || exportReview.blocked("export-archive")}
             onClick={() =>
@@ -247,12 +275,17 @@ export function RecordTransfer() {
             {exporter.isPending ? t("working") : t("exportButton")}
           </button>
           <button
+            type="button"
             className="btn-secondary min-h-11 lg:min-h-10"
             disabled={busy}
             onClick={() =>
               void download(true).catch((err) =>
                 setFileError(
-                  err instanceof Error ? err.message : t("readError"),
+                  localizeClientError(
+                    err as LocalizableClientError,
+                    locale,
+                    t("readError"),
+                  ),
                 ),
               )
             }
@@ -293,6 +326,7 @@ export function RecordTransfer() {
           </p>
         )}
         <button
+          type="button"
           className="btn-secondary min-h-11 lg:min-h-10"
           disabled={busy || !files.length || !!importer.data}
           onClick={() => {
@@ -464,6 +498,7 @@ function ImportConfirmation({
       <div>
         <ReviewCountdown id={delay.descriptionId} remaining={delay.remaining} />
         <button
+          type="button"
           className="btn-primary min-h-11 lg:min-h-10"
           disabled={!confirmed || !reasonValid || delay.remaining > 0 || busy}
           aria-describedby={

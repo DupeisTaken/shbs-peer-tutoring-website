@@ -234,7 +234,9 @@ function SlugFieldView({
           rel="noopener noreferrer"
           className="link"
         >
-          {t("admin.landing.sections.viewPage")} ↗
+          {t("admin.landing.sections.viewPage")}{" "}
+          <span aria-hidden="true">↗</span>
+          <span className="sr-only"> ({t("common.opensInNewTab")})</span>
         </a>
       )}
       {showRecovery && (

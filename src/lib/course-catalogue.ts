@@ -1,3 +1,5 @@
+import { getLocaleCollator } from "./locale-collator";
+
 /** Group-oriented displays and historical snapshots retain their catalogue order. */
 export const subjectOrderBy = [
   { group: { rank: "asc" } },
@@ -14,17 +16,15 @@ type CourseChoice = {
   baseName: string;
   level: ChoiceLevel | null;
 };
-const courseCollator = new Intl.Collator("en", {
-  sensitivity: "base",
-  numeric: true,
-});
 
 /** Picker order is level-first. Unlevelled courses share the configured unprefixed
  * tier without changing their stored level; all ties have a stable ID fallback. */
 export function sortCourseChoices<T extends CourseChoice>(
   subjects: readonly T[],
   levels: readonly ChoiceLevel[],
+  locale?: string,
 ): T[] {
+  const courseCollator = getLocaleCollator(locale ?? "en");
   const orderedLevels = [...levels].sort(
     (a, b) => a.rank - b.rank || a.id.localeCompare(b.id),
   );

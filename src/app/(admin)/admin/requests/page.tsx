@@ -13,6 +13,7 @@ import {
 import { AvailabilitySummary } from "~/app/_components/availability-summary";
 import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
 import { formatClientError } from "~/lib/client-error-message";
+import { formatLocaleList } from "~/lib/locale-collator";
 import { useSafeLocale } from "~/app/_components/use-safe-locale";
 import { StudentRequestBoard } from "./student-request-board";
 import {
@@ -473,13 +474,14 @@ const RequestCard = memo(function RequestCard({
       : null,
   ].filter((value): value is string => Boolean(value));
   const matchedBanFields = tutee.bannedMatch
-    ? [
-        tutee.bannedMatch.name ? t("admin.requests.banField.name") : null,
-        tutee.bannedMatch.email ? t("admin.requests.banField.email") : null,
-        tutee.bannedMatch.phone ? t("admin.requests.banField.phone") : null,
-      ]
-        .filter(Boolean)
-        .join(", ")
+    ? formatLocaleList(
+        [
+          tutee.bannedMatch.name ? t("admin.requests.banField.name") : null,
+          tutee.bannedMatch.email ? t("admin.requests.banField.email") : null,
+          tutee.bannedMatch.phone ? t("admin.requests.banField.phone") : null,
+        ].filter((field): field is string => Boolean(field)),
+        locale,
+      )
     : "";
   const tuteeSlotIds = useMemo(
     () => tutee.availabilities.map((a) => a.slot.id),

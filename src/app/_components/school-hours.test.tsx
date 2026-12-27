@@ -923,7 +923,9 @@ it("explains archived source exclusion without a baseline read or an issuance", 
     ),
   );
   expect(
-    screen.getByText(en.schoolHours.archivedSources.replace("{count}", "12")),
+    screen.getByText(
+      "12 imported historical records stay in history and are excluded from school-report changes. Review current sources separately.",
+    ),
   ).toBeTruthy();
   expect(remote.baselinePreview).not.toHaveBeenCalled();
   expect(remote.generate).not.toHaveBeenCalled();

@@ -642,7 +642,7 @@ export default function TimeSlotsPage() {
               <th>{t("admin.timeslots.colTime")}</th>
               <th>{t("admin.timeslots.colActive")}</th>
               {!readOnly && (
-                <th className="table-actions-heading">
+                <th scope="col" className="table-actions-heading">
                   {t("tablePatterns.actions")}
                 </th>
               )}

@@ -102,6 +102,7 @@ function Challenge({
   onError: (error: Error) => void;
 }) {
   const t = useTranslations("captcha");
+  const commonT = useTranslations("common");
   const locale = useLocale();
   const id = useId().replaceAll(":", "").replaceAll("_", "");
   const container = useRef<HTMLDivElement>(null);
@@ -173,8 +174,14 @@ function Challenge({
       </button>
       <p className="muted text-xs">
         {t("privacy")}{" "}
-        <a className="link" href="/privacy" target="_blank" rel="noreferrer">
+        <a
+          className="link"
+          href="/privacy"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
           {t("privacyLink")}
+          <span className="sr-only"> ({commonT("opensInNewTab")})</span>
         </a>
       </p>
     </div>

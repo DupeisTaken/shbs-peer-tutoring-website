@@ -5,9 +5,15 @@ import { useTranslations } from "next-intl";
 import { api, type RouterInputs, type RouterOutputs } from "~/trpc/react";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
+import {
+  localizeClientError,
+  type LocalizableClientError,
+} from "~/lib/account-error-message";
+import { errorRecoveryKey } from "~/lib/client-error-message";
 import { Button } from "./ui/button";
 import { ChangeReview, InlineNotice, StatePanel } from "./ui/patterns";
 import { useDialogPending } from "./ui/modal";
+import { useSafeLocale } from "./use-safe-locale";
 
 type Preview = RouterOutputs["personCombine"]["partitionPreview"];
 type Receipt = RouterOutputs["personCombine"]["partition"];
@@ -29,7 +35,18 @@ export function PersonPartition({ personId, sources: initialSources, unavailable
 }) {
   const t = useTranslations("personPartition");
   const common = useTranslations("combineRecords");
+  const errorRecovery = useTranslations("errorRecovery");
+  const locale = useSafeLocale();
   const utils = api.useUtils();
+  const message = (failure: unknown) =>
+    localizeClientError(
+      failure as LocalizableClientError,
+      locale,
+      errorRecoveryKey(failure as LocalizableClientError) ===
+        "errorRecovery.network"
+        ? errorRecovery("network")
+        : common("failed"),
+    );
   const candidates = api.personCombine.partitionSources.useQuery({ personId }, { refetchOnMount: "always" });
   const sources = candidates.data ?? initialSources;
   const currentDenied = accessDenied || deniedError(candidates.error);
@@ -114,7 +131,7 @@ export function PersonPartition({ personId, sources: initialSources, unavailable
       if (!authority.current.accessDenied && authority.current.personId === personId) setPreview(result);
     } catch (failure) {
       if (deniedError(failure)) setLocalDenied(true);
-      setError(failure instanceof Error ? failure.message : common("failed"));
+      setError(message(failure));
     } finally {
       readAdmission.current = false;
       setReading(false);
@@ -146,7 +163,7 @@ export function PersonPartition({ personId, sources: initialSources, unavailable
       // A rejected plan requires a fresh review; preserve the evidence draft.
       if (rejected) setPreview(null);
       if (deniedError(failure)) setLocalDenied(true);
-      setError(failure instanceof Error ? failure.message : common("failed"));
+      setError(message(failure));
     } finally {
       setPassword("");
       setAcknowledged(false);
@@ -164,7 +181,7 @@ export function PersonPartition({ personId, sources: initialSources, unavailable
       else setMissingReceipt(true);
     } catch (failure) {
       if (deniedError(failure)) setLocalDenied(true);
-      setError(failure instanceof Error ? failure.message : common("failed"));
+      setError(message(failure));
     } finally {
       readAdmission.current = false;
       setReading(false);
@@ -174,15 +191,15 @@ export function PersonPartition({ personId, sources: initialSources, unavailable
     return <section className="min-w-0 rounded-lg border border-slate-200 p-3">
       <h4 className="font-semibold">{title}</h4>
       <ul className="mt-2 space-y-2">{rows.map((row) => <li key={keyOf(row)}>
-        <p>{row.name}</p><p className="muted text-xs break-all">{common(`kind.${row.ref.kind}`)} · {row.ref.id}</p>
+        <p>{row.name}</p><p className="muted text-xs [overflow-wrap:anywhere]">{common(`kind.${row.ref.kind}`)} · {row.ref.id}</p>
       </li>)}</ul>
     </section>;
   }
   return <div className="warning-surface space-y-4 rounded-lg border p-4">
     <p className="text-sm">{t("intro")}</p>
-    {operationId && <p className="muted text-xs break-all">{common("operationReference", { id: operationId })}</p>}
+    {operationId && <p className="muted text-xs [overflow-wrap:anywhere]">{common("operationReference", { id: operationId })}</p>}
     {receipt && <InlineNotice tone="success" announcement="status">
-      <p>{t("saved")}</p><p className="muted mt-1 text-xs break-all">{common("receipt", { id: receipt.receiptId })}</p>
+      <p>{t("saved")}</p><p className="muted mt-1 text-xs [overflow-wrap:anywhere]">{common("receipt", { id: receipt.receiptId })}</p>
     </InlineNotice>}
     {refreshFailed && <InlineNotice tone="warning" announcement="alert" action={<Button disabled={syncing || reading || saving} onClick={() => void refresh()}>{t("refresh")}</Button>}>{t("refreshFailed")}</InlineNotice>}
     {syncing && <p role="status">{common("refreshing")}</p>}
@@ -208,7 +225,7 @@ export function PersonPartition({ personId, sources: initialSources, unavailable
             setSelected((previous) => previous.includes(keyOf(row)) ? previous.filter((key) => key !== keyOf(row)) : [...previous, keyOf(row)]);
             setPreview(null); setAcknowledged(false); setPassword(""); setError(null);
           }} />
-          <span className="min-w-0"><span className="block font-medium">{row.name}</span><span className="muted block text-xs break-all">{common(`kind.${row.ref.kind}`)} · {row.ref.id}</span></span>
+          <span className="min-w-0"><span className="block font-medium">{row.name}</span><span className="muted block text-xs [overflow-wrap:anywhere]">{common(`kind.${row.ref.kind}`)} · {row.ref.id}</span></span>
         </label>)}
       </fieldset>
       <Button disabled={disabled || !selected.length || selected.length >= sources.length} onClick={() => void review()}>{reading ? common("loading") : t("review")}</Button>
@@ -216,7 +233,7 @@ export function PersonPartition({ personId, sources: initialSources, unavailable
         <ChangeReview title={t("reviewTitle")} evidence={<>
           <div className="grid min-w-0 gap-3 lg:grid-cols-2">{list(preview.remaining, t("remaining"))}{list(preview.moving, t("moving"))}</div>
           {!!preview.blockers.length && <InlineNotice tone="warning"><ul className="space-y-2">{preview.blockers.map((blocker, index) => <li key={`${blocker.reason}:${index}`}>
-            <p>{t(`blocker.${blocker.reason}`)}</p><p className="text-xs break-all">{blocker.sources.map((ref) => `${common(`kind.${ref.kind}`)} · ${ref.id}`).join(" / ")}</p>
+            <p>{t(`blocker.${blocker.reason}`)}</p><p className="text-xs [overflow-wrap:anywhere]">{blocker.sources.map((ref) => `${common(`kind.${ref.kind}`)} · ${ref.id}`).join(" / ")}</p>
           </li>)}</ul></InlineNotice>}
         </>} consequences={<p className="text-sm">{t("consequences")}</p>} acknowledgement={<div className="space-y-3">
           <label className="block"><span className="label">{common("evidence")}</span><textarea className="input w-full" rows={3} minLength={10} maxLength={1000} value={reason} onChange={(event) => { setReason(event.target.value); setAcknowledged(false); }} /></label>
