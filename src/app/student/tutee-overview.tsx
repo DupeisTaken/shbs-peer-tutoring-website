@@ -18,7 +18,13 @@ import { SchoolCalendarNotice } from "~/app/_components/school-calendar-notice";
 import { SessionAgenda } from "~/app/_components/session-agenda";
 
 /** Overview reads the same owned records as the detailed panels; it never creates an enrollment. */
-export function TuteeOverview({ viewScope = "" }: { viewScope?: string }) {
+export function TuteeOverview({
+  viewScope = "",
+  departed = false,
+}: {
+  viewScope?: string;
+  departed?: boolean;
+}) {
   const t = useTranslations("tuteePortal");
   const locale = useLocale();
   const scheduling = useTranslations("scheduling");
@@ -163,7 +169,7 @@ export function TuteeOverview({ viewScope = "" }: { viewScope?: string }) {
           if (requests.error) void requests.refetch();
         }}
       />
-      <SessionAgenda role="tutee" preview />
+      {!departed && <SessionAgenda role="tutee" preview />}
       <div className="grid gap-4 sm:grid-cols-2">
         <Link
           href="/student?view=schedule"

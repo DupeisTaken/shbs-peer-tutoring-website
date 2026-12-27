@@ -400,7 +400,7 @@ export function NotificationBell({
             ) : (
               <QueryFeedback
                 hasData={!!list.data}
-                loading={!list.data && !list.error}
+                loading={open && !list.data && !list.error}
                 error={readFailed}
                 retrying={
                   retrying ||

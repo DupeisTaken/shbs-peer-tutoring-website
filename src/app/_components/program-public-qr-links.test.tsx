@@ -42,9 +42,18 @@ it.each(Object.keys(catalogs) as (keyof typeof catalogs)[])(
 
     const imageLocale = locale === "zh" ? "zh" : "en";
     for (const [destination, path] of entries) {
+      const accessibleName = copy.downloadLabel.replace(
+        "{destination}",
+        copy[destination],
+      );
       const link = within(region).getByRole<HTMLAnchorElement>("link", {
-        name: copy.downloadLabel.replace("{destination}", copy[destination]),
+        name: accessibleName,
       });
+      // WCAG 2.5.3 (Label in Name): visible label text must appear contiguously
+      // inside the link's accessible name across every bundled locale.
+      expect(accessibleName.toLowerCase()).toContain(
+        copy.download.toLowerCase(),
+      );
       const row = link.closest("li")!;
       expect(within(row).getByText(copy[destination])).toBeTruthy();
       expect(within(row).getByText(path)).toBeTruthy();

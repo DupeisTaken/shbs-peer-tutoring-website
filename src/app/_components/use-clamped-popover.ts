@@ -15,22 +15,44 @@ export function useClampedPopover<T extends HTMLElement>(open: boolean) {
     if (!open || !element) return;
 
     const keepInViewport = () => {
-      element.style.transform = "";
-      const rect = element.getBoundingClientRect();
-      const visualViewport = window.visualViewport;
-      const viewportWidth = visualViewport?.width ?? window.innerWidth;
-      const viewportHeight = visualViewport?.height ?? window.innerHeight;
-      const rightEdge = viewportWidth - VIEWPORT_GUTTER;
-      let shift = 0;
+      // Suppress CSS transitions (including `@media (prefers-reduced-motion: reduce)`'s
+      // 0.01ms rule) while temporarily clearing `transform` to measure the unshifted
+      // layout box, then commit layout before restoring `transition`.
+      const prevTransition = element.style.getPropertyValue("transition");
+      const prevTransitionPriority =
+        element.style.getPropertyPriority("transition");
+      let rect: DOMRect;
+      let viewportHeight = 0;
+      element.style.setProperty("transition", "none", "important");
+      try {
+        element.style.transform = "";
+        rect = element.getBoundingClientRect();
+        const visualViewport = window.visualViewport;
+        const viewportWidth = visualViewport?.width ?? window.innerWidth;
+        viewportHeight = visualViewport?.height ?? window.innerHeight;
+        const rightEdge = viewportWidth - VIEWPORT_GUTTER;
+        let shift = 0;
 
-      if (rect.right > rightEdge) {
-        shift = rightEdge - rect.right;
-      }
-      if (rect.left + shift < VIEWPORT_GUTTER) {
-        shift = VIEWPORT_GUTTER - rect.left;
-      }
+        if (rect.right > rightEdge) {
+          shift = rightEdge - rect.right;
+        }
+        if (rect.left + shift < VIEWPORT_GUTTER) {
+          shift = VIEWPORT_GUTTER - rect.left;
+        }
 
-      element.style.transform = shift ? `translateX(${shift}px)` : "";
+        element.style.transform = shift ? `translateX(${shift}px)` : "";
+        void element.offsetWidth;
+      } finally {
+        if (prevTransition) {
+          element.style.setProperty(
+            "transition",
+            prevTransition,
+            prevTransitionPriority,
+          );
+        } else {
+          element.style.removeProperty("transition");
+        }
+      }
 
       if (viewportHeight > 0 && rect.height > 0) {
         const availableHeight = Math.max(

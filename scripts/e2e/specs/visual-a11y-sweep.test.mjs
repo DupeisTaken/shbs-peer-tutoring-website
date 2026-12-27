@@ -407,6 +407,36 @@ export async function runVisualA11ySweepScenario({
     await anonPage.locator("#signin-identifier").waitFor({ timeout: 15_000 });
     await auditSurface(anonPage, "signin-375-zh-amber-dark", resolvedAxeSource);
 
+    // `/login` must permanently redirect (308) to `/signin` preserving query params.
+    const loginRes = await anonPage.goto(
+      `${baseUrl}/login?callbackUrl=%2Fdashboard`,
+      { waitUntil: "domcontentloaded" },
+    );
+    assert.ok(
+      loginRes && loginRes.status() === 200,
+      `Expected /login to resolve cleanly via redirect to /signin, got HTTP ${loginRes?.status()}.`,
+    );
+    const loginRedirectResp = await loginRes
+      .request()
+      .redirectedFrom()
+      ?.response();
+    assert.equal(
+      loginRedirectResp?.status(),
+      308,
+      "Expected /login to issue a permanent 308 redirect.",
+    );
+    const landedLoginUrl = new URL(anonPage.url());
+    assert.equal(
+      landedLoginUrl.pathname,
+      "/signin",
+      `Expected /login to redirect to /signin, landed on ${anonPage.url()}.`,
+    );
+    assert.equal(
+      landedLoginUrl.searchParams.get("callbackUrl"),
+      "/dashboard",
+      `Expected /login redirect to preserve callbackUrl query param, got ${anonPage.url()}.`,
+    );
+
     // `/tutee-signup` — 375 ZH amber (light)
     await configureAndVisit(anonCtx, anonPage, baseUrl, "/tutee-signup", {
       viewport: MOBILE_VIEWPORT,
@@ -433,6 +463,18 @@ export async function runVisualA11ySweepScenario({
     await auditSurface(
       anonPage,
       "tutee-signup-375-zh-amber-light",
+      resolvedAxeSource,
+    );
+    // Trigger validation so FormPositionBar renders its mobile error-summary waypoints
+    // and confirm WCAG 2.5.3 label-content-name-mismatch stays clean.
+    await anonPage.locator('main button[type="submit"]').first().click();
+    await anonPage
+      .locator("[data-form-error-summary] [data-form-summary-waypoint]")
+      .first()
+      .waitFor({ timeout: 10_000 });
+    await auditSurface(
+      anonPage,
+      "tutee-signup-validation-375-zh-amber-light",
       resolvedAxeSource,
     );
 
@@ -507,6 +549,76 @@ export async function runVisualA11ySweepScenario({
       timeout: 15_000,
     });
     await waitForMainSettled(tutorPage, "main#main-content");
+    // NotificationBell must not mount a stuck aria-busy status region while closed.
+    assert.equal(
+      await tutorPage.locator('header [aria-busy="true"]').count(),
+      0,
+      "Closed NotificationBell must not render an aria-busy=true status region inside <header>.",
+    );
+    // Open NotificationBell under reducedMotion: "reduce" and verify useClampedPopover
+    // stays within viewport gutters instead of clipping off the left edge.
+    const bellSummary = tutorPage
+      .locator(
+        'header details summary[aria-label*="Notifications"], header details summary[aria-label*="通知"]',
+      )
+      .first();
+    await bellSummary.click();
+    const bellPopover = tutorPage
+      .locator("header details[open] .popover-surface")
+      .first();
+    await bellPopover.waitFor({ state: "visible", timeout: 10_000 });
+    await tutorPage.waitForFunction(
+      () =>
+        document.querySelector('header details[open] [aria-busy="true"]') ===
+        null,
+      null,
+      { timeout: 10_000 },
+    );
+    await tutorPage.waitForTimeout(250);
+    const bellBox = await bellPopover.boundingBox();
+    assert.ok(
+      bellBox && bellBox.x >= 14 && bellBox.x + bellBox.width <= 361,
+      `Expected NotificationBell popover to remain clamped within 16px viewport gutters under reduced motion, got ${JSON.stringify(bellBox)}.`,
+    );
+    await tutorPage.keyboard.press("Escape");
+    await bellPopover.waitFor({ state: "hidden", timeout: 10_000 });
+
+    // Expand #room-schedule with the adversarial ultra-long room name and verify
+    // both Combined and Individual Room Schedules stay overflow-free at 375px.
+    const roomScheduleSummary = tutorPage
+      .locator("#room-schedule summary")
+      .first();
+    await roomScheduleSummary.click();
+    await tutorPage
+      .locator("#room-schedule")
+      .getByText(seeded.advRoomName)
+      .first()
+      .waitFor({ timeout: 15_000 });
+    await assertNoHorizontalOverflow(
+      tutorPage,
+      "dashboard-room-schedule-combined-375-zh",
+    );
+    const advRoomPill = tutorPage
+      .locator("#room-schedule button.choice-control")
+      .filter({ hasText: seeded.advRoomName })
+      .first();
+    if ((await advRoomPill.getAttribute("aria-pressed")) !== "true") {
+      await advRoomPill.click();
+    }
+    const individualTab = tutorPage
+      .locator('#room-schedule [role="tab"]')
+      .nth(1);
+    await individualTab.click();
+    await tutorPage
+      .locator("#room-schedule h3")
+      .filter({ hasText: seeded.advRoomName })
+      .first()
+      .waitFor({ timeout: 10_000 });
+    await assertNoHorizontalOverflow(
+      tutorPage,
+      "dashboard-room-schedule-individual-375-zh",
+    );
+
     await auditSurface(
       tutorPage,
       "dashboard-375-zh-amber-dark",
@@ -1078,6 +1190,43 @@ export async function runVisualA11ySweepScenario({
     await auditSurface(
       adminPage,
       "admin-audit-page2-1440-en-indigo-light",
+      resolvedAxeSource,
+    );
+
+    // `/admin/tutors` (ZH) — WCAG 2.5.3 label-content-name-mismatch regression check
+    await configureAndVisit(adminCtx, adminPage, baseUrl, "/admin/tutors", {
+      viewport: MOBILE_VIEWPORT,
+      locale: "zh",
+      theme: "amber",
+      colorScheme: "dark",
+    });
+    await adminPage.locator("main#admin-content h1.page-title").waitFor({
+      timeout: 15_000,
+    });
+    await waitForMainSettled(adminPage, "main#admin-content");
+    await auditSurface(
+      adminPage,
+      "admin-tutors-375-zh-amber-dark",
+      resolvedAxeSource,
+    );
+
+    // `/admin/program` (ZH 375px) — ProgramPublicQrLinks WCAG 2.5.3 regression check
+    await configureAndVisit(adminCtx, adminPage, baseUrl, "/admin/program", {
+      viewport: MOBILE_VIEWPORT,
+      locale: "zh",
+      theme: "amber",
+      colorScheme: "dark",
+    });
+    await adminPage.locator("main#admin-content h1.page-title").waitFor({
+      timeout: 15_000,
+    });
+    await adminPage
+      .locator('a[download^="shbs-tutor-qr-"]')
+      .first()
+      .scrollIntoViewIfNeeded();
+    await auditSurface(
+      adminPage,
+      "admin-program-qr-375-zh-amber-dark",
       resolvedAxeSource,
     );
 

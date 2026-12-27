@@ -24,7 +24,7 @@ export function returnDestination(value: unknown, origin?: string): string {
     if (
       decodedPathname.startsWith("//") ||
       /[\\\u0000-\u001f\u007f]/.test(decodedPathname) ||
-      /^\/(?:api|signin|signout)(?:\/|$)/i.test(decodedPathname)
+      /^\/(?:api|login|signin|signout)(?:\/|$)/i.test(decodedPathname)
     )
       return "/";
     return `${url.pathname}${url.search}${url.hash}`;

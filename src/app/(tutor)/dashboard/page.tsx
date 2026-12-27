@@ -35,7 +35,7 @@ export async function generateMetadata() {
 }
 
 export default async function TutorDashboard() {
-  const { session, actor, liveTutorId } = await requireTutorPageActor();
+  const { session, actor, access, liveTutorId } = await requireTutorPageActor();
 
   // Run all independent dashboard SSR reads in a single parallel wave instead of sequential waits.
   const isChairByRole = isInterviewChairRole(actor.role);
@@ -213,6 +213,7 @@ export default async function TutorDashboard() {
           <div className="space-y-4">
             <TutorSchedule
               active={!inactive}
+              departed={access.departed}
               interviewsEnabled={features.INTERVIEWS}
               meetingsEnabled={features.MEETINGS}
               now={new Date()}

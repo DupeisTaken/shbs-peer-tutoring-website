@@ -451,7 +451,7 @@
   },
   "tutorDetails": {
     "open": "Benutzerdetails anzeigen",
-    "openFor": "Benutzerdetails für {name} anzeigen",
+    "openFor": "Benutzerdetails anzeigen: {name}",
     "title": "Benutzerdetails · {name}",
     "loading": "Benutzerdetails werden geladen…",
     "error": "Benutzerdetails konnten nicht geladen werden. Bitte versuchen Sie es erneut.",
@@ -1424,7 +1424,7 @@
         "crew": "Rundgang-Anmeldung",
         "site": "Website-Startseite",
         "download": "PNG herunterladen",
-        "downloadLabel": "QR-PNG für {destination} herunterladen"
+        "downloadLabel": "PNG herunterladen — {destination}-QR"
       },
       "signupWindow": {
         "heading": "Öffnung der Anmeldung für Lernende",

@@ -120,4 +120,57 @@ describe("useClampedPopover", () => {
     });
     expect(panel.style.maxHeight).toBe("120px");
   });
+
+  it("suppresses CSS transitions with !important during unshifted measurement and restores pre-existing inline transition priority", () => {
+    vi.stubGlobal("innerWidth", 375);
+    const observedDuringMeasure: Array<{
+      value: string;
+      priority: string;
+      transform: string;
+    }> = [];
+    vi.spyOn(
+      HTMLElement.prototype,
+      "getBoundingClientRect",
+    ).mockImplementation(function (this: HTMLElement) {
+      if (this.dataset.testid === "popover") {
+        observedDuringMeasure.push({
+          value: this.style.getPropertyValue("transition"),
+          priority: this.style.getPropertyPriority("transition"),
+          transform: this.style.transform,
+        });
+        return new DOMRect(-32, 56, 343, 300);
+      }
+      return currentRect;
+    });
+
+    render(<PopoverFixture open />);
+    const panel = screen.getByTestId("popover");
+
+    // During measurement, transition must be disabled with !important so
+    // `@media (prefers-reduced-motion: reduce)`'s 0.01ms rule cannot cause
+    // getBoundingClientRect() to read a stale previous translateX().
+    expect(observedDuringMeasure[0]).toEqual({
+      value: "none",
+      priority: "important",
+      transform: "",
+    });
+    expect(panel.style.transform).toBe("translateX(48px)");
+    expect(panel.style.getPropertyValue("transition")).toBe("");
+
+    // Pre-existing inline transition + priority survives re-measurement on ResizeObserver.
+    panel.style.setProperty("transition", "opacity 150ms ease", "important");
+    act(() => {
+      resizeCallbacks.forEach((cb) => cb());
+    });
+    expect(observedDuringMeasure.at(-1)).toEqual({
+      value: "none",
+      priority: "important",
+      transform: "",
+    });
+    expect(panel.style.getPropertyValue("transition")).toBe(
+      "opacity 150ms ease",
+    );
+    expect(panel.style.getPropertyPriority("transition")).toBe("important");
+    expect(panel.style.transform).toBe("translateX(48px)");
+  });
 });

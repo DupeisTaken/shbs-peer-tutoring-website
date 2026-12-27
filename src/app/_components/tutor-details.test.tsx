@@ -8,7 +8,14 @@ import {
   within,
 } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
+import de from "../../../messages/de.json";
+import el from "../../../messages/el.json";
 import en from "../../../messages/en.json";
+import es from "../../../messages/es.json";
+import fr from "../../../messages/fr.json";
+import ja from "../../../messages/ja.json";
+import ko from "../../../messages/ko.json";
+import zh from "../../../messages/zh.json";
 import { TutorDetailsButton } from "./tutor-details";
 import { ReadOnlyProvider } from "./read-only";
 
@@ -274,3 +281,21 @@ it("announces loading and offers retry for a failed query", () => {
   expect(mocks.refetch).toHaveBeenCalledOnce();
   expect(mocks.history).not.toHaveBeenCalled();
 });
+
+it.each(
+  Object.entries({ en, zh, de, el, es, fr, ja, ko }),
+)(
+  "preserves WCAG 2.5.3 Label in Name on the opener button in %s",
+  (locale, messages) => {
+    render(
+      <NextIntlClientProvider locale={locale} messages={messages}>
+        <TutorDetailsButton tutorId="synthetic-tutor" name="Alex Kim" />
+      </NextIntlClientProvider>,
+    );
+    const button = screen.getByRole("button");
+    const visibleText = button.textContent?.trim() ?? "";
+    const ariaLabel = button.getAttribute("aria-label") ?? "";
+    expect(visibleText).toBe(messages.tutorDetails.open);
+    expect(ariaLabel.toLowerCase()).toContain(visibleText.toLowerCase());
+  },
+);

@@ -128,6 +128,7 @@ export const authConfig = {
         "/about",
         "/privacy",
         "/help",
+        "/login",
         "/signin",
         "/signup",
         "/signup/account",

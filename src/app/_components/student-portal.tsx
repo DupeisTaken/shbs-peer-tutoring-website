@@ -48,9 +48,11 @@ export function canSubmitCardAppeal({
 export function StudentPortal({
   view = "all",
   viewScope = "",
+  departed = false,
 }: {
   view?: "all" | "schedule" | "attendance" | "support";
   viewScope?: string;
+  departed?: boolean;
 }) {
   const programFormat = useFormatter();
   const locale = useLocale();
@@ -343,7 +345,7 @@ export function StudentPortal({
       )}
       {(view === "all" || view === "schedule") && (
         <section className="space-y-5">
-          <SessionAgenda role="tutee" />
+          {!departed && <SessionAgenda role="tutee" />}
           <div className="card space-y-4 p-4 sm:p-5">
             <h2 className="section-title">{portal("weeklyArrangements")}</h2>
             <ProgramCalendarNotice />

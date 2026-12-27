@@ -5,6 +5,7 @@ import test from "node:test";
 // Run serially against a local site with synthetic data: TEST_BASE_URL=... node --test ...
 const base = process.env.TEST_BASE_URL ?? "http://localhost:3000";
 const aliases = [
+  ["/login", "/signin"],
   ["/register", "/register-account"],
   ["/tutee", "/tutee-signup"],
   ["/tutor", "/tutor-signup"],
@@ -24,7 +25,7 @@ for (const [source, destination] of aliases) {
     assert.deepEqual([...location.searchParams], [...new URLSearchParams(query)]);
   });
 }
-for (const path of ["/register-account/admin", "/tutee-signup/account/admin", "/tutee-signup-private", "/tutor/admin", "/viewer/settings", "/crew/admin", "/signup/admin"]) {
+for (const path of ["/login/admin", "/register-account/admin", "/tutee-signup/account/admin", "/tutee-signup-private", "/tutor/admin", "/viewer/settings", "/crew/admin", "/signup/admin"]) {
   test(`${path} remains protected`, async () => {
     const response = await fetch(`${base}${path}`, { redirect: "manual" });
     assert.equal(response.status, 307);

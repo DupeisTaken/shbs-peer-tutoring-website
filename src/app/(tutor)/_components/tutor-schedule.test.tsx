@@ -760,3 +760,25 @@ it("drops a meeting from actionable upcoming tasks at the server-anchored 45-min
   });
   expect(screen.queryByText("Cutoff Briefing")).toBeNull();
 });
+
+it("omits SessionAgenda and disables schedule queries when departed is true even if active is passed", () => {
+  render(
+    <NextIntlClientProvider locale="en" messages={en} timeZone="Asia/Shanghai">
+      <TutorSchedule
+        active
+        departed
+        interviewsEnabled
+        meetingsEnabled
+        now={new Date("2026-10-30T07:00:00.000Z")}
+      />
+    </NextIntlClientProvider>,
+  );
+  expect(state.interviewOptions).toHaveBeenLastCalledWith(
+    expect.objectContaining({ enabled: false, refetchInterval: false }),
+  );
+  expect(state.meetingOptions).toHaveBeenLastCalledWith(
+    expect.objectContaining({ enabled: false, refetchInterval: false }),
+  );
+  expect(screen.queryByText("Tutoring retained")).toBeNull();
+  expect(screen.queryByText(en.unifiedSchedule.calendarScope)).toBeNull();
+});

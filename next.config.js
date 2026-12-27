@@ -107,6 +107,7 @@ const config = {
   // Next preserves invitation codes, mailbox tokens and other query parameters.
   redirects() {
     return [
+      { source: "/login", destination: "/signin", permanent: true },
       {
         source: "/register",
         destination: "/register-account",

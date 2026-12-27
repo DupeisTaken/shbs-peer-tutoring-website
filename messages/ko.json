@@ -1424,7 +1424,7 @@
         "crew": "순찰조 신청",
         "site": "사이트 홈",
         "download": "PNG 다운로드",
-        "downloadLabel": "{destination} QR PNG 다운로드"
+        "downloadLabel": "PNG 다운로드 — {destination} QR"
       },
       "signupWindow": {
         "heading": "학생 신청 오픈",

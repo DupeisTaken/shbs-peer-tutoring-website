@@ -357,7 +357,7 @@ function RequestCard({
                 </Link>
               </h2>
             )}
-            <p className="mt-1 text-sm text-slate-500">
+            <p className="mt-1 text-sm [overflow-wrap:anywhere] text-slate-500">
               {t("review.requestedBy", { name: request.requesterName })} ·{" "}
               {format.dateTime(new Date(request.createdAt), {
                 dateStyle: "medium",
@@ -411,7 +411,7 @@ function RequestCard({
           />
           {request.reviewedAt && (
             <div className="rounded-lg border-l-4 border-slate-300 bg-slate-50 p-4">
-              <p className="text-xs font-medium text-slate-500">
+              <p className="text-xs font-medium [overflow-wrap:anywhere] text-slate-500">
                 {request.state === "CANCELLED"
                   ? t("withdrawnBy", { name: request.requesterName })
                   : request.reviewerName}{" "}
@@ -422,7 +422,7 @@ function RequestCard({
                     timeStyle: "short",
                   })}
               </p>
-              <p className="mt-2 text-sm whitespace-pre-wrap">
+              <p className="mt-2 text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">
                 {request.reviewNote}
               </p>
             </div>

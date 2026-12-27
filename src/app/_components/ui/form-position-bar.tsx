@@ -1,8 +1,10 @@
 "use client";
 
 import {
+  Fragment,
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -362,6 +364,7 @@ export function FormPositionBar({
   className?: string;
 }) {
   const copy = useFormPositionLabels(label);
+  const summaryId = useId();
   const navRef = useRef<HTMLElement>(null);
   const hairlineTrackRef = useRef<HTMLDivElement>(null);
   const hairlineBarRef = useRef<HTMLDivElement>(null);
@@ -814,23 +817,27 @@ export function FormPositionBar({
           <div className="mt-2 flex flex-wrap gap-1.5">
             {invalidSections.map((section) => {
               const count = invalidCounts[section.id] ?? 0;
+              const descId = `${summaryId}-${section.id}-issues`;
               return (
-                <button
-                  key={section.id}
-                  type="button"
-                  data-form-summary-waypoint={section.id}
-                  aria-label={`${section.label} (${copy.issuesInSection(count)})`}
-                  onClick={() => handleSelectSection(section.id)}
-                  className="focus-visible:ring-accent-500 inline-flex min-h-11 items-center gap-1.5 rounded-md border border-red-300 bg-white px-2.5 py-1 text-xs font-medium text-red-800 transition hover:bg-red-50 focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:outline-hidden lg:min-h-8"
-                >
-                  <span>{section.label}</span>
-                  <span
-                    aria-hidden="true"
-                    className="rounded-full bg-red-100 px-1.5 py-0.5 text-[11px] font-semibold text-red-700"
+                <Fragment key={section.id}>
+                  <button
+                    type="button"
+                    data-form-summary-waypoint={section.id}
+                    aria-describedby={descId}
+                    onClick={() => handleSelectSection(section.id)}
+                    className="focus-visible:ring-accent-500 inline-flex min-h-11 max-w-full min-w-0 items-center gap-1.5 rounded-md border border-red-300 bg-white px-2.5 py-1 text-left text-xs font-medium break-words text-red-800 transition hover:bg-red-50 focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:outline-hidden lg:min-h-8"
                   >
-                    {count}
+                    <span className="min-w-0 [overflow-wrap:anywhere]">
+                      {section.label}
+                    </span>
+                    <span className="shrink-0 rounded-full bg-red-100 px-1.5 py-0.5 text-[11px] font-semibold text-red-700">
+                      {count}
+                    </span>
+                  </button>
+                  <span id={descId} hidden>
+                    {copy.issuesInSection(count)}
                   </span>
-                </button>
+                </Fragment>
               );
             })}
           </div>
