@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { useTimeZone, useTranslations } from "next-intl";
 import { useMeetingPeriodBusy } from "~/app/_components/meeting-period-sections";
 import { QueuedApprovalNotice } from "~/app/_components/queued-approval-notice";
@@ -61,34 +61,43 @@ export function CreateMeetingCard({
   } | null>(null);
 
   const invalidate = () => invalidateAfterMeetingCreate(utils);
+  const createAdmittedRef = useRef(false);
 
   const create = api.admin.createMeeting.useMutation({
     onSuccess: async (created) => {
-      const createdTitle = created?.title ?? title.trim();
-      const term = (
-        created as
-          | {
-              term?: {
-                schoolYear: string;
-                quarter: "Q1" | "Q2" | "Q3" | "Q4";
-              } | null;
-            }
-          | undefined
-      )?.term;
-      const periodLabel = term
-        ? getPeriodDisplay(term, quarters).label
-        : (previewPeriod?.label ?? null);
-      setTitle("");
-      setCreatedBanner({ title: createdTitle, periodLabel });
-      setRefreshFailed(false);
       try {
-        await invalidate();
-      } catch {
-        setRefreshFailed(true);
+        const createdTitle = created?.title ?? title.trim();
+        const term = (
+          created as
+            | {
+                term?: {
+                  schoolYear: string;
+                  quarter: "Q1" | "Q2" | "Q3" | "Q4";
+                } | null;
+              }
+            | undefined
+        )?.term;
+        const periodLabel = term
+          ? getPeriodDisplay(term, quarters).label
+          : (previewPeriod?.label ?? null);
+        setTitle("");
+        setCreatedBanner({ title: createdTitle, periodLabel });
+        setRefreshFailed(false);
+        try {
+          await invalidate();
+        } catch {
+          setRefreshFailed(true);
+        }
+      } finally {
+        createAdmittedRef.current = false;
       }
     },
     onError: (error) => {
+      createAdmittedRef.current = false;
       if (queuedApprovalId(error)) setTitle("");
+    },
+    onSettled: () => {
+      createAdmittedRef.current = false;
     },
   });
   const createApprovalId = queuedApprovalId(create.error);
@@ -143,7 +152,7 @@ export function CreateMeetingCard({
         className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_auto_auto_auto] xl:items-end"
         onSubmit={(e) => {
           e.preventDefault();
-          if (create.isPending) return;
+          if (createAdmittedRef.current || create.isPending) return;
           if (!title.trim()) {
             markAttempted();
             return;
@@ -164,6 +173,7 @@ export function CreateMeetingCard({
             );
             return;
           }
+          createAdmittedRef.current = true;
           setInputError("");
           setRefreshFailed(false);
           setCreatedBanner(null);

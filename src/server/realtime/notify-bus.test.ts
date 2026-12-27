@@ -771,7 +771,7 @@ describe("realtime notify bus", () => {
 
     expect(maxConcurrent).toBe(1);
     expect(executedSql).toEqual([
-      "LISTEN shbs_schedule; LISTEN shbs_workers; LISTEN shbs_auth_revoke; LISTEN shbs_i18n",
+      "LISTEN shbs_schedule; LISTEN shbs_workers; LISTEN shbs_auth_revoke; LISTEN shbs_i18n; LISTEN shbs_user_events",
     ]);
   });
 });

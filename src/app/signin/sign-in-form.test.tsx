@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { Component, type ReactNode } from "react";
 import {
   cleanup,
   fireEvent,
@@ -32,7 +33,24 @@ import { SignInForm } from "./sign-in-form";
 afterEach(() => {
   cleanup();
   mocks.catalog = null;
+  window.history.replaceState(null, "", "/");
 });
+
+class TestErrorBoundary extends Component<
+  { children: ReactNode; onError: (error: unknown) => void },
+  { hasError: boolean }
+> {
+  state = { hasError: false };
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+  componentDidCatch(error: unknown) {
+    this.props.onError(error);
+  }
+  render() {
+    return this.state.hasError ? <div data-testid="caught" /> : this.props.children;
+  }
+}
 
 function fillCredentials(container: HTMLElement) {
   const idInput = container.querySelector<HTMLInputElement>("[name=identifier]")!;
@@ -244,4 +262,146 @@ it("re-translates active server errors and 2FA notices immediately when the UI l
   view.rerender(<SignInForm />);
   expect(screen.getByRole("status").textContent).toBe(zh.auth.twoFactor.resent);
   expect(screen.getByRole("alert").textContent).toBe(zh.auth.twoFactor.invalid);
+});
+
+it("preserves safe window.location.hash on non-root callbackUrl across password, 2FA, and account-switch links", async () => {
+  mocks.action.mockReset();
+  mocks.action.mockResolvedValueOnce({
+    step: "code",
+    email: "s***@example.test",
+    resendsRemaining: 3,
+  });
+  window.history.replaceState(null, "", "/signin#tutor-preferences");
+
+  const { container } = render(<SignInForm callbackUrl="/dashboard" />);
+  await waitFor(() =>
+    expect(
+      container.querySelector<HTMLInputElement>("[name=callbackUrl]")?.value,
+    ).toBe("/dashboard#tutor-preferences"),
+  );
+
+  fillCredentials(container);
+  fireEvent.submit(container.querySelector("form")!);
+  await screen.findByText("twoFactor.title");
+
+  const submittedForm = mocks.action.mock.calls[0]?.[1] as FormData;
+  expect(submittedForm.get("callbackUrl")).toBe("/dashboard#tutor-preferences");
+  expect(
+    container.querySelector<HTMLInputElement>("[name=callbackUrl]")?.value,
+  ).toBe("/dashboard#tutor-preferences");
+  expect(screen.getByRole("link").getAttribute("href")).toBe(
+    `/signin?callbackUrl=${encodeURIComponent("/dashboard#tutor-preferences")}`,
+  );
+});
+
+it("does not append hash when callbackUrl is root, already has a fragment, or hash is unsafe", async () => {
+  window.history.replaceState(null, "", "/signin#tutor-preferences");
+  const rootView = render(<SignInForm callbackUrl="/" />);
+  expect(
+    rootView.container.querySelector<HTMLInputElement>("[name=callbackUrl]")
+      ?.value,
+  ).toBe("/");
+  rootView.unmount();
+
+  const existingFragView = render(
+    <SignInForm callbackUrl="/dashboard#existing" />,
+  );
+  expect(
+    existingFragView.container.querySelector<HTMLInputElement>(
+      "[name=callbackUrl]",
+    )?.value,
+  ).toBe("/dashboard#existing");
+  existingFragView.unmount();
+
+  window.history.replaceState(null, "", "/signin#bad%20frag");
+  const unsafeHashView = render(<SignInForm callbackUrl="/dashboard" />);
+  expect(
+    unsafeHashView.container.querySelector<HTMLInputElement>(
+      "[name=callbackUrl]",
+    )?.value,
+  ).toBe("/dashboard");
+});
+
+it("recovers cleanly from Server Action 503/network errors on password and 2FA steps while preserving inputs", async () => {
+  mocks.action.mockReset();
+  mocks.catalog = en;
+  mocks.action.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+
+  const view = render(<SignInForm />);
+  fillCredentials(view.container);
+  fireEvent.submit(view.container.querySelector("form")!);
+
+  await waitFor(() =>
+    expect(screen.getByRole("alert").textContent).toBe(
+      en.errorRecovery.network,
+    ),
+  );
+  // Form stays mounted, identifier is preserved, and Submit is re-enabled.
+  expect(
+    view.container.querySelector<HTMLInputElement>("[name=identifier]")?.value,
+  ).toBe("student@example.test");
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", { name: en.auth.signIn })
+      .disabled,
+  ).toBe(false);
+
+  // Live locale switch updates the client network error copy.
+  mocks.catalog = zh;
+  view.rerender(<SignInForm />);
+  expect(screen.getByRole("alert").textContent).toBe(zh.errorRecovery.network);
+
+  // Also survives transport errors on the 2FA verification step without losing entered code.
+  mocks.catalog = en;
+  view.rerender(<SignInForm />);
+  mocks.action
+    .mockResolvedValueOnce({
+      step: "code",
+      email: "s***@example.test",
+      resendsRemaining: 2,
+    })
+    .mockRejectedValueOnce(new Error("503 Service Unavailable"));
+  fillCredentials(view.container);
+  fireEvent.submit(view.container.querySelector("form")!);
+  await screen.findByText(en.auth.twoFactor.title);
+
+  const codeInput = screen.getByRole<HTMLInputElement>("textbox");
+  fireEvent.change(codeInput, { target: { value: "123456" } });
+  fireEvent.submit(codeInput.closest("form")!);
+
+  await waitFor(() =>
+    expect(screen.getByRole("alert").textContent).toBe(
+      en.errorRecovery.network,
+    ),
+  );
+  expect(screen.getByRole<HTMLInputElement>("textbox").value).toBe("123456");
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", {
+      name: en.auth.twoFactor.verify,
+    }).disabled,
+  ).toBe(false);
+});
+
+it("rethrows Next.js redirect control-flow errors instead of swallowing them", async () => {
+  mocks.action.mockReset();
+  const redirectErr = Object.assign(new Error("NEXT_REDIRECT"), {
+    digest: "NEXT_REDIRECT;replace;/dashboard;307;",
+  });
+  mocks.action.mockRejectedValueOnce(redirectErr);
+  const caught = vi.fn();
+  const consoleError = vi
+    .spyOn(console, "error")
+    .mockImplementation(() => undefined);
+  try {
+    const { container } = render(
+      <TestErrorBoundary onError={caught}>
+        <SignInForm />
+      </TestErrorBoundary>,
+    );
+    fillCredentials(container);
+    fireEvent.submit(container.querySelector("form")!);
+    await screen.findByTestId("caught");
+    expect(caught).toHaveBeenCalledWith(redirectErr);
+  } finally {
+    consoleError.mockRestore();
+  }
 });

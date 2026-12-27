@@ -328,10 +328,10 @@ function TutorProfileForm({
         ref={formRef}
         key={draftKey}
         noValidate
-        onInputCapture={() => {
+        onInput={() => {
           editGenerationRef.current += 1;
         }}
-        onChangeCapture={() => {
+        onChange={() => {
           editGenerationRef.current += 1;
           if (!committed.current) setSaved(false);
         }}

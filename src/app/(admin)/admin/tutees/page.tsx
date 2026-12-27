@@ -1033,8 +1033,20 @@ export default function TuteesPage() {
             <QueryFeedback
               hasData={tutees.data !== undefined}
               loading={rosterLoading}
-              error={!!tutees.error}
-              retrying={tutees.isFetching}
+              error={Boolean(
+                tutees.error ??
+                  identity.error ??
+                  stats.error ??
+                  permissions.error ??
+                  courses.error,
+              )}
+              retrying={
+                tutees.isFetching ||
+                identity.isFetching ||
+                stats.isFetching ||
+                permissions.isFetching ||
+                courses.isFetching
+              }
               loadingTitle={h("loading")}
               errorTitle={
                 tutees.error && h.has(tutees.error.message)
@@ -1042,7 +1054,17 @@ export default function TuteesPage() {
                   : h("failed")
               }
               retryLabel={t("uiPatterns.retry")}
-              onRetry={() => void tutees.refetch()}
+              onRetry={() => {
+                void tutees.refetch();
+                if (identity.error || !identity.data) void identity.refetch();
+                if (stats.error || !stats.data) void stats.refetch();
+                if (permissions.error || !permissions.data)
+                  void permissions.refetch();
+                if (courses.error || !courses.data) void courses.refetch();
+                if (tutors.error) void tutors.refetch();
+                if (pairings.error) void pairings.refetch();
+                if (policy.error) void policy.refetch();
+              }}
             />
             <p className="muted text-xs lg:hidden">{h("scrollHint")}</p>
           </section>

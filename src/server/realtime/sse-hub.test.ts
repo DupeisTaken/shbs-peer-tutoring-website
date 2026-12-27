@@ -89,4 +89,24 @@ describe("sse-hub coalescing, coarse public buckets, and wildcard passthrough", 
     ]);
     release();
   });
+
+  it("routes shbs_user_events strictly to the target user with zero cross-user leakage", () => {
+    const alice = attachClient("user-alice");
+    const bob = attachClient("user-bob");
+
+    dispatchLocalNotify("shbs_user_events", "user-alice:messages");
+    dispatchLocalNotify("shbs_user_events", "user-alice:notifications");
+    dispatchLocalNotify("shbs_user_events", "user-alice:messages");
+    dispatchLocalNotify("shbs_user_events", "user-alice:unknown-topic");
+    dispatchLocalNotify("shbs_user_events", "user-nobody:notifications");
+
+    vi.advanceTimersByTime(150);
+    expect(alice.frames).toEqual([
+      "event: user-change\ndata: messages,notifications\n\n",
+    ]);
+    expect(bob.frames).toEqual([]);
+
+    alice.release();
+    bob.release();
+  });
 });

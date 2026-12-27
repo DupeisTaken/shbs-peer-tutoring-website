@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 
 import { Button } from "~/app/_components/ui/button";
@@ -76,6 +76,7 @@ export function SectionsManager({
   const [resetSeq, setResetSeq] = useState(0);
   const [createRefreshFailed, setCreateRefreshFailed] = useState(false);
   const [createRefreshing, setCreateRefreshing] = useState(false);
+  const createAdmittedRef = useRef(false);
   const recoverSectionCreateRefresh = async () => {
     setCreateRefreshing(true);
     try {
@@ -88,11 +89,21 @@ export function SectionsManager({
     }
   };
   const create = api.home.createSection.useMutation({
-    onSuccess: () => {
-      setTitle("");
-      setBody("");
-      setResetSeq((seq) => seq + 1);
-      void recoverSectionCreateRefresh();
+    onSuccess: async () => {
+      try {
+        setTitle("");
+        setBody("");
+        setResetSeq((seq) => seq + 1);
+        await recoverSectionCreateRefresh();
+      } finally {
+        createAdmittedRef.current = false;
+      }
+    },
+    onError: () => {
+      createAdmittedRef.current = false;
+    },
+    onSettled: () => {
+      createAdmittedRef.current = false;
     },
   });
   const reorderGuard = useSyncReloadGuard(refresh);
@@ -139,14 +150,17 @@ export function SectionsManager({
           body={body}
           onBodyChange={setBody}
           pending={create.isPending}
+          isBusy={() => createAdmittedRef.current || create.isPending}
           error={create.error}
           resetSeq={resetSeq}
           refreshFailed={createRefreshFailed}
           refreshing={createRefreshing}
           onRetryRefresh={() => void recoverSectionCreateRefresh()}
-          onSubmit={(trimmedTitle) =>
-            create.mutate({ title: trimmedTitle, body })
-          }
+          onSubmit={(trimmedTitle) => {
+            if (createAdmittedRef.current || create.isPending) return;
+            createAdmittedRef.current = true;
+            create.mutate({ title: trimmedTitle, body });
+          }}
         />
       )}
 

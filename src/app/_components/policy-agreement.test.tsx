@@ -121,3 +121,35 @@ it("allows agreement immediately when no policy is configured", () => {
   expect(checkbox.checked).toBe(true);
   expect(screen.queryByText("Open and read the policy first.")).toBeNull();
 });
+
+it("keeps an already-checked agreement enabled without a contradictory mustRead notice if remounted", () => {
+  function RemountedAgreement() {
+    const [checked, setChecked] = useState(true);
+    return (
+      <PolicyAgreement
+        messageKey="agreement"
+        appTitle="Peer Tutoring"
+        policy={{ title: "Program policy", body: "Read the policy." }}
+        checked={checked}
+        onChange={setChecked}
+      />
+    );
+  }
+  render(
+    <NextIntlClientProvider locale="en" messages={messages}>
+      <RemountedAgreement />
+    </NextIntlClientProvider>,
+  );
+  const checkbox = screen.getByRole<HTMLInputElement>("checkbox");
+  expect(checkbox.checked).toBe(true);
+  expect(checkbox.disabled).toBe(false);
+  expect(checkbox.getAttribute("aria-describedby")).toBeNull();
+  expect(screen.queryByText("Open and read the policy first.")).toBeNull();
+
+  // Unchecking and re-checking the same revision stays unlocked.
+  fireEvent.click(checkbox);
+  expect(checkbox.checked).toBe(false);
+  expect(checkbox.disabled).toBe(false);
+  fireEvent.click(checkbox);
+  expect(checkbox.checked).toBe(true);
+});

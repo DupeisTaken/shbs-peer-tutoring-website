@@ -274,13 +274,7 @@ const handler = (incoming: Request) => {
   if (healthProbe) return run();
   return withInFlightRequest(run).catch((error: unknown) => {
     if (error instanceof ShutdownAdmissionClosedError) {
-      return Response.json(
-        { error: "Service shutting down" },
-        {
-          status: 503,
-          headers: { "Cache-Control": "private, no-store" },
-        },
-      );
+      return rejectPerimeter(incoming, 503, "SERVICE_UNAVAILABLE");
     }
     throw error;
   });

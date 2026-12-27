@@ -21,6 +21,13 @@ import Link from "next/link";
 import { useRef, useState, useTransition } from "react";
 import { Button } from "~/app/_components/ui/button";
 import { FormActions, InlineNotice } from "~/app/_components/ui/patterns";
+import { StatusToast } from "~/app/_components/ui/top-toast";
+import {
+  broadcastSessionInvalidated,
+  clearLocalSignOutInProgress,
+  isNextRedirectError,
+  markLocalSignOutInProgress,
+} from "~/lib/client-server-action";
 import {
   FieldError,
   useFormValidation,
@@ -50,7 +57,10 @@ function SignedInViewerNotice({
   account?: SignedInViewerSummary | null;
 }) {
   const t = useTranslations("public.signedInSignup");
+  const errorRecovery = useTranslations("errorRecovery");
   const [signingOut, startSignOut] = useTransition();
+  const [signOutFailed, setSignOutFailed] = useState(false);
+  const signOutSubmittingRef = useRef(false);
   return (
     <div className="space-y-4">
       <InlineNotice tone="info" announcement="status">
@@ -72,14 +82,39 @@ function SignedInViewerNotice({
           variant="secondary"
           disabled={signingOut}
           onClick={() => {
-            startSignOut(() => {
-              void signOutToSignupPath("/viewer-signup");
+            if (signOutSubmittingRef.current || signingOut) return;
+            signOutSubmittingRef.current = true;
+            setSignOutFailed(false);
+            startSignOut(async () => {
+              markLocalSignOutInProgress();
+              try {
+                await signOutToSignupPath("/viewer-signup");
+                broadcastSessionInvalidated();
+              } catch (error) {
+                if (isNextRedirectError(error)) {
+                  broadcastSessionInvalidated();
+                  throw error;
+                }
+                clearLocalSignOutInProgress("failed");
+                setSignOutFailed(true);
+              } finally {
+                signOutSubmittingRef.current = false;
+              }
             });
           }}
         >
           {signingOut ? t("signingOut") : t("switchAccountViewer")}
         </Button>
       </FormActions>
+      {signOutFailed && (
+        <StatusToast
+          tone="error"
+          announcement="alert"
+          onDismiss={() => setSignOutFailed(false)}
+        >
+          {errorRecovery("network")}
+        </StatusToast>
+      )}
     </div>
   );
 }

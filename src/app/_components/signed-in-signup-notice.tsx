@@ -1,13 +1,20 @@
 "use client";
 
 import Link from "next/link";
-import { useId, useTransition } from "react";
+import { useId, useRef, useState, useTransition } from "react";
 import { useTranslations } from "next-intl";
 import { signOutToSignupPath } from "~/app/_actions/auth";
 import { Button } from "~/app/_components/ui/button";
 import { InlineNotice } from "~/app/_components/ui/patterns";
+import { StatusToast } from "~/app/_components/ui/top-toast";
 import { FieldRequirement } from "~/app/_components/field-requirement";
 import { ConfiguredPersonNameFields } from "~/app/_components/person-name-fields";
+import {
+  broadcastSessionInvalidated,
+  clearLocalSignOutInProgress,
+  isNextRedirectError,
+  markLocalSignOutInProgress,
+} from "~/lib/client-server-action";
 import type { NameAccountType } from "~/lib/name-field-policy";
 import { nameDraft } from "~/lib/person-name";
 
@@ -34,30 +41,60 @@ export function SignedInSignupNotice({
   disabled?: boolean;
 }) {
   const t = useTranslations("public.signedInSignup");
+  const errorRecovery = useTranslations("errorRecovery");
   const [signingOut, startSignOut] = useTransition();
+  const [signOutFailed, setSignOutFailed] = useState(false);
+  const signOutSubmittingRef = useRef(false);
   return (
-    <InlineNotice
-      tone="info"
-      announcement="status"
-      action={
-        <Button
-          type="button"
-          variant="secondary"
-          disabled={disabled || signingOut}
-          onClick={() => {
-            startSignOut(() => {
-              void signOutToSignupPath(returnTo);
-            });
-          }}
+    <>
+      <InlineNotice
+        tone="info"
+        announcement="status"
+        action={
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={disabled || signingOut}
+            onClick={() => {
+              if (signOutSubmittingRef.current || signingOut) return;
+              signOutSubmittingRef.current = true;
+              setSignOutFailed(false);
+              startSignOut(async () => {
+                markLocalSignOutInProgress();
+                try {
+                  await signOutToSignupPath(returnTo);
+                  broadcastSessionInvalidated();
+                } catch (error) {
+                  if (isNextRedirectError(error)) {
+                    broadcastSessionInvalidated();
+                    throw error;
+                  }
+                  clearLocalSignOutInProgress("failed");
+                  setSignOutFailed(true);
+                } finally {
+                  signOutSubmittingRef.current = false;
+                }
+              });
+            }}
+          >
+            {signingOut ? t("signingOut") : t("switchAccount")}
+          </Button>
+        }
+      >
+        <p className="min-w-0 [overflow-wrap:anywhere]">
+          {t("usingAccount", { name, email })}
+        </p>
+      </InlineNotice>
+      {signOutFailed && (
+        <StatusToast
+          tone="error"
+          announcement="alert"
+          onDismiss={() => setSignOutFailed(false)}
         >
-          {signingOut ? t("signingOut") : t("switchAccount")}
-        </Button>
-      }
-    >
-      <p className="min-w-0 [overflow-wrap:anywhere]">
-        {t("usingAccount", { name, email })}
-      </p>
-    </InlineNotice>
+          {errorRecovery("network")}
+        </StatusToast>
+      )}
+    </>
   );
 }
 

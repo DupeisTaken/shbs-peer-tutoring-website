@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { Component, type ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
@@ -85,3 +86,88 @@ it.each([
     }
   },
 );
+
+class TestErrorBoundary extends Component<
+  { children: ReactNode; onError: (error: unknown) => void },
+  { hasError: boolean }
+> {
+  state = { hasError: false };
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+  componentDidCatch(error: unknown) {
+    this.props.onError(error);
+  }
+  render() {
+    return this.state.hasError ? <div data-testid="caught" /> : this.props.children;
+  }
+}
+
+it.each([
+  { locale: "en" as const, messages: en },
+  { locale: "zh" as const, messages: zh },
+])(
+  "recovers from Server Action 503/network errors while preserving entered passwords ($locale)",
+  async ({ locale, messages }) => {
+    mocks.action
+      .mockReset()
+      .mockRejectedValueOnce(new Error("503 Service Unavailable"));
+    render(
+      <NextIntlClientProvider locale={locale} messages={messages}>
+        <ResetPasswordForm token="synthetic-token" />
+      </NextIntlClientProvider>,
+    );
+    const password = screen.getByLabelText<HTMLInputElement>(
+      new RegExp(`^${messages.auth.reset.fields.newPassword}`),
+    );
+    const confirm = screen.getByLabelText<HTMLInputElement>(
+      messages.auth.reset.fields.confirmPassword,
+    );
+    const submit = screen.getByRole<HTMLButtonElement>("button", {
+      name: messages.auth.reset.submit,
+    });
+    fireEvent.change(password, { target: { value: "StrongPass123!" } });
+    fireEvent.change(confirm, { target: { value: "StrongPass123!" } });
+    fireEvent.submit(submit.closest("form")!);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe(messages.errorRecovery.network);
+    expect(alert.className).toContain("text-red-700");
+    expect(password.value).toBe("StrongPass123!");
+    expect(confirm.value).toBe("StrongPass123!");
+    expect(submit.disabled).toBe(false);
+  },
+);
+
+it("rethrows Next.js redirect errors from resetPasswordAction", async () => {
+  const redirectErr = Object.assign(new Error("NEXT_REDIRECT"), {
+    digest: "NEXT_REDIRECT;replace;/signin;307;",
+  });
+  mocks.action.mockReset().mockRejectedValueOnce(redirectErr);
+  const caught = vi.fn();
+  const consoleError = vi
+    .spyOn(console, "error")
+    .mockImplementation(() => undefined);
+  try {
+    render(
+      <NextIntlClientProvider locale="en" messages={en}>
+        <TestErrorBoundary onError={caught}>
+          <ResetPasswordForm token="synthetic-token" />
+        </TestErrorBoundary>
+      </NextIntlClientProvider>,
+    );
+    const password = screen.getByLabelText<HTMLInputElement>(
+      new RegExp(`^${en.auth.reset.fields.newPassword}`),
+    );
+    const confirm = screen.getByLabelText<HTMLInputElement>(
+      en.auth.reset.fields.confirmPassword,
+    );
+    fireEvent.change(password, { target: { value: "StrongPass123!" } });
+    fireEvent.change(confirm, { target: { value: "StrongPass123!" } });
+    fireEvent.submit(password.closest("form")!);
+    await screen.findByTestId("caught");
+    expect(caught).toHaveBeenCalledWith(redirectErr);
+  } finally {
+    consoleError.mockRestore();
+  }
+});

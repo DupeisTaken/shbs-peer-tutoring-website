@@ -370,6 +370,7 @@ export function CreateItemForm({
   bodyPlaceholder,
   bodyRows = 4,
   pending,
+  isBusy,
   error,
   resetSeq,
   onSubmit,
@@ -390,6 +391,7 @@ export function CreateItemForm({
   bodyPlaceholder?: string;
   bodyRows?: number;
   pending: boolean;
+  isBusy?: () => boolean;
   error: MutationErrorLike;
   resetSeq: number;
   onSubmit: (trimmedTitle: string) => void;
@@ -414,7 +416,7 @@ export function CreateItemForm({
   }, [resetSeq, resetCreateValidation]);
 
   const handleClick = () => {
-    if (pending) return;
+    if (pending || isBusy?.()) return;
     if (!title.trim()) {
       markCreateAttempted();
       return;

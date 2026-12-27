@@ -7,6 +7,7 @@ import {
 import Link from "next/link";
 import { QueryClientContext } from "@tanstack/react-query";
 import { trpcProcedureKey, trpcQueryKey } from "~/lib/trpc-query-key";
+import { useWorkspaceRealtime } from "./use-workspace-realtime";
 import { isAssignmentOperation } from "~/lib/assignment-qualification";
 import { AssignmentConfirmation } from "./assignment-confirmation";
 import { FieldRequirement } from "./field-requirement";
@@ -779,6 +780,15 @@ function ApprovalQueue({
   };
   const queue = api.approval.list.useQuery(queueInput, {
     enabled: !accessDenied,
+  });
+  useWorkspaceRealtime({
+    enabled: !accessDenied,
+    topics: ["staff", "resync"],
+    onEvent: () => {
+      void utils.approval.list.invalidate(undefined, undefined, {
+        cancelRefetch: false,
+      });
+    },
   });
   const denied = useSessionAccessDenied({
     ...queue,

@@ -246,7 +246,7 @@ function AccountProfileForm({
         ref={formRef}
         noValidate
         className="space-y-4"
-        onChangeCapture={() => {
+        onChange={() => {
           if (!committed.current) setSaved(false);
         }}
         onSubmit={(event) => {

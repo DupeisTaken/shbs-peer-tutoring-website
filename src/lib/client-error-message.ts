@@ -1,6 +1,7 @@
 import {
   isAbortErrorMessage,
   isTransportNetworkMessage,
+  isUpstreamParseErrorMessage,
 } from "./transport-error";
 
 /**
@@ -45,6 +46,9 @@ export function errorRecoveryKey(error: ClientErrorLike | string): string {
     isAbortErrorMessage(msg)
   ) {
     return "errorRecovery.network";
+  }
+  if (isUpstreamParseErrorMessage(msg)) {
+    return "errorRecovery.internal";
   }
   return "errorRecovery.generic";
 }

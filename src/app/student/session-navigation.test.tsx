@@ -66,3 +66,50 @@ it("keeps an explicit hash destination instead of recalling the previous view", 
   render(view());
   expect(route.replace).not.toHaveBeenCalled();
 });
+
+it("does not trap browser Back when returning from an explicit ?view= to bare /student", () => {
+  const rendered = render(view());
+  expect(route.replace).not.toHaveBeenCalled();
+
+  // Click Requests -> /student?view=requests
+  route.query = "view=requests";
+  rendered.rerender(view());
+  expect(window.sessionStorage.getItem(key)).toBe(JSON.stringify("requests"));
+  expect(route.replace).not.toHaveBeenCalled();
+
+  // Browser Back -> bare /student must stay on Dashboard and update remembered state
+  route.query = "";
+  rendered.rerender(view());
+  expect(route.replace).not.toHaveBeenCalled();
+  expect(
+    screen
+      .getByRole("link", { name: "dashboard" })
+      .getAttribute("aria-current"),
+  ).toBe("page");
+  expect(window.sessionStorage.getItem(key)).toBe(JSON.stringify("dashboard"));
+
+  // Subsequent explicit -> bare Back transitions stay untrapped as well
+  route.query = "view=attendance";
+  rendered.rerender(view());
+  expect(window.sessionStorage.getItem(key)).toBe(JSON.stringify("attendance"));
+  route.query = "";
+  rendered.rerender(view());
+  expect(route.replace).not.toHaveBeenCalled();
+  expect(window.sessionStorage.getItem(key)).toBe(JSON.stringify("dashboard"));
+});
+
+it("stays on dashboard when navigating Back to bare /student after mounting on an explicit ?view=", () => {
+  route.query = "view=requests";
+  const rendered = render(view());
+  expect(window.sessionStorage.getItem(key)).toBe(JSON.stringify("requests"));
+
+  route.query = "";
+  rendered.rerender(view());
+  expect(route.replace).not.toHaveBeenCalled();
+  expect(
+    screen
+      .getByRole("link", { name: "dashboard" })
+      .getAttribute("aria-current"),
+  ).toBe("page");
+  expect(window.sessionStorage.getItem(key)).toBe(JSON.stringify("dashboard"));
+});

@@ -11,11 +11,13 @@ import { NextIntlClientProvider } from "next-intl";
 import en from "../../../../messages/en.json";
 import zh from "../../../../messages/zh.json";
 import { TutorWorkspace, tutorWorkspacePanel } from "./tutor-workspace";
+import { focusVisibleContext } from "~/app/_components/focus-visible-context";
 vi.mock("~/app/_components/focus-visible-context", () => ({
   focusVisibleContext: vi.fn(),
 }));
 afterEach(() => {
   cleanup();
+  vi.mocked(focusVisibleContext).mockClear();
   window.history.replaceState(null, "", "/");
 });
 function show(locale: "en" | "zh", withChair = false) {
@@ -92,33 +94,59 @@ it.each(["en", "zh"] as const)(
     ).toBe("Unsaved preference");
   },
 );
-it("opens an explicit legacy target and leaves an open dialog in control", () => {
-  window.history.replaceState(null, "", "/dashboard#tutor-history");
-  show("en");
-  expect(
-    screen
-      .getByRole("tab", { name: en.tutor.workspace.history })
-      .getAttribute("aria-selected"),
-  ).toBe("true");
-  const dialog = document.createElement("dialog");
-  dialog.open = true;
-  document.body.append(dialog);
-  act(() => {
-    window.history.replaceState(null, "", "#tutor-pairings");
-    window.dispatchEvent(new HashChangeEvent("hashchange"));
-  });
-  expect(
-    screen
-      .getByRole("tab", { name: en.tutor.workspace.history })
-      .getAttribute("aria-selected"),
-  ).toBe("true");
-  dialog.remove();
-  expect(tutorWorkspacePanel("#session-example")).toBe("schedule");
-  expect(tutorWorkspacePanel("#qualification-requests")).toBe("preferences");
-  expect(tutorWorkspacePanel("#chair-interviews", false)).toBe("schedule");
-  expect(tutorWorkspacePanel("#chair-interviews", true)).toBe("chair");
-  expect(tutorWorkspacePanel("#tutor-interviews", true)).toBe("chair");
-  expect(tutorWorkspacePanel("#tutor-interviews", false)).toBe("schedule");
+it("opens an explicit legacy target and keeps active tab synced on hashchange/popstate without stealing open-dialog focus", () => {
+  const rafSpy = vi
+    .spyOn(window, "requestAnimationFrame")
+    .mockImplementation((cb) => {
+      cb(0);
+      return 1;
+    });
+  try {
+    window.history.replaceState(null, "", "/dashboard#tutor-history");
+    show("en");
+    expect(
+      screen
+        .getByRole("tab", { name: en.tutor.workspace.history })
+        .getAttribute("aria-selected"),
+    ).toBe("true");
+    vi.mocked(focusVisibleContext).mockClear();
+
+    const dialog = document.createElement("dialog");
+    dialog.open = true;
+    document.body.append(dialog);
+    act(() => {
+      window.history.replaceState(null, "", "#tutor-pairings");
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+    expect(
+      screen
+        .getByRole("tab", { name: en.tutor.workspace.pairings })
+        .getAttribute("aria-selected"),
+    ).toBe("true");
+    expect(focusVisibleContext).not.toHaveBeenCalled();
+
+    // Pressing browser Back (popstate) while a dialog is open also keeps tab synced without stealing focus.
+    act(() => {
+      window.history.replaceState(null, "", "#tutor-preferences");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    expect(
+      screen
+        .getByRole("tab", { name: en.tutor.workspace.preferences })
+        .getAttribute("aria-selected"),
+    ).toBe("true");
+    expect(focusVisibleContext).not.toHaveBeenCalled();
+    dialog.remove();
+
+    expect(tutorWorkspacePanel("#session-example")).toBe("schedule");
+    expect(tutorWorkspacePanel("#qualification-requests")).toBe("preferences");
+    expect(tutorWorkspacePanel("#chair-interviews", false)).toBe("schedule");
+    expect(tutorWorkspacePanel("#chair-interviews", true)).toBe("chair");
+    expect(tutorWorkspacePanel("#tutor-interviews", true)).toBe("chair");
+    expect(tutorWorkspacePanel("#tutor-interviews", false)).toBe("schedule");
+  } finally {
+    rafSpy.mockRestore();
+  }
 });
 
 it.each(["en", "zh"] as const)(

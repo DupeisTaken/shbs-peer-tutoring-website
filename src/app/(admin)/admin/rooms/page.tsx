@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
 import { REFERENCE_STALE_TIME } from "~/lib/query";
@@ -77,14 +77,20 @@ export default function RoomsPage() {
     useFormValidation<HTMLFormElement>();
   const [name, setName] = useState("");
   const [feedback, setFeedback] = useState<Feedback>(null);
+  const createAdmittedRef = useRef(false);
   const create = api.admin.createRoom.useMutation({
     onSuccess: async () => {
-      setName("");
-      resetValidation();
-      setFeedback({ message: t("saved") });
-      await invalidate();
+      try {
+        setName("");
+        resetValidation();
+        setFeedback({ message: t("saved") });
+        await invalidate();
+      } finally {
+        createAdmittedRef.current = false;
+      }
     },
-    onError: (error) =>
+    onError: (error) => {
+      createAdmittedRef.current = false;
       setFeedback(
         error.data?.approvalId
           ? { message: t("queued"), requestId: error.data.approvalId }
@@ -96,7 +102,11 @@ export default function RoomsPage() {
               ),
               error: true,
             },
-      ),
+      );
+    },
+    onSettled: () => {
+      createAdmittedRef.current = false;
+    },
   });
 
   const roomList = useMemo(() => rooms.data ?? [], [rooms.data]);
@@ -173,11 +183,12 @@ export default function RoomsPage() {
           className="flex flex-wrap items-start gap-2"
           onSubmit={(event) => {
             event.preventDefault();
-            if (create.isPending) return;
+            if (createAdmittedRef.current || create.isPending) return;
             if (!name.trim()) {
               markAttempted();
               return;
             }
+            createAdmittedRef.current = true;
             setFeedback(null);
             create.mutate({ name: name.trim() });
           }}

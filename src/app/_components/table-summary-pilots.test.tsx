@@ -165,6 +165,11 @@ vi.mock("./qualified-tutor-select", () => ({
   ),
 }));
 // Ticket generation has its own integration tests; this verifies the edit dialog still passes it through.
+vi.mock("~/server/auth/page-guards", () => ({
+  requirePageActor: async () => ({
+    access: { canReadManagement: true },
+  }),
+}));
 vi.mock("./assignment-confirmation", () => ({
   AssignmentConfirmation: ({
     onConfirm,

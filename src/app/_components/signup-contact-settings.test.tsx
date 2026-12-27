@@ -532,16 +532,25 @@ describe("SignupContactSettings", () => {
         "Contact options changed",
       );
 
-      // Unmapped transport error uses localized fallback rather than raw English.
+      // Known browser transport error uses localized network recovery copy rather than raw English.
       act(() => {
         mocks.lastOptions?.onError?.({ message: "Failed to fetch" });
       });
       expect(screen.getByRole("alert").textContent).toContain(
-        zh.actionReview.failed,
+        zh.errorRecovery.network,
       );
       expect(screen.getByRole("alert").textContent).not.toContain(
         "Failed to fetch",
       );
+
+      // Unmapped transport error uses localized fallback rather than raw English.
+      act(() => {
+        mocks.lastOptions?.onError?.({ message: "Offline" });
+      });
+      expect(screen.getByRole("alert").textContent).toContain(
+        zh.actionReview.failed,
+      );
+      expect(screen.getByRole("alert").textContent).not.toContain("Offline");
     });
 
     it("localizes reload failures in zh and keeps local edits intact", async () => {

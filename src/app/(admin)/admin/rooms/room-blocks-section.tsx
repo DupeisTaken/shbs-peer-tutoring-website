@@ -43,6 +43,7 @@ export function RoomBlocksSection({
   readOnly,
   coordinator,
   busy,
+  isWritePending,
   shortDay,
   dayName,
   onBegin,
@@ -66,6 +67,7 @@ export function RoomBlocksSection({
   readOnly: boolean;
   coordinator: boolean;
   busy: boolean;
+  isWritePending?: () => boolean;
   shortDay: (day: number) => string;
   dayName: (day: number) => string;
   onBegin: (block?: Block) => void;
@@ -76,6 +78,7 @@ export function RoomBlocksSection({
   const validationText = useTranslations("formValidation");
   const listIdPrefix = useId();
   const draftDaySelectRef = useRef<HTMLSelectElement>(null);
+  const writeBlocked = () => busy || Boolean(isWritePending?.());
   const {
     formRef: periodFormRef,
     attempted: periodAttempted,
@@ -99,7 +102,10 @@ export function RoomBlocksSection({
           type="button"
           className={`btn-secondary btn-sm ${COMPACT_CLASS}`}
           disabled={busy}
-          onClick={() => onBegin(block)}
+          onClick={() => {
+            if (writeBlocked()) return;
+            onBegin(block);
+          }}
           aria-label={`${coordinator ? t("requestEdit") : t("editPeriod")}: ${dayName(block.dayOfWeek)} ${minToHm(block.startMin)}`}
         >
           {coordinator ? t("requestEdit") : t("editPeriod")}
@@ -109,6 +115,7 @@ export function RoomBlocksSection({
           className={`btn-ghost btn-sm text-red-700 ${COMPACT_CLASS}`}
           disabled={busy}
           onClick={() => {
+            if (writeBlocked()) return;
             onRemovingChange(block);
             onDraftChange(null);
             onFeedbackChange(null);
@@ -153,7 +160,10 @@ export function RoomBlocksSection({
             type="button"
             className={`btn-primary ${CONTROL_CLASS}`}
             disabled={busy}
-            onClick={() => onBegin()}
+            onClick={() => {
+              if (writeBlocked()) return;
+              onBegin();
+            }}
           >
             {coordinator ? t("requestAdd") : t("addPeriod")}
           </button>
@@ -279,7 +289,7 @@ export function RoomBlocksSection({
               className="space-y-4 rounded-lg border border-slate-300 bg-slate-50 p-4"
               onSubmit={(event) => {
                 event.preventDefault();
-                if (busy) return;
+                if (writeBlocked()) return;
                 if (!isValidTimeRange(draft.start, draft.end)) {
                   markPeriodAttempted();
                   onFeedbackChange({ message: t("invalidRange"), error: true });
@@ -395,6 +405,7 @@ export function RoomBlocksSection({
                   className={`btn-secondary ${CONTROL_CLASS}`}
                   disabled={busy}
                   onClick={() => {
+                    if (writeBlocked()) return;
                     resetPeriodValidation();
                     onDraftChange(null);
                     onFeedbackChange(null);
@@ -422,6 +433,7 @@ export function RoomBlocksSection({
               className={`btn-danger ${CONTROL_CLASS}`}
               disabled={busy}
               onClick={() => {
+                if (writeBlocked()) return;
                 onFeedbackChange(null);
                 onConfirmRemove(removing.id);
               }}
@@ -437,6 +449,7 @@ export function RoomBlocksSection({
               className={`btn-secondary ${CONTROL_CLASS}`}
               disabled={busy}
               onClick={() => {
+                if (writeBlocked()) return;
                 onRemovingChange(null);
                 onFeedbackChange(null);
               }}

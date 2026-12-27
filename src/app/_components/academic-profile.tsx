@@ -339,6 +339,7 @@ export function AcademicPanel({
   skipRosterInvalidation?: "tutees" | "tutors";
 }) {
   const t = useTranslations("academics");
+  const ui = useTranslations("uiPatterns");
   const errorRecovery = useTranslations("errorRecovery");
   const locale = useSafeLocale();
   const localizeError = (err: ClientErrorLike) =>
@@ -473,9 +474,22 @@ export function AcademicPanel({
         </p>
       )}
       {query.error && (
-        <p role="alert" className="text-sm text-red-700">
-          {localizeError(query.error)}
-        </p>
+        <InlineNotice
+          tone="error"
+          announcement="alert"
+          action={
+            <button
+              type="button"
+              className="btn-secondary control-compact"
+              disabled={query.isFetching}
+              onClick={() => void query.refetch()}
+            >
+              {ui("retry")}
+            </button>
+          }
+        >
+          <p>{localizeError(query.error)}</p>
+        </InlineNotice>
       )}
       {snapshot ? (
         <AcademicForm
@@ -607,9 +621,22 @@ export function AcademicPanel({
               </p>
             )}
             {selfHistory.error && !userId && (
-              <p role="alert" className="text-sm text-red-700">
-                {localizeError(selfHistory.error)}
-              </p>
+              <InlineNotice
+                tone="error"
+                announcement="alert"
+                action={
+                  <button
+                    type="button"
+                    className="btn-secondary control-compact"
+                    disabled={selfHistory.isFetching}
+                    onClick={() => void selfHistory.refetch()}
+                  >
+                    {ui("retry")}
+                  </button>
+                }
+              >
+                <p>{localizeError(selfHistory.error)}</p>
+              </InlineNotice>
             )}
             {history?.length === 0 && (
               <p className="muted text-sm">{t("noHistory")}</p>

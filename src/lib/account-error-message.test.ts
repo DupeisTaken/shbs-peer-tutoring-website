@@ -2032,7 +2032,22 @@ describe("localizeAccountError", () => {
     ).toBe("加载失败");
     expect(
       localizeAccountErrorOrFallback("Failed to fetch", "zh-CN", "加载失败"),
-    ).toBe("加载失败");
+    ).toBe("无法连接到服务器，请检查网络后重试。");
+    expect(
+      localizeAccountErrorOrFallback("Failed to fetch", "en", "Load failed"),
+    ).toBe("Could not reach the server. Check your connection and try again.");
+    expect(
+      localizeAccountError(
+        'Unexpected token \'<\', "<!doctype "... is not valid JSON',
+        "en",
+      ),
+    ).toBe("This service is temporarily unavailable. Try again in a moment.");
+    expect(
+      localizeAccountError(
+        'Unexpected token \'<\', "<!doctype "... is not valid JSON',
+        "zh",
+      ),
+    ).toBe("服务暂时不可用，请稍后重试。");
     expect(
       localizeAccountErrorOrFallback("  ", "en", "Load failed"),
     ).toBe("Load failed");

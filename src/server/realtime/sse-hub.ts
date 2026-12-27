@@ -105,6 +105,8 @@ function sseChangeBucket(model: string): string {
   return "schedule";
 }
 
+const ALLOWED_USER_EVENT_TOPICS = new Set(["notifications", "messages"]);
+
 type SseHubState = typeof globalThis & {
   shbsSseWired?: boolean;
   shbsSseStreamsByUser?: Map<string, Set<SseClientHandle>>;
@@ -112,10 +114,12 @@ type SseHubState = typeof globalThis & {
   shbsSseGlobalCapRejections?: number;
   shbsSseUserCapRejections?: number;
   shbsSseChangeTimer?: ReturnType<typeof setTimeout>;
+  shbsSseUserChangeTimer?: ReturnType<typeof setTimeout>;
   shbsSseHeartbeatTimer?: ReturnType<typeof setInterval>;
   shbsSseAuthRecheckTimer?: ReturnType<typeof setInterval>;
   shbsSseAuthRecheckRunning?: boolean;
   shbsSsePendingBuckets?: Set<string>;
+  shbsSsePendingUserTopics?: Map<string, Set<string>>;
 };
 
 function getHubState(): SseHubState {
@@ -149,6 +153,30 @@ function flushCoalescedChanges(): void {
   const payload = buckets.has("*") ? "*" : [...buckets].join(",");
   buckets.clear();
   broadcastAll(sharedEncoder.encode(`event: change\ndata: ${payload}\n\n`));
+}
+
+function flushCoalescedUserChanges(): void {
+  const s = getHubState();
+  s.shbsSseUserChangeTimer = undefined;
+  const pending = s.shbsSsePendingUserTopics;
+  if (!pending?.size) return;
+  const map = getUserMap();
+  for (const [targetUserId, topics] of pending) {
+    if (!topics.size) continue;
+    const handles = map.get(targetUserId);
+    if (!handles?.size) continue;
+    const frame = sharedEncoder.encode(
+      `event: user-change\ndata: ${[...topics].join(",")}\n\n`,
+    );
+    for (const handle of [...handles]) {
+      try {
+        handle.send(frame);
+      } catch {
+        handle.close();
+      }
+    }
+  }
+  pending.clear();
 }
 
 interface ParsedScheduleEventsRecheck {
@@ -463,6 +491,31 @@ function ensureHubWired(): void {
     }
   });
 
+  subscribeNotifyChannel("shbs_user_events", (raw) => {
+    if ((s.shbsSseTotalStreams ?? 0) <= 0) return;
+    const sep = raw.lastIndexOf(":");
+    if (sep <= 0) return;
+    const targetUserId = raw.slice(0, sep);
+    const topic = raw.slice(sep + 1);
+    if (!ALLOWED_USER_EVENT_TOPICS.has(topic)) return;
+    // Drop early when the target user has no active SSE streams in this replica.
+    if (!getUserMap().get(targetUserId)?.size) return;
+    s.shbsSsePendingUserTopics ??= new Map();
+    let topics = s.shbsSsePendingUserTopics.get(targetUserId);
+    if (!topics) {
+      topics = new Set();
+      s.shbsSsePendingUserTopics.set(targetUserId, topics);
+    }
+    topics.add(topic);
+    if (!s.shbsSseUserChangeTimer) {
+      s.shbsSseUserChangeTimer = setTimeout(
+        flushCoalescedUserChanges,
+        CHANGE_COALESCE_MS,
+      );
+      s.shbsSseUserChangeTimer.unref?.();
+    }
+  });
+
   subscribePgReconnect(() => {
     if ((s.shbsSseTotalStreams ?? 0) <= 0) return;
     broadcastAll(SSE_RESYNC_FRAME);
@@ -544,9 +597,14 @@ export function resetSseHubForTest(): void {
     clearTimeout(s.shbsSseChangeTimer);
     s.shbsSseChangeTimer = undefined;
   }
+  if (s.shbsSseUserChangeTimer) {
+    clearTimeout(s.shbsSseUserChangeTimer);
+    s.shbsSseUserChangeTimer = undefined;
+  }
   stopSharedTimers();
   s.shbsSseAuthRecheckRunning = false;
   s.shbsSsePendingBuckets?.clear();
+  s.shbsSsePendingUserTopics?.clear();
   s.shbsSseStreamsByUser?.clear();
   s.shbsSseTotalStreams = 0;
   s.shbsSseGlobalCapRejections = 0;

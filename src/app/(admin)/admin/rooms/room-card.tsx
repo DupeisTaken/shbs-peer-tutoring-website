@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useMemo, useState, type ReactNode } from "react";
+import { useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useFormatter, useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
 import { localizeClientError } from "~/lib/account-error-message";
@@ -110,7 +110,9 @@ export function RoomCard({
       weekday: "long",
       timeZone: "UTC",
     });
-  const onError = (error: WriteError) =>
+  const writeAdmittedRef = useRef(false);
+  const onError = (error: WriteError) => {
+    writeAdmittedRef.current = false;
     setFeedback(
       error.data?.approvalId
         ? { message: t("queued"), requestId: error.data.approvalId }
@@ -123,28 +125,40 @@ export function RoomCard({
             error: true,
           },
     );
+  };
   const onSuccess = async () => {
-    setDraft(null);
-    setAvailDraft(null);
-    setRemoving(null);
-    setFeedback({ message: t("saved") });
-    await onChanged();
+    try {
+      setDraft(null);
+      setAvailDraft(null);
+      setRemoving(null);
+      setFeedback({ message: t("saved") });
+      await onChanged();
+    } finally {
+      writeAdmittedRef.current = false;
+    }
+  };
+  const onSettled = () => {
+    writeAdmittedRef.current = false;
   };
   const updateAvailability = api.admin.updateRoomAvailability.useMutation({
     onSuccess,
     onError,
+    onSettled,
   });
   const add = api.admin.createRoomUnavailability.useMutation({
     onSuccess,
     onError,
+    onSettled,
   });
   const edit = api.admin.updateRoomUnavailability.useMutation({
     onSuccess,
     onError,
+    onSettled,
   });
   const remove = api.admin.deleteRoomUnavailability.useMutation({
     onSuccess,
     onError,
+    onSettled,
   });
   const deleteRoom = api.admin.deleteRoom.useMutation();
   const otherBusy =
@@ -250,6 +264,8 @@ export function RoomCard({
             onChangeDraft={setAvailDraft}
             onClearFeedback={() => setFeedback(null)}
             onSave={() => {
+              if (writeAdmittedRef.current || busy) return;
+              writeAdmittedRef.current = true;
               setFeedback(null);
               updateAvailability.mutate({
                 roomId: room.id,
@@ -286,20 +302,27 @@ export function RoomCard({
             readOnly={readOnly}
             coordinator={coordinator}
             busy={busy}
+            isWritePending={() => writeAdmittedRef.current || busy}
             shortDay={shortDay}
             dayName={dayName}
             onBegin={begin}
             onSaveDraft={(nextDraft) => {
+              if (writeAdmittedRef.current || busy) return;
               const input = {
                 dayOfWeek: nextDraft.dayOfWeek,
                 startMin: hmToMin(nextDraft.start),
                 endMin: hmToMin(nextDraft.end),
                 reason: nextDraft.reason.trim(),
               };
+              writeAdmittedRef.current = true;
               if (nextDraft.id) edit.mutate({ id: nextDraft.id, ...input });
               else add.mutate({ roomId: room.id, ...input });
             }}
-            onConfirmRemove={(blockId) => remove.mutate({ id: blockId })}
+            onConfirmRemove={(blockId) => {
+              if (writeAdmittedRef.current || busy) return;
+              writeAdmittedRef.current = true;
+              remove.mutate({ id: blockId });
+            }}
           />
 
           {!readOnly && (

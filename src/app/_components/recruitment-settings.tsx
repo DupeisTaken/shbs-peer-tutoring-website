@@ -2,7 +2,7 @@
 
 import { FormActions } from "./ui/patterns";
 import { StatusToast } from "./ui/top-toast";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useLocale, useTimeZone, useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
 import { programDateTimeInput, parseProgramDateTime } from "~/lib/program-time";
@@ -39,6 +39,7 @@ export function RecruitmentSettings(props: {
   const [generation, setGeneration] = useState(0);
   const [reloading, setReloading] = useState(false);
   const [reloadError, setReloadError] = useState<string | null>(null);
+  const reloadAdmittedRef = useRef(false);
   // Keep each audience's period and timezone evidence with its draft across live-query updates.
   return (
     <div>
@@ -48,6 +49,8 @@ export function RecruitmentSettings(props: {
         {...snapshot}
         reloading={reloading}
         onReload={async () => {
+          if (reloadAdmittedRef.current) return;
+          reloadAdmittedRef.current = true;
           setReloading(true);
           setReloadError(null);
           try {
@@ -71,6 +74,7 @@ export function RecruitmentSettings(props: {
               ),
             );
           } finally {
+            reloadAdmittedRef.current = false;
             setReloading(false);
           }
         }}
@@ -137,14 +141,25 @@ function Editor({
   );
   const [previewUrl, setPreviewUrl] = useState(window.previewUrl ?? "");
   const [error, setError] = useState("");
+  const saveAdmittedRef = useRef(false);
   const save = api.program.setSignupWindow.useMutation({
     onSuccess: async () => {
-      onSaved();
-      await Promise.all([
-        utils.admin.currentPeriod.invalidate(),
-        utils.application.options.invalidate(),
-        utils.tutee.signupOptions.invalidate(),
-      ]);
+      try {
+        onSaved();
+        await Promise.all([
+          utils.admin.currentPeriod.invalidate(),
+          utils.application.options.invalidate(),
+          utils.tutee.signupOptions.invalidate(),
+        ]);
+      } finally {
+        saveAdmittedRef.current = false;
+      }
+    },
+    onError: () => {
+      saveAdmittedRef.current = false;
+    },
+    onSettled: () => {
+      saveAdmittedRef.current = false;
     },
   });
   return (
@@ -159,7 +174,13 @@ function Editor({
         onSubmit={(event) => {
           event.preventDefault();
           // Mirror proposal eligibility even for synthetic submit events on a disabled form.
-          if (!admission.isAllowed() || save.isPending || reloading) return;
+          if (
+            !admission.isAllowed() ||
+            saveAdmittedRef.current ||
+            save.isPending ||
+            reloading
+          )
+            return;
           try {
             const opensAt = startEnabled
               ? parseProgramDateTime(start, timeZone)
@@ -171,6 +192,7 @@ function Editor({
               setError(t("invalidOrder"));
               return;
             }
+            saveAdmittedRef.current = true;
             setError("");
             save.mutate({
               audience,
@@ -181,6 +203,7 @@ function Editor({
               previewUrl: previewUrl.trim() || null,
             });
           } catch (err) {
+            saveAdmittedRef.current = false;
             setError(
               localizeClientError(
                 err as LocalizableClientError,
@@ -304,7 +327,11 @@ function Editor({
             type="button"
             className="btn-secondary min-h-11 lg:min-h-10"
             disabled={save.isPending || reloading}
-            onClick={() => void onReload()}
+            onClick={() => {
+              if (saveAdmittedRef.current || save.isPending || reloading)
+                return;
+              void onReload();
+            }}
           >
             {common("reload")}
           </button>

@@ -7,8 +7,21 @@ import {
   FieldError,
   useFormValidation,
 } from "~/app/_components/ui/form-validation";
+import { isNextRedirectError } from "~/lib/client-server-action";
 
-import { forgotPasswordAction } from "./actions";
+import { forgotPasswordAction, type ForgotPasswordState } from "./actions";
+
+type ClientForgotPasswordState =
+  | (ForgotPasswordState & {
+      clientNetworkError?: false;
+      identifier?: string;
+    })
+  | {
+      sent: false;
+      unavailable?: false;
+      clientNetworkError: true;
+      identifier?: string;
+    };
 
 export function ForgotPasswordForm({
   emailAvailable = true,
@@ -19,7 +32,26 @@ export function ForgotPasswordForm({
 }) {
   const t = useTranslations();
   const validationText = useTranslations("formValidation");
-  const [state, formAction, pending] = useActionState(forgotPasswordAction, undefined);
+  const [state, formAction, pending] = useActionState<
+    ClientForgotPasswordState | undefined,
+    FormData
+  >(async (prevState, formData) => {
+    const raw = formData.get("identifier");
+    const identifier = typeof raw === "string" ? raw : prevState?.identifier;
+    const serverPrev: ForgotPasswordState | undefined = prevState
+      ? {
+          sent: prevState.sent,
+          ...(prevState.unavailable ? { unavailable: true } : {}),
+        }
+      : undefined;
+    try {
+      const result = await forgotPasswordAction(serverPrev, formData);
+      return result ? { ...result, identifier } : undefined;
+    } catch (error) {
+      if (isNextRedirectError(error)) throw error;
+      return { sent: false, clientNetworkError: true, identifier };
+    }
+  }, undefined);
   const [identifierMissing, setIdentifierMissing] = useState(false);
   const { containerRef, attempted, markAttempted } =
     useFormValidation<HTMLFormElement>();
@@ -67,6 +99,7 @@ export function ForgotPasswordForm({
           <input
             name="identifier"
             type="text"
+            defaultValue={state?.identifier ?? ""}
             required
             autoComplete="username"
             autoCapitalize="none"
@@ -91,10 +124,16 @@ export function ForgotPasswordForm({
       <button type="submit" disabled={pending} className="btn-primary mt-1 w-full">
         {pending ? t("auth.forgot.sending") : t("auth.forgot.submit")}
       </button>
-      {state?.unavailable && (
+      {state?.clientNetworkError ? (
         <p role="alert" className="text-sm text-red-700">
-          {t("auth.forgot.unavailable")}
+          {t("errorRecovery.network")}
         </p>
+      ) : (
+        state?.unavailable && (
+          <p role="alert" className="text-sm text-red-700">
+            {t("auth.forgot.unavailable")}
+          </p>
+        )
       )}
     </form>
   );

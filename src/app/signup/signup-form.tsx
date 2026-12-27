@@ -9,7 +9,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { QueryClientContext } from "@tanstack/react-query";
+import { keepPreviousData, QueryClientContext } from "@tanstack/react-query";
 import { useLocale, useTranslations } from "next-intl";
 import { trpcQueryKey } from "~/lib/trpc-query-key";
 import { Button } from "~/app/_components/ui/button";
@@ -91,8 +91,25 @@ export function SignupForm({
       // directly by useSignupClock + SignupTransitionNotice; idle tabs do not poll.
       refetchOnMount: "always",
       refetchInterval: false,
+      placeholderData: keepPreviousData,
     },
   );
+  // Latch once the initial post-mount bootstrap settles so subsequent locale
+  // switches back to a cached, fresh locale (where TanStack Query v5 reports
+  // isFetchedAfterMount === false) never remount or lock the form on "Loading…".
+  const bootstrapReady = Boolean(
+    options.isFetchedAfterMount &&
+      !options.isPlaceholderData &&
+      !options.isError &&
+      options.data,
+  );
+  const [initialBootstrapSettled, setInitialBootstrapSettled] = useState(
+    () => bootstrapReady,
+  );
+  if (!initialBootstrapSettled && bootstrapReady) {
+    setInitialBootstrapSettled(true);
+  }
+  const bootstrapSettled = initialBootstrapSettled || bootstrapReady;
   // Mirror only successful post-mount reads into the legacy query key so sibling
   // observers (e.g. SignupIntro's disabled query) stay synchronized without
   // overwriting newer legacy options or resetting staleness on cached pre-mount data.
@@ -100,6 +117,7 @@ export function SignupForm({
     if (
       !options.data ||
       !options.isFetchedAfterMount ||
+      options.isPlaceholderData ||
       options.isFetching ||
       options.isError
     ) {
@@ -148,6 +166,7 @@ export function SignupForm({
     options.isError,
     options.isFetchedAfterMount,
     options.isFetching,
+    options.isPlaceholderData,
     queryClient,
     utils,
   ]);
@@ -159,7 +178,8 @@ export function SignupForm({
   const [draftTerm, setDraftTerm] = useState(transition?.current ?? null);
   const [draftTermConfirmed, setDraftTermConfirmed] = useState(
     () =>
-      !!options.isFetchedAfterMount &&
+      bootstrapSettled &&
+      !options.isPlaceholderData &&
       !options.isFetching &&
       !options.isError &&
       !!transition?.current,
@@ -175,7 +195,8 @@ export function SignupForm({
   // different cached term, lock onto that draft term and surface periodChanged.
   if (
     !draftTermConfirmed &&
-    options.isFetchedAfterMount &&
+    bootstrapSettled &&
+    !options.isPlaceholderData &&
     !options.isFetching &&
     !options.isError &&
     transition?.current
@@ -264,7 +285,8 @@ export function SignupForm({
   const courses = useMemo(() => options.data?.subjects ?? [], [options.data]);
   const slots = useMemo(() => options.data?.slots ?? [], [options.data]);
   const optionsReady = Boolean(
-    options.isFetchedAfterMount &&
+    bootstrapSettled &&
+      !options.isPlaceholderData &&
       !options.isFetching &&
       !options.isError &&
       options.data,
@@ -450,7 +472,8 @@ export function SignupForm({
     skipInitialCaptchaFetch: true,
     canSubmitNow:
       draftTermConfirmed &&
-      !!options.isFetchedAfterMount &&
+      bootstrapSettled &&
+      !options.isPlaceholderData &&
       !options.isFetching &&
       !options.isError &&
       !policy.isError &&
@@ -473,7 +496,8 @@ export function SignupForm({
   const systemBlocked =
     (!isSignedInReady && !namePolicyReady) ||
     !draftTermConfirmed ||
-    !options.isFetchedAfterMount ||
+    !bootstrapSettled ||
+    Boolean(options.isPlaceholderData) ||
     options.isFetching ||
     readOnly ||
     options.isError ||
@@ -624,7 +648,7 @@ export function SignupForm({
       </div>
     );
   if (
-    (!options.isFetchedAfterMount && !options.isError) ||
+    (!bootstrapSettled && !options.isError) ||
     (options.isLoading && !options.data) ||
     (policy.isLoading && !policy.data)
   )
@@ -711,10 +735,10 @@ export function SignupForm({
         ref={containerRef}
         noValidate
         className="card relative space-y-7 p-6 sm:p-8"
-        onInputCapture={() => {
+        onInput={() => {
           if (!hasEnteredDraft) setHasEnteredDraft(true);
         }}
-        onChangeCapture={() => {
+        onChange={() => {
           if (!hasEnteredDraft) setHasEnteredDraft(true);
         }}
         onSubmit={(e) => {
@@ -818,7 +842,7 @@ export function SignupForm({
         {/* Native fieldset prevents mouse, keyboard and assistive-input edits in preview mode. */}
         <fieldset
           disabled={
-            !options.isFetchedAfterMount ||
+            !bootstrapSettled ||
             options.isError ||
             policy.isError ||
             readOnly ||

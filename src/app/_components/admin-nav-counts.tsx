@@ -10,6 +10,7 @@ import {
 } from "~/app/_components/nav-sidebar-client";
 import type { NavQueueCounts } from "~/lib/admin-nav-counts";
 import { api } from "~/trpc/react";
+import { useWorkspaceRealtime } from "./use-workspace-realtime";
 
 /**
  * Fetches role- and feature-scoped pending queue counts for staff management navigation.
@@ -22,9 +23,19 @@ function useAdminNavCounts(showCounts: boolean): {
   formatPendingCount: (count: number) => string;
 } {
   const t = useTranslations("adminNavigation");
+  const utils = typeof api.useUtils === "function" ? api.useUtils() : undefined;
   const query = api.admin.navQueueCounts.useQuery(undefined, {
     enabled: showCounts,
     staleTime: 30_000,
+  });
+  useWorkspaceRealtime({
+    enabled: showCounts,
+    topics: ["staff", "resync"],
+    onEvent: () => {
+      void utils?.admin?.navQueueCounts?.invalidate?.(undefined, undefined, {
+        cancelRefetch: false,
+      });
+    },
   });
   const formatPendingCount = useCallback(
     (count: number) => t("pendingCount", { count }),

@@ -479,3 +479,45 @@ it("allows explicit dismissal during a delayed username reload read", async () =
     release({ rows: [] });
   });
 });
+
+it("preserves the very first post-save keystroke on a native input event without swallowing it", async () => {
+  render(
+    <NextIntlClientProvider locale="en" messages={en}>
+      <AccountUsernameEditor
+        userId="head"
+        username="oldhead"
+        profileVersion={3}
+        onSaved={vi.fn()}
+      />
+    </NextIntlClientProvider>,
+  );
+  const usernameInput = screen.getByRole<HTMLInputElement>("textbox", {
+    name: en.accountProfile.username,
+  });
+  const reasonInput = screen.getByRole<HTMLTextAreaElement>("textbox", {
+    name: new RegExp(`^${en.actionReview.reasonLabel}`),
+  });
+  fireEvent.change(usernameInput, { target: { value: "savedhead" } });
+  fireEvent.change(reasonInput, { target: { value: "Initial rename" } });
+  fireEvent.click(
+    screen.getByRole("button", { name: en.accountProfile.saveUsername }),
+  );
+  await screen.findByText(en.accountProfile.sectionSaved);
+  await waitFor(() => expect(usernameInput.value).toBe("latesthead"));
+
+  // Dispatch a real native input event (as browsers do on typing/paste) while saved === true.
+  const valueDesc = Object.getOwnPropertyDescriptor(
+    HTMLInputElement.prototype,
+    "value",
+  )!;
+  const setNativeValue = Reflect.get(valueDesc, "set") as (
+    this: HTMLInputElement,
+    value: string,
+  ) => void;
+  act(() => {
+    Reflect.apply(setNativeValue, usernameInput, ["latesthead2"]);
+    usernameInput.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(usernameInput.value).toBe("latesthead2");
+  expect(screen.queryByText(en.accountProfile.sectionSaved)).toBeNull();
+});

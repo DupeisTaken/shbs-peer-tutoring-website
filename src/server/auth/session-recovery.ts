@@ -84,8 +84,13 @@ function stripTokenQueryParam(destination: string, origin: string): string {
   if (destination === "/") return "/";
   try {
     const parsed = new URL(destination, origin);
-    if (!parsed.searchParams.has("token")) return destination;
-    parsed.searchParams.delete("token");
+    const tokenKeys = [...parsed.searchParams.keys()].filter(
+      (key) => key.toLowerCase() === "token",
+    );
+    if (tokenKeys.length === 0) return destination;
+    for (const key of tokenKeys) {
+      parsed.searchParams.delete(key);
+    }
     return `${parsed.pathname}${parsed.search}${parsed.hash}` || "/";
   } catch {
     return "/";

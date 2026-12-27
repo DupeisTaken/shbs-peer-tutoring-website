@@ -1950,4 +1950,131 @@ describe("useSchedulePollSync (ETag 304, adaptive backoff, cross-tab sync)", () 
       });
     }
   });
+
+  it("retries Web Lock acquisition briefly on sse-status: live=false so leader-release IPC delay never strands followers off SSE", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(jsonResponse({ a: "a1", c: "c1" }, '"etag-1"'));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const channels: Array<{
+      onmessage: ((event: MessageEvent<unknown>) => void) | null;
+      postMessage: ReturnType<typeof vi.fn>;
+      close: ReturnType<typeof vi.fn>;
+    }> = [];
+    class FakeChannel {
+      onmessage: ((event: MessageEvent<unknown>) => void) | null = null;
+      postMessage = vi.fn();
+      close = vi.fn();
+      constructor() {
+        channels.push(this);
+      }
+    }
+    vi.stubGlobal("BroadcastChannel", FakeChannel);
+
+    let lockAttempts = 0;
+    const originalLocks = navigator.locks;
+    Object.defineProperty(navigator, "locks", {
+      configurable: true,
+      value: {
+        request: vi.fn(
+          (
+            _name: string,
+            _opts: unknown,
+            cb: (lock: object | null) => unknown,
+          ) => {
+            lockAttempts += 1;
+            // Fail initial mount attempt AND immediate failover attempt (simulating
+            // Chromium 5ms IPC lock-release lag), then grant on the 30ms failover retry.
+            const granted = lockAttempts >= 3 ? {} : null;
+            return Promise.resolve(cb(granted));
+          },
+        ),
+      },
+    });
+
+    const sources: Array<{ close: ReturnType<typeof vi.fn> }> = [];
+    class LocalFakeES {
+      onerror: (() => void) | null = null;
+      close = vi.fn();
+      constructor() {
+        sources.push(this);
+      }
+      addEventListener = vi.fn();
+    }
+    vi.stubGlobal("EventSource", LocalFakeES);
+
+    try {
+      render(<Harness role="tutee" />);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(sources).toHaveLength(0);
+
+      await act(async () => {
+        channels[0]?.onmessage?.(
+          new MessageEvent("message", {
+            data: { type: "sse-status", live: false },
+          }),
+        );
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      // Still contended immediately; after the 30ms failover retry it acquires leadership!
+      expect(sources).toHaveLength(0);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(35);
+      });
+      expect(sources).toHaveLength(1);
+    } finally {
+      Object.defineProperty(navigator, "locks", {
+        configurable: true,
+        value: originalLocks,
+      });
+    }
+  });
+
+  it("does not perpetually emit session-identity-verified on SSE heartbeat frames", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(jsonResponse({ a: "a1", c: "c1" }, '"etag-1"'));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const listeners = new Map<string, Array<() => void>>();
+    class HeartbeatFakeES {
+      onerror: (() => void) | null = null;
+      close = vi.fn();
+      addEventListener(type: string, cb: () => void) {
+        const list = listeners.get(type) ?? [];
+        list.push(cb);
+        listeners.set(type, list);
+      }
+    }
+    vi.stubGlobal("EventSource", HeartbeatFakeES);
+
+    const verifiedEvents = vi.fn();
+    window.addEventListener("session-identity-verified", verifiedEvents);
+    try {
+      render(<Harness role="tutee" />);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      verifiedEvents.mockClear();
+
+      // Cookie-authenticated `ready` emits once; subsequent server `heartbeat` pushes must NOT.
+      await act(async () => {
+        for (const cb of listeners.get("ready") ?? []) cb();
+      });
+      expect(verifiedEvents).toHaveBeenCalledTimes(1);
+      verifiedEvents.mockClear();
+
+      await act(async () => {
+        for (const cb of listeners.get("heartbeat") ?? []) cb();
+        for (const cb of listeners.get("heartbeat") ?? []) cb();
+      });
+      expect(verifiedEvents).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener("session-identity-verified", verifiedEvents);
+    }
+  });
 });

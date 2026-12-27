@@ -9,6 +9,7 @@ import {
 import { authConfig } from "~/server/auth/config";
 import { db } from "~/server/db";
 import { checkSessionCurrent } from "~/server/auth/session-version";
+import { returnDestination } from "~/lib/return-destination";
 import { SESSION_RECOVERY_COOKIE } from "~/lib/session-recovery";
 import {
   HOST_PENDING_2FA_COOKIE,
@@ -138,6 +139,79 @@ function apiCspForPath(pathname: string): string {
     : API_ENFORCED_CSP;
 }
 
+function stripTokenQueryParam(destination: string, origin: string): string {
+  if (destination === "/") return "/";
+  try {
+    const parsed = new URL(destination, origin);
+    const tokenKeys = [...parsed.searchParams.keys()].filter(
+      (key) => key.toLowerCase() === "token",
+    );
+    if (tokenKeys.length === 0) return destination;
+    for (const key of tokenKeys) {
+      parsed.searchParams.delete(key);
+    }
+    return `${parsed.pathname}${parsed.search}${parsed.hash}` || "/";
+  } catch {
+    return "/";
+  }
+}
+
+function configuredAuthOrigins(): ReadonlySet<string> {
+  const origins = new Set<string>();
+  for (const raw of [process.env.AUTH_URL, process.env.NEXTAUTH_URL]) {
+    if (!raw) continue;
+    try {
+      const parsed = new URL(raw);
+      if (
+        (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+        parsed.origin !== "null"
+      ) {
+        origins.add(parsed.origin);
+      }
+    } catch {
+      // Ignore malformed env values; fail closed to request.nextUrl.origin only.
+    }
+  }
+  return origins;
+}
+
+/** Auth.js's built-in unauthenticated redirect clones `request.nextUrl`, copying
+ * arbitrary query params (such as `?reason=password-changed` or `?token=...`)
+ * onto `/signin` and emitting an absolute `callbackUrl`. Rewrite it to a clean
+ * `/signin` redirect carrying only a sanitized relative `callbackUrl`. */
+function sanitizeUnauthenticatedSignInRedirect(
+  response: Response,
+  request: NextRequest,
+): void {
+  const location = response.headers.get("location");
+  if (!location) return;
+  try {
+    const target = new URL(location, request.url);
+    const allowedOrigins = configuredAuthOrigins();
+    if (
+      target.pathname !== "/signin" ||
+      (target.origin !== request.nextUrl.origin &&
+        !allowedOrigins.has(target.origin))
+    ) {
+      return;
+    }
+    const cleanSignIn = new URL("/signin", target.origin);
+    const destination = stripTokenQueryParam(
+      returnDestination(
+        `${request.nextUrl.pathname}${request.nextUrl.search}`,
+        request.nextUrl.origin,
+      ),
+      request.nextUrl.origin,
+    );
+    if (destination !== "/") {
+      cleanSignIn.searchParams.set("callbackUrl", destination);
+    }
+    response.headers.set("location", cleanSignIn.toString());
+  } catch {
+    // Leave non-URL redirect locations untouched.
+  }
+}
+
 function apiPassThrough(pathname: string): NextResponse {
   const response = NextResponse.next();
   applyBoundarySecurityHeaders(response, {
@@ -212,6 +286,7 @@ export default async function proxy(
     if (isApi) return apiPassThrough(request.nextUrl.pathname);
     const response = await authenticatePage(request, event);
     if (response && response.status >= 300 && response.status < 400) {
+      sanitizeUnauthenticatedSignInRedirect(response, request);
       response.headers.set("Cache-Control", "private, no-store");
       const existingVary = response.headers.get("Vary");
       if (!existingVary) {

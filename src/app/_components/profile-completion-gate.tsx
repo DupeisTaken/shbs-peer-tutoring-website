@@ -1,10 +1,24 @@
 "use client";
 
-import { useContext, useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  useContext,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  useTransition,
+} from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import { QueryClientContext } from "@tanstack/react-query";
 import { signOutAction } from "~/app/_actions/auth";
+import {
+  broadcastSessionInvalidated,
+  clearLocalSignOutInProgress,
+  isNextRedirectError,
+  markLocalSignOutInProgress,
+} from "~/lib/client-server-action";
 import { FieldRequirement } from "~/app/_components/field-requirement";
 import { LanguageSwitcher } from "~/app/_components/language-switcher";
 import { PersonNameFields } from "~/app/_components/person-name-fields";
@@ -262,6 +276,10 @@ export function ProfileCompletionDialog({
   const accountProfileText = useTranslations("accountProfile");
   const workflowText = useTranslations("workflow");
   const validationText = useTranslations("formValidation");
+  const errorRecovery = useTranslations("errorRecovery");
+  const [signingOut, startSignOut] = useTransition();
+  const [signOutFailed, setSignOutFailed] = useState(false);
+  const signOutSubmittingRef = useRef(false);
   const locale = useLocale();
   const router = useRouter();
   const utils = api.useUtils();
@@ -939,6 +957,16 @@ export function ProfileCompletionDialog({
               </StatusToast>
             )}
 
+            {signOutFailed && (
+              <StatusToast
+                tone="error"
+                announcement="alert"
+                onDismiss={() => setSignOutFailed(false)}
+              >
+                {errorRecovery("network")}
+              </StatusToast>
+            )}
+
             {refreshFailed && (
               <InlineNotice
                 tone="error"
@@ -964,9 +992,27 @@ export function ProfileCompletionDialog({
             <Button
               type="button"
               variant="secondary"
-              disabled={busy}
+              disabled={busy || signingOut}
               onClick={() => {
-                void signOutAction();
+                if (signOutSubmittingRef.current || signingOut) return;
+                signOutSubmittingRef.current = true;
+                setSignOutFailed(false);
+                startSignOut(async () => {
+                  markLocalSignOutInProgress();
+                  try {
+                    await signOutAction();
+                    broadcastSessionInvalidated();
+                  } catch (error) {
+                    if (isNextRedirectError(error)) {
+                      broadcastSessionInvalidated();
+                      throw error;
+                    }
+                    clearLocalSignOutInProgress("failed");
+                    setSignOutFailed(true);
+                  } finally {
+                    signOutSubmittingRef.current = false;
+                  }
+                });
               }}
             >
               {workflowText("signOut")}

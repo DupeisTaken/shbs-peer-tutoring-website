@@ -69,11 +69,12 @@ export function TutorWorkspace({
   useEffect(() => {
     let frame: number | undefined;
     const arrive = () => {
-      // A native dialog owns focus until deliberately dismissed.
-      if (document.querySelector("dialog[open]")) return;
       const hash = window.location.hash;
       setSelected(tutorWorkspacePanel(hash, hasChair));
       if (frame !== undefined) cancelAnimationFrame(frame);
+      // A native dialog owns focus until deliberately dismissed, so keep URL
+      // hash and active tab synchronized without stealing focus away from it.
+      if (document.querySelector("dialog[open]")) return;
       frame = requestAnimationFrame(() => {
         if (
           window.location.hash === hash &&

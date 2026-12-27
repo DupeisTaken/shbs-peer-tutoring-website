@@ -49,11 +49,11 @@ export function PolicyAgreement({
   const fallbackErrorId = useId();
   const resolvedErrorId = errorId ?? (errorMessage ? fallbackErrorId : undefined);
   const [open, setOpen] = useState(false);
-  const [hasRead, setHasRead] = useState(false);
+  const [hasRead, setHasRead] = useState(checked);
 
   const requiresRead = !!policy?.body;
-  const canCheck = hasRead || !requiresRead;
-  const unread = requiresRead && !hasRead;
+  const canCheck = hasRead || checked || !requiresRead;
+  const unread = requiresRead && !hasRead && !checked;
   const describedBy =
     [unread ? mustReadId : null, invalid && resolvedErrorId ? resolvedErrorId : null]
       .filter(Boolean)
@@ -111,7 +111,7 @@ export function PolicyAgreement({
           <FieldRequirement state="required" />
         </span>
       </div>
-      {requiresRead && !hasRead && (
+      {unread && (
         <p id={mustReadId} className="muted mt-2 text-xs">
           {t("public.policy.mustRead")}
         </p>
