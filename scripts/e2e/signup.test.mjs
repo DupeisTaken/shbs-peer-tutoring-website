@@ -53,7 +53,7 @@ export async function runPublicSignupScenarios({
     const firstNameInput = identitySection.getByLabel(/first name/i).first();
     const lastNameInput = identitySection.getByLabel(/last name/i).first();
     await firstNameInput.waitFor();
-    await firstNameInput.fill("E2E");
+    await firstNameInput.fill("Casey");
     await lastNameInput.fill("Student");
 
     const gradeSelect = identitySection.locator("select").first();
@@ -114,7 +114,7 @@ export async function runPublicSignupScenarios({
       .locator('input:not([type="checkbox"])')
       .first();
     if ((await signatureInput.count()) > 0) {
-      await signatureInput.fill("E2E Student");
+      await signatureInput.fill("Casey Student");
     }
 
     const options = await firstSelect

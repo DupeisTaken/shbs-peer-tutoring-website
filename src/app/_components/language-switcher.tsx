@@ -2,11 +2,13 @@
 
 import { useLocale, useTranslations } from "next-intl";
 import { useRouter } from "next/navigation";
-import { useOptimistic, useTransition } from "react";
+import { useOptimistic, useState, useTransition } from "react";
 
 import { setLocale } from "~/app/_actions/locale";
 import { useEnabledLanguages } from "~/app/_components/intl-provider";
 import { useHeaderMenuClose } from "~/app/_components/header-menu";
+import { StatusToast } from "~/app/_components/ui/top-toast";
+import { isNextRedirectError } from "~/lib/client-server-action";
 
 /**
  * Persists the locale to a cookie and refreshes server components. `compact`
@@ -24,10 +26,12 @@ export function LanguageSwitcher({
 }) {
   const locale = useLocale();
   const t = useTranslations("common");
+  const errorRecovery = useTranslations("errorRecovery");
   const closeHeaderMenu = useHeaderMenuClose();
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [optimisticLocale, setOptimisticLocale] = useOptimistic(locale);
+  const [switchFailed, setSwitchFailed] = useState(false);
   // Server-provided enabled languages (30s TTL-cached in RootLayout) eliminate
   // a client tRPC round-trip and keep @trpc/@tanstack/superjson out of public routes.
   const options = useEnabledLanguages();
@@ -53,10 +57,16 @@ export function LanguageSwitcher({
       onChange={(e) => {
         const next = e.target.value;
         closeHeaderMenu();
+        setSwitchFailed(false);
         startTransition(async () => {
           setOptimisticLocale(next);
-          await setLocale(next);
-          router.refresh();
+          try {
+            await setLocale(next);
+            router.refresh();
+          } catch (error) {
+            if (isNextRedirectError(error)) throw error;
+            setSwitchFailed(true);
+          }
         });
       }}
     >
@@ -68,6 +78,16 @@ export function LanguageSwitcher({
     </select>
   );
 
+  const errorToast = switchFailed ? (
+    <StatusToast
+      tone="error"
+      announcement="alert"
+      onDismiss={() => setSwitchFailed(false)}
+    >
+      {errorRecovery("network")}
+    </StatusToast>
+  ) : null;
+
   if (embedded) {
     return (
       <label className="mt-4 block">
@@ -75,9 +95,15 @@ export function LanguageSwitcher({
           {t("language")}
         </span>
         {select}
+        {errorToast}
       </label>
     );
   }
 
-  return select;
+  return (
+    <>
+      {select}
+      {errorToast}
+    </>
+  );
 }

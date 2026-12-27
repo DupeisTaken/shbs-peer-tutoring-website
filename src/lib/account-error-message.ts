@@ -1,3 +1,9 @@
+import {
+  isAbortErrorMessage,
+  isBrowserTransportNetworkMessage,
+  isUpstreamParseErrorMessage,
+} from "./transport-error";
+
 /**
  * Client-safe account error localizer.
  *
@@ -69,6 +75,28 @@ const COMPLETE_REQUIRED_FIELDS_ERROR: AccountErrorEntry = {
   ko: "필수 신청 항목을 모두 입력해 주세요.",
   el: "Συμπληρώστε τα απαιτούμενα πεδία εγγραφής.",
   de: "Füllen Sie die erforderlichen Anmeldefelder aus.",
+};
+
+const TRANSPORT_NETWORK_ERROR: AccountErrorEntry = {
+  en: "Could not reach the server. Check your connection and try again.",
+  zh: "无法连接到服务器，请检查网络后重试。",
+  es: "No se pudo conectar con el servidor. Revisa tu conexión e inténtalo de nuevo.",
+  fr: "Impossible de joindre le serveur. Vérifiez votre connexion puis réessayez.",
+  ja: "サーバーに接続できませんでした。接続を確認してもう一度試してください。",
+  ko: "서버에 연결할 수 없습니다. 연결을 확인하고 다시 시도하세요.",
+  el: "Αδυναμία σύνδεσης με τον διακομιστή. Ελέγξτε τη σύνδεσή σας και δοκιμάστε ξανά.",
+  de: "Server nicht erreichbar. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut.",
+};
+
+const UPSTREAM_UNAVAILABLE_ERROR: AccountErrorEntry = {
+  en: "This service is temporarily unavailable. Try again in a moment.",
+  zh: "服务暂时不可用，请稍后重试。",
+  es: "Este servicio no está disponible temporalmente. Inténtalo de nuevo en un momento.",
+  fr: "Ce service est temporairement indisponible. Réessayez dans un instant.",
+  ja: "このサービスは一時的に利用できません。しばらくしてからもう一度お試しください。",
+  ko: "서비스를 일시적으로 사용할 수 없습니다. 잠시 후 다시 시도하세요.",
+  el: "Αυτή η υπηρεσία δεν είναι προσωρινά διαθέσιμη. Προσπαθήστε ξανά σε λίγο.",
+  de: "Dieser Dienst ist vorübergehend nicht verfügbar. Versuchen Sie es in einem Moment erneut.",
 };
 
 interface IcuValidationCopy {
@@ -624,6 +652,29 @@ const DYNAMIC_ACCOUNT_ERRORS: readonly DynamicAccountError[] = [
  */
 export function localizeAccountError(message: string, locale: string): string {
   const primary = locale.trim().toLowerCase().split(/[-_]/)[0];
+  if (
+    isBrowserTransportNetworkMessage(message) ||
+    isAbortErrorMessage(message)
+  ) {
+    if (
+      primary &&
+      primary !== "en" &&
+      Object.hasOwn(TRANSPORT_NETWORK_ERROR, primary)
+    ) {
+      return TRANSPORT_NETWORK_ERROR[primary as LocalizedErrorLocale];
+    }
+    return TRANSPORT_NETWORK_ERROR.en ?? message;
+  }
+  if (isUpstreamParseErrorMessage(message)) {
+    if (
+      primary &&
+      primary !== "en" &&
+      Object.hasOwn(UPSTREAM_UNAVAILABLE_ERROR, primary)
+    ) {
+      return UPSTREAM_UNAVAILABLE_ERROR[primary as LocalizedErrorLocale];
+    }
+    return UPSTREAM_UNAVAILABLE_ERROR.en ?? message;
+  }
   if (message.startsWith(COMPLETE_REQUIRED_FIELDS_PREFIX)) {
     if (
       primary &&
@@ -691,10 +742,16 @@ function localizedOutputsForLocale(locale: LocalizedErrorLocale): Set<string> {
     if (cached) return cached;
     const values = new Set<string>(Object.values(table));
     values.add(COMPLETE_REQUIRED_FIELDS_ERROR[locale]);
+    values.add(TRANSPORT_NETWORK_ERROR[locale]);
+    values.add(UPSTREAM_UNAVAILABLE_ERROR[locale]);
     LOCALIZED_OUTPUTS_CACHE.set(table, values);
     return values;
   }
-  return new Set([COMPLETE_REQUIRED_FIELDS_ERROR[locale]]);
+  return new Set([
+    COMPLETE_REQUIRED_FIELDS_ERROR[locale],
+    TRANSPORT_NETWORK_ERROR[locale],
+    UPSTREAM_UNAVAILABLE_ERROR[locale],
+  ]);
 }
 
 /**

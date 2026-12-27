@@ -159,7 +159,7 @@ export function AccountUsernameEditor({
       }}
       noValidate
       className="warning-surface mt-5 space-y-3 rounded-lg border p-4"
-      onChangeCapture={() => {
+      onChange={() => {
         if (!committed.current) setSaved(false);
       }}
       onSubmit={(event) => {

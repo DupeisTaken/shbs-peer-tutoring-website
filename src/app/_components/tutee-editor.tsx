@@ -386,10 +386,10 @@ function TuteeProfileForm({
           key={draftKey}
           noValidate
           className="mt-3 max-w-3xl"
-          onInputCapture={() => {
+          onInput={() => {
             editGenerationRef.current += 1;
           }}
-          onChangeCapture={() => {
+          onChange={() => {
             editGenerationRef.current += 1;
             if (!committed.current) setSaved(false);
           }}

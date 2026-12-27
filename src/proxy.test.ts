@@ -796,3 +796,73 @@ it("preserves sandbox CSP alongside frame-ancestors none on binary image and QR 
     );
   }
 });
+
+it("sanitizes unauthenticated /signin redirects without leaking reason or token params and preserves safe relative callbackUrl", async () => {
+  const response = await proxy(
+    pageRequest(
+      "https://school.example/admin/users?reason=password-changed&token=secret-token&Token=upper-secret&search=A%2FB&role=TUTOR",
+    ),
+    event,
+  );
+  expect(response?.status).toBe(307);
+  const locationHeader = response?.headers.get("location");
+  expect(locationHeader).toBeTruthy();
+  const location = new URL(locationHeader!);
+  expect(location.origin).toBe("https://school.example");
+  expect(location.pathname).toBe("/signin");
+  expect([...location.searchParams.keys()]).toEqual(["callbackUrl"]);
+  expect(location.searchParams.get("reason")).toBeNull();
+  expect(location.searchParams.get("token")).toBeNull();
+  expect(location.searchParams.get("Token")).toBeNull();
+  expect(location.searchParams.get("role")).toBeNull();
+  const callbackUrl = location.searchParams.get("callbackUrl");
+  expect(callbackUrl).toBe(
+    "/admin/users?reason=password-changed&search=A%2FB&role=TUTOR",
+  );
+  expect(callbackUrl).not.toContain("secret-token");
+  expect(callbackUrl).not.toContain("upper-secret");
+  expect(callbackUrl?.startsWith("http")).toBe(false);
+
+  // Token-only query strips cleanly to the bare relative pathname.
+  const tokenOnly = await proxy(
+    pageRequest("https://school.example/admin/users?token=only-secret"),
+    event,
+  );
+  const tokenOnlyUrl = new URL(tokenOnly.headers.get("location")!);
+  expect([...tokenOnlyUrl.searchParams.keys()]).toEqual(["callbackUrl"]);
+  expect(tokenOnlyUrl.searchParams.get("callbackUrl")).toBe("/admin/users");
+
+  // Unsafe return destinations fail closed and omit callbackUrl.
+  const blocked = await proxy(
+    pageRequest("https://school.example/logout"),
+    event,
+  );
+  const blockedUrl = new URL(blocked.headers.get("location")!);
+  expect(blockedUrl.pathname).toBe("/signin");
+  expect([...blockedUrl.searchParams.keys()]).toEqual([]);
+
+  // Reverse-proxy deployment: AUTH_URL differs from internal loopback Host/origin.
+  const prevAuthUrl = process.env.AUTH_URL;
+  process.env.AUTH_URL = "https://public.school.example";
+  try {
+    const proxied = await proxy(
+      pageRequest(
+        "http://127.0.0.1:3000/dashboard?reason=password-changed&token=secret123&search=A%2FB",
+      ),
+      event,
+    );
+    expect(proxied?.status).toBe(307);
+    const proxiedUrl = new URL(proxied.headers.get("location")!);
+    expect(proxiedUrl.origin).toBe("https://public.school.example");
+    expect(proxiedUrl.pathname).toBe("/signin");
+    expect([...proxiedUrl.searchParams.keys()]).toEqual(["callbackUrl"]);
+    expect(proxiedUrl.searchParams.get("reason")).toBeNull();
+    expect(proxiedUrl.searchParams.get("token")).toBeNull();
+    expect(proxiedUrl.searchParams.get("callbackUrl")).toBe(
+      "/dashboard?reason=password-changed&search=A%2FB",
+    );
+  } finally {
+    if (prevAuthUrl === undefined) delete process.env.AUTH_URL;
+    else process.env.AUTH_URL = prevAuthUrl;
+  }
+});

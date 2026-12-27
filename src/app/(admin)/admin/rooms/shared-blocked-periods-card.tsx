@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
 import { localizeClientError } from "~/lib/account-error-message";
@@ -72,7 +72,9 @@ export function SharedBlockedPeriodsCard({
   const [feedback, setFeedback] = useState<Feedback>(null);
 
   const shortDay = (day: number) => formatWeekday(day, locale);
-  const onError = (error: WriteError) =>
+  const batchAdmittedRef = useRef(false);
+  const onError = (error: WriteError) => {
+    batchAdmittedRef.current = false;
     setFeedback(
       error.data?.approvalId
         ? { message: t("queued"), requestId: error.data.approvalId }
@@ -85,18 +87,28 @@ export function SharedBlockedPeriodsCard({
             error: true,
           },
     );
+  };
   const onBatchSuccess = async () => {
-    setBulkDraft(null);
-    setFeedback({ message: t("saved") });
-    await onChanged();
+    try {
+      setBulkDraft(null);
+      setFeedback({ message: t("saved") });
+      await onChanged();
+    } finally {
+      batchAdmittedRef.current = false;
+    }
+  };
+  const onBatchSettled = () => {
+    batchAdmittedRef.current = false;
   };
   const batchAdd = api.admin.batchCreateRoomUnavailabilities.useMutation({
     onSuccess: onBatchSuccess,
     onError,
+    onSettled: onBatchSettled,
   });
   const batchUpdate = api.admin.batchUpdateRoomUnavailabilities.useMutation({
     onSuccess: onBatchSuccess,
     onError,
+    onSettled: onBatchSettled,
   });
   const batchRemove = api.admin.batchDeleteRoomUnavailabilities.useMutation();
   const busy =
@@ -183,7 +195,7 @@ export function SharedBlockedPeriodsCard({
                 className="space-y-4"
                 onSubmit={(event) => {
                   event.preventDefault();
-                  if (busy) return;
+                  if (batchAdmittedRef.current || busy) return;
                   if (
                     bulkDraft.roomIds.length === 0 ||
                     bulkDraft.daysOfWeek.length === 0
@@ -200,8 +212,6 @@ export function SharedBlockedPeriodsCard({
                     setFeedback({ message: t("invalidRange"), error: true });
                     return;
                   }
-                  resetBulkValidation();
-                  setFeedback(null);
                   const payload = {
                     roomIds: bulkDraft.roomIds,
                     daysOfWeek: [...bulkDraft.daysOfWeek].sort((a, b) => a - b),
@@ -209,6 +219,9 @@ export function SharedBlockedPeriodsCard({
                     endMin: hmToMin(bulkDraft.end),
                     reason: bulkDraft.reason.trim(),
                   };
+                  batchAdmittedRef.current = true;
+                  resetBulkValidation();
+                  setFeedback(null);
                   if (bulkDraft.ids) {
                     batchUpdate.mutate({ ids: bulkDraft.ids, ...payload });
                   } else {

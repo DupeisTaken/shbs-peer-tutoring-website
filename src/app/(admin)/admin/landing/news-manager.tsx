@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useTimeZone, useTranslations } from "next-intl";
 
 import { Button } from "~/app/_components/ui/button";
@@ -79,6 +79,7 @@ export function NewsManager({
   const [resetSeq, setResetSeq] = useState(0);
   const [createRefreshFailed, setCreateRefreshFailed] = useState(false);
   const [createRefreshing, setCreateRefreshing] = useState(false);
+  const createAdmittedRef = useRef(false);
   const recoverNewsRefresh = async () => {
     setCreateRefreshing(true);
     try {
@@ -91,11 +92,21 @@ export function NewsManager({
     }
   };
   const create = api.home.createNews.useMutation({
-    onSuccess: () => {
-      setTitle("");
-      setBody("");
-      setResetSeq((seq) => seq + 1);
-      void recoverNewsRefresh();
+    onSuccess: async () => {
+      try {
+        setTitle("");
+        setBody("");
+        setResetSeq((seq) => seq + 1);
+        await recoverNewsRefresh();
+      } finally {
+        createAdmittedRef.current = false;
+      }
+    },
+    onError: () => {
+      createAdmittedRef.current = false;
+    },
+    onSettled: () => {
+      createAdmittedRef.current = false;
     },
   });
 
@@ -117,14 +128,17 @@ export function NewsManager({
           body={body}
           onBodyChange={setBody}
           pending={create.isPending}
+          isBusy={() => createAdmittedRef.current || create.isPending}
           error={create.error}
           resetSeq={resetSeq}
           refreshFailed={createRefreshFailed}
           refreshing={createRefreshing}
           onRetryRefresh={() => void recoverNewsRefresh()}
-          onSubmit={(trimmedTitle) =>
-            create.mutate({ title: trimmedTitle, body })
-          }
+          onSubmit={(trimmedTitle) => {
+            if (createAdmittedRef.current || create.isPending) return;
+            createAdmittedRef.current = true;
+            create.mutate({ title: trimmedTitle, body });
+          }}
         />
       )}
 

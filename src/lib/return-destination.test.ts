@@ -18,7 +18,19 @@ describe("returnDestination", () => {
     "/%73ignout",
     "/%73ignout/confirm",
     "/SignOut",
+    "/logout",
+    "/logout/",
+    "/logout/confirm",
+    "/LogOut",
+    "/%6cogout",
     "/foo/%2e%2e/%61pi/auth/signout",
+    "/messages%2f..%2fevil",
+    "/admin%2Fusers?search=ok",
+    "/admin%5cusers?search=ok",
+    "https://school.example/messages%2fevil?ok=1",
+    "/admin/users?search=%00",
+    "/admin/users?search=%0d%0a",
+    "/admin/users?search=%7f",
     "/%E0%A4%A",
     "/%ZZ",
     "/messages/%E0%A4%A",
@@ -30,20 +42,31 @@ describe("returnDestination", () => {
     expect(returnDestination(input, "https://school.example")).toBe("/");
   });
 
-  it("preserves safe local routes including valid percent-encoded segments and remains idempotent", () => {
+  it("preserves safe local routes including valid percent-encoded segments and query slashes and remains idempotent", () => {
     for (const safe of [
       "/messages",
       "/admin/approvals?request=1#details",
+      "/admin/users?search=A%2FB&role=TUTOR",
+      "/admin/users?search=A%5CB&role=TUTOR",
+      "/register?returnTo=%2Fmy-account",
       "/help/getting%20started",
       "/messages/caf%C3%A9",
       "/apiary",
       "/login-help",
       "/signin-help",
       "/signout-info",
+      "/logout-help",
     ]) {
       expect(returnDestination(safe)).toBe(safe);
       expect(returnDestination(safe, "https://school.example")).toBe(safe);
       expect(returnDestination(returnDestination(safe))).toBe(safe);
     }
+
+    expect(
+      returnDestination(
+        "https://school.example/admin/users?search=A%2FB&role=TUTOR",
+        "https://school.example",
+      ),
+    ).toBe("/admin/users?search=A%2FB&role=TUTOR");
   });
 });

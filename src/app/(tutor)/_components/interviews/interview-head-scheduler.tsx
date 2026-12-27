@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useTimeZone, useTranslations } from "next-intl";
 
 import { api } from "~/trpc/react";
@@ -35,31 +35,43 @@ export function HeadScheduler({
   const [version, setVersion] = useState<Date>(() => new Date(updatedAt));
   const [savedValue, setSavedValue] = useState(serverValue);
   const [value, setValue] = useState(serverValue);
+  const saveAdmittedRef = useRef(false);
+  const reloadAdmittedRef = useRef(false);
   const save = api.tutor.setInterviewTime.useMutation({
-    onSuccess: (updated, variables) => {
-      if (updated?.updatedAt) setVersion(new Date(updated.updatedAt));
-      if (variables !== undefined) {
-        const interviewAt = variables.interviewAt;
-        setSavedValue(
-          interviewAt instanceof Date ||
-            typeof interviewAt === "string" ||
-            typeof interviewAt === "number"
-            ? programDateTimeInput(new Date(interviewAt), timeZone)
-            : "",
-        );
+    onSuccess: async (updated, variables) => {
+      try {
+        if (updated?.updatedAt) setVersion(new Date(updated.updatedAt));
+        if (variables !== undefined) {
+          const interviewAt = variables.interviewAt;
+          setSavedValue(
+            interviewAt instanceof Date ||
+              typeof interviewAt === "string" ||
+              typeof interviewAt === "number"
+              ? programDateTimeInput(new Date(interviewAt), timeZone)
+              : "",
+          );
+        }
+        await settleRefreshes([
+          () => invalidateAndReport(utils.tutor.myInterviews),
+          ...(utils.personalSchedule?.interviews
+            ? [() => invalidateAndReport(utils.personalSchedule.interviews)]
+            : []),
+          ...(utils.admin?.tutorApplications
+            ? [() => invalidateAndReport(utils.admin.tutorApplications)]
+            : []),
+          ...(utils.interviewManagement?.options
+            ? [() => invalidateAndReport(utils.interviewManagement.options)]
+            : []),
+        ]).catch(() => undefined);
+      } finally {
+        saveAdmittedRef.current = false;
       }
-      void settleRefreshes([
-        () => invalidateAndReport(utils.tutor.myInterviews),
-        ...(utils.personalSchedule?.interviews
-          ? [() => invalidateAndReport(utils.personalSchedule.interviews)]
-          : []),
-        ...(utils.admin?.tutorApplications
-          ? [() => invalidateAndReport(utils.admin.tutorApplications)]
-          : []),
-        ...(utils.interviewManagement?.options
-          ? [() => invalidateAndReport(utils.interviewManagement.options)]
-          : []),
-      ]).catch(() => undefined);
+    },
+    onError: () => {
+      saveAdmittedRef.current = false;
+    },
+    onSettled: () => {
+      saveAdmittedRef.current = false;
     },
   });
   const propUpdatedAt = new Date(updatedAt);
@@ -77,6 +89,15 @@ export function HeadScheduler({
   }
 
   const reloadCurrent = async () => {
+    if (
+      saveAdmittedRef.current ||
+      reloadAdmittedRef.current ||
+      save.isPending ||
+      reloading
+    ) {
+      return;
+    }
+    reloadAdmittedRef.current = true;
     setReloading(true);
     setInputError("");
     try {
@@ -101,6 +122,7 @@ export function HeadScheduler({
           : t("tutor.tasks.loadError"),
       );
     } finally {
+      reloadAdmittedRef.current = false;
       setReloading(false);
     }
   };
@@ -125,6 +147,14 @@ export function HeadScheduler({
         className="btn-primary btn-sm min-h-11 lg:min-h-10"
         disabled={save.isPending || reloading}
         onClick={() => {
+          if (
+            saveAdmittedRef.current ||
+            reloadAdmittedRef.current ||
+            save.isPending ||
+            reloading
+          ) {
+            return;
+          }
           let interviewAt: Date | null;
           try {
             interviewAt = value ? parseProgramDateTime(value, timeZone) : null;
@@ -140,6 +170,7 @@ export function HeadScheduler({
             );
             return;
           }
+          saveAdmittedRef.current = true;
           setInputError("");
           save.mutate({
             applicationId,
@@ -157,6 +188,14 @@ export function HeadScheduler({
         className="btn-secondary btn-sm min-h-11 lg:min-h-10"
         disabled={save.isPending || reloading}
         onClick={() => {
+          if (
+            saveAdmittedRef.current ||
+            reloadAdmittedRef.current ||
+            save.isPending ||
+            reloading
+          ) {
+            return;
+          }
           setValue(serverValue);
           setSavedValue(serverValue);
           setVersion(new Date(updatedAt));

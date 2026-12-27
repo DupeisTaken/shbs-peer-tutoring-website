@@ -1,5 +1,6 @@
 /** @vitest-environment jsdom */
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -29,6 +30,8 @@ const mocks = vi.hoisted(() => ({
     data?: { approvalId?: string; code?: string };
   } | null,
   calls: [] as { operation: string; input: unknown }[],
+  holdWrites: false,
+  pendingSettlements: [] as Array<() => void>,
   invalidate: vi.fn(async () => undefined),
   invalidatePatrolOrder: vi.fn(async () => undefined),
   refetch: vi.fn(),
@@ -45,14 +48,28 @@ vi.mock("~/app/_components/patrol-order-section", () => ({
 vi.mock("~/trpc/react", () => {
   const mutation = (operation: string) => ({
     useMutation: (options?: {
-      onSuccess: () => Promise<unknown>;
-      onError: (error: NonNullable<typeof mocks.writeError>) => void;
+      onSuccess?: () => unknown;
+      onError?: (error: NonNullable<typeof mocks.writeError>) => void;
+      onSettled?: () => void;
     }) => ({
       isPending: mocks.pending,
       mutate: (input: unknown) => {
         mocks.calls.push({ operation, input });
-        if (mocks.writeError) options?.onError(mocks.writeError);
-        else void options?.onSuccess();
+        const finish = () => {
+          if (mocks.writeError) {
+            options?.onError?.(mocks.writeError);
+            options?.onSettled?.();
+          } else {
+            void Promise.resolve(options?.onSuccess?.()).finally(() => {
+              options?.onSettled?.();
+            });
+          }
+        };
+        if (mocks.holdWrites) {
+          mocks.pendingSettlements.push(finish);
+        } else {
+          finish();
+        }
       },
       mutateAsync: async (input: unknown) => {
         mocks.calls.push({ operation, input });
@@ -247,6 +264,8 @@ beforeEach(() => {
   mocks.queryError = null;
   mocks.writeError = null;
   mocks.calls = [];
+  mocks.holdWrites = false;
+  mocks.pendingSettlements = [];
   vi.clearAllMocks();
   Object.defineProperty(HTMLDialogElement.prototype, "showModal", {
     configurable: true,
@@ -1085,4 +1104,152 @@ it("wraps unspaced long room names in room cards and bulk-block labels without o
   const labelText = within(label).getByText(longName);
   expect(labelText.className).toContain("min-w-0");
   expect(labelText.className).toContain("[overflow-wrap:anywhere]");
+});
+
+it("blocks same-tick double-submits across RoomsPage, RoomCard, and SharedBlockedPeriodsCard without sticking on validation errors", async () => {
+  mocks.moreRooms = true;
+  mocks.sharedBlocks = true;
+  mocks.holdWrites = true;
+  show();
+
+  const settleAll = async () => {
+    await act(async () => {
+      const callbacks = mocks.pendingSettlements.splice(0);
+      for (const cb of callbacks) cb();
+      await Promise.resolve();
+    });
+  };
+
+  // 1. RoomsPage createRoom: empty name does not stick ref; same-tick double-submit fires once.
+  const nameInput = screen.getByLabelText<HTMLInputElement>(
+    en.admin.rooms.namePlaceholder,
+  );
+  const createForm = nameInput.closest("form")!;
+  fireEvent.submit(createForm);
+  expect(mocks.calls).toHaveLength(0);
+  fireEvent.change(nameInput, { target: { value: "Room 404" } });
+  fireEvent.submit(createForm);
+  fireEvent.submit(createForm);
+  expect(
+    mocks.calls.filter((c) => c.operation === "createRoom"),
+  ).toHaveLength(1);
+  await settleAll();
+  fireEvent.change(nameInput, { target: { value: "Room 405" } });
+  fireEvent.submit(createForm);
+  expect(
+    mocks.calls.filter((c) => c.operation === "createRoom"),
+  ).toHaveLength(2);
+  await settleAll();
+
+  // 2. RoomCard: updateRoomAvailability, createBlock (after invalid range), editBlock, removeBlock.
+  const science = screen.getByRole("article", { name: "Science room" });
+  fireEvent.click(
+    within(science).getByRole("button", { name: en.admin.rooms.editDetails }),
+  );
+  fireEvent.click(
+    within(science).getByRole("radio", {
+      name: en.admin.rooms.selectedSlotsOption,
+    }),
+  );
+  const saveAvail = within(science).getByRole("button", {
+    name: en.admin.rooms.saveAvailability,
+  });
+  fireEvent.click(saveAvail);
+  fireEvent.click(saveAvail);
+  expect(
+    mocks.calls.filter((c) => c.operation === "updateRoomAvailability"),
+  ).toHaveLength(1);
+  await settleAll();
+
+  fireEvent.click(
+    within(science).getByRole("button", { name: en.admin.rooms.addPeriod }),
+  );
+  const addForm = within(science).getByRole("form", {
+    name: en.admin.rooms.addPeriod,
+  });
+  // Invalid time range must not stick ref.
+  fireEvent.change(within(addForm).getByLabelText(en.admin.rooms.end), {
+    target: { value: "11:00" },
+  });
+  fireEvent.submit(addForm);
+  expect(
+    mocks.calls.filter((c) => c.operation === "createBlock"),
+  ).toHaveLength(0);
+  fireEvent.change(within(addForm).getByLabelText(en.admin.rooms.end), {
+    target: { value: "13:00" },
+  });
+  fireEvent.submit(addForm);
+  fireEvent.submit(addForm);
+  expect(
+    mocks.calls.filter((c) => c.operation === "createBlock"),
+  ).toHaveLength(1);
+  await settleAll();
+
+  fireEvent.click(
+    within(science).getByRole("button", {
+      name: "Remove Period: Monday 23:00",
+    }),
+  );
+  const confirmRemove = within(science).getByRole("button", {
+    name: en.admin.rooms.confirmRemoveButton,
+  });
+  fireEvent.click(confirmRemove);
+  fireEvent.click(confirmRemove);
+  expect(
+    mocks.calls.filter((c) => c.operation === "removeBlock"),
+  ).toHaveLength(1);
+  await settleAll();
+
+  // 3. SharedBlockedPeriodsCard: batchCreateBlocks and batchUpdateBlocks.
+  const sharedSection = screen.getByRole("region", {
+    name: en.admin.rooms.sharedScheduleTitle,
+  });
+  fireEvent.click(
+    within(sharedSection).getByRole("button", {
+      name: en.admin.rooms.bulkAddPeriod,
+    }),
+  );
+  const bulkForm = within(sharedSection).getByRole("form", {
+    name: en.admin.rooms.bulkAddTitle,
+  });
+  // Invalid range must not stick ref.
+  fireEvent.change(within(bulkForm).getByLabelText(en.admin.rooms.start), {
+    target: { value: "18:00" },
+  });
+  fireEvent.change(within(bulkForm).getByLabelText(en.admin.rooms.end), {
+    target: { value: "17:00" },
+  });
+  fireEvent.submit(bulkForm);
+  expect(
+    mocks.calls.filter((c) => c.operation === "batchCreateBlocks"),
+  ).toHaveLength(0);
+  fireEvent.change(within(bulkForm).getByLabelText(en.admin.rooms.end), {
+    target: { value: "19:30" },
+  });
+  fireEvent.submit(bulkForm);
+  fireEvent.submit(bulkForm);
+  expect(
+    mocks.calls.filter((c) => c.operation === "batchCreateBlocks"),
+  ).toHaveLength(1);
+  await settleAll();
+
+  fireEvent.click(
+    within(sharedSection).getByRole("button", {
+      name: en.admin.rooms.showSharedRules,
+    }),
+  );
+  fireEvent.click(
+    within(sharedSection).getByRole("button", {
+      name: "Edit: Night Study Halls",
+    }),
+  );
+  const editSharedForm = within(sharedSection).getByRole("form", {
+    name: en.admin.rooms.bulkEditTitle,
+  });
+  fireEvent.submit(editSharedForm);
+  fireEvent.submit(editSharedForm);
+  expect(
+    mocks.calls.filter((c) => c.operation === "batchUpdateBlocks"),
+  ).toHaveLength(1);
+  await settleAll();
 });

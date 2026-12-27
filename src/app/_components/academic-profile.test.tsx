@@ -634,7 +634,11 @@ it("localizes query and academicHistory errors and raw tRPC codes in zh", () => 
     data: { code: "FORBIDDEN" },
   };
   const view = render(wrap(<AcademicPanel />, true));
-  expect(screen.getByRole("alert").textContent).toBe("你没有权限执行此操作。");
+  const queryAlert = screen.getByRole("alert");
+  expect(queryAlert.textContent).toContain("你没有权限执行此操作。");
+  expect(
+    screen.getByRole("button", { name: zh.uiPatterns.retry }),
+  ).toBeTruthy();
 
   mock.queryError = null;
   mock.historyError = {
@@ -647,5 +651,9 @@ it("localizes query and academicHistory errors and raw tRPC codes in zh", () => 
     .closest("details")!;
   details.open = true;
   fireEvent(details, new Event("toggle"));
-  expect(screen.getByRole("alert").textContent).toBe("请重新登录以继续。");
+  const historyAlert = screen.getByRole("alert");
+  expect(historyAlert.textContent).toContain("请重新登录以继续。");
+  expect(
+    screen.getByRole("button", { name: zh.uiPatterns.retry }),
+  ).toBeTruthy();
 });

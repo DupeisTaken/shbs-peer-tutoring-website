@@ -8,16 +8,106 @@ import { StatusToast } from "~/app/_components/ui/top-toast";
 
 import { useActionState, useEffect, useState } from "react";
 import { useTranslations } from "next-intl";
+import { isNextRedirectError } from "~/lib/client-server-action";
 import { isEmailCodeFormat } from "~/lib/registration-code";
 
-import { signInAction } from "./actions";
+import { signInAction, type SignInState } from "./actions";
+
+const SAFE_URL_FRAGMENT_RE = /^#[A-Za-z0-9._~:@!$&'()*+,;=-]+$/;
+
+type ClientSignInState = SignInState & {
+  clientNetworkError?: boolean;
+  identifier?: string;
+};
+
+function resolveEffectiveCallbackUrl(callbackUrl: string): string {
+  if (
+    callbackUrl === "/" ||
+    callbackUrl.includes("#") ||
+    typeof window === "undefined"
+  ) {
+    return callbackUrl;
+  }
+  const hash = window.location.hash;
+  return SAFE_URL_FRAGMENT_RE.test(hash) ? `${callbackUrl}${hash}` : callbackUrl;
+}
 
 export function SignInForm({ callbackUrl = "/" }: { callbackUrl?: string }) {
   const t = useTranslations("auth");
   const validationText = useTranslations("formValidation");
-  const [state, formAction, pending] = useActionState(signInAction, {
-    step: "password",
-  });
+  const errorRecovery = useTranslations("errorRecovery");
+  const [clientFragment, setClientFragment] = useState("");
+  useEffect(() => {
+    const syncHash = () => {
+      const hash = window.location.hash;
+      setClientFragment(SAFE_URL_FRAGMENT_RE.test(hash) ? hash : "");
+    };
+    syncHash();
+    window.addEventListener("hashchange", syncHash);
+    return () => window.removeEventListener("hashchange", syncHash);
+  }, []);
+  const effectiveCallbackUrl =
+    callbackUrl !== "/" && !callbackUrl.includes("#") && clientFragment
+      ? `${callbackUrl}${clientFragment}`
+      : callbackUrl;
+
+  const [state, formAction, pending] = useActionState<
+    ClientSignInState,
+    FormData
+  >(
+    async (prevState, formData) => {
+      const rawCallback = formData.get("callbackUrl");
+      if (typeof rawCallback === "string") {
+        const resolved = resolveEffectiveCallbackUrl(rawCallback);
+        if (resolved !== rawCallback) {
+          formData.set("callbackUrl", resolved);
+        }
+      }
+      const rawIdentifier = formData.get("identifier");
+      const submittedIdentifier =
+        typeof rawIdentifier === "string"
+          ? rawIdentifier
+          : prevState.identifier;
+      const serverPrevState: SignInState =
+        prevState.step === "code"
+          ? {
+              step: "code",
+              email: prevState.email,
+              errorKey: prevState.errorKey,
+              noticeKey: prevState.noticeKey,
+              resendsRemaining: prevState.resendsRemaining,
+              resendCooldownSeconds: prevState.resendCooldownSeconds,
+              resendToken: prevState.resendToken,
+            }
+          : {
+              step: "password",
+              errorKey: prevState.errorKey,
+            };
+      try {
+        const result = await signInAction(serverPrevState, formData);
+        return {
+          ...result,
+          identifier: submittedIdentifier,
+        };
+      } catch (error) {
+        if (isNextRedirectError(error)) throw error;
+        if (prevState.step === "code") {
+          return {
+            ...prevState,
+            errorKey: undefined,
+            noticeKey: undefined,
+            clientNetworkError: true,
+          };
+        }
+        return {
+          step: "password",
+          clientNetworkError: true,
+          identifier: submittedIdentifier,
+        };
+      }
+    },
+    { step: "password" },
+  );
   const [missingFields, setMissingFields] = useState({
     identifier: false,
     password: false,
@@ -63,7 +153,11 @@ export function SignInForm({ callbackUrl = "/" }: { callbackUrl?: string }) {
     return () => clearInterval(timer);
   }, [cooldownActive]);
 
-  const errorMessage = state.errorKey ? t(state.errorKey) : undefined;
+  const errorMessage = state.clientNetworkError
+    ? errorRecovery("network")
+    : state.errorKey
+      ? t(state.errorKey)
+      : undefined;
   const noticeMessage =
     state.step === "code" && state.noticeKey ? t(state.noticeKey) : undefined;
 
@@ -89,7 +183,7 @@ export function SignInForm({ callbackUrl = "/" }: { callbackUrl?: string }) {
           className="flex w-full flex-col gap-4"
         >
           <input type="hidden" name="step" value="code" />
-          <input type="hidden" name="callbackUrl" value={callbackUrl} />
+          <input type="hidden" name="callbackUrl" value={effectiveCallbackUrl} />
 
           <div className="space-y-1">
             <h2 className="text-sm font-semibold text-slate-900">
@@ -157,7 +251,7 @@ export function SignInForm({ callbackUrl = "/" }: { callbackUrl?: string }) {
           className="w-full"
         >
           <input type="hidden" name="step" value="resend" />
-          <input type="hidden" name="callbackUrl" value={callbackUrl} />
+          <input type="hidden" name="callbackUrl" value={effectiveCallbackUrl} />
           <button
             type="submit"
             disabled={pending || cooldownSeconds > 0 || resendsExhausted}
@@ -174,7 +268,7 @@ export function SignInForm({ callbackUrl = "/" }: { callbackUrl?: string }) {
         </form>
 
         <a
-          href={`/signin?callbackUrl=${encodeURIComponent(callbackUrl)}`}
+          href={`/signin?callbackUrl=${encodeURIComponent(effectiveCallbackUrl)}`}
           className="link text-center text-sm"
         >
           {t("twoFactor.differentAccount")}
@@ -218,7 +312,7 @@ export function SignInForm({ callbackUrl = "/" }: { callbackUrl?: string }) {
       className="flex w-full flex-col gap-4"
     >
       <input type="hidden" name="step" value="password" />
-      <input type="hidden" name="callbackUrl" value={callbackUrl} />
+      <input type="hidden" name="callbackUrl" value={effectiveCallbackUrl} />
       <div>
         <label htmlFor="signin-identifier" className="label">
           {t("identifier")}
@@ -227,6 +321,7 @@ export function SignInForm({ callbackUrl = "/" }: { callbackUrl?: string }) {
           id="signin-identifier"
           name="identifier"
           type="text"
+          defaultValue={state.identifier ?? ""}
           required
           autoComplete="username"
           autoCapitalize="none"

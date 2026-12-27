@@ -435,7 +435,30 @@ describe("/api/trpc/[trpc] route", () => {
     const rejected = await GET(new Request("http://localhost/api/trpc/ping"));
     expect(rejected.status).toBe(503);
     expect(rejected.headers.get("cache-control")).toBe("private, no-store");
-    expect(await rejected.json()).toEqual({ error: "Service shutting down" });
+    expect(await rejected.json()).toEqual({
+      error: {
+        json: {
+          message: "SERVICE_UNAVAILABLE",
+          code: -32600,
+          data: { code: "INTERNAL_SERVER_ERROR", httpStatus: 503 },
+        },
+      },
+    });
+    const batchRejected = await GET(
+      new Request("http://localhost/api/trpc/ping?batch=1"),
+    );
+    expect(batchRejected.status).toBe(503);
+    expect(await batchRejected.json()).toEqual([
+      {
+        error: {
+          json: {
+            message: "SERVICE_UNAVAILABLE",
+            code: -32600,
+            data: { code: "INTERNAL_SERVER_ERROR", httpStatus: 503 },
+          },
+        },
+      },
+    ]);
     expect(getInFlightRequestCount()).toBe(0);
 
     const health = await GET(new Request("http://localhost/api/trpc/health"));

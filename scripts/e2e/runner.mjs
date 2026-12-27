@@ -19,6 +19,7 @@ import { runAuthBoundariesScenario } from "./specs/auth-boundaries.test.mjs";
 import { runApprovalsRecoveryScenario } from "./specs/approvals-recovery.test.mjs";
 import { runAttendanceContentionScenario } from "./specs/attendance-contention.test.mjs";
 import { runVisualA11ySweepScenario } from "./specs/visual-a11y-sweep.test.mjs";
+import { runWorkflowsChaosScenario } from "./specs/workflows-chaos.test.mjs";
 
 const SCENARIO_TIMEOUT_MS = 60_000;
 const EXPANDED_SCENARIO_TIMEOUT_MS = 90_000;
@@ -504,6 +505,11 @@ async function main() {
         name: "track4-worst-case-visual-a11y-sweep",
         fn: runVisualA11ySweepScenario,
         timeoutMs: EXPANDED_SCENARIO_TIMEOUT_MS,
+      },
+      {
+        name: "track5-workflows-sse-resilience-chaos",
+        fn: runWorkflowsChaosScenario,
+        timeoutMs: 120_000,
       },
     ];
     const scenarios = selectScenarios(allScenarios, filter);

@@ -2,7 +2,8 @@ export type NotifyChannel =
   | "shbs_schedule"
   | "shbs_workers"
   | "shbs_auth_revoke"
-  | "shbs_i18n";
+  | "shbs_i18n"
+  | "shbs_user_events";
 
 export type NotifyEntry = {
   channel: NotifyChannel;
@@ -405,12 +406,62 @@ function extractMergedIntoUserId(
     : null;
 }
 
+const USER_EVENT_MODELS = new Set(["notification", "directMessage"]);
+const MAX_USER_EVENT_TARGETS = 50;
+
+function collectStringField(
+  source: unknown,
+  keys: readonly string[],
+  out: Set<string>,
+): void {
+  if (out.size >= MAX_USER_EVENT_TARGETS || !source) return;
+  if (Array.isArray(source)) {
+    for (const item of source) {
+      if (out.size >= MAX_USER_EVENT_TARGETS) break;
+      collectStringField(item, keys, out);
+    }
+    return;
+  }
+  if (!isPlainObject(source)) return;
+  for (const key of keys) {
+    const val = source[key];
+    if (typeof val === "string" && val.length > 0 && !val.includes(":")) {
+      out.add(val);
+      if (out.size >= MAX_USER_EVENT_TARGETS) break;
+    }
+  }
+}
+
+function extractUserEventEntries(
+  modelName: string,
+  args: unknown[],
+): NotifyEntry[] {
+  if (!USER_EVENT_MODELS.has(modelName)) return [];
+  const first = args[0];
+  if (!isPlainObject(first)) return [];
+  const targets = new Set<string>();
+  const topic = modelName === "notification" ? "notifications" : "messages";
+  const keys =
+    modelName === "notification"
+      ? (["userId"] as const)
+      : (["recipientId", "senderId"] as const);
+  collectStringField(first.data, keys, targets);
+  collectStringField(first.where, keys, targets);
+  collectStringField(first.create, keys, targets);
+  collectStringField(first.update, keys, targets);
+  return [...targets].map((userId) => ({
+    channel: "shbs_user_events" as const,
+    payload: `${userId}:${topic}`,
+  }));
+}
+
 /** True if mutations on this Prisma model delegate map to any PG NOTIFY channel. */
 export function isNotifyTrackedModel(modelName: string): boolean {
   return (
     SCHEDULE_MODELS.has(modelName) ||
     Object.prototype.hasOwnProperty.call(WORKER_ROUTES, modelName) ||
     AUTH_REVOKE_MODELS.has(modelName) ||
+    USER_EVENT_MODELS.has(modelName) ||
     Object.prototype.hasOwnProperty.call(I18N_MODEL_TAGS, modelName)
   );
 }
@@ -492,6 +543,10 @@ export function notificationsForModelMutation(
   const i18nTag = I18N_MODEL_TAGS[modelName];
   if (i18nTag) {
     entries.push({ channel: "shbs_i18n", payload: i18nTag });
+  }
+
+  for (const userEntry of extractUserEventEntries(modelName, args)) {
+    entries.push(userEntry);
   }
 
   return entries;

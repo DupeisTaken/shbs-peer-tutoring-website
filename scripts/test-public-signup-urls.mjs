@@ -31,6 +31,12 @@ for (const path of ["/login/admin", "/register-account/admin", "/tutee-signup/ac
     assert.equal(response.status, 307);
     const location = new URL(response.headers.get("location"), base);
     assert.equal(location.pathname, "/signin");
-    assert.equal(new URL(location.searchParams.get("callbackUrl"), base).pathname, path);
+    const callbackUrl = location.searchParams.get("callbackUrl");
+    if (path.startsWith("/login/")) {
+      // Auth-prefix paths fail closed in returnDestination and are omitted from callbackUrl.
+      assert.equal(callbackUrl, null);
+    } else {
+      assert.equal(new URL(callbackUrl, base).pathname, path);
+    }
   });
 }

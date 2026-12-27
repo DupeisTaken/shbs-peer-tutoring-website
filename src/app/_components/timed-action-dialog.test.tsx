@@ -619,7 +619,7 @@ it("falls back to localized workflow.actionFailed for unmapped raw English trans
   );
   await flush();
   const prepareAlert = screen.getByRole("alert");
-  expect(prepareAlert.textContent).toBe(zh.workflow.actionFailed);
+  expect(prepareAlert.textContent).toBe(zh.errorRecovery.network);
   expect(screen.queryByText("Failed to fetch")).toBeNull();
 });
 

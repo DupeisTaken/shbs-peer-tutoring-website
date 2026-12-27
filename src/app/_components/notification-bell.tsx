@@ -31,6 +31,7 @@ import { Button } from "./ui/button";
 import { ScrollCueContainer } from "./ui/scroll-cue-container";
 import { useSessionAccessDenied } from "./session-view-state";
 import { formatClientError } from "~/lib/client-error-message";
+import { useWorkspaceRealtime } from "./use-workspace-realtime";
 
 /**
  * Bell + dropdown of the signed-in user's in-app notifications, with an unread badge.
@@ -135,6 +136,30 @@ export function NotificationBell({
     writeInFlightRef.current = false;
     pendingFocusTargetRef.current = null;
   }, [denied, evictNotificationCaches]);
+
+  // Keep badge and dropdown counts synchronized whenever a stale bell opens.
+  const wasOpenRef = useRef(false);
+  const { isStale: unreadIsStale, refetch: refetchUnread } = unread;
+  useEffect(() => {
+    const wasOpen = wasOpenRef.current;
+    wasOpenRef.current = open;
+    if (!wasOpen && open && !accessDenied && unreadIsStale) {
+      void refetchUnread();
+    }
+  }, [open, accessDenied, unreadIsStale, refetchUnread]);
+
+  useWorkspaceRealtime({
+    enabled: !accessDenied,
+    topics: ["notifications", "resync"],
+    onEvent: () => {
+      void utils.notification.unreadCount.invalidate(undefined, undefined, {
+        cancelRefetch: false,
+      });
+      void utils.notification.list.invalidate(undefined, undefined, {
+        cancelRefetch: false,
+      });
+    },
+  });
   const readFailed = !!list.error || !!unread.error || !!totalUnread.error;
   const retryRef = useRef(false);
   const [retrying, setRetrying] = useState(false);

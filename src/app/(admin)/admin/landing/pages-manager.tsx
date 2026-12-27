@@ -92,6 +92,7 @@ export function PagesManager({
   const [resetSeq, setResetSeq] = useState(0);
   const [createRefreshFailed, setCreateRefreshFailed] = useState(false);
   const [createRefreshing, setCreateRefreshing] = useState(false);
+  const createAdmittedRef = useRef(false);
   const recoverPageCreateRefresh = async () => {
     setCreateRefreshing(true);
     try {
@@ -104,10 +105,20 @@ export function PagesManager({
     }
   };
   const create = api.home.createPage.useMutation({
-    onSuccess: () => {
-      setTitle("");
-      setResetSeq((seq) => seq + 1);
-      void recoverPageCreateRefresh();
+    onSuccess: async () => {
+      try {
+        setTitle("");
+        setResetSeq((seq) => seq + 1);
+        await recoverPageCreateRefresh();
+      } finally {
+        createAdmittedRef.current = false;
+      }
+    },
+    onError: () => {
+      createAdmittedRef.current = false;
+    },
+    onSettled: () => {
+      createAdmittedRef.current = false;
     },
   });
   const aboutGuard = useSyncReloadGuard(refresh);
@@ -308,12 +319,17 @@ export function PagesManager({
           title={title}
           onTitleChange={setTitle}
           pending={create.isPending}
+          isBusy={() => createAdmittedRef.current || create.isPending}
           error={create.error}
           resetSeq={resetSeq}
           refreshFailed={createRefreshFailed}
           refreshing={createRefreshing}
           onRetryRefresh={() => void recoverPageCreateRefresh()}
-          onSubmit={(trimmedTitle) => create.mutate({ title: trimmedTitle })}
+          onSubmit={(trimmedTitle) => {
+            if (createAdmittedRef.current || create.isPending) return;
+            createAdmittedRef.current = true;
+            create.mutate({ title: trimmedTitle });
+          }}
         />
       )}
 

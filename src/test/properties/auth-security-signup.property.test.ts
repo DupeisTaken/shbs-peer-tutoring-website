@@ -416,8 +416,11 @@ describe("Cluster 1: Open-redirect prevention, email origin & safe links (fd2986
         "/signin",
         "/signin?callbackUrl=/admin",
         "/signout/confirm",
+        "/logout",
+        "/logout/confirm",
         "/%61pi/auth/signout",
         "/%6cogin",
+        "/%6cogout",
         "/%73ignin",
         "/%73ignout",
         "/messages\r\nSet-Cookie: a=1",
@@ -448,11 +451,16 @@ describe("Cluster 1: Open-redirect prevention, email origin & safe links (fd2986
         expect(/[\\\s\u0000-\u001f\u007f]/.test(out)).toBe(false);
         const parsed = new URL(out, "https://internal.invalid");
         const decodedPathname = decodeURIComponent(parsed.pathname);
+        expect(/%(?:2f|5c)/i.test(parsed.pathname)).toBe(false);
         expect(
-          /^\/(?:api|login|signin|signout)(?:\/|$)/i.test(parsed.pathname),
+          /^\/(?:api|login|signin|signout|logout)(?:\/|$)/i.test(
+            parsed.pathname,
+          ),
         ).toBe(false);
         expect(
-          /^\/(?:api|login|signin|signout)(?:\/|$)/i.test(decodedPathname),
+          /^\/(?:api|login|signin|signout|logout)(?:\/|$)/i.test(
+            decodedPathname,
+          ),
         ).toBe(false);
         expect(returnDestination(out, "https://app.example")).toBe(out);
         expect(returnDestination(out)).toBe(out);
@@ -474,6 +482,8 @@ describe("Cluster 1: Open-redirect prevention, email origin & safe links (fd2986
           "/%73%69%67%6e%69%6e",
           "/%73ignout",
           "/%73ignout/confirm",
+          "/%6cogout",
+          "/%6cogout/confirm",
         ),
         safeSegmentArb,
         fc.constantFrom("%", "%2", "%ZZ", "%E0%A4%A", "%G0"),
@@ -518,11 +528,58 @@ describe("Cluster 1: Open-redirect prevention, email origin & safe links (fd2986
     );
   });
 
+  it("returnDestination preserves %2F/%5C in query params while rejecting them in path segments and rejecting encoded control chars anywhere", () => {
+    const safeRouteArb = fc
+      .array(
+        safeSegmentArb.filter(
+          (seg) =>
+            !["api", "login", "signin", "signout", "logout"].includes(seg),
+        ),
+        { minLength: 1, maxLength: 3 },
+      )
+      .map((segs) => `/${segs.join("/")}`);
+
+    fc.assert(
+      fc.property(
+        safeRouteArb,
+        safeSegmentArb,
+        safeSegmentArb,
+        safeSegmentArb,
+        fc.constantFrom("%2F", "%2f", "%5C", "%5c"),
+        fc.constantFrom("%00", "%0a", "%0D", "%1f", "%7F"),
+        (route, qKey, left, right, encodedSep, encodedCtrl) => {
+          const withQuerySep = `${route}?${qKey}=${left}${encodedSep}${right}`;
+          expect(returnDestination(withQuerySep)).toBe(withQuerySep);
+          expect(returnDestination(withQuerySep, "https://app.example")).toBe(
+            withQuerySep,
+          );
+          expect(returnDestination(returnDestination(withQuerySep))).toBe(
+            withQuerySep,
+          );
+
+          const withPathSep = `${route}${encodedSep}${right}?${qKey}=${left}`;
+          expect(returnDestination(withPathSep)).toBe("/");
+          expect(returnDestination(withPathSep, "https://app.example")).toBe(
+            "/",
+          );
+
+          const withQueryCtrl = `${route}?${qKey}=${left}${encodedCtrl}${right}`;
+          expect(returnDestination(withQueryCtrl)).toBe("/");
+          expect(returnDestination(withQueryCtrl, "https://app.example")).toBe(
+            "/",
+          );
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
   it("returnDestination rejects cross-origin & credentialed URLs and preserves safe same-origin URLs", () => {
     const safeRouteArb = fc
       .array(
         safeSegmentArb.filter(
-          (seg) => !["api", "signin", "signout"].includes(seg),
+          (seg) =>
+            !["api", "login", "signin", "signout", "logout"].includes(seg),
         ),
         { minLength: 1, maxLength: 3 },
       )

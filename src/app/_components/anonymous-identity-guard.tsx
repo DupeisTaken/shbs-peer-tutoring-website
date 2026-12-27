@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import { usePathname } from "next/navigation";
+import { clearLocalSignOutInProgress } from "~/lib/client-server-action";
 
 const IDENTITY_CHECK_TIMEOUT_MS = 10_000;
 
@@ -26,6 +27,7 @@ export function AnonymousIdentityGuard() {
 
   useEffect(() => {
     disposedRef.current = false;
+    clearLocalSignOutInProgress("settled");
 
     const verify = (abortPrevious = false) => {
       if (disposedRef.current || document.visibilityState === "hidden") {

@@ -16,6 +16,7 @@ const ALL_CHANNELS: readonly NotifyChannel[] = [
   "shbs_workers",
   "shbs_auth_revoke",
   "shbs_i18n",
+  "shbs_user_events",
 ];
 
 const RECONNECT_INITIAL_MS = 1_000;

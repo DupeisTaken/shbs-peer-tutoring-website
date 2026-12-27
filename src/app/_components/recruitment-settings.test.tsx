@@ -14,6 +14,8 @@ const mocks = vi.hoisted(() => ({
   invalidate: vi.fn(),
   fetch: vi.fn(),
   error: null as null | { message: string; data: { approvalId: string } },
+  holdMutation: false,
+  onSettled: null as null | (() => void),
 }));
 vi.mock("next-intl", () => ({
   useLocale: () => "en",
@@ -31,7 +33,14 @@ vi.mock("~/trpc/react", () => ({
     }),
     program: {
       setSignupWindow: {
-        useMutation: () => ({ mutate: mocks.mutate, error: mocks.error }),
+        useMutation: (options?: { onSettled?: () => void }) => ({
+          mutate: (input: unknown) => {
+            mocks.mutate(input);
+            mocks.onSettled = options?.onSettled ?? null;
+            if (!mocks.holdMutation) options?.onSettled?.();
+          },
+          error: mocks.error,
+        }),
       },
     },
   },
@@ -39,6 +48,8 @@ vi.mock("~/trpc/react", () => ({
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.error = null;
+  mocks.holdMutation = false;
+  mocks.onSettled = null;
 });
 afterEach(cleanup);
 const window = {
@@ -309,4 +320,43 @@ it("keeps an Admin's recruitment draft across a changed live window and failed r
   expect(mocks.mutate).toHaveBeenLastCalledWith(
     expect.objectContaining({ expectedTermId: "new-term" }),
   );
+});
+
+it("blocks same-tick double-submit with a synchronous ref guard without sticking on validation failure", () => {
+  mocks.holdMutation = true;
+  const { container } = render(
+    <RecruitmentSettings
+      termId="term"
+      audience="tutor"
+      canEdit
+      canApply
+      window={{
+        ...window,
+        opensAt: new Date("2026-10-01T00:00:00Z"),
+        closesAt: new Date("2026-09-01T00:00:00Z"),
+      }}
+    />,
+  );
+  const form = container.querySelector("form")!;
+
+  // Sync validation failure must not stick the ref guard.
+  fireEvent.submit(form);
+  expect(screen.getByRole("alert").textContent).toBe("invalidOrder");
+  expect(mocks.mutate).not.toHaveBeenCalled();
+
+  // Fix end date and fire two same-tick submits before isPending re-renders.
+  fireEvent.change(
+    screen.getByLabelText(/^end/, {
+      selector: 'input[type="datetime-local"]',
+    }),
+    { target: { value: "2026-10-05T17:00" } },
+  );
+  fireEvent.submit(form);
+  fireEvent.submit(form);
+  expect(mocks.mutate).toHaveBeenCalledTimes(1);
+
+  // Settling releases the ref guard for subsequent saves.
+  mocks.onSettled?.();
+  fireEvent.submit(form);
+  expect(mocks.mutate).toHaveBeenCalledTimes(2);
 });

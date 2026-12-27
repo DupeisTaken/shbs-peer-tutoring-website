@@ -29,6 +29,11 @@ import {
   resetUnsavedChangesPromptSuppression,
   useUnsavedChangesGuard,
 } from "~/app/_components/use-unsaved-changes-guard";
+import {
+  clearLocalSignOutInProgress,
+  isLocalSignOutInProgress,
+  markLocalSignOutInProgress,
+} from "~/lib/client-server-action";
 import { viewStateKey, writeViewState } from "~/lib/session-view-state";
 
 const route = vi.hoisted(() => ({ pathname: "/admin/approvals" }));
@@ -825,4 +830,198 @@ it("passes live checkingIdentity to NotificationViewport and suppresses unsaved-
   const discardUnload = new Event("beforeunload", { cancelable: true });
   window.dispatchEvent(discardUnload);
   expect(discardUnload.defaultPrevented).toBe(false);
+});
+
+it("handles transient 503 on /api/session-identity without reloading or wiping anonymous/signed-in drafts, and recovers on retry", async () => {
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce({
+      ok: false,
+      status: 503,
+      json: async () => {
+        throw new SyntaxError("Unexpected token '<'");
+      },
+    })
+    .mockResolvedValueOnce(response(identity));
+  vi.stubGlobal("fetch", fetcher);
+
+  const posted: unknown[] = [];
+  class SpyChannel {
+    onmessage: ((event: MessageEvent<unknown>) => void) | null = null;
+    postMessage(msg: unknown) {
+      posted.push(msg);
+    }
+    close() {
+      return undefined;
+    }
+  }
+  vi.stubGlobal("BroadcastChannel", SpyChannel);
+
+  render(backgroundView(async () => "Fresh rows", () => undefined, Infinity));
+  const input = screen.getByLabelText<HTMLInputElement>("Draft");
+  fireEvent.change(input, { target: { value: "Critical unsaved draft" } });
+
+  // Focus check hits transient 503: privacy curtain stays up, Retry UI renders,
+  // NO invalidated broadcast is sent, and the mounted DOM draft stays intact.
+  await act(async () => {
+    fireEvent(window, new Event("focus"));
+  });
+  expect(contentVisible()).toBe(false);
+  expect(screen.getByRole("alert")).toBeTruthy();
+  expect(
+    posted.some(
+      (msg) => (msg as { type?: string })?.type === "invalidated",
+    ),
+  ).toBe(false);
+
+  // Clicking Try again re-verifies identity, lifts curtain, and preserves draft.
+  await act(async () => {
+    fireEvent.click(
+      screen.getByRole("button", { name: messages.uiPatterns.retry }),
+    );
+  });
+  expect(contentVisible()).toBe(true);
+  expect(input.value).toBe("Critical unsaved draft");
+});
+
+it("keeps anonymous pages visible and preserves drafts across transient 503 on /api/session-identity", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue({
+      ok: false,
+      status: 503,
+      json: async () => ({}),
+    }),
+  );
+  render(
+    <NextIntlClientProvider locale="en" messages={messages}>
+      <TRPCReactProvider identity="anonymous">
+        <input aria-label="Draft" defaultValue="Public signup draft" />
+      </TRPCReactProvider>
+    </NextIntlClientProvider>,
+  );
+  const input = screen.getByLabelText<HTMLInputElement>("Draft");
+  fireEvent.change(input, { target: { value: "Anonymous form progress" } });
+  await act(async () => {
+    fireEvent(window, new Event("focus"));
+  });
+  expect(contentVisible()).toBe(true);
+  expect(input.value).toBe("Anonymous form progress");
+});
+
+it("invalidates signed-in tabs on wildcard BroadcastChannel sign-out signal", async () => {
+  const channels: Array<{
+    onmessage: ((event: MessageEvent<unknown>) => void) | null;
+  }> = [];
+  class SharedChannel {
+    onmessage: ((event: MessageEvent<unknown>) => void) | null = null;
+    constructor() {
+      channels.push(this);
+    }
+    postMessage() {
+      return undefined;
+    }
+    close() {
+      return undefined;
+    }
+  }
+  vi.stubGlobal("BroadcastChannel", SharedChannel);
+
+  let client!: QueryClient;
+  render(
+    backgroundView(
+      async () => "Rows",
+      (value) => {
+        client = value;
+      },
+      Infinity,
+    ),
+  );
+  expect(contentVisible()).toBe(true);
+  await act(async () => {
+    channels[0]?.onmessage?.(
+      new MessageEvent("message", {
+        data: { type: "invalidated", identity: "*" },
+      }),
+    );
+  });
+  expect(client.getQueryData(["background"])).toBeUndefined();
+  expect(contentVisible()).toBe(false);
+});
+
+it("suppresses immediate reload during voluntary local sign-out, clears on unmount, and falls back if sign-out fails", async () => {
+  const reloadSpy = vi.fn();
+  const originalLocation = window.location;
+  Object.defineProperty(window, "location", {
+    configurable: true,
+    value: { ...originalLocation, reload: reloadSpy },
+  });
+  const channels: Array<{
+    onmessage: ((event: MessageEvent<unknown>) => void) | null;
+  }> = [];
+  class SharedChannel {
+    onmessage: ((event: MessageEvent<unknown>) => void) | null = null;
+    constructor() {
+      channels.push(this);
+    }
+    postMessage() {
+      return undefined;
+    }
+    close() {
+      return undefined;
+    }
+  }
+  vi.stubGlobal("BroadcastChannel", SharedChannel);
+
+  try {
+    // 1) Normal sign-out: clears cache without immediate reload, then unmount clears local sign-out flag.
+    let client1!: QueryClient;
+    const first = render(
+      backgroundView(
+        async () => "Rows",
+        (value) => {
+          client1 = value;
+        },
+        Infinity,
+      ),
+    );
+    markLocalSignOutInProgress();
+    await act(async () => {
+      channels[0]?.onmessage?.(
+        new MessageEvent("message", {
+          data: { type: "invalidated", identity: "*" },
+        }),
+      );
+    });
+    expect(client1.getQueryData(["background"])).toBeUndefined();
+    expect(reloadSpy).not.toHaveBeenCalled();
+    first.unmount();
+    expect(isLocalSignOutInProgress()).toBe(false);
+
+    // 2) Failed sign-out while still mounted: executes deferred fallback reload instead of deadlocking.
+    render(
+      backgroundView(
+        async () => "Rows",
+        () => undefined,
+        Infinity,
+      ),
+    );
+    markLocalSignOutInProgress();
+    await act(async () => {
+      channels[1]?.onmessage?.(
+        new MessageEvent("message", {
+          data: { type: "invalidated", identity: "*" },
+        }),
+      );
+    });
+    expect(reloadSpy).not.toHaveBeenCalled();
+    clearLocalSignOutInProgress("failed");
+    expect(reloadSpy).toHaveBeenCalledTimes(1);
+  } finally {
+    clearLocalSignOutInProgress("settled");
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: originalLocation,
+    });
+  }
 });

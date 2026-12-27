@@ -7,20 +7,32 @@ import {
   FieldError,
   useFormValidation,
 } from "~/app/_components/ui/form-validation";
+import { isNextRedirectError } from "~/lib/client-server-action";
 
-import { resetPasswordAction } from "./actions";
+import { resetPasswordAction, type ResetState } from "./actions";
 import {
   NEW_PASSWORD_MIN_LENGTH,
   PASSWORD_MAX_LENGTH,
 } from "~/lib/password-contract";
 
+type ClientResetState = ResetState | { ok?: false; clientNetworkError: true };
+
 export function ResetPasswordForm({ token }: { token: string }) {
   const t = useTranslations();
   const validationText = useTranslations("formValidation");
-  const [state, formAction, pending] = useActionState(
-    resetPasswordAction,
-    undefined,
-  );
+  const [state, formAction, pending] = useActionState<
+    ClientResetState,
+    FormData
+  >(async (prevState, formData) => {
+    const serverPrev: ResetState =
+      prevState && "clientNetworkError" in prevState ? undefined : prevState;
+    try {
+      return await resetPasswordAction(serverPrev, formData);
+    } catch (error) {
+      if (isNextRedirectError(error)) throw error;
+      return { clientNetworkError: true };
+    }
+  }, undefined);
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const { containerRef, attempted, markAttempted } =
@@ -136,27 +148,35 @@ export function ResetPasswordForm({ token }: { token: string }) {
         </FieldError>
       </div>
 
-      {state?.error && (
+      {state && "clientNetworkError" in state && state.clientNetworkError ? (
         <p role="alert" className="text-sm text-red-700">
-          {state.code === "password-length"
-            ? t("auth.reset.passwordLength", {
-                min: NEW_PASSWORD_MIN_LENGTH,
-                max: PASSWORD_MAX_LENGTH,
-              })
-            : state.code === "password-too-common"
-              ? t("auth.reset.errors.passwordTooCommon")
-              : state.code === "password-matches-identity"
-                ? t("auth.reset.errors.passwordMatchesIdentity")
-                : state.code === "password-policy"
-                  ? t("auth.reset.errors.passwordPolicy")
-                  : state.code === "mismatch"
-                    ? t("auth.reset.errors.mismatch")
-                    : state.code === "rate-limited"
-                      ? t("auth.reset.errors.rateLimited")
-                      : state.code === "invalid-link"
-                        ? t("auth.reset.errors.invalidLink")
-                        : state.error}
+          {t("errorRecovery.network")}
         </p>
+      ) : (
+        state &&
+        "error" in state &&
+        state.error && (
+          <p role="alert" className="text-sm text-red-700">
+            {state.code === "password-length"
+              ? t("auth.reset.passwordLength", {
+                  min: NEW_PASSWORD_MIN_LENGTH,
+                  max: PASSWORD_MAX_LENGTH,
+                })
+              : state.code === "password-too-common"
+                ? t("auth.reset.errors.passwordTooCommon")
+                : state.code === "password-matches-identity"
+                  ? t("auth.reset.errors.passwordMatchesIdentity")
+                  : state.code === "password-policy"
+                    ? t("auth.reset.errors.passwordPolicy")
+                    : state.code === "mismatch"
+                      ? t("auth.reset.errors.mismatch")
+                      : state.code === "rate-limited"
+                        ? t("auth.reset.errors.rateLimited")
+                        : state.code === "invalid-link"
+                          ? t("auth.reset.errors.invalidLink")
+                          : state.error}
+          </p>
+        )
       )}
 
       <button

@@ -41,6 +41,7 @@ import {
 import { viewPage, viewSearch } from "~/lib/session-view-state";
 import { settleRefreshes } from "~/lib/settle-refreshes";
 import { useIdlePollInterval } from "./use-idle-poll";
+import { useWorkspaceRealtime } from "./use-workspace-realtime";
 
 type Contact = {
   id: string;
@@ -835,6 +836,14 @@ export function MessageInbox({
     enabled: queriesEnabled,
     refetchInterval: inboxPollInterval,
     refetchIntervalInBackground: false,
+  });
+  useWorkspaceRealtime({
+    enabled: queriesEnabled,
+    topics: ["messages", "resync"],
+    onEvent: () => {
+      if (!queriesEnabledRef.current) return;
+      void inboxRefetchRef.current?.({ cancelRefetch: false });
+    },
   });
   useEffect(() => {
     queriesEnabledRef.current = queriesEnabled;

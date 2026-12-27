@@ -587,6 +587,13 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
         value={section}
         onChange={(next) => {
           cancelPendingHashScroll();
+          if (typeof window !== "undefined" && window.location.hash) {
+            window.history.replaceState(
+              window.history.state,
+              "",
+              `${window.location.pathname}${window.location.search}`,
+            );
+          }
           setSection(next);
         }}
         items={[

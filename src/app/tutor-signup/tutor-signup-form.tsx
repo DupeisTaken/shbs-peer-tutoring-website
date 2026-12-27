@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useRef, useState } from "react";
+import { keepPreviousData } from "@tanstack/react-query";
 import { useLocale, useTranslations } from "next-intl";
 import { Button } from "~/app/_components/ui/button";
 import {
@@ -72,7 +73,10 @@ export function TutorSignupForm() {
   const options = api.application.options.useQuery(undefined, {
     refetchInterval: false,
   });
-  const policy = api.application.policy.useQuery({ locale });
+  const policy = api.application.policy.useQuery(
+    { locale },
+    { placeholderData: keepPreviousData },
+  );
   const admitted = useRef(false);
   const submit = api.application.submit.useMutation({
     onSettled: () => {
@@ -191,6 +195,8 @@ export function TutorSignupForm() {
     readOnly ||
     options.isError ||
     policy.isError ||
+    Boolean(policy.isPlaceholderData) ||
+    Boolean(policy.isFetching) ||
     !policy.data?.revision ||
     submitting;
   const namesInvalid =

@@ -3,8 +3,8 @@ import Link from "next/link";
 import { SessionPagePosition } from "~/app/_components/session-view-state";
 import { getFormatter, getTranslations } from "next-intl/server";
 
-import { db } from "~/server/db";
 import { requirePageActor } from "~/server/auth/page-guards";
+import { db } from "~/server/db";
 import { formatMonthlyHours } from "~/lib/monthly-hours-format";
 import { getFeatures } from "~/server/program/features";
 import { api } from "~/trpc/server";
