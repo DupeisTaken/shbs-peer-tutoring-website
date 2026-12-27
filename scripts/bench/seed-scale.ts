@@ -29,6 +29,7 @@ export interface ScaleSeedSummary {
   totalPairings: number;
   totalSessions: number;
   totalNotifications: number;
+  totalDirectMessages: number;
 }
 
 /**
@@ -285,14 +286,19 @@ export async function seedBenchmarkScaleData(options: {
     });
     await db.session.createMany({ data: sessionRows, skipDuplicates: true });
 
-    // Seed notifications for admin + bench users so inbox queries scan realistic rows.
-    const adminUser = await db.user.findFirst({
-      where: { username: "admin" },
-      select: { id: true },
+    // Seed notifications for admin accounts + bench users so inbox queries scan realistic rows.
+    const staffUsers = await db.user.findMany({
+      where: {
+        OR: [
+          { username: "admin" },
+          { email: { in: ["manager@example.test", "chair@example.test"] } },
+        ],
+      },
+      select: { id: true, email: true },
     });
     const notificationRows = [];
     const targetUserIds = [
-      ...(adminUser ? [adminUser.id] : []),
+      ...staffUsers.map((u) => u.id),
       ...benchUsers.slice(0, 30).map((u) => u.id),
     ];
     for (let uIdx = 0; uIdx < targetUserIds.length; uIdx++) {
@@ -316,6 +322,209 @@ export async function seedBenchmarkScaleData(options: {
       skipDuplicates: true,
     });
 
+    // Seed a dedicated conflict-free combined pairing group + AUTO pairings on
+    // the first active slot so `allocateSlotCohort` benchmarks both combined-group
+    // batch loading and multi-unit room allocation on real PostgreSQL 16.
+    const cohortSlot = timeSlots[0]!;
+    if (subjects.length >= 2) {
+      const groupTutorId = benchId("cohort-group-tutor");
+      const autoTutorId = benchId("cohort-auto-tutor");
+      const groupTuteeA = benchId("cohort-group-tutee-a");
+      const groupTuteeB = benchId("cohort-group-tutee-b");
+      const autoTutee = benchId("cohort-auto-tutee");
+      await db.tutor.createMany({
+        data: [
+          {
+            id: groupTutorId,
+            firstName: "BenchCohort",
+            lastName: "GroupTutor",
+            englishName: "BenchCohort GroupTutor",
+            username: "benchcohortgrouptutor",
+            email: "bench-cohort-group-tutor@example.test",
+            status: "ACTIVE",
+            gradeLevel: 11,
+            preferredAssignedBlocks: 2,
+          },
+          {
+            id: autoTutorId,
+            firstName: "BenchCohort",
+            lastName: "AutoTutor",
+            englishName: "BenchCohort AutoTutor",
+            username: "benchcohortautotutor",
+            email: "bench-cohort-auto-tutor@example.test",
+            status: "ACTIVE",
+            gradeLevel: 11,
+            preferredAssignedBlocks: 2,
+          },
+        ],
+        skipDuplicates: true,
+      });
+      await db.tutee.createMany({
+        data: [
+          {
+            id: groupTuteeA,
+            firstName: "BenchCohort",
+            lastName: "LearnerA",
+            englishName: "BenchCohort LearnerA",
+            email: "bench-cohort-tutee-a@example.test",
+            preferredContact: "bench-cohort-tutee-a@example.test",
+            gradeLevel: "G10",
+            status: "ACTIVE",
+            firstChoiceId: subjects[0]!.id,
+            secondChoiceId: subjects[1]!.id,
+            signedRulebook: true,
+            signatureName: "BenchCohort LearnerA",
+            signedAt: verifiedAt,
+            intakeTermId: activeTerm.id,
+            signupSubmittedAt: verifiedAt,
+          },
+          {
+            id: groupTuteeB,
+            firstName: "BenchCohort",
+            lastName: "LearnerB",
+            englishName: "BenchCohort LearnerB",
+            email: "bench-cohort-tutee-b@example.test",
+            preferredContact: "bench-cohort-tutee-b@example.test",
+            gradeLevel: "G10",
+            status: "ACTIVE",
+            firstChoiceId: subjects[0]!.id,
+            secondChoiceId: subjects[1]!.id,
+            signedRulebook: true,
+            signatureName: "BenchCohort LearnerB",
+            signedAt: verifiedAt,
+            intakeTermId: activeTerm.id,
+            signupSubmittedAt: verifiedAt,
+          },
+          {
+            id: autoTutee,
+            firstName: "BenchCohort",
+            lastName: "LearnerC",
+            englishName: "BenchCohort LearnerC",
+            email: "bench-cohort-tutee-c@example.test",
+            preferredContact: "bench-cohort-tutee-c@example.test",
+            gradeLevel: "G10",
+            status: "ACTIVE",
+            firstChoiceId: subjects[0]!.id,
+            secondChoiceId: subjects[1]!.id,
+            signedRulebook: true,
+            signatureName: "BenchCohort LearnerC",
+            signedAt: verifiedAt,
+            intakeTermId: activeTerm.id,
+            signupSubmittedAt: verifiedAt,
+          },
+        ],
+        skipDuplicates: true,
+      });
+
+      const groupId = benchId("cohort-group-1");
+      const groupPairingA = benchId("cohort-group-pairing-a");
+      const groupPairingB = benchId("cohort-group-pairing-b");
+      const autoPairing = benchId("cohort-auto-pairing-1");
+
+      await db.pairingGroup.createMany({
+        data: [
+          {
+            id: groupId,
+            tutorId: groupTutorId,
+            termId: activeTerm.id,
+            primaryPairingId: groupPairingA,
+          },
+        ],
+        skipDuplicates: true,
+      });
+      await db.pairing.createMany({
+        data: [
+          {
+            id: groupPairingA,
+            subject: subjects[0]!.name,
+            dayOfWeek: cohortSlot.dayOfWeek,
+            startMin: cohortSlot.startMin,
+            endMin: cohortSlot.endMin,
+            tutorId: groupTutorId,
+            termId: activeTerm.id,
+            roomId: null,
+            roomMode: "AUTO",
+            roomNeedsAssignment: false,
+            roomShortageKey: null,
+            timeSlotId: cohortSlot.id,
+            scheduleConfirmed: true,
+            groupId,
+          },
+          {
+            id: groupPairingB,
+            subject: subjects[1]!.name,
+            dayOfWeek: cohortSlot.dayOfWeek,
+            startMin: cohortSlot.startMin,
+            endMin: cohortSlot.endMin,
+            tutorId: groupTutorId,
+            termId: activeTerm.id,
+            roomId: null,
+            roomMode: "AUTO",
+            roomNeedsAssignment: false,
+            roomShortageKey: null,
+            timeSlotId: cohortSlot.id,
+            scheduleConfirmed: true,
+            groupId,
+          },
+          {
+            id: autoPairing,
+            subject: subjects[0]!.name,
+            dayOfWeek: cohortSlot.dayOfWeek,
+            startMin: cohortSlot.startMin,
+            endMin: cohortSlot.endMin,
+            tutorId: autoTutorId,
+            termId: activeTerm.id,
+            roomId: null,
+            roomMode: "AUTO",
+            roomNeedsAssignment: false,
+            roomShortageKey: null,
+            timeSlotId: cohortSlot.id,
+            scheduleConfirmed: true,
+          },
+        ],
+        skipDuplicates: true,
+      });
+      await db.pairingTutee.createMany({
+        data: [
+          { pairingId: groupPairingA, tuteeId: groupTuteeA },
+          { pairingId: groupPairingA, tuteeId: groupTuteeB },
+          { pairingId: groupPairingB, tuteeId: groupTuteeA },
+          { pairingId: groupPairingB, tuteeId: groupTuteeB },
+          { pairingId: autoPairing, tuteeId: autoTutee },
+        ],
+        skipDuplicates: true,
+      });
+    }
+
+    // Seed realistic direct messages for `messaging.inboxPage` benchmarking across staff accounts.
+    const tutorUser = await db.user.findFirst({
+      where: { email: "alice@example.edu" },
+      select: { id: true },
+    });
+    if (staffUsers.length > 0 && tutorUser) {
+      const dmRows = [];
+      for (const staff of staffUsers) {
+        for (let m = 0; m < 24; m++) {
+          const senderId = m % 2 === 0 ? staff.id : tutorUser.id;
+          const recipientId = m % 2 === 0 ? tutorUser.id : staff.id;
+          dmRows.push({
+            id: benchId(`dm-${staff.id}-${m}`),
+            senderId,
+            recipientId,
+            body: `Benchmark direct message ${m + 1} for inbox pagination validation.`,
+            clientKey: benchId(`dm-key-${staff.id}-${m}`),
+            createdAt: new Date(Date.now() - (m + 1) * 1_800_000),
+            readAt: m >= 4 ? verifiedAt : null,
+            supervisable: false,
+          });
+        }
+      }
+      await db.directMessage.createMany({
+        data: dmRows,
+        skipDuplicates: true,
+      });
+    }
+
     const [
       totalUsers,
       totalTutors,
@@ -323,6 +532,7 @@ export async function seedBenchmarkScaleData(options: {
       totalPairings,
       totalSessions,
       totalNotifications,
+      totalDirectMessages,
     ] = await Promise.all([
       db.user.count(),
       db.tutor.count(),
@@ -330,6 +540,7 @@ export async function seedBenchmarkScaleData(options: {
       db.pairing.count(),
       db.session.count(),
       db.notification.count(),
+      db.directMessage.count(),
     ]);
 
     return {
@@ -341,6 +552,7 @@ export async function seedBenchmarkScaleData(options: {
       totalPairings,
       totalSessions,
       totalNotifications,
+      totalDirectMessages,
     };
   } finally {
     await db.$disconnect();

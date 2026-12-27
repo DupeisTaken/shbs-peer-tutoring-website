@@ -33,7 +33,11 @@ export interface PgStatementsSnapshot {
 export interface WorkloadResult {
   name: string;
   category:
-    "ssr-public" | "ssr-auth" | "trpc-batch" | "rest-live" | "backpressure";
+    | "ssr-public"
+    | "ssr-auth"
+    | "trpc-batch"
+    | "rest-live"
+    | "backpressure";
   method: "GET";
   path: string;
   concurrency: number;
@@ -44,8 +48,32 @@ export interface WorkloadResult {
   notes?: string;
 }
 
+export interface DbMicrobenchResult {
+  name: string;
+  measuredIterations: number;
+  warmupIterations: number;
+  cohortPairings: number;
+  cohortGroups: number;
+  lockDagAssertEnabled: boolean;
+  lockDagViolations: number;
+  latency: LatencySummary;
+  sql: PgStatementsSnapshot;
+  notes?: string;
+}
+
 export interface SseFanoutWaveResult {
   wave: number;
+  expectedClients: number;
+  deliveredClients: number;
+  deliveryRate: number;
+  latency: LatencySummary;
+}
+
+export interface SseMutationFanoutWaveResult {
+  wave: number;
+  mutationPath: string;
+  mutationStatus: number;
+  mutationLatencyMs: number;
   expectedClients: number;
   deliveredClients: number;
   deliveryRate: number;
@@ -95,7 +123,10 @@ export interface SseSoakReport {
   connectDurationMs: number;
   activeStreamsReported: number;
   activeUsersReported: number;
+  lockDagAssertEnabled: boolean;
+  lockDagViolationsDetected: number;
   fanoutWaves: SseFanoutWaveResult[];
+  mutationFanoutWaves: SseMutationFanoutWaveResult[];
   reconnectWaves: SseReconnectWaveResult[];
   pgDropResync: PgDropResyncResult;
   soak: {
@@ -104,6 +135,8 @@ export interface SseSoakReport {
     samples: MemorySoakSample[];
     backgroundRequestsSent: number;
     backgroundRequestErrors: number;
+    backgroundMutationsSent: number;
+    backgroundMutationErrors: number;
     backgroundFanoutsSent: number;
     warmupRssMiB: number;
     endRssMiB: number;
@@ -116,6 +149,10 @@ export interface SseSoakReport {
     heapUsedDeltaMiB: number;
     heapUsedSlopeMiBPerMin: number;
     maxEventLoopP95Ms: number;
+    peakDbPoolTotal: number;
+    peakDbPoolActive: number;
+    peakDbPoolWaiting: number;
+    dbPoolErrorsTotal: number;
     postDrainSseActiveStreams: number;
     postDrainSseActiveUsers: number;
     postDrainRssMiB: number;
@@ -163,6 +200,24 @@ export interface SigtermDrainResult {
   shutdownLogs: string[];
 }
 
+export interface OperatorRecoveryRoundtripResult {
+  mode: "docker-pg16-live" | "skipped";
+  skipReason?: string;
+  planDurationMs: number;
+  stageDurationMs: number;
+  reconcilePlanDurationMs: number;
+  reconcileApplyDurationMs: number;
+  totalDurationMs: number;
+  stageState: string | null;
+  reconcileState: string | null;
+  accountsReconciled: number;
+  accountsQuarantined: number;
+  targetSealedAfter: boolean;
+  restoredPasswordsRemaining: number | null;
+  sourceEvidenceSha256Verified: boolean;
+  maintenanceCleanedUp: boolean;
+}
+
 export interface BackupRecoveryTimingResult {
   mode: "docker-compose-live" | "skipped";
   skipReason?: string;
@@ -176,6 +231,12 @@ export interface BackupRecoveryTimingResult {
   coreTables: number | null;
   totalTables: number | null;
   disposableDbCleanedUp: boolean;
+  ageEncryptionTested: boolean;
+  ageEncryptionSkipReason?: string;
+  ageBackupDurationMs?: number;
+  ageRestoreDurationMs?: number;
+  ageRestoreStatusOk?: boolean;
+  operatorRecovery: OperatorRecoveryRoundtripResult | null;
 }
 
 export interface ThresholdCheck {
@@ -208,6 +269,9 @@ export interface LiveBenchReport {
     requestsPerWorkload: number;
     databasePoolMax: number;
     postgresMaxConnections: number;
+    pgPort: number;
+    serverPort: number;
+    lockDagAssert: boolean;
     quick: boolean;
   };
   scaleSeed: {
@@ -219,14 +283,17 @@ export interface LiveBenchReport {
     totalPairings: number;
     totalSessions: number;
     totalNotifications: number;
+    totalDirectMessages?: number;
   };
   workloads: WorkloadResult[];
+  dbMicrobenches: DbMicrobenchResult[];
   sseSoak: SseSoakReport | null;
   chaos: {
     coldStartBurst: ColdStartBurstResult | null;
     sigtermDrain: SigtermDrainResult | null;
     backupRecovery: BackupRecoveryTimingResult | null;
   };
+  lockDagViolationsTotal: number;
   checks: ThresholdCheck[];
   status: "PASS" | "FAIL";
 }

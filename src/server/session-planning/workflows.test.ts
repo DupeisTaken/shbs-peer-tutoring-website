@@ -343,6 +343,13 @@ describe("scheduled program refresh boundary", () => {
     const unrelated = await db.tutor.create({ data: {
       englishName: "Synthetic unrelated tutor", status: "ACTIVE",
     } });
+    await db.user.create({ data: {
+      name: "Synthetic unrelated tutor",
+      email: `unrelated-${unrelated.id}@example.test`,
+      role: "TUTOR",
+      tutorId: unrelated.id,
+      emailVerifiedAt: now,
+    } });
     // A confirmed legacy arrangement with no current learners is a genuine
     // publisher failure, but is unrelated to every participant in this fixture.
     await db.pairing.create({ data: {
@@ -355,6 +362,27 @@ describe("scheduled program refresh boundary", () => {
       expect(agenda.weeklyPublication.unavailable).toBe(0);
     }
     expect((await ensureSessionPlanningWindow(db, now)).unavailable).toBe(1);
+  });
+
+  it("does not mint or churn SessionPlan revisions for active tutors without an eligible login account", async () => {
+    const unlinked = await db.tutor.create({ data: {
+      englishName: "Synthetic unlinked tutor", status: "ACTIVE",
+    } });
+    const learner = await db.tutee.create({ data: {
+      englishName: "Synthetic unlinked learner", status: "ACTIVE", intakeTermId: "planning-term",
+    } });
+    const unlinkedPairing = await db.pairing.create({ data: {
+      tutorId: unlinked.id, termId: "planning-term", subject: "Synthetic unlinked subject",
+      dayOfWeek: 3, startMin: 900, endMin: 945, scheduleConfirmed: true, roomMode: "NONE",
+      tutees: { create: [{ tuteeId: learner.id }] },
+    } });
+    for (let pass = 0; pass < 3; pass++) {
+      await ensureSessionPlanningWindow(db, now);
+    }
+    expect(await db.sessionPlan.count({ where: { tutorId: unlinked.id } })).toBe(0);
+    expect(await db.sessionPlanAssignment.count({ where: { pairingId: unlinkedPairing.id } })).toBe(0);
+    const [dirty] = await db.$queryRaw<{ count: bigint }[]>`SELECT count(*) FROM "SchedulingDirtyEvent" WHERE "publicationPending"`;
+    expect(Number(dirty!.count)).toBe(0);
   });
 
   it("hides a paused optional source past refresh and never admits an exception from it", async () => {

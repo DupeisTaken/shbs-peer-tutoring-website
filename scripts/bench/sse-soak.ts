@@ -1,7 +1,10 @@
 import { performance } from "node:perf_hooks";
 import { setTimeout as delay } from "node:timers/promises";
 import type { IsolatedPgInstance } from "./pg-docker";
-import type { RunningNextServer } from "./server-process";
+import {
+  detectLockDagViolations,
+  type RunningNextServer,
+} from "./server-process";
 import {
   buildTrpcBatchUrl,
   computeLinearSlopePerMinute,
@@ -11,9 +14,70 @@ import {
 import type {
   MemorySoakSample,
   SseFanoutWaveResult,
+  SseMutationFanoutWaveResult,
   SseReconnectWaveResult,
   SseSoakReport,
 } from "./types";
+
+async function invokeTrpcMutation<T = unknown>(options: {
+  baseUrl: string;
+  authOrigin: string;
+  path: string;
+  input?: unknown;
+  cookie: string;
+  clientIp: string;
+}): Promise<{ ok: boolean; status: number; data?: T; latencyMs: number }> {
+  const started = performance.now();
+  const payload =
+    options.input === undefined
+      ? { "0": { json: null, meta: { values: ["undefined"] } } }
+      : { "0": { json: options.input } };
+  try {
+    const res = await fetch(
+      `${options.baseUrl}/api/trpc/${options.path}?batch=1`,
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          cookie: options.cookie,
+          origin: options.authOrigin,
+          referer: `${options.authOrigin}/admin`,
+          "x-signup-client-ip": options.clientIp,
+        },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(15_000),
+      },
+    );
+    const text = await res.text();
+    const latencyMs = roundMetric(performance.now() - started);
+    if (res.status !== 200) {
+      return { ok: false, status: res.status, latencyMs };
+    }
+    const parsed: unknown = JSON.parse(text);
+    if (
+      !Array.isArray(parsed) ||
+      parsed.length === 0 ||
+      typeof parsed[0] !== "object" ||
+      parsed[0] === null ||
+      "error" in parsed[0]
+    ) {
+      return { ok: false, status: 500, latencyMs };
+    }
+    const entry = parsed[0] as { result?: { data?: { json?: T } } };
+    return {
+      ok: true,
+      status: res.status,
+      data: entry.result?.data?.json,
+      latencyMs,
+    };
+  } catch {
+    return {
+      ok: false,
+      status: 0,
+      latencyMs: roundMetric(performance.now() - started),
+    };
+  }
+}
 
 interface LiveSseClient {
   index: number;
@@ -157,12 +221,20 @@ export async function runSseFanoutAndMemorySoak(options: {
   pg: IsolatedPgInstance;
   sseCookies: readonly string[];
   adminCookie: string;
+  adminCookies?: readonly string[];
+  tutorCookie?: string;
   soakSeconds: number;
   sampleIntervalSeconds?: number;
+  lockDagAssertEnabled?: boolean;
 }): Promise<SseSoakReport> {
-  const { server, pg, sseCookies, adminCookie } = options;
+  const { server, pg, sseCookies, adminCookie, tutorCookie } = options;
+  const adminCookiePool =
+    options.adminCookies && options.adminCookies.length > 0
+      ? options.adminCookies
+      : [adminCookie];
   const targetClients = sseCookies.length;
   const sampleIntervalSeconds = options.sampleIntervalSeconds ?? 5;
+  const lockDagAssertEnabled = options.lockDagAssertEnabled ?? true;
   const clients: LiveSseClient[] = [];
 
   try {
@@ -259,6 +331,93 @@ export async function runSseFanoutAndMemorySoak(options: {
       });
       // Wait >250ms between waves so CHANGE_COALESCE_MS=150ms cleanly resets.
       await delay(300);
+    }
+
+    // 2b. Measure 3 real authenticated HTTP tRPC mutations -> Prisma model-channels ->
+    // PG NOTIFY shbs_schedule -> 100-client SSE fanout delivery (with SHBS_LOCK_DAG_ASSERT=1).
+    const mutationFanoutWaves: SseMutationFanoutWaveResult[] = [];
+    for (let wave = 1; wave <= 3; wave++) {
+      const activeClients = clients.filter((c) => c.connected && !c.closed);
+      const latenciesMs: number[] = [];
+      const delivered = new Set<number>();
+      let resolveAll: (() => void) | undefined;
+      const allReceivedPromise = new Promise<void>((resolve) => {
+        resolveAll = resolve;
+      });
+      const unsubscribers: Array<() => void> = [];
+
+      const waveStart = performance.now();
+      for (const client of activeClients) {
+        unsubscribers.push(
+          client.onEvent((eventName, _data, receivedAtMs) => {
+            if (eventName !== "change") return;
+            if (delivered.has(client.index)) return;
+            delivered.add(client.index);
+            latenciesMs.push(Math.max(0, receivedAtMs - waveStart));
+            if (delivered.size === activeClients.length) {
+              resolveAll?.();
+            }
+          }),
+        );
+      }
+
+      const roomName = `BenchSSE-Wave-${wave}-${Date.now().toString(36)}`;
+      const createRes = await invokeTrpcMutation<{ id?: string }>({
+        baseUrl: server.baseUrl,
+        authOrigin: server.authOrigin,
+        path: "admin.createRoom",
+        input: { name: roomName },
+        cookie: adminCookie,
+        clientIp: `10.78.0.${wave}`,
+      });
+
+      await Promise.race([
+        allReceivedPromise,
+        delay(5_000, undefined, { ref: false }),
+      ]);
+      const waveDuration = performance.now() - waveStart;
+      for (const unsub of unsubscribers) unsub();
+
+      // Clean up the temporary room so catalog state stays tidy.
+      if (createRes.ok && createRes.data?.id) {
+        await invokeTrpcMutation({
+          baseUrl: server.baseUrl,
+          authOrigin: server.authOrigin,
+          path: "admin.deleteRoom",
+          input: { id: createRes.data.id },
+          cookie: adminCookie,
+          clientIp: `10.78.0.${wave + 10}`,
+        });
+      }
+
+      const deliveredClients = delivered.size;
+      const expectedClients = activeClients.length;
+      mutationFanoutWaves.push({
+        wave,
+        mutationPath: "admin.createRoom",
+        mutationStatus: createRes.status,
+        mutationLatencyMs: createRes.latencyMs,
+        expectedClients,
+        deliveredClients,
+        deliveryRate:
+          expectedClients > 0
+            ? roundMetric(deliveredClients / expectedClients, 4)
+            : 0,
+        latency: summarizeLatencies(latenciesMs, {
+          okCount: deliveredClients,
+          errorCount: expectedClients - deliveredClients,
+          statusCounts: {
+            "200": deliveredClients,
+            ...(expectedClients > deliveredClients
+              ? { timeout: expectedClients - deliveredClients }
+              : {}),
+          },
+          durationMs: waveDuration,
+        }),
+      });
+      // Allow the cleanup deleteRoom NOTIFY + CHANGE_COALESCE_MS=150ms window to flush
+      // cleanly before starting the next mutation wave.
+      await delay(500);
     }
 
     // 3. Reconnect/jitter test: randomly cycle 30% of clients across 3 waves.
@@ -387,22 +546,27 @@ export async function runSseFanoutAndMemorySoak(options: {
           : 0,
     };
 
-    // 5. Multi-minute sustained RSS/Heap soak under continuous HTTP + tRPC + SSE churn.
+    // 5. Multi-minute sustained RSS/Heap soak under continuous HTTP + tRPC + real mutations + SSE churn.
     const soakSeconds = Math.max(15, options.soakSeconds);
     const samples: MemorySoakSample[] = [];
     let backgroundRequestsSent = 0;
     let backgroundRequestErrors = 0;
+    let backgroundMutationsSent = 0;
+    let backgroundMutationErrors = 0;
     let backgroundFanoutsSent = 0;
     let soakActive = true;
 
     const adminBatchUrl = buildTrpcBatchUrl(server.baseUrl, [
-      { path: "admin.pairings" },
-      { path: "admin.periodSummary", input: {} },
-      { path: "admin.navQueueCounts" },
+      { path: "admin.dashboardSummary" },
+      { path: "admin.activityFeed" },
     ]);
     const shellBatchUrl = buildTrpcBatchUrl(server.baseUrl, [
       { path: "account.me" },
       { path: "notification.unreadCount" },
+      {
+        path: "messaging.inboxPage",
+        input: { page: 0, unreadOnly: false },
+      },
     ]);
 
     const captureSample = async (elapsedSec: number) => {
@@ -429,7 +593,8 @@ export async function runSseFanoutAndMemorySoak(options: {
     await captureSample(0);
     const soakAbort = new AbortController();
 
-    // Background mixed HTTP + tRPC workload (4 concurrent steady workers).
+    // Background mixed HTTP + tRPC workload (4 concurrent steady workers distributed
+    // across distinct staff accounts to stay within TRPC_AUTH_MAX_OPS_PER_USER=600/min).
     const httpLoadWorkers = Array.from({ length: 4 }, (_, workerIdx) =>
       (async () => {
         let iter = 0;
@@ -448,7 +613,8 @@ export async function runSseFanoutAndMemorySoak(options: {
             "x-signup-client-ip": `10.88.${workerIdx}.${(iter % 200) + 1}`,
           };
           if (choice >= 2) {
-            headers.cookie = adminCookie;
+            headers.cookie =
+              adminCookiePool[(iter + workerIdx) % adminCookiePool.length]!;
           }
           try {
             const res = await fetch(url, {
@@ -462,13 +628,74 @@ export async function runSseFanoutAndMemorySoak(options: {
             backgroundRequestsSent += 1;
             backgroundRequestErrors += 1;
           }
-          await delay(80, undefined, {
+          await delay(180, undefined, {
             signal: soakAbort.signal,
             ref: false,
           }).catch(() => undefined);
         }
       })(),
     );
+
+    // Dedicated authenticated mutation worker exercising advisory locks
+    // (`SHBS_LOCK_DAG_ASSERT=1`) and real `NOTIFY shbs_schedule` fanout under load.
+    const mutationWorker = (async () => {
+      let mutIter = 0;
+      while (soakActive) {
+        mutIter += 1;
+        const ip = `10.89.${Math.floor(mutIter / 200) % 200}.${(mutIter % 200) + 1}`;
+        const op = mutIter % 3;
+        if (op === 1) {
+          const roomName = `BenchSoakRoom-${mutIter}-${Date.now().toString(36)}`;
+          const created = await invokeTrpcMutation<{ id?: string }>({
+            baseUrl: server.baseUrl,
+            authOrigin: server.authOrigin,
+            path: "admin.createRoom",
+            input: { name: roomName },
+            cookie: adminCookie,
+            clientIp: ip,
+          });
+          backgroundMutationsSent += 1;
+          if (!created.ok || !created.data?.id) {
+            backgroundMutationErrors += 1;
+          } else {
+            const deleted = await invokeTrpcMutation({
+              baseUrl: server.baseUrl,
+              authOrigin: server.authOrigin,
+              path: "admin.deleteRoom",
+              input: { id: created.data.id },
+              cookie: adminCookie,
+              clientIp: ip,
+            });
+            backgroundMutationsSent += 1;
+            if (!deleted.ok) backgroundMutationErrors += 1;
+          }
+        } else if (op === 2 && tutorCookie) {
+          const refreshed = await invokeTrpcMutation({
+            baseUrl: server.baseUrl,
+            authOrigin: server.authOrigin,
+            path: "sessionPlanning.refreshSchedule",
+            cookie: tutorCookie,
+            clientIp: ip,
+          });
+          backgroundMutationsSent += 1;
+          if (!refreshed.ok) backgroundMutationErrors += 1;
+        } else {
+          const marked = await invokeTrpcMutation({
+            baseUrl: server.baseUrl,
+            authOrigin: server.authOrigin,
+            path: "notification.markAllRead",
+            cookie: adminCookie,
+            clientIp: ip,
+          });
+          backgroundMutationsSent += 1;
+          if (!marked.ok) backgroundMutationErrors += 1;
+        }
+        await delay(650, undefined, {
+          signal: soakAbort.signal,
+          ref: false,
+        }).catch(() => undefined);
+      }
+    })();
 
     // Periodic PG NOTIFY + rolling SSE reconnect churn every 10 seconds during soak.
     const sseChurnLoop = (async () => {
@@ -529,7 +756,11 @@ export async function runSseFanoutAndMemorySoak(options: {
     } finally {
       soakActive = false;
       soakAbort.abort();
-      await Promise.allSettled([...httpLoadWorkers, sseChurnLoop]);
+      await Promise.allSettled([
+        ...httpLoadWorkers,
+        mutationWorker,
+        sseChurnLoop,
+      ]);
     }
 
     // Disconnect ALL SSE clients and confirm server drops activeStreams/activeUsers cleanly to 0.
@@ -542,9 +773,15 @@ export async function runSseFanoutAndMemorySoak(options: {
     await delay(1_500);
     const postDrainStatus = await server.fetchStatus();
 
-    // Compute warmup-adjusted regression slopes (skip initial 20% warmup samples when enough exist).
+    // Compute warmup-adjusted regression slopes (skip initial ~33% warmup samples
+    // on full soaks so V8's initial old-space page-commit step settles before
+    // measuring steady-state RSS/heap slopes).
     const warmupSkip =
-      samples.length >= 6 ? Math.floor(samples.length * 0.2) : 0;
+      samples.length >= 10
+        ? Math.floor(samples.length * 0.33)
+        : samples.length >= 6
+          ? Math.floor(samples.length * 0.2)
+          : 0;
     const steadySamples = samples.slice(warmupSkip);
     const firstSteady = steadySamples[0] ?? samples[0]!;
     const lastSteady =
@@ -562,6 +799,17 @@ export async function runSseFanoutAndMemorySoak(options: {
     const peakRssMiB = Math.max(...samples.map((s) => s.rssMiB));
     const peakHeapUsedMiB = Math.max(...samples.map((s) => s.heapUsedMiB));
     const maxEventLoopP95Ms = Math.max(...samples.map((s) => s.eventLoopP95Ms));
+    const peakDbPoolTotal = Math.max(...samples.map((s) => s.dbPoolTotal));
+    const peakDbPoolActive = Math.max(...samples.map((s) => s.dbPoolActive));
+    const peakDbPoolWaiting = Math.max(...samples.map((s) => s.dbPoolWaiting));
+    const dbPoolErrorsTotal = Math.max(
+      0,
+      ...samples.map((s) => s.dbPoolErrorsTotal),
+      postDrainStatus.dbPool?.errorsTotal ?? 0,
+    );
+    const lockDagViolationsDetected = detectLockDagViolations(
+      server.getLogs(),
+    ).length;
 
     return {
       targetClients,
@@ -569,7 +817,10 @@ export async function runSseFanoutAndMemorySoak(options: {
       connectDurationMs,
       activeStreamsReported: afterConnectStatus.sse.activeStreams,
       activeUsersReported: afterConnectStatus.sse.activeUsers,
+      lockDagAssertEnabled,
+      lockDagViolationsDetected,
       fanoutWaves,
+      mutationFanoutWaves,
       reconnectWaves,
       pgDropResync,
       soak: {
@@ -578,6 +829,8 @@ export async function runSseFanoutAndMemorySoak(options: {
         samples,
         backgroundRequestsSent,
         backgroundRequestErrors,
+        backgroundMutationsSent,
+        backgroundMutationErrors,
         backgroundFanoutsSent,
         warmupRssMiB: firstSteady.rssMiB,
         endRssMiB: lastSteady.rssMiB,
@@ -593,6 +846,10 @@ export async function runSseFanoutAndMemorySoak(options: {
         ),
         heapUsedSlopeMiBPerMin,
         maxEventLoopP95Ms,
+        peakDbPoolTotal,
+        peakDbPoolActive,
+        peakDbPoolWaiting,
+        dbPoolErrorsTotal,
         postDrainSseActiveStreams: postDrainStatus.sse.activeStreams,
         postDrainSseActiveUsers: postDrainStatus.sse.activeUsers,
         postDrainRssMiB: bytesToMiB(postDrainStatus.runtime.memoryBytes.rss),

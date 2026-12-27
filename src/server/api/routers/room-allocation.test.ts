@@ -205,15 +205,34 @@ async function resetFixture(statementTimeoutMs = 6_000) {
           ],
         });
         await tx.user.createMany({
-          data: (
-            ["HEAD", "ADMIN", "COORDINATOR", "TUTOR", "VIEWER"] as const
-          ).map((role) => ({ emailVerifiedAt: new Date(),
-            id: `allocation-${role}`,
-            name: `Allocation ${role}`,
-            email: `allocation-${role}@example.test`,
-            role,
-            tutorId: role === "TUTOR" ? tutorId : null,
-          })),
+          data: [
+            ...(
+              ["HEAD", "ADMIN", "COORDINATOR", "TUTOR", "VIEWER"] as const
+            ).map((role) => ({
+              emailVerifiedAt: new Date(),
+              id: `allocation-${role}`,
+              name: `Allocation ${role}`,
+              email: `allocation-${role}@example.test`,
+              role,
+              tutorId: role === "TUTOR" ? tutorId : null,
+            })),
+            {
+              emailVerifiedAt: new Date(),
+              id: "allocation-TUTOR-other",
+              name: "Evidence Tutor",
+              email: "allocation-tutor-other@example.test",
+              role: "TUTOR" as const,
+              tutorId: otherTutorId,
+            },
+            {
+              emailVerifiedAt: new Date(),
+              id: "allocation-TUTOR-third",
+              name: "Independent blocker tutor",
+              email: "allocation-tutor-third@example.test",
+              role: "TUTOR" as const,
+              tutorId: thirdTutorId,
+            },
+          ],
         });
         await tx.policyDocument.create({
           data: {

@@ -169,11 +169,29 @@ async function runSessionPlanningWindow(
       now,
       { prelockedUsers: true },
     );
+  // Only publish for tutors who satisfy `sourceIsCurrent`'s live-account
+  // authority check; otherwise a newly inserted plan is immediately invalidated
+  // on the next pass and re-minted as :r1/:r2/... in an unbounded dirty loop.
   const rows = await tx.pairing.findMany({
     where: {
       id: { notIn: await supersededPairingIds(tx) },
       term: { active: true },
-      tutor: { status: "ACTIVE" },
+      tutor: {
+        status: "ACTIVE",
+        user: {
+          is: {
+            role: { not: "VIEWER" },
+            suspendedAt: null,
+            tutorAccessRevoked: false,
+            mergedIntoId: null,
+            recoveryVoidedAt: null,
+            OR: [
+              { schoolDeparture: { is: null } },
+              { schoolDeparture: { is: { reason: null } } },
+            ],
+          },
+        },
+      },
     },
     include: {
       group: { select: { primaryPairingId: true } },

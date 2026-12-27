@@ -1,6 +1,7 @@
 import { execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
+  createWriteStream,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -11,8 +12,31 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
+import { pipeline } from "node:stream/promises";
+import { Writable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
-import { allocateFreeLoopbackPort, type IsolatedPgInstance } from "./pg-docker";
+import { Client } from "pg";
+import {
+  configureUtcPgTimestamps,
+  utcDatabaseUrl,
+} from "../../src/server/database-url";
+import { postgresClientUrl } from "../../src/server/recovery/operator-plan";
+import {
+  applySiteReconciliation,
+  createSiteReconciliationPlan,
+} from "../../src/server/recovery/operator-reconcile";
+import {
+  createSitePlan,
+  stageSitePlan,
+  withSealedSiteTarget,
+  type SiteDependencies,
+  type ToolRequest,
+} from "../../src/server/recovery/operator-site";
+import {
+  allocateFreeLoopbackPort,
+  startIsolatedMaintenancePostgres16,
+  type IsolatedPgInstance,
+} from "./pg-docker";
 import {
   authenticateViaHttp,
   startProductionNextServer,
@@ -23,6 +47,7 @@ import { buildTrpcBatchUrl, roundMetric, summarizeLatencies } from "./stats";
 import type {
   BackupRecoveryTimingResult,
   ColdStartBurstResult,
+  OperatorRecoveryRoundtripResult,
   SigtermDrainResult,
 } from "./types";
 
@@ -37,6 +62,7 @@ export async function runColdStartConnectionBurst(options: {
   pg: IsolatedPgInstance;
   databasePoolMax: number;
   adminCredentials: { identifier: string; password: string };
+  adminCredentialsPool?: readonly { identifier: string; password: string }[];
   registerCleanup?: (fn: () => Promise<void>) => () => void;
 }): Promise<ColdStartBurstResult> {
   const { repoRoot, pg, databasePoolMax, adminCredentials } = options;
@@ -48,11 +74,19 @@ export async function runColdStartConnectionBurst(options: {
   });
 
   try {
-    const adminCookie = await server.signIn({
-      identifier: adminCredentials.identifier,
-      password: adminCredentials.password,
-      clientIp: "10.66.0.1",
-    });
+    const credsList =
+      options.adminCredentialsPool && options.adminCredentialsPool.length > 0
+        ? options.adminCredentialsPool
+        : [adminCredentials];
+    const adminCookies = await Promise.all(
+      credsList.map((creds, idx) =>
+        server.signIn({
+          identifier: creds.identifier,
+          password: creds.password,
+          clientIp: `10.66.0.${idx + 1}`,
+        }),
+      ),
+    );
 
     const adminBatchUrl = buildTrpcBatchUrl(server.baseUrl, [
       { path: "admin.pairings" },
@@ -94,13 +128,14 @@ export async function runColdStartConnectionBurst(options: {
     const statusCounts: Record<string, number> = {};
     let okCount = 0;
     let errorCount = 0;
+    let authDispatchIdx = 0;
     const burstStart = performance.now();
 
     await Promise.all(
       Array.from({ length: burstRequests }, async (_, i) => {
         const start = performance.now();
         // Mix authenticated `/admin`, authenticated tRPC batches, and public `/`
-        // within auth/public ingress pools (`<= 32` each).
+        // within auth/public ingress pools (`<= 32` each, `<= 6` per user).
         const isPublic = i % 3 === 0;
         const isTrpc = !isPublic && i % 2 !== 0;
         const url = isPublic
@@ -111,7 +146,10 @@ export async function runColdStartConnectionBurst(options: {
         const headers: Record<string, string> = {
           "x-signup-client-ip": `10.66.1.${(i % 200) + 1}`,
         };
-        if (!isPublic) headers.cookie = adminCookie;
+        if (!isPublic) {
+          const cookieSlot = authDispatchIdx++;
+          headers.cookie = adminCookies[cookieSlot % adminCookies.length]!;
+        }
         try {
           const res = await fetch(url, {
             headers,
@@ -447,6 +485,8 @@ export async function runSigtermGracefulDrainCheck(options: {
     "NEXT_TELEMETRY_DISABLED=1",
     "-e",
     "NEXT_MANUAL_SIG_HANDLE=1",
+    "-e",
+    "SHBS_LOCK_DAG_ASSERT=1",
     "-e",
     `DATABASE_URL=${pg.containerDatabaseUrl}`,
     "-e",
@@ -816,12 +856,279 @@ function toPosixPathForGitBash(filePath: string): string {
 }
 
 /**
- * 3. Full unmodified `scripts/backup.sh` + `scripts/restore-rehearsal.sh` timing
- * against the isolated ephemeral Compose PostgreSQL 16 service.
+ * Run a real end-to-end `operator-site` (`createSitePlan` -> `stageSitePlan`)
+ * and `operator-reconcile` (`createSiteReconciliationPlan` -> `applySiteReconciliation`)
+ * roundtrip against two isolated PostgreSQL 16 containers (source + maintenance),
+ * executing genuine `pg_dump` and `psql` inside the PG16 maintenance container.
+ */
+async function runOperatorRecoveryRoundtrip(options: {
+  pg: IsolatedPgInstance;
+  archivePath: string;
+  registerCleanup?: (fn: () => Promise<void>) => () => void;
+}): Promise<OperatorRecoveryRoundtripResult> {
+  const { pg, archivePath } = options;
+  const totalStart = performance.now();
+  const evidenceDir = path.join(pg.workDir, "operator-recovery-evidence");
+  mkdirSync(evidenceDir, { recursive: true, mode: 0o700 });
+
+  const maint = await startIsolatedMaintenancePostgres16({
+    pg,
+    registerCleanup: options.registerCleanup,
+  });
+
+  const executeViaDockerPg = async (request: ToolRequest): Promise<void> => {
+    const requestedPort = Number.parseInt(request.env.PGPORT ?? "", 10);
+    const containerHost =
+      requestedPort === pg.port ? "db" : "127.0.0.1";
+    const containerPort = "5432";
+
+    const dockerExecArgs = [
+      "exec",
+      "-i",
+      "-e",
+      `PGHOST=${containerHost}`,
+      "-e",
+      `PGPORT=${containerPort}`,
+      "-e",
+      `PGUSER=${request.env.PGUSER ?? ""}`,
+      "-e",
+      `PGPASSWORD=${request.env.PGPASSWORD ?? ""}`,
+      "-e",
+      `PGDATABASE=${request.env.PGDATABASE ?? ""}`,
+      "-e",
+      "PGSSLMODE=disable",
+      "-e",
+      `PGCONNECT_TIMEOUT=${request.env.PGCONNECT_TIMEOUT ?? "10"}`,
+      "-e",
+      `PGOPTIONS=${request.env.PGOPTIONS ?? "-c statement_timeout=600000 -c timezone=UTC"}`,
+      "-e",
+      "PGPASSFILE=/dev/null",
+      maint.containerName,
+      request.tool,
+      ...request.args,
+    ];
+
+    const child = spawn("docker", dockerExecArgs, {
+      stdio: ["pipe", "pipe", "pipe"],
+      windowsHide: true,
+    });
+    const stderrChunks: string[] = [];
+    child.stderr.on("data", (buf: Buffer) => {
+      if (stderrChunks.length < 20) stderrChunks.push(buf.toString("utf8"));
+    });
+
+    const completed = new Promise<void>((resolve, reject) => {
+      child.once("error", reject);
+      child.once("exit", (code) => {
+        if (code === 0) resolve();
+        else
+          reject(
+            new Error(
+              `docker exec ${request.tool} exited ${code}: ${stderrChunks.join("").slice(0, 300)}`,
+            ),
+          );
+      });
+    });
+
+    const output = request.outputPath
+      ? createWriteStream(request.outputPath, { flags: "wx", mode: 0o600 })
+      : new Writable({
+          write(_chunk, _encoding, done) {
+            done();
+          },
+        });
+
+    try {
+      if (!request.input) child.stdin.end();
+      await Promise.all([
+        completed,
+        pipeline(child.stdout, output),
+        ...(request.input ? [pipeline(request.input, child.stdin)] : []),
+      ]);
+    } catch (error) {
+      child.kill();
+      throw error;
+    }
+  };
+
+  const dependencies: SiteDependencies = {
+    execute: executeViaDockerPg,
+    async connect(connectionString) {
+      const client = new Client({
+        connectionString: utcDatabaseUrl(postgresClientUrl(connectionString)),
+        connectionTimeoutMillis: 10_000,
+        statement_timeout: 60_000,
+        application_name: "shbs-bench-recovery-operator",
+      });
+      configureUtcPgTimestamps(client);
+      try {
+        await client.connect();
+      } catch (err) {
+        await client.end().catch(() => undefined);
+        throw err;
+      }
+      return {
+        async query(sql, values) {
+          const res = await client.query<Record<string, unknown>>(sql, values);
+          return { rows: res.rows };
+        },
+        async close() {
+          await client.end();
+        },
+      };
+    },
+  };
+
+  const targetName = `shbs_recovery_bench_${pg.runId.slice(-8).toLowerCase().replace(/[^a-z0-9]/g, "")}`;
+  const previousAuthSecret = randomBytes(32).toString("hex");
+  const rotatedAuthSecret = randomBytes(32).toString("hex");
+
+  let planDurationMs = 0;
+  let stageDurationMs = 0;
+  let reconcilePlanDurationMs = 0;
+  let reconcileApplyDurationMs = 0;
+  let stageState: string | null = null;
+  let reconcileState: string | null = null;
+  let accountsReconciled = 0;
+  let accountsQuarantined = 0;
+  let targetSealedAfter = false;
+  let restoredPasswordsRemaining: number | null = null;
+  let sourceEvidenceSha256Verified = false;
+
+  try {
+    // 1. operator-site: createSitePlan
+    const planStart = performance.now();
+    const sitePlan = await createSitePlan(
+      {
+        backup: archivePath,
+        targetName,
+        evidenceDir,
+      },
+      pg.databaseUrl,
+      maint.maintenanceUrl,
+      dependencies,
+    );
+    planDurationMs = roundMetric(performance.now() - planStart);
+
+    // 2. operator-site: stageSitePlan (captures current-site.dump + restores + seals)
+    const stageStart = performance.now();
+    const stageReceipt = await stageSitePlan(
+      sitePlan,
+      pg.databaseUrl,
+      maint.maintenanceUrl,
+      "Live post-1548 DR benchmark staging rehearsal",
+      dependencies,
+    );
+    stageDurationMs = roundMetric(performance.now() - stageStart);
+    stageState = stageReceipt.state;
+    sourceEvidenceSha256Verified = /^[0-9a-f]{64}$/.test(
+      stageReceipt.currentEvidence.sha256,
+    );
+
+    // 3. operator-reconcile: createSiteReconciliationPlan
+    const recPlanStart = performance.now();
+    const reconcilePlan = await createSiteReconciliationPlan(
+      {
+        stagePlan: sitePlan,
+        stageReceipt,
+        previousAuthSecret,
+        rotatedAuthSecret,
+      },
+      pg.databaseUrl,
+      maint.maintenanceUrl,
+      dependencies,
+    );
+    reconcilePlanDurationMs = roundMetric(performance.now() - recPlanStart);
+
+    // 4. operator-reconcile: applySiteReconciliation
+    const recApplyStart = performance.now();
+    const reconcileReceipt = await applySiteReconciliation(
+      reconcilePlan,
+      pg.databaseUrl,
+      maint.maintenanceUrl,
+      {
+        previousAuthSecret,
+        rotatedAuthSecret,
+        reason: "Live post-1548 DR benchmark security reconciliation rehearsal",
+      },
+      dependencies,
+    );
+    reconcileApplyDurationMs = roundMetric(performance.now() - recApplyStart);
+    reconcileState = reconcileReceipt.state;
+    accountsReconciled = reconcileReceipt.accountsReconciled;
+    accountsQuarantined = reconcileReceipt.accountsQuarantined;
+
+    // 5. Independently verify zero remaining passwordHash rows and sealed fence.
+    restoredPasswordsRemaining = await withSealedSiteTarget(
+      sitePlan,
+      maint.maintenanceUrl,
+      dependencies,
+      async (target) => {
+        const res = await target.query(
+          'SELECT count(*)::int AS cnt FROM public."User" WHERE "passwordHash" IS NOT NULL',
+        );
+        return Number(res.rows[0]?.cnt ?? -1);
+      },
+    );
+
+    const maintCheck = await dependencies.connect(maint.maintenanceUrl);
+    try {
+      const fenceRes = await maintCheck.query(
+        "SELECT datallowconn FROM pg_database WHERE datname = $1",
+        [targetName],
+      );
+      targetSealedAfter = fenceRes.rows[0]?.datallowconn === false;
+    } finally {
+      await maintCheck.close();
+    }
+  } finally {
+    await maint.cleanup().catch(() => undefined);
+    try {
+      rmSync(evidenceDir, { recursive: true, force: true });
+    } catch {
+      /* ignore evidence dir cleanup */
+    }
+  }
+
+  let maintenanceCleanedUp = false;
+  try {
+    const psOut = execFileSync(
+      "docker",
+      ["ps", "-a", "--filter", `name=^/${maint.containerName}$`, "--format", "{{.Names}}"],
+      { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+    ).trim();
+    maintenanceCleanedUp = psOut === "";
+  } catch {
+    maintenanceCleanedUp = false;
+  }
+
+  return {
+    mode: "docker-pg16-live",
+    planDurationMs,
+    stageDurationMs,
+    reconcilePlanDurationMs,
+    reconcileApplyDurationMs,
+    totalDurationMs: roundMetric(performance.now() - totalStart),
+    stageState,
+    reconcileState,
+    accountsReconciled,
+    accountsQuarantined,
+    targetSealedAfter,
+    restoredPasswordsRemaining,
+    sourceEvidenceSha256Verified,
+    maintenanceCleanedUp,
+  };
+}
+
+/**
+ * 3. Full unmodified `scripts/backup.sh` + `scripts/restore-rehearsal.sh` +
+ * optional `age` encryption + real `operator-site`/`operator-reconcile` DR
+ * roundtrip against isolated ephemeral PostgreSQL 16 containers.
  */
 export async function runBackupAndRestoreRehearsal(options: {
   repoRoot: string;
   pg: IsolatedPgInstance;
+  registerCleanup?: (fn: () => Promise<void>) => () => void;
 }): Promise<BackupRecoveryTimingResult> {
   const { repoRoot, pg } = options;
   const bashExe = resolveBashExecutable();
@@ -840,6 +1147,9 @@ export async function runBackupAndRestoreRehearsal(options: {
       coreTables: null,
       totalTables: null,
       disposableDbCleanedUp: false,
+      ageEncryptionTested: false,
+      ageEncryptionSkipReason: "Bash unavailable",
+      operatorRecovery: null,
     };
   }
 
@@ -902,6 +1212,9 @@ export async function runBackupAndRestoreRehearsal(options: {
     BACKUP_S3_URI: "",
     BACKUP_SCP_DEST: "",
     BACKUP_HEARTBEAT_URL: "",
+    BACKUP_AGE_RECIPIENT: "",
+    BACKUP_ALLOW_UNENCRYPTED_REMOTE: "0",
+    RESTORE_AGE_IDENTITY_FILE: "",
     RESTORE_TIMEOUT: "300",
     RESTORE_CONTROL_TIMEOUT: "60",
     RESTORE_CLEANUP_RETRY_DELAY: "1",
@@ -988,6 +1301,83 @@ export async function runBackupAndRestoreRehearsal(options: {
 
     const stillExists = await pg.databaseExists(disposableRestoreDb);
 
+    // 3. Optional `age` encryption roundtrip when both `age` and `age-keygen` are installed.
+    let ageEncryptionTested = false;
+    let ageEncryptionSkipReason: string | undefined;
+    let ageBackupDurationMs: number | undefined;
+    let ageRestoreDurationMs: number | undefined;
+    let ageRestoreStatusOk: boolean | undefined;
+
+    let hasAgeTools = false;
+    try {
+      execFileSync(
+        bashExe,
+        ["-c", "command -v age >/dev/null 2>&1 && command -v age-keygen >/dev/null 2>&1"],
+        { cwd: repoRoot, env, stdio: "ignore" },
+      );
+      hasAgeTools = true;
+    } catch {
+      hasAgeTools = false;
+    }
+
+    if (hasAgeTools) {
+      const ageKeyPath = path.join(backupDir, "bench-age-identity.txt");
+      const ageArchivePath = `${archivePath}.age`;
+      const ageShaPath = `${ageArchivePath}.sha256`;
+      const ageDb = `shbs_restore_test_age_${pg.runId.slice(-6).replace(/[^a-z0-9]/gi, "")}`;
+      const keygenOut = execFileSync(
+        bashExe,
+        ["-c", `age-keygen -o ${shQuote(toPosixPathForGitBash(ageKeyPath))} 2>&1`],
+        { cwd: repoRoot, env, encoding: "utf8" },
+      );
+      const recipientMatch = /public key:\s*(age1[0-9a-z]+)/i.exec(keygenOut);
+      if (recipientMatch?.[1]) {
+        const encStart = performance.now();
+        execFileSync(
+          bashExe,
+          [
+            "-c",
+            `age -r ${shQuote(recipientMatch[1])} -o ${shQuote(toPosixPathForGitBash(ageArchivePath))} -- ${shQuote(toPosixPathForGitBash(archivePath))} && sha256sum < ${shQuote(toPosixPathForGitBash(ageArchivePath))} | awk '{printf "%s  %s\\n", $1, base}' base=${shQuote(path.basename(ageArchivePath))} > ${shQuote(toPosixPathForGitBash(ageShaPath))}`,
+          ],
+          { cwd: repoRoot, env, stdio: "pipe" },
+        );
+        ageBackupDurationMs = roundMetric(performance.now() - encStart);
+
+        const decStart = performance.now();
+        const ageRestoreStdout = execFileSync(
+          bashExe,
+          [
+            "scripts/restore-rehearsal.sh",
+            "--identity",
+            toPosixPathForGitBash(ageKeyPath),
+            toPosixPathForGitBash(ageArchivePath),
+            ageDb,
+          ],
+          {
+            cwd: repoRoot,
+            env,
+            encoding: "utf8",
+            stdio: ["ignore", "pipe", "pipe"],
+            maxBuffer: 8 * 1024 * 1024,
+          },
+        );
+        ageRestoreDurationMs = roundMetric(performance.now() - decStart);
+        ageRestoreStatusOk = ageRestoreStdout.includes("status=RESTORE_OK");
+        ageEncryptionTested = true;
+      } else {
+        ageEncryptionSkipReason = "age-keygen did not emit a public key";
+      }
+    } else {
+      ageEncryptionSkipReason = "age/age-keygen not installed on host";
+    }
+
+    // 4. Full operator-site -> operator-reconcile real PG16 DR roundtrip.
+    const operatorRecovery = await runOperatorRecoveryRoundtrip({
+      pg,
+      archivePath,
+      registerCleanup: options.registerCleanup,
+    });
+
     return {
       mode: "docker-compose-live",
       backupDurationMs,
@@ -1000,6 +1390,12 @@ export async function runBackupAndRestoreRehearsal(options: {
       coreTables,
       totalTables,
       disposableDbCleanedUp: !stillExists,
+      ageEncryptionTested,
+      ...(ageEncryptionSkipReason ? { ageEncryptionSkipReason } : {}),
+      ...(ageBackupDurationMs !== undefined ? { ageBackupDurationMs } : {}),
+      ...(ageRestoreDurationMs !== undefined ? { ageRestoreDurationMs } : {}),
+      ...(ageRestoreStatusOk !== undefined ? { ageRestoreStatusOk } : {}),
+      operatorRecovery,
     };
   } finally {
     try {

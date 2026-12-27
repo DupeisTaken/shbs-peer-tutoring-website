@@ -13,6 +13,7 @@ interface WorkloadSpec {
   warmupRequests: number;
   measuredRequests: number;
   cookie?: string;
+  cookies?: readonly string[];
   extraHeaders?: Record<string, string>;
   expectedStatus?: (status: number) => boolean;
   distinctClientIps?: boolean;
@@ -39,7 +40,7 @@ async function runConcurrentHttpBatch(spec: WorkloadSpec): Promise<{
 
   const startedAt = performance.now();
 
-  const worker = async () => {
+  const worker = async (workerIdx: number) => {
     while (true) {
       const idx = cursor++;
       if (idx >= spec.measuredRequests) break;
@@ -48,8 +49,12 @@ async function runConcurrentHttpBatch(spec: WorkloadSpec): Promise<{
         const headers: Record<string, string> = {
           ...(spec.extraHeaders ?? {}),
         };
-        if (spec.cookie) {
-          headers.cookie = spec.cookie;
+        const selectedCookie =
+          spec.cookies && spec.cookies.length > 0
+            ? spec.cookies[workerIdx % spec.cookies.length]
+            : spec.cookie;
+        if (selectedCookie) {
+          headers.cookie = selectedCookie;
         }
         if (spec.distinctClientIps) {
           // Spread across private 10.x.y.z client IPs using unique idx to avoid collisions.
@@ -108,7 +113,7 @@ async function runConcurrentHttpBatch(spec: WorkloadSpec): Promise<{
 
   const workers = Array.from(
     { length: Math.min(spec.concurrency, spec.measuredRequests) },
-    () => worker(),
+    (_, workerIdx) => worker(workerIdx),
   );
   await Promise.all(workers);
 
@@ -127,9 +132,10 @@ export async function runHttpAndTrpcWorkloads(options: {
   concurrency: number;
   requestsPerWorkload: number;
   cookies: {
-    admin: string;
-    tutor: string;
-    student: string;
+    admins: readonly string[];
+    tutors: readonly string[];
+    students: readonly string[];
+    translator: string;
   };
 }): Promise<WorkloadResult[]> {
   const { server, pg, concurrency, requestsPerWorkload, cookies } = options;
@@ -143,7 +149,7 @@ export async function runHttpAndTrpcWorkloads(options: {
       `${baseUrl}/api/schedule-fingerprint?role=tutor&r=1`,
       {
         headers: {
-          cookie: cookies.tutor,
+          cookie: cookies.tutors[0]!,
           "x-signup-client-ip": "10.98.0.1",
         },
       },
@@ -197,7 +203,7 @@ export async function runHttpAndTrpcWorkloads(options: {
       distinctClientIps: true,
     },
 
-    // Authenticated SSR routes
+    // Authenticated SSR routes (round-robin across distinct accounts per role)
     {
       name: "ssr-admin",
       category: "ssr-auth",
@@ -206,7 +212,7 @@ export async function runHttpAndTrpcWorkloads(options: {
       concurrency: Math.min(concurrency, 8),
       warmupRequests: warmup,
       measuredRequests: Math.max(20, Math.floor(requestsPerWorkload * 0.75)),
-      cookie: cookies.admin,
+      cookies: cookies.admins,
       distinctClientIps: true,
     },
     {
@@ -217,7 +223,7 @@ export async function runHttpAndTrpcWorkloads(options: {
       concurrency: Math.min(concurrency, 8),
       warmupRequests: warmup,
       measuredRequests: Math.max(20, Math.floor(requestsPerWorkload * 0.75)),
-      cookie: cookies.tutor,
+      cookies: cookies.tutors,
       distinctClientIps: true,
     },
     {
@@ -228,7 +234,7 @@ export async function runHttpAndTrpcWorkloads(options: {
       concurrency: Math.min(concurrency, 8),
       warmupRequests: warmup,
       measuredRequests: Math.max(20, Math.floor(requestsPerWorkload * 0.75)),
-      cookie: cookies.student,
+      cookies: cookies.students,
       distinctClientIps: true,
     },
 
@@ -263,7 +269,95 @@ export async function runHttpAndTrpcWorkloads(options: {
       measuredRequests: Math.min(requestsPerWorkload, 40),
       distinctClientIps: true,
       notes:
-        "Public /tutee-signup client bootstrap batch (2 parallel procedures per batch, bounded to 4x2=8 read lease slots).",
+        "Legacy /tutee-signup 2-proc bootstrap batch (2 parallel read-lease procedures per batch, bounded to 4x2=8 slots).",
+    },
+    {
+      name: "trpc-signup-bootstrap-v2",
+      category: "trpc-batch",
+      url: buildTrpcBatchUrl(baseUrl, [
+        { path: "tutee.signupBootstrap", input: { locale: "en" } },
+      ]),
+      pathLabel: "/api/trpc/tutee.signupBootstrap?batch=1",
+      // Single read-lease procedure per request (cap 8 slots -> <=6 concurrent stays 0 rejections).
+      concurrency: Math.min(concurrency, 6),
+      warmupRequests: Math.min(4, warmup),
+      measuredRequests: Math.min(requestsPerWorkload, 40),
+      distinctClientIps: true,
+      notes:
+        "Post-#1546 consolidated single-lease /tutee-signup bootstrap (options + policy + captcha in 1 admission call).",
+    },
+    {
+      name: "trpc-admin-dashboard-summary",
+      category: "trpc-batch",
+      url: buildTrpcBatchUrl(baseUrl, [{ path: "admin.dashboardSummary" }]),
+      pathLabel: "/api/trpc/admin.dashboardSummary?batch=1",
+      concurrency: Math.min(concurrency, 8),
+      warmupRequests: warmup,
+      measuredRequests: requestsPerWorkload,
+      cookies: cookies.admins,
+      distinctClientIps: true,
+      notes:
+        "Post-#1546 compact /admin dashboard summary replacing full pairings/tutees/sessions table loads.",
+    },
+    {
+      name: "trpc-admin-activity-feed",
+      category: "trpc-batch",
+      url: buildTrpcBatchUrl(baseUrl, [{ path: "admin.activityFeed" }]),
+      pathLabel: "/api/trpc/admin.activityFeed?batch=1",
+      concurrency: Math.min(concurrency, 8),
+      warmupRequests: warmup,
+      measuredRequests: requestsPerWorkload,
+      cookies: cookies.admins,
+      distinctClientIps: true,
+      notes:
+        "Post-#1546 server-filtered single-query feed for /admin/activity.",
+    },
+    {
+      name: "trpc-notification-unread-count",
+      category: "trpc-batch",
+      url: buildTrpcBatchUrl(baseUrl, [{ path: "notification.unreadCount" }]),
+      pathLabel: "/api/trpc/notification.unreadCount?batch=1",
+      concurrency,
+      warmupRequests: warmup,
+      measuredRequests: requestsPerWorkload,
+      cookies: cookies.admins,
+      distinctClientIps: true,
+      notes:
+        "Post-#1546 standalone unread notification count query.",
+    },
+    {
+      name: "trpc-messaging-inbox-page",
+      category: "trpc-batch",
+      url: buildTrpcBatchUrl(baseUrl, [
+        {
+          path: "messaging.inboxPage",
+          input: { page: 0, unreadOnly: false },
+        },
+      ]),
+      pathLabel: "/api/trpc/messaging.inboxPage?batch=1",
+      concurrency: Math.min(concurrency, 8),
+      warmupRequests: warmup,
+      measuredRequests: requestsPerWorkload,
+      cookies: cookies.admins,
+      distinctClientIps: true,
+      notes:
+        "Post-#1546 optimized direct-messaging inbox page read.",
+    },
+    {
+      name: "trpc-localization-strings",
+      category: "trpc-batch",
+      url: buildTrpcBatchUrl(baseUrl, [
+        { path: "localization.strings", input: { locale: "zh" } },
+      ]),
+      pathLabel: "/api/trpc/localization.strings?batch=1",
+      // Single translator account bounded below MAX_AUTH_IN_FLIGHT_PER_USER=6.
+      concurrency: Math.min(concurrency, 4),
+      warmupRequests: warmup,
+      measuredRequests: requestsPerWorkload,
+      cookie: cookies.translator,
+      distinctClientIps: true,
+      notes:
+        "Translator localization string table read for zh locale (authenticated as translator@example.test with canTranslate=true).",
     },
     {
       name: "trpc-admin-dashboard-batch",
@@ -280,7 +374,7 @@ export async function runHttpAndTrpcWorkloads(options: {
       concurrency: Math.min(concurrency, 8),
       warmupRequests: warmup,
       measuredRequests: requestsPerWorkload,
-      cookie: cookies.admin,
+      cookies: cookies.admins,
       distinctClientIps: true,
       notes:
         "5-procedure /admin batch exercising REQUEST_ACCOUNT_CACHE deduplication.",
@@ -298,7 +392,7 @@ export async function runHttpAndTrpcWorkloads(options: {
       concurrency: Math.min(concurrency, 8),
       warmupRequests: warmup,
       measuredRequests: requestsPerWorkload,
-      cookie: cookies.admin,
+      cookies: cookies.admins,
       distinctClientIps: true,
     },
     {
@@ -315,7 +409,7 @@ export async function runHttpAndTrpcWorkloads(options: {
       concurrency,
       warmupRequests: warmup,
       measuredRequests: requestsPerWorkload,
-      cookie: cookies.admin,
+      cookies: cookies.admins,
       distinctClientIps: true,
     },
     {
@@ -339,7 +433,7 @@ export async function runHttpAndTrpcWorkloads(options: {
       concurrency: Math.min(concurrency, 8),
       warmupRequests: warmup,
       measuredRequests: requestsPerWorkload,
-      cookie: cookies.tutor,
+      cookies: cookies.tutors,
       distinctClientIps: true,
     },
     {
@@ -353,7 +447,7 @@ export async function runHttpAndTrpcWorkloads(options: {
       concurrency: Math.min(concurrency, 8),
       warmupRequests: warmup,
       measuredRequests: requestsPerWorkload,
-      cookie: cookies.student,
+      cookies: cookies.students,
       distinctClientIps: true,
     },
 
@@ -376,7 +470,7 @@ export async function runHttpAndTrpcWorkloads(options: {
       warmupRequests: 2,
       // Stay comfortably within per-user 60/min cap.
       measuredRequests: Math.min(35, requestsPerWorkload),
-      cookie: cookies.tutor,
+      cookie: cookies.tutors[0]!,
       distinctClientIps: true,
       extraHeaders: fingerprintEtag ? { "if-none-match": fingerprintEtag } : {},
       expectedStatus: (s) => s === 200 || s === 304,

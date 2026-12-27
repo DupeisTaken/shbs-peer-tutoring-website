@@ -132,13 +132,34 @@ type SecurityManifest = {
 
 const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
 
+// Exclude only read-only views owned by the PostgreSQL `pg_stat_statements`
+// extension (enabled in production `docker-compose.yml`). Base tables, user
+// views, and all other extensions stay in scope and fail closed if unreviewed.
+const PUBLIC_SCHEMA_COLUMNS_SQL = `SELECT table_name,column_name,data_type,udt_name
+  FROM information_schema.columns
+  WHERE table_schema='public'
+    AND NOT EXISTS (
+      SELECT 1
+      FROM pg_catalog.pg_class c
+      JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+      JOIN pg_catalog.pg_depend d
+        ON d.classid='pg_catalog.pg_class'::regclass
+        AND d.objid=c.oid
+        AND d.refclassid='pg_catalog.pg_extension'::regclass
+        AND d.deptype='e'
+      JOIN pg_catalog.pg_extension e ON e.oid=d.refobjid
+      WHERE n.nspname='public'
+        AND c.relname=columns.table_name
+        AND c.relname IN ('pg_stat_statements','pg_stat_statements_info')
+        AND c.relkind='v'
+        AND e.extname='pg_stat_statements'
+    )
+  ORDER BY table_name,ordinal_position LIMIT 10001`;
+
 async function securityManifest(db: OperatorSql): Promise<SecurityManifest> {
   await db.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
   try {
-    const schema =
-      await db.query(`SELECT table_name, column_name, data_type, udt_name
-      FROM information_schema.columns WHERE table_schema='public'
-      ORDER BY table_name, ordinal_position LIMIT 10001`);
+    const schema = await db.query(PUBLIC_SCHEMA_COLUMNS_SQL);
     operatorAssert(schema.rows.length <= 10_000, "SECURITY_SCHEMA_TOO_LARGE");
     const security: SecurityManifest["security"] = {};
     let records = 0;
@@ -414,9 +435,7 @@ const normalizeRows = (rows: Record<string, unknown>[]) =>
 export async function readReconciliationSnapshot(
   db: OperatorSql,
 ): Promise<OverlaySnapshot> {
-  const schema = await db.query(
-    "SELECT table_name,column_name,data_type,udt_name FROM information_schema.columns WHERE table_schema='public' ORDER BY table_name,ordinal_position LIMIT 10001",
-  );
+  const schema = await db.query(PUBLIC_SCHEMA_COLUMNS_SQL);
   operatorAssert(schema.rows.length <= 10000, "SECURITY_SCHEMA_TOO_LARGE");
   const enums = await db.query(
     "SELECT t.typname AS type_name,e.enumlabel AS enum_label FROM pg_enum e JOIN pg_type t ON t.oid=e.enumtypid JOIN pg_namespace n ON n.oid=t.typnamespace WHERE n.nspname='public' ORDER BY t.typname,e.enumsortorder LIMIT 2001",

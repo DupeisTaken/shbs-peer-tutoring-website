@@ -204,3 +204,43 @@ describe("whole scheduling transaction conflict retry", () => {
     expect(mock.transaction).not.toHaveBeenCalled();
   });
 });
+
+describe("publication eligibility matches sourceIsCurrent live-account authority", () => {
+  it("filters out unlinked, suspended, revoked, viewer, and departed tutors when querying active pairings to publish", async () => {
+    const mock = fixture(state(), [1n]);
+    const pairingFindMany = vi.fn(async () => []);
+    const tx = {
+      ...mock.tx,
+      sessionPlanAssignment: { findMany: vi.fn(async () => []) },
+      pairingExecutionSuccessor: { findMany: vi.fn(async () => []) },
+      pairing: { findMany: pairingFindMany },
+      schoolCalendarDay: { findMany: vi.fn(async () => []) },
+      programCalendarDay: { findMany: vi.fn(async () => []) },
+      scheduledProgramRefresh: { findMany: vi.fn(async () => []) },
+      sessionPlanCohort: { findMany: vi.fn(async () => []) },
+      sessionPlanningRequest: { findMany: vi.fn(async () => []) },
+    } as unknown as TransactionDb;
+
+    await ensureSessionPlanningWindow(tx, now, { force: true });
+
+    const publishCall = (pairingFindMany.mock.calls as unknown[][])
+      .map((call) => call[0] as { where?: { tutor?: Record<string, unknown> } })
+      .find((arg) => Boolean(arg?.where?.tutor));
+    expect(publishCall?.where?.tutor).toEqual({
+      status: "ACTIVE",
+      user: {
+        is: {
+          role: { not: "VIEWER" },
+          suspendedAt: null,
+          tutorAccessRevoked: false,
+          mergedIntoId: null,
+          recoveryVoidedAt: null,
+          OR: [
+            { schoolDeparture: { is: null } },
+            { schoolDeparture: { is: { reason: null } } },
+          ],
+        },
+      },
+    });
+  });
+});

@@ -404,6 +404,7 @@ it("includes transitive predecessor evidence after repeated family transfer", as
   const first = await transferPersonParticipation(tx, f.reviewerId, await reviewed(tx, f));
   const tutorC = f.id("tutor-c");
   await tx.tutor.create({ data: { id: tutorC, personId: f.personId, englishName: "Third source", status: "ACTIVE" } });
+  await tx.user.create({ data: { id: f.id("user-c"), personId: f.personId, email: `${f.id("user-c")}@example.test`, role: "TUTOR", tutorId: tutorC, emailVerifiedAt: new Date() } });
   const selection = { ...f.selection, tutorIds: [f.tutorB, tutorC], activeTutorId: tutorC };
   const second = await transferPersonParticipation(tx, f.reviewerId, await reviewed(tx, f, selection));
   expect(await pairingEvidenceIds(tx, second.successorPairingIds)).toEqual(expect.arrayContaining([f.pairingId, ...first.successorPairingIds, ...second.successorPairingIds]));

@@ -28,6 +28,7 @@ import {
   runColdStartConnectionBurst,
   runSigtermGracefulDrainCheck,
 } from "./chaos-lifecycle";
+import { runAllocateSlotCohortBenchmark } from "./db-microbench";
 import { runHttpAndTrpcWorkloads } from "./load-http-trpc";
 import {
   BENCH_PG_MAX_CONNECTIONS,
@@ -36,6 +37,7 @@ import {
 } from "./pg-docker";
 import { BENCH_PASSWORD, seedBenchmarkScaleData } from "./seed-scale";
 import {
+  detectLockDagViolations,
   startProductionNextServer,
   type RunningNextServer,
 } from "./server-process";
@@ -54,6 +56,8 @@ interface CliOptions {
   concurrency: number;
   requestsPerWorkload: number;
   databasePoolMax: number;
+  pgPort?: number;
+  serverPort?: number;
   quick: boolean;
   skipBackup: boolean;
   skipSigterm: boolean;
@@ -94,12 +98,29 @@ function parseCliArgs(argv: readonly string[]): CliOptions {
     `live-bench-${timestamp}.json`,
   );
 
+  const parseOptionalPort = (flag: string): number | undefined => {
+    const raw = getValue(flag);
+    if (!raw) return undefined;
+    if (!/^\d+$/.test(raw)) {
+      throw new Error(`${flag} must be a valid TCP port (got "${raw}")`);
+    }
+    const parsed = Number.parseInt(raw, 10);
+    if (!Number.isSafeInteger(parsed) || parsed < 1024 || parsed > 65535) {
+      throw new Error(
+        `${flag} must be an integer between 1024 and 65535 (got "${raw}")`,
+      );
+    }
+    return parsed;
+  };
+
   return {
     soakSeconds: parsePosInt("--soak-seconds", quick ? 30 : 150, 15),
     sseClients: parsePosInt("--sse-clients", quick ? 40 : 100, 10),
     concurrency: parsePosInt("--concurrency", quick ? 8 : 12, 1),
     requestsPerWorkload: parsePosInt("--requests", quick ? 24 : 60, 4),
     databasePoolMax: parsePosInt("--pool-max", 15, 1),
+    pgPort: parseOptionalPort("--pg-port"),
+    serverPort: parseOptionalPort("--server-port"),
     quick,
     skipBackup: argv.includes("--skip-backup"),
     skipSigterm: argv.includes("--skip-sigterm"),
@@ -175,22 +196,36 @@ function printSummaryTable(report: LiveBenchReport): void {
     );
   }
 
+  if (report.dbMicrobenches.length > 0) {
+    console.info("\n-- Real-PG16 Direct DB Microbenchmarks --");
+    for (const m of report.dbMicrobenches) {
+      console.info(
+        `  ${m.name.padEnd(34)} p50=${String(m.latency.p50Ms).padStart(6)}ms  p95=${String(m.latency.p95Ms).padStart(6)}ms  p99=${String(m.latency.p99Ms).padStart(6)}ms  sql/call=${String(m.sql.queriesPerRequest).padStart(5)}  pairings=${m.cohortPairings} groups=${m.cohortGroups} err=${m.latency.errorCount} lockDagViol=${m.lockDagViolations}`,
+      );
+    }
+  }
+
   if (report.sseSoak) {
     const sse = report.sseSoak;
-    console.info("\n-- SSE Fanout & Memory Soak --");
+    console.info("\n-- SSE Fanout & Mutation Memory Soak --");
     console.info(
-      `  Connected: ${sse.connectedClients}/${sse.targetClients} in ${sse.connectDurationMs}ms (server reported ${sse.activeStreamsReported} streams / ${sse.activeUsersReported} users)`,
+      `  Connected: ${sse.connectedClients}/${sse.targetClients} in ${sse.connectDurationMs}ms (server reported ${sse.activeStreamsReported} streams / ${sse.activeUsersReported} users, SHBS_LOCK_DAG_ASSERT=${sse.lockDagAssertEnabled ? "1" : "0"}, violations=${sse.lockDagViolationsDetected})`,
     );
     for (const wave of sse.fanoutWaves) {
       console.info(
-        `  Fanout wave ${wave.wave}: ${wave.deliveredClients}/${wave.expectedClients} delivered | p50=${wave.latency.p50Ms}ms p95=${wave.latency.p95Ms}ms p99=${wave.latency.p99Ms}ms max=${wave.latency.maxMs}ms`,
+        `  PG NOTIFY wave ${wave.wave}: ${wave.deliveredClients}/${wave.expectedClients} delivered | p50=${wave.latency.p50Ms}ms p95=${wave.latency.p95Ms}ms p99=${wave.latency.p99Ms}ms max=${wave.latency.maxMs}ms`,
+      );
+    }
+    for (const wave of sse.mutationFanoutWaves) {
+      console.info(
+        `  Auth mutation wave ${wave.wave} (${wave.mutationPath}, HTTP ${wave.mutationStatus}, ${wave.mutationLatencyMs}ms): ${wave.deliveredClients}/${wave.expectedClients} delivered | p50=${wave.latency.p50Ms}ms p95=${wave.latency.p95Ms}ms max=${wave.latency.maxMs}ms`,
       );
     }
     console.info(
       `  PG drop/resync: reconnected=${sse.pgDropResync.reconnected} in ${sse.pgDropResync.reconnectDurationMs}ms, resync=${sse.pgDropResync.resyncReceivedClients}/${sse.pgDropResync.expectedClients}`,
     );
     console.info(
-      `  Soak (${sse.soak.durationSeconds}s): RSS ${sse.soak.warmupRssMiB}->${sse.soak.endRssMiB} MiB (peak ${sse.soak.peakRssMiB}, slope ${sse.soak.rssSlopeMiBPerMin} MiB/min), heapUsed ${sse.soak.warmupHeapUsedMiB}->${sse.soak.endHeapUsedMiB} MiB (slope ${sse.soak.heapUsedSlopeMiBPerMin} MiB/min), EL p95 max=${sse.soak.maxEventLoopP95Ms}ms, post-drain SSE=${sse.soak.postDrainSseActiveStreams}`,
+      `  Soak (${sse.soak.durationSeconds}s): reqs=${sse.soak.backgroundRequestsSent} (err=${sse.soak.backgroundRequestErrors}), mutations=${sse.soak.backgroundMutationsSent} (err=${sse.soak.backgroundMutationErrors}), RSS ${sse.soak.warmupRssMiB}->${sse.soak.endRssMiB} MiB (peak ${sse.soak.peakRssMiB}, slope ${sse.soak.rssSlopeMiBPerMin} MiB/min), heapUsed ${sse.soak.warmupHeapUsedMiB}->${sse.soak.endHeapUsedMiB} MiB (slope ${sse.soak.heapUsedSlopeMiBPerMin} MiB/min), EL p95 max=${sse.soak.maxEventLoopP95Ms}ms, pool peak=${sse.soak.peakDbPoolTotal} (active=${sse.soak.peakDbPoolActive}, wait=${sse.soak.peakDbPoolWaiting}, err=${sse.soak.dbPoolErrorsTotal}), post-drain SSE=${sse.soak.postDrainSseActiveStreams}`,
     );
   }
 
@@ -210,8 +245,14 @@ function printSummaryTable(report: LiveBenchReport): void {
   if (report.chaos.backupRecovery) {
     const b = report.chaos.backupRecovery;
     console.info(
-      `  Backup/Restore (${b.mode}): backup=${b.backupDurationMs}ms (${b.backupArchiveBytes} bytes), restore=${b.restoreRehearsalDurationMs}ms, RESTORE_OK=${b.restoreStatusOk}, migrations=${b.appliedMigrations}, tables=${b.totalTables}, cleaned=${b.disposableDbCleanedUp}`,
+      `  Backup/Restore (${b.mode}): backup=${b.backupDurationMs}ms (${b.backupArchiveBytes} bytes), restore=${b.restoreRehearsalDurationMs}ms, RESTORE_OK=${b.restoreStatusOk}, migrations=${b.appliedMigrations}, tables=${b.totalTables}, cleaned=${b.disposableDbCleanedUp}, age=${b.ageEncryptionTested ? `ok(${b.ageRestoreStatusOk})` : `skipped(${b.ageEncryptionSkipReason ?? "unavailable"})`}`,
     );
+    if (b.operatorRecovery) {
+      const o = b.operatorRecovery;
+      console.info(
+        `  Operator DR (${o.mode}): plan=${o.planDurationMs}ms stage=${o.stageDurationMs}ms (${o.stageState}) reconcilePlan=${o.reconcilePlanDurationMs}ms reconcileApply=${o.reconcileApplyDurationMs}ms (${o.reconcileState}), accounts=${o.accountsReconciled}, pwRemaining=${o.restoredPasswordsRemaining}, sealed=${o.targetSealedAfter}, cleaned=${o.maintenanceCleanedUp}`,
+      );
+    }
   }
 
   console.info("\n-- Threshold Checks --");
@@ -249,7 +290,9 @@ async function main() {
     if (signalHandling) return;
     signalHandling = true;
     void (async () => {
-      for (const fn of [...activeCleanups]) {
+      // Tear down in LIFO order so child containers attached to pg.networkName
+      // stop before `docker compose down -v` removes the network.
+      for (const fn of [...activeCleanups].reverse()) {
         await fn().catch(() => undefined);
       }
       await mainServer?.stop().catch(() => undefined);
@@ -267,6 +310,7 @@ async function main() {
     pg = await startIsolatedPostgres16({
       repoRoot: REPO_ROOT,
       runId,
+      port: opts.pgPort,
       maxConnections: BENCH_PG_MAX_CONNECTIONS,
       registerCleanup,
     });
@@ -298,6 +342,11 @@ async function main() {
         pg,
         databasePoolMax: opts.databasePoolMax,
         adminCredentials: { identifier: "admin", password: BENCH_PASSWORD },
+        adminCredentialsPool: [
+          { identifier: "admin", password: BENCH_PASSWORD },
+          { identifier: "manager@example.test", password: BENCH_PASSWORD },
+          { identifier: "chair@example.test", password: BENCH_PASSWORD },
+        ],
         registerCleanup,
       });
     }
@@ -309,38 +358,89 @@ async function main() {
     mainServer = await startProductionNextServer({
       repoRoot: REPO_ROOT,
       databaseUrl: pg.databaseUrl,
+      port: opts.serverPort,
       databasePoolMax: opts.databasePoolMax,
+      lockDagAssert: true,
       registerCleanup,
     });
-    console.info(`[bench] Production server ready at ${mainServer.baseUrl}`);
+    const mainServerPort = mainServer.port;
+    console.info(
+      `[bench] Production server ready at ${mainServer.baseUrl} (SHBS_LOCK_DAG_ASSERT=1)`,
+    );
 
     // Let initial startup worker sweeps (e.g. session-planning publication for
-    // newly seeded pairings) finish so pg_stat_statements captures request SQL cleanly.
-    const settleDeadline = Date.now() + 20_000;
+    // newly seeded pairings) finish completely so pg_stat_statements captures
+    // request SQL cleanly without background worker noise.
+    const settleDeadline = Date.now() + 30_000;
     while (Date.now() < settleDeadline) {
-      const st = await mainServer.fetchStatus();
+      const [st, dirtyRes] = await Promise.all([
+        mainServer.fetchStatus(),
+        pg.pool.query<{ cnt: string }>(
+          'SELECT count(*)::text AS cnt FROM public."SchedulingDirtyEvent" WHERE "publicationPending" = true',
+        ),
+      ]);
       const anyWorkerInFlight = Object.values(st.workers).some(
         (w) => w.inFlight,
       );
-      if (!anyWorkerInFlight && st.uptimeSeconds >= 3) break;
+      const dirtyPending = Number.parseInt(dirtyRes.rows[0]?.cnt ?? "0", 10);
+      const spWorker = st.workers.session_planning;
+      const spSettled =
+        !spWorker || (spWorker.lastSuccessAt !== null && !spWorker.inFlight);
+      if (!anyWorkerInFlight && spSettled && dirtyPending === 0 && st.uptimeSeconds >= 3) {
+        break;
+      }
       await new Promise((resolve) => setTimeout(resolve, 500));
     }
 
-    const [adminCookie, tutorCookie, studentCookie] = await Promise.all([
+    const [
+      adminCookie,
+      managerCookie,
+      chairCookie,
+      tutorCookie,
+      carolCookie,
+      studentCookie,
+      frankCookie,
+      translatorCookie,
+    ] = await Promise.all([
       mainServer.signIn({
         identifier: "admin",
         password: BENCH_PASSWORD,
         clientIp: "10.10.0.1",
       }),
       mainServer.signIn({
-        identifier: "alice@example.edu",
+        identifier: "manager@example.test",
         password: BENCH_PASSWORD,
         clientIp: "10.10.0.2",
       }),
       mainServer.signIn({
-        identifier: "emma@example.test",
+        identifier: "chair@example.test",
         password: BENCH_PASSWORD,
         clientIp: "10.10.0.3",
+      }),
+      mainServer.signIn({
+        identifier: "alice@example.edu",
+        password: BENCH_PASSWORD,
+        clientIp: "10.10.0.4",
+      }),
+      mainServer.signIn({
+        identifier: "carol@example.edu",
+        password: BENCH_PASSWORD,
+        clientIp: "10.10.0.5",
+      }),
+      mainServer.signIn({
+        identifier: "emma@example.test",
+        password: BENCH_PASSWORD,
+        clientIp: "10.10.0.6",
+      }),
+      mainServer.signIn({
+        identifier: "frank@example.test",
+        password: BENCH_PASSWORD,
+        clientIp: "10.10.0.7",
+      }),
+      mainServer.signIn({
+        identifier: "translator@example.test",
+        password: BENCH_PASSWORD,
+        clientIp: "10.10.0.8",
       }),
     ]);
 
@@ -353,13 +453,25 @@ async function main() {
       concurrency: opts.concurrency,
       requestsPerWorkload: opts.requestsPerWorkload,
       cookies: {
-        admin: adminCookie,
-        tutor: tutorCookie,
-        student: studentCookie,
+        admins: [adminCookie, managerCookie, chairCookie],
+        tutors: [tutorCookie, carolCookie],
+        students: [studentCookie, frankCookie],
+        translator: translatorCookie,
       },
     });
 
-    // Phase 3: 100-client concurrent SSE fanout + reconnect/jitter + PG drop/resync + memory soak.
+    // Phase 2b: Direct real-PG16 allocateSlotCohort microbenchmark.
+    console.info(
+      "[bench] Running Phase 2b: Real-PG16 allocateSlotCohort cohort allocation microbenchmark...",
+    );
+    const allocateSlotCohortBench = await runAllocateSlotCohortBenchmark({
+      pg,
+      iterations: opts.quick ? 15 : 30,
+      warmupIterations: 4,
+    });
+    const dbMicrobenches = [allocateSlotCohortBench];
+
+    // Phase 3: 100-client concurrent SSE fanout + real authenticated mutations + reconnect/jitter + PG drop/resync + memory soak.
     let sseSoak = null;
     if (!opts.skipSseSoak) {
       console.info(
@@ -383,16 +495,23 @@ async function main() {
       }
 
       console.info(
-        `[bench] Running Phase 3: ${opts.sseClients}-client SSE fanout, reconnect/jitter, PG drop/resync & ${opts.soakSeconds}s RSS soak...`,
+        `[bench] Running Phase 3: ${opts.sseClients}-client SSE fanout, real auth mutations, reconnect/jitter, PG drop/resync & ${opts.soakSeconds}s RSS soak...`,
       );
       sseSoak = await runSseFanoutAndMemorySoak({
         server: mainServer,
         pg,
         sseCookies,
         adminCookie,
+        adminCookies: [adminCookie, managerCookie, chairCookie],
+        tutorCookie,
         soakSeconds: opts.soakSeconds,
+        lockDagAssertEnabled: true,
       });
     }
+
+    const mainServerLockDagViolations = detectLockDagViolations(
+      mainServer.getLogs(),
+    ).length;
 
     // Stop main server before SIGTERM and backup/restore checks so PG connections stay clean.
     await mainServer.stop();
@@ -414,26 +533,42 @@ async function main() {
       });
     }
 
-    // Phase 5: Full unmodified scripts/backup.sh + scripts/restore-rehearsal.sh timing.
+    // Phase 5: Full unmodified scripts/backup.sh + scripts/restore-rehearsal.sh + operator-site/reconcile DR.
     let backupRecovery = null;
     if (!opts.skipBackup) {
       console.info(
-        "[bench] Running Phase 5: Full scripts/backup.sh + scripts/restore-rehearsal.sh timing...",
+        "[bench] Running Phase 5: Full scripts/backup.sh + scripts/restore-rehearsal.sh + operator-site/reconcile DR roundtrip...",
       );
       backupRecovery = await runBackupAndRestoreRehearsal({
         repoRoot: REPO_ROOT,
         pg,
+        registerCleanup,
       });
     }
 
+    const sigtermLockDagViolations = sigtermDrain
+      ? detectLockDagViolations(sigtermDrain.shutdownLogs).length
+      : 0;
+    const microbenchLockDagViolations = dbMicrobenches.reduce(
+      (sum, m) => sum + m.lockDagViolations,
+      0,
+    );
+    const lockDagViolationsTotal =
+      mainServerLockDagViolations +
+      sigtermLockDagViolations +
+      microbenchLockDagViolations;
+
     const checks = evaluateBenchThresholds({
       workloads,
+      dbMicrobenches,
       sseSoak,
       chaos: {
         coldStartBurst,
         sigtermDrain,
         backupRecovery,
       },
+      lockDagViolationsTotal,
+      databasePoolMax: opts.databasePoolMax,
     });
     const status = checks.every((c) => c.passed) ? "PASS" : "FAIL";
 
@@ -460,6 +595,9 @@ async function main() {
         requestsPerWorkload: opts.requestsPerWorkload,
         databasePoolMax: opts.databasePoolMax,
         postgresMaxConnections: pg.maxConnections,
+        pgPort: pg.port,
+        serverPort: mainServerPort,
+        lockDagAssert: true,
         quick: opts.quick,
       },
       scaleSeed: {
@@ -471,14 +609,17 @@ async function main() {
         totalPairings: scaleSeed.totalPairings,
         totalSessions: scaleSeed.totalSessions,
         totalNotifications: scaleSeed.totalNotifications,
+        totalDirectMessages: scaleSeed.totalDirectMessages,
       },
       workloads,
+      dbMicrobenches,
       sseSoak,
       chaos: {
         coldStartBurst,
         sigtermDrain,
         backupRecovery,
       },
+      lockDagViolationsTotal,
       checks,
       status,
     };

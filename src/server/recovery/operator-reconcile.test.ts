@@ -1274,4 +1274,54 @@ describe("SessionTuteeExcuse authority in whole-site reconciliation (#1394)", ()
       "SECURITY_MANIFEST_TOO_LARGE",
     );
   });
+
+  it("excludes only pg_stat_statements extension-owned views when inspecting public schema columns", async () => {
+    const metadata = reviewedRecoverySchemaMetadata;
+    const schemaQueries: string[] = [];
+    const db: OperatorSql = {
+      async query(sql) {
+        if (sql.includes("information_schema.columns")) {
+          schemaQueries.push(sql);
+          return { rows: metadata.identityLegacyDeclineColumns };
+        }
+        if (sql.includes("pg_enum")) return { rows: metadata.enums };
+        if (sql.includes("pg_trigger"))
+          return {
+            rows: [
+              {
+                tgenabled: "O",
+                tgtype: 19,
+                proname: "advance_account_session_version",
+                definition: "synthetic-reviewed-trigger",
+                function: "synthetic-reviewed-function",
+              },
+            ],
+          };
+        if (sql.includes("WITH bounded AS MATERIALIZED")) {
+          return {
+            rows: [{ count: "0", fingerprint: EMPTY_CAPABILITY_FINGERPRINT }],
+          };
+        }
+        if (sql.includes("count(*)")) return { rows: [{ count: "0" }] };
+        return { rows: [] };
+      },
+      async close() {
+        throw new Error("Caller owns the synthetic SQL connection");
+      },
+    };
+    await readReconciliationSnapshot(db);
+    await inspectSiteSecurityReconciliation(db, db);
+    expect(schemaQueries).toHaveLength(3);
+    for (const sql of schemaQueries) {
+      expect(sql).toContain("pg_catalog.pg_depend");
+      expect(sql).toContain("d.classid='pg_catalog.pg_class'::regclass");
+      expect(sql).toContain("d.refclassid='pg_catalog.pg_extension'::regclass");
+      expect(sql).toContain("d.deptype='e'");
+      expect(sql).toContain("c.relkind='v'");
+      expect(sql).toContain(
+        "c.relname IN ('pg_stat_statements','pg_stat_statements_info')",
+      );
+      expect(sql).toContain("e.extname='pg_stat_statements'");
+    }
+  });
 });

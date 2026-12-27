@@ -73,11 +73,12 @@ function runDocker(args: string[], env?: NodeJS.ProcessEnv): string {
 export async function startIsolatedPostgres16(options: {
   repoRoot: string;
   runId: string;
+  port?: number;
   maxConnections?: number;
   registerCleanup?: (fn: () => Promise<void>) => () => void;
 }): Promise<IsolatedPgInstance> {
   const maxConnections = options.maxConnections ?? BENCH_PG_MAX_CONNECTIONS;
-  const port = await allocateFreeLoopbackPort();
+  const port = options.port ?? (await allocateFreeLoopbackPort());
   const password = `bench_${randomBytes(12).toString("hex")}`;
   const projectName = `shbs-bench-${options.runId.toLowerCase().replace(/[^a-z0-9]/g, "")}`;
   const workDir = path.join(
@@ -384,4 +385,125 @@ export async function startIsolatedPostgres16(options: {
       await cleanup();
     },
   };
+}
+
+export interface IsolatedMaintenancePgInstance {
+  containerName: string;
+  containerHost: string;
+  port: number;
+  user: string;
+  password: string;
+  maintenanceUrl: string;
+  cleanup: () => Promise<void>;
+}
+
+/**
+ * Boot a second isolated `postgres:16-alpine` container attached to the bench
+ * Docker network with a distinct superuser role (`shbs_recovery_ops`) and an
+ * unprivileged `NOLOGIN` role matching the source DB user (`postgres`),
+ * satisfying `operator-site` and `operator-reconcile`'s strict isolation rules.
+ */
+export async function startIsolatedMaintenancePostgres16(options: {
+  pg: IsolatedPgInstance;
+  registerCleanup?: (fn: () => Promise<void>) => () => void;
+}): Promise<IsolatedMaintenancePgInstance> {
+  const { pg } = options;
+  const port = await allocateFreeLoopbackPort();
+  const user = "shbs_recovery_ops";
+  const password = `maint_${randomBytes(12).toString("hex")}`;
+  const containerHost = "recovery-db";
+  const containerName = `shbs-bench-maint-${pg.runId.toLowerCase().replace(/[^a-z0-9]/g, "")}`;
+  const maintenanceUrl = `postgresql://${user}:${password}@127.0.0.1:${port}/postgres`;
+
+  let cleaned = false;
+  const cleanup = async () => {
+    if (cleaned) return;
+    cleaned = true;
+    try {
+      runDocker(["rm", "-f", containerName]);
+    } catch {
+      /* already removed */
+    }
+  };
+  const unregister = options.registerCleanup?.(cleanup);
+
+  try {
+    runDocker([
+      "run",
+      "-d",
+      "--name",
+      containerName,
+      "--network",
+      pg.networkName,
+      "--network-alias",
+      containerHost,
+      "-p",
+      `127.0.0.1:${port}:5432`,
+      "--shm-size=128m",
+      "-e",
+      `POSTGRES_USER=${user}`,
+      "-e",
+      `POSTGRES_PASSWORD=${password}`,
+      "-e",
+      "POSTGRES_DB=postgres",
+      "postgres:16-alpine",
+      "postgres",
+      "-c",
+      "max_connections=30",
+      "-c",
+      "shared_buffers=64MB",
+    ]);
+
+    const pool = new Pool({
+      connectionString: maintenanceUrl,
+      max: 2,
+      application_name: "shbs-bench-maint-init",
+      connectionTimeoutMillis: 10_000,
+    });
+
+    try {
+      let ready = false;
+      let lastErr: unknown;
+      for (let attempt = 1; attempt <= 20; attempt++) {
+        try {
+          await pool.query("SELECT 1");
+          // Create unprivileged NOLOGIN placeholder matching source.user so
+          // operator-site's assertStagingSourceRole passes cleanly.
+          const quotedSourceUser = `"${pg.user.replaceAll('"', '""')}"`;
+          await pool.query(
+            `DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${pg.user.replaceAll("'", "''")}') THEN CREATE ROLE ${quotedSourceUser} NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS; END IF; END $$;`,
+          );
+          ready = true;
+          break;
+        } catch (err) {
+          lastErr = err;
+          await new Promise((resolve) => setTimeout(resolve, 400));
+        }
+      }
+      if (!ready) {
+        throw new Error(
+          `Maintenance PG16 failed to become ready: ${lastErr instanceof Error ? lastErr.message : String(lastErr)}`,
+        );
+      }
+    } finally {
+      await pool.end().catch(() => undefined);
+    }
+
+    return {
+      containerName,
+      containerHost,
+      port,
+      user,
+      password,
+      maintenanceUrl,
+      async cleanup() {
+        unregister?.();
+        await cleanup();
+      },
+    };
+  } catch (err) {
+    unregister?.();
+    await cleanup();
+    throw err;
+  }
 }

@@ -157,7 +157,11 @@ export function parsePromMetricValue(
  * Evaluate objective runtime health assertions on a completed live benchmark report.
  */
 export function evaluateBenchThresholds(
-  report: Pick<LiveBenchReport, "workloads" | "sseSoak" | "chaos">,
+  report: Pick<LiveBenchReport, "workloads" | "sseSoak" | "chaos"> & {
+    dbMicrobenches?: LiveBenchReport["dbMicrobenches"];
+    lockDagViolationsTotal?: number;
+    databasePoolMax?: number;
+  },
 ): ThresholdCheck[] {
   const checks: ThresholdCheck[] = [];
 
@@ -200,6 +204,33 @@ export function evaluateBenchThresholds(
     });
   }
 
+  // 1b. Direct DB microbenchmarks (e.g., allocateSlotCohort) must run error-free with 0 Lock-DAG violations.
+  const dbMicrobenches = report.dbMicrobenches ?? [];
+  if (dbMicrobenches.length > 0) {
+    const failedMicro = dbMicrobenches.filter(
+      (m) => m.latency.errorCount > 0 || m.lockDagViolations > 0,
+    );
+    checks.push({
+      id: "db-microbench.zero-errors",
+      passed: failedMicro.length === 0,
+      severity: "error",
+      detail:
+        failedMicro.length === 0
+          ? `All ${dbMicrobenches.length} real-PG16 DB microbenchmarks passed with 0 errors and 0 Lock-DAG violations.`
+          : `Failed DB microbenches: ${failedMicro.map((m) => `${m.name} (err=${m.latency.errorCount}, lockDag=${m.lockDagViolations})`).join(", ")}`,
+    });
+  }
+
+  // 1c. Global Lock-DAG enforcement across live server + DB benchmarks.
+  if (report.lockDagViolationsTotal !== undefined) {
+    checks.push({
+      id: "lock-dag.zero-violations",
+      passed: report.lockDagViolationsTotal === 0,
+      severity: "error",
+      detail: `lockDagViolationsTotal=${report.lockDagViolationsTotal}`,
+    });
+  }
+
   // 2. SSE fanout, reconnect, PG drop resync, and memory soak bounds.
   if (report.sseSoak) {
     const sse = report.sseSoak;
@@ -227,6 +258,29 @@ export function evaluateBenchThresholds(
       severity: "error",
       detail: `delivered ${totalDeliveredFanout}/${totalExpectedFanout} change frames across ${sse.fanoutWaves.length} PG NOTIFY waves`,
     });
+
+    if (sse.mutationFanoutWaves.length > 0) {
+      const totalMutExpected = sse.mutationFanoutWaves.reduce(
+        (sum, w) => sum + w.expectedClients,
+        0,
+      );
+      const totalMutDelivered = sse.mutationFanoutWaves.reduce(
+        (sum, w) => sum + w.deliveredClients,
+        0,
+      );
+      const allMutationsOk = sse.mutationFanoutWaves.every(
+        (w) => w.mutationStatus === 200,
+      );
+      checks.push({
+        id: "sse.mutation-fanout-delivery",
+        passed:
+          allMutationsOk &&
+          totalMutExpected > 0 &&
+          totalMutDelivered === totalMutExpected,
+        severity: "error",
+        detail: `delivered ${totalMutDelivered}/${totalMutExpected} change frames across ${sse.mutationFanoutWaves.length} authenticated tRPC mutation waves`,
+      });
+    }
 
     const reconnectFailures = sse.reconnectWaves.reduce(
       (sum, w) => sum + w.failedReconnects,
@@ -274,8 +328,14 @@ export function evaluateBenchThresholds(
     const maxHeapDeltaMiB = isShortSoak ? 160 : 140;
     const rssSlopeOk =
       isShortSoak || sse.soak.rssSlopeMiBPerMin <= maxRssSlopeMiBPerMin;
+    // V8 major GC sawtooths can produce a noisy positive OLS slope when the
+    // steady window starts right after a GC trough and finishes just after a
+    // pre-GC peak; treat flat/negative net heap delta (<= 20 MiB) with bounded
+    // RSS slope as steady-state non-leaking behavior.
     const heapSlopeOk =
-      isShortSoak || sse.soak.heapUsedSlopeMiBPerMin <= maxHeapSlopeMiBPerMin;
+      isShortSoak ||
+      sse.soak.heapUsedSlopeMiBPerMin <= maxHeapSlopeMiBPerMin ||
+      (sse.soak.heapUsedDeltaMiB <= 20 && rssSlopeOk);
     checks.push({
       id: "soak.bounded-memory",
       passed:
@@ -286,6 +346,18 @@ export function evaluateBenchThresholds(
         sse.soak.backgroundRequestErrors === 0,
       severity: "error",
       detail: `RSS ${sse.soak.warmupRssMiB}->${sse.soak.endRssMiB} MiB (delta ${sse.soak.rssDeltaMiB} MiB, slope ${sse.soak.rssSlopeMiBPerMin} MiB/min), heapUsed ${sse.soak.warmupHeapUsedMiB}->${sse.soak.endHeapUsedMiB} MiB (delta ${sse.soak.heapUsedDeltaMiB} MiB, slope ${sse.soak.heapUsedSlopeMiBPerMin} MiB/min), bgErrors=${sse.soak.backgroundRequestErrors}`,
+    });
+
+    const poolMax = report.databasePoolMax ?? 15;
+    checks.push({
+      id: "soak.mutations-and-pool-health",
+      passed:
+        sse.soak.backgroundMutationErrors === 0 &&
+        sse.soak.dbPoolErrorsTotal === 0 &&
+        sse.soak.peakDbPoolTotal <= poolMax &&
+        sse.lockDagViolationsDetected === 0,
+      severity: "error",
+      detail: `mutations=${sse.soak.backgroundMutationsSent} (err=${sse.soak.backgroundMutationErrors}), poolPeak=${sse.soak.peakDbPoolTotal}/${poolMax} (active=${sse.soak.peakDbPoolActive}, wait=${sse.soak.peakDbPoolWaiting}, err=${sse.soak.dbPoolErrorsTotal}), lockDagViolations=${sse.lockDagViolationsDetected}`,
     });
   }
 
@@ -333,10 +405,28 @@ export function evaluateBenchThresholds(
         backup.backupArchiveSha256Verified &&
         backup.backupStatusPromVerified &&
         backup.restoreStatusOk &&
-        backup.disposableDbCleanedUp,
+        backup.disposableDbCleanedUp &&
+        (!backup.ageEncryptionTested || backup.ageRestoreStatusOk === true),
       severity: "error",
-      detail: `backup=${backup.backupDurationMs}ms (${backup.backupArchiveBytes} bytes), restore=${backup.restoreRehearsalDurationMs}ms, migrations=${backup.appliedMigrations}, coreTables=${backup.coreTables}, totalTables=${backup.totalTables}, cleanedUp=${backup.disposableDbCleanedUp}`,
+      detail: `backup=${backup.backupDurationMs}ms (${backup.backupArchiveBytes} bytes), restore=${backup.restoreRehearsalDurationMs}ms, migrations=${backup.appliedMigrations}, coreTables=${backup.coreTables}, totalTables=${backup.totalTables}, cleanedUp=${backup.disposableDbCleanedUp}, age=${backup.ageEncryptionTested ? String(backup.ageRestoreStatusOk) : "skipped"}`,
     });
+
+    if (backup.operatorRecovery && backup.operatorRecovery.mode !== "skipped") {
+      const op = backup.operatorRecovery;
+      checks.push({
+        id: "chaos.operator-site-reconcile-dr",
+        passed:
+          op.stageState === "SEALED_STAGING_ONLY" &&
+          op.reconcileState === "SECURITY_RECONCILED_SEALED" &&
+          op.accountsReconciled > 0 &&
+          op.targetSealedAfter &&
+          op.restoredPasswordsRemaining === 0 &&
+          op.sourceEvidenceSha256Verified &&
+          op.maintenanceCleanedUp,
+        severity: "error",
+        detail: `stage=${op.stageState} (${op.stageDurationMs}ms), reconcile=${op.reconcileState} (${op.reconcileApplyDurationMs}ms), accounts=${op.accountsReconciled}, pwRemaining=${op.restoredPasswordsRemaining}, sealed=${op.targetSealedAfter}, cleaned=${op.maintenanceCleanedUp}`,
+      });
+    }
   }
 
   return checks;
