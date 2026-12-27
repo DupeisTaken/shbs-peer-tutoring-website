@@ -815,33 +815,51 @@ async function probeSessionPlanningWork(now: Date) {
       nextWakeAt: Date | null;
     }[]
   >(Prisma.sql`
+    WITH open_pending_offers AS MATERIALIZED (
+      SELECT
+        o.id AS "offerId",
+        o."cutoffAt",
+        o."startsAt",
+        r."cohortId"
+      FROM "SessionPlanningRequest" r
+      JOIN "SessionPlanningOffer" o ON o.id = r."currentOfferId"
+      WHERE r.status = 'PENDING'
+    )
     SELECT
       NOT (
         ${sqlSchedulingMetadataClean()}
         AND NOT ${sqlPendingSweepExists(now)}
       ) AS "sweepNeeded",
-      EXISTS (
-        SELECT 1 FROM "SessionNotice"
-        WHERE status IN ('PENDING', 'SENDING')
-          AND "availableAt" <= ${now}
-          AND ("leaseUntil" IS NULL OR "leaseUntil" <= ${now})
+      (
+        (
+          SELECT 1 FROM "SessionNotice" sn
+          WHERE sn.status = 'PENDING'
+            AND sn."availableAt" <= ${now}
+            AND (sn."leaseUntil" IS NULL OR sn."leaseUntil" <= ${now})
+          ORDER BY sn."availableAt" ASC
+          LIMIT 1
+        ) IS NOT NULL
+        OR (
+          SELECT 1 FROM "SessionNotice" sn
+          WHERE sn.status = 'SENDING'
+            AND sn."availableAt" <= ${now}
+            AND (sn."leaseUntil" IS NULL OR sn."leaseUntil" <= ${now})
+          ORDER BY sn."availableAt" ASC
+          LIMIT 1
+        ) IS NOT NULL
       ) AS "noticesDue",
       LEAST(
         (
           SELECT MIN(LEAST(o."cutoffAt", o."startsAt", c."startsAt"))
-          FROM "SessionPlanningRequest" r
-          JOIN "SessionPlanningOffer" o ON o.id = r."currentOfferId"
-          LEFT JOIN "SessionPlanCohort" c ON c.id = r."cohortId"
-          WHERE r.status = 'PENDING'
-            AND LEAST(o."cutoffAt", o."startsAt", c."startsAt") > ${now}
+          FROM open_pending_offers o
+          LEFT JOIN "SessionPlanCohort" c ON c.id = o."cohortId"
+          WHERE LEAST(o."cutoffAt", o."startsAt", c."startsAt") > ${now}
         ),
         (
           SELECT MIN(s.deadline)
-          FROM "SessionPlanningRequest" r
-          JOIN "SessionPlanningOffer" o ON o.id = r."currentOfferId"
-          JOIN "SessionPlanningResponse" s ON s."offerId" = o.id
-          WHERE r.status = 'PENDING'
-            AND s.state = 'PENDING'
+          FROM open_pending_offers o
+          JOIN "SessionPlanningResponse" s ON s."offerId" = o."offerId"
+          WHERE s.state = 'PENDING'
             AND s."deliveredAt" IS NOT NULL
             AND s.deadline > ${now}
         ),

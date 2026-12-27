@@ -1,5 +1,10 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
+import type {
+  CardColor,
+  CardReviewStatus,
+  CardSource,
+} from "../../../../../generated/prisma";
 import {
   announcementAudienceSchema,
   selectAnnouncementRecipients,
@@ -28,6 +33,7 @@ import {
 } from "~/server/audit/record";
 import { lockUsernameNamespace } from "~/server/auth/username";
 import { expectedUpdatedAt, staleConflict } from "~/server/concurrency";
+import { isLivePrismaClient } from "~/server/db-scope";
 import { cardReviewInput, reviewCard } from "~/server/corrections/card";
 import { canReceiveAnnouncementNotice } from "~/server/email/notification-policy";
 import { notifyUsers } from "~/server/notifications/create";
@@ -526,6 +532,68 @@ export const adminContentAuditProcedures = {
   // --------------------------------------------------------------------------
   disciplinaryCards: viewerProcedure.query(async ({ ctx }) => {
     const isViewer = ctx.portalAccess.maskManagementData;
+    if (isLivePrismaClient(ctx.db)) {
+      // Single JOIN read replaces Prisma's 4-query relation hydrate (which
+      // issued a large `Session WHERE id IN (...)` storm at scale).
+      const rows = await ctx.db.$queryRaw<
+        Array<{
+          id: string;
+          color: CardColor;
+          source: CardSource;
+          reason: string | null;
+          reviewStatus: CardReviewStatus;
+          reviewNote: string | null;
+          createdAt: Date;
+          updatedAt: Date;
+          tuteeId: string;
+          tuteeEnglishName: string;
+          tutorJoinId: string | null;
+          issuedByTutorEnglishName: string | null;
+          sessionJoinId: string | null;
+          sessionDate: Date | null;
+        }>
+      >`
+        SELECT
+          dc.id,
+          dc.color,
+          dc.source,
+          CASE WHEN ${isViewer} THEN NULL ELSE dc.reason END AS reason,
+          dc."reviewStatus",
+          CASE WHEN ${isViewer} THEN NULL ELSE dc."reviewNote" END AS "reviewNote",
+          dc."createdAt",
+          dc."updatedAt",
+          t.id AS "tuteeId",
+          t."englishName" AS "tuteeEnglishName",
+          tut.id AS "tutorJoinId",
+          tut."englishName" AS "issuedByTutorEnglishName",
+          s.id AS "sessionJoinId",
+          s.date AS "sessionDate"
+        FROM "DisciplinaryCard" dc
+        JOIN "Tutee" t ON t.id = dc."tuteeId"
+        LEFT JOIN "Tutor" tut ON tut.id = dc."issuedByTutorId"
+        LEFT JOIN "Session" s ON s.id = dc."sessionId"
+        ORDER BY dc."reviewStatus" ASC, dc."createdAt" DESC
+      `;
+      return rows.map((row) => ({
+        id: row.id,
+        color: row.color,
+        source: row.source,
+        reason: isViewer ? null : row.reason,
+        reviewStatus: row.reviewStatus,
+        reviewNote: isViewer ? null : row.reviewNote,
+        createdAt: row.createdAt,
+        updatedAt: row.updatedAt,
+        tutee: { id: row.tuteeId, englishName: row.tuteeEnglishName },
+        issuedByTutor:
+          row.tutorJoinId !== null && row.issuedByTutorEnglishName !== null
+            ? { englishName: row.issuedByTutorEnglishName }
+            : null,
+        session:
+          row.sessionJoinId !== null && row.sessionDate !== null
+            ? { date: row.sessionDate }
+            : null,
+      }));
+    }
     const cards = await ctx.db.disciplinaryCard.findMany({
       orderBy: [{ reviewStatus: "asc" }, { createdAt: "desc" }],
       select: {
@@ -646,18 +714,68 @@ export const adminContentAuditProcedures = {
           ? ctx.db.$queryRaw<
               Array<{ userId: string | null; userName: string | null }>
             >`
-              SELECT DISTINCT ON (a."userId") a."userId", a."userName"
-              FROM "AuditLog" a
-              ORDER BY a."userId", a."createdAt" DESC
+              WITH RECURSIVE distinct_users AS (
+                (
+                  SELECT a."userId"
+                  FROM "AuditLog" a
+                  WHERE a."userId" IS NOT NULL
+                  ORDER BY a."userId" ASC
+                  LIMIT 1
+                )
+                UNION ALL
+                SELECT next_u."userId"
+                FROM distinct_users d
+                CROSS JOIN LATERAL (
+                  SELECT a."userId"
+                  FROM "AuditLog" a
+                  WHERE a."userId" > d."userId"
+                  ORDER BY a."userId" ASC
+                  LIMIT 1
+                ) next_u
+              )
+              SELECT latest."userId", latest."userName"
+              FROM distinct_users d
+              CROSS JOIN LATERAL (
+                SELECT a."userId", a."userName"
+                FROM "AuditLog" a
+                WHERE a."userId" = d."userId"
+                ORDER BY a."createdAt" DESC, a.id DESC
+                LIMIT 1
+              ) latest
             `
           : ctx.db.$queryRaw<
               Array<{ userId: string | null; userName: string | null }>
             >`
-              SELECT DISTINCT ON (a."userId") a."userId", a."userName"
-              FROM "AuditLog" a
-              WHERE (a.operation IS NULL OR (NOT (a.operation = ANY(${supervisionOperations}::text[])) AND NOT (a.operation LIKE 'messaging.%')))
-                AND NOT (a.entity = ANY(${supervisionEntities}::text[]))
-              ORDER BY a."userId", a."createdAt" DESC
+              WITH RECURSIVE distinct_users AS (
+                (
+                  SELECT a."userId"
+                  FROM "AuditLog" a
+                  WHERE a."userId" IS NOT NULL
+                  ORDER BY a."userId" ASC
+                  LIMIT 1
+                )
+                UNION ALL
+                SELECT next_u."userId"
+                FROM distinct_users d
+                CROSS JOIN LATERAL (
+                  SELECT a."userId"
+                  FROM "AuditLog" a
+                  WHERE a."userId" > d."userId"
+                  ORDER BY a."userId" ASC
+                  LIMIT 1
+                ) next_u
+              )
+              SELECT latest."userId", latest."userName"
+              FROM distinct_users d
+              CROSS JOIN LATERAL (
+                SELECT a."userId", a."userName"
+                FROM "AuditLog" a
+                WHERE a."userId" = d."userId"
+                  AND (a.operation IS NULL OR (NOT (a.operation = ANY(${supervisionOperations}::text[])) AND NOT (a.operation LIKE 'messaging.%')))
+                  AND NOT (a.entity = ANY(${supervisionEntities}::text[]))
+                ORDER BY a."createdAt" DESC, a.id DESC
+                LIMIT 1
+              ) latest
             `
         : ctx.db.auditLog.findMany({
             ...(allowSupervision ? {} : { where: baseScope }),
@@ -668,19 +786,60 @@ export const adminContentAuditProcedures = {
       useNativeSql
         ? allowSupervision
           ? ctx.db.$queryRaw<Array<{ operation: string | null }>>`
-              SELECT DISTINCT a.operation
-              FROM "AuditLog" a
-              WHERE a.operation IS NOT NULL
-              ORDER BY a.operation ASC
+              WITH RECURSIVE distinct_ops AS (
+                (
+                  SELECT a.operation
+                  FROM "AuditLog" a
+                  WHERE a.operation IS NOT NULL
+                  ORDER BY a.operation ASC
+                  LIMIT 1
+                )
+                UNION ALL
+                SELECT next_op.operation
+                FROM distinct_ops d
+                CROSS JOIN LATERAL (
+                  SELECT a.operation
+                  FROM "AuditLog" a
+                  WHERE a.operation > d.operation
+                  ORDER BY a.operation ASC
+                  LIMIT 1
+                ) next_op
+              )
+              SELECT d.operation
+              FROM distinct_ops d
+              ORDER BY d.operation ASC
             `
           : ctx.db.$queryRaw<Array<{ operation: string | null }>>`
-              SELECT DISTINCT a.operation
-              FROM "AuditLog" a
-              WHERE a.operation IS NOT NULL
-                AND NOT (a.operation = ANY(${supervisionOperations}::text[]))
-                AND NOT (a.operation LIKE 'messaging.%')
-                AND NOT (a.entity = ANY(${supervisionEntities}::text[]))
-              ORDER BY a.operation ASC
+              WITH RECURSIVE distinct_ops AS (
+                (
+                  SELECT a.operation
+                  FROM "AuditLog" a
+                  WHERE a.operation IS NOT NULL
+                  ORDER BY a.operation ASC
+                  LIMIT 1
+                )
+                UNION ALL
+                SELECT next_op.operation
+                FROM distinct_ops d
+                CROSS JOIN LATERAL (
+                  SELECT a.operation
+                  FROM "AuditLog" a
+                  WHERE a.operation > d.operation
+                  ORDER BY a.operation ASC
+                  LIMIT 1
+                ) next_op
+              )
+              SELECT d.operation
+              FROM distinct_ops d
+              WHERE NOT (d.operation = ANY(${supervisionOperations}::text[]))
+                AND NOT (d.operation LIKE 'messaging.%')
+                AND EXISTS (
+                  SELECT 1
+                  FROM "AuditLog" a
+                  WHERE a.operation = d.operation
+                    AND NOT (a.entity = ANY(${supervisionEntities}::text[]))
+                )
+              ORDER BY d.operation ASC
             `
         : ctx.db.auditLog.findMany({
             distinct: ["operation"],
@@ -694,16 +853,57 @@ export const adminContentAuditProcedures = {
       useNativeSql
         ? allowSupervision
           ? ctx.db.$queryRaw<Array<{ entity: string }>>`
-              SELECT DISTINCT a.entity
-              FROM "AuditLog" a
-              ORDER BY a.entity ASC
+              WITH RECURSIVE distinct_entities AS (
+                (
+                  SELECT a.entity
+                  FROM "AuditLog" a
+                  ORDER BY a.entity ASC
+                  LIMIT 1
+                )
+                UNION ALL
+                SELECT next_e.entity
+                FROM distinct_entities d
+                CROSS JOIN LATERAL (
+                  SELECT a.entity
+                  FROM "AuditLog" a
+                  WHERE a.entity > d.entity
+                  ORDER BY a.entity ASC
+                  LIMIT 1
+                ) next_e
+              )
+              SELECT d.entity
+              FROM distinct_entities d
+              ORDER BY d.entity ASC
             `
           : ctx.db.$queryRaw<Array<{ entity: string }>>`
-              SELECT DISTINCT a.entity
-              FROM "AuditLog" a
-              WHERE (a.operation IS NULL OR (NOT (a.operation = ANY(${supervisionOperations}::text[])) AND NOT (a.operation LIKE 'messaging.%')))
-                AND NOT (a.entity = ANY(${supervisionEntities}::text[]))
-              ORDER BY a.entity ASC
+              WITH RECURSIVE distinct_entities AS (
+                (
+                  SELECT a.entity
+                  FROM "AuditLog" a
+                  ORDER BY a.entity ASC
+                  LIMIT 1
+                )
+                UNION ALL
+                SELECT next_e.entity
+                FROM distinct_entities d
+                CROSS JOIN LATERAL (
+                  SELECT a.entity
+                  FROM "AuditLog" a
+                  WHERE a.entity > d.entity
+                  ORDER BY a.entity ASC
+                  LIMIT 1
+                ) next_e
+              )
+              SELECT d.entity
+              FROM distinct_entities d
+              WHERE NOT (d.entity = ANY(${supervisionEntities}::text[]))
+                AND EXISTS (
+                  SELECT 1
+                  FROM "AuditLog" a
+                  WHERE a.entity = d.entity
+                    AND (a.operation IS NULL OR (NOT (a.operation = ANY(${supervisionOperations}::text[])) AND NOT (a.operation LIKE 'messaging.%')))
+                )
+              ORDER BY d.entity ASC
             `
         : ctx.db.auditLog.findMany({
             ...(allowSupervision ? {} : { where: baseScope }),

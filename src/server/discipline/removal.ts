@@ -746,6 +746,19 @@ async function finalizeSingleDueOptOut(
  * iteration 2+ never re-enters account-profile/User locks after course-catalogue/tutee:*. */
 export async function finalizeDueOptOuts(db: DomainDb): Promise<number> {
   if ("$transaction" in db) {
+    // Fast non-tx probe on the indexed (kind, state, eligibleAt) key so the
+    // common 0-due case returns immediately without opening a transaction.
+    if (typeof db.tuteeRemovalRequest?.findFirst === "function") {
+      const anyDue = await db.tuteeRemovalRequest.findFirst({
+        where: {
+          kind: "VOLUNTARY",
+          state: "PENDING",
+          eligibleAt: { lte: new Date() },
+        },
+        select: { id: true },
+      });
+      if (!anyDue) return 0;
+    }
     const due = await inTransaction(db, (tx) =>
       tx.tuteeRemovalRequest.findMany({
         where: {

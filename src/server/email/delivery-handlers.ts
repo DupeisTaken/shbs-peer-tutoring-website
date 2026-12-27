@@ -8,7 +8,7 @@ import {
   notificationLockFor,
 } from "~/lib/notification-categories";
 import { db } from "~/server/db";
-import { deferUntilCommit } from "~/server/db-scope";
+import { deferUntilCommit, isLivePrismaClient } from "~/server/db-scope";
 import { monthlyHoursCategory } from "~/server/monthly-hours";
 import { admitMonthlyHoursDelivery } from "~/server/monthly-hours-delivery";
 import {
@@ -536,57 +536,106 @@ export async function deliverNotifications(limit = 10, deadline?: number) {
   // do not defeat adaptive idle backoff in polling fallback mode.
   if (typeof db.emailDelivery.findFirst === "function") {
     const now = new Date();
-    const hasActionable = await db.emailDelivery.findFirst({
-      where: {
-        OR: [
-          {
-            availableAt: { lte: now },
-            AND: [
-              {
-                OR: [
-                  { status: "PENDING" },
-                  {
-                    status: "SENDING",
-                    category: {
-                      in: [
-                        requestServiceCategory,
-                        monthlyHoursCategory,
-                        schoolHoursCategory,
-                      ],
+    // On a full Prisma client (`$transaction` + `$queryRaw` present), probe
+    // each active status separately via scalar LIMIT 1 subqueries so PostgreSQL
+    // uses the partial active index (`EmailDelivery_active_availableAt_idx`)
+    // instead of a Seq Scan over historical SENT/SKIPPED rows. Unit-test mock
+    // doubles that stub only `findFirst` (without `$transaction`) keep the
+    // Prisma `findFirst` fallback intact.
+    if (isLivePrismaClient(db)) {
+      const [probe] = await db.$queryRaw<Array<{ actionable: boolean }>>`
+        SELECT (
+          (
+            SELECT 1 FROM "EmailDelivery" d
+            WHERE d.status = 'PENDING'
+              AND d."availableAt" <= ${now}
+              AND (d."leaseUntil" IS NULL OR d."leaseUntil" <= ${now})
+            ORDER BY d."availableAt" ASC
+            LIMIT 1
+          ) IS NOT NULL
+          OR (
+            SELECT 1 FROM "EmailDelivery" d
+            WHERE d.status = 'SENDING'
+              AND d.category IN ('request_service', 'monthly_hours', 'school_hours')
+              AND d."availableAt" <= ${now}
+              AND (d."leaseUntil" IS NULL OR d."leaseUntil" <= ${now})
+            ORDER BY d."availableAt" ASC
+            LIMIT 1
+          ) IS NOT NULL
+          OR (
+            SELECT 1 FROM "EmailDelivery" d
+            WHERE d.status = 'PENDING'
+              AND d."attemptStartedAt" IS NOT NULL
+              AND d.category NOT IN ('security', 'request_service', 'monthly_hours', 'school_hours')
+            LIMIT 1
+          ) IS NOT NULL
+          OR (
+            SELECT 1 FROM "EmailDelivery" d
+            WHERE d.status = 'SENDING'
+              AND d."attemptStartedAt" IS NOT NULL
+              AND d.category NOT IN ('security', 'request_service', 'monthly_hours', 'school_hours')
+              AND (d."leaseUntil" IS NULL OR d."leaseUntil" <= ${now})
+            LIMIT 1
+          ) IS NOT NULL
+        ) AS actionable
+      `;
+      if (!probe?.actionable) {
+        notificationWorkerState.notificationLastDrainIdle = true;
+        return 0;
+      }
+    } else {
+      const hasActionable = await db.emailDelivery.findFirst({
+        where: {
+          OR: [
+            {
+              availableAt: { lte: now },
+              AND: [
+                {
+                  OR: [
+                    { status: "PENDING" },
+                    {
+                      status: "SENDING",
+                      category: {
+                        in: [
+                          requestServiceCategory,
+                          monthlyHoursCategory,
+                          schoolHoursCategory,
+                        ],
+                      },
                     },
-                  },
-                ],
-              },
-              {
-                OR: [{ leaseUntil: null }, { leaseUntil: { lte: now } }],
-              },
-            ],
-          },
-          {
-            category: {
-              notIn: [
-                "security",
-                requestServiceCategory,
-                monthlyHoursCategory,
-                schoolHoursCategory,
+                  ],
+                },
+                {
+                  OR: [{ leaseUntil: null }, { leaseUntil: { lte: now } }],
+                },
               ],
             },
-            attemptStartedAt: { not: null },
-            OR: [
-              { status: "PENDING" },
-              {
-                status: "SENDING",
-                OR: [{ leaseUntil: null }, { leaseUntil: { lte: now } }],
+            {
+              category: {
+                notIn: [
+                  "security",
+                  requestServiceCategory,
+                  monthlyHoursCategory,
+                  schoolHoursCategory,
+                ],
               },
-            ],
-          },
-        ],
-      },
-      select: { id: true },
-    });
-    if (!hasActionable) {
-      notificationWorkerState.notificationLastDrainIdle = true;
-      return 0;
+              attemptStartedAt: { not: null },
+              OR: [
+                { status: "PENDING" },
+                {
+                  status: "SENDING",
+                  OR: [{ leaseUntil: null }, { leaseUntil: { lte: now } }],
+                },
+              ],
+            },
+          ],
+        },
+        select: { id: true },
+      });
+      if (!hasActionable) {
+        notificationWorkerState.notificationLastDrainIdle = true;
+        return 0;
+      }
     }
   }
   notificationWorkerState.notificationLastDrainIdle = false;

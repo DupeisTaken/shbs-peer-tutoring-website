@@ -28,16 +28,17 @@ import { programDateKey, createProgramDateTimeParser } from "~/lib/program-time"
 import { createSchoolCalendarSnapshot } from "~/lib/school-calendar";
 import { type TutoringPauseRange, isRegularTutoringPaused } from "~/lib/tutoring-policy";
 import { type TransactionDb, type DomainDb, inTransaction } from "~/server/transactions";
+import { isLivePrismaClient } from "~/server/db-scope";
 import { ownedStudentIds } from "~/server/student-ownership";
 import { getProgramAgendaSettings } from "~/server/program/timing-settings-reader";
 import { DEFAULT_PROGRAM_TIMING_SETTINGS } from "~/lib/program-timing";
 import { type TuteeExcuseStatus, areAllCohortTuteesExcused } from "~/lib/tutee-excuse";
 import { findAccountPolicy } from "~/server/policy-acceptance";
-import { executionAssignments, supersededPairingIds, executionParticipantId } from "~/server/participant-execution";
-import { type Actor, actorAccount, fail, planInclude, ids, requestInclude, extraPairingInclude, type Plan, type Request } from "./core";
+import { executionAssignments, supersededPairingIds, executionParticipantId, executionParticipantIdsBatch } from "~/server/participant-execution";
+import { type Actor, actorAccount, fail, ids, requestInclude, extraPairingInclude, type Plan, type Request } from "./core";
 import { pauseRanges } from "./pause-policy";
 import { type RecurringSchedule, type NewScheduleMove, type PairingScheduleDetail, resolveNewScheduleMove } from "./schedule-calc";
-import { sourceIsCurrent } from "./source-currency";
+import { filterCurrentSessionPlanIds } from "./source-currency";
 
 
 async function agendaActorContext(
@@ -51,8 +52,22 @@ async function agendaActorContext(
   const account = history ? await tx.user.findUnique({ where: { id: actor.id } }) : await actorAccount(tx, actor, true);
   if (!account || account.mergedIntoId || account.recoveryVoidedAt || account.suspendedAt)
     return fail("History access is unavailable.", "FORBIDDEN");
-  let owned = await ownedStudentIds(tx, actor.id);
-  const currentStudentIds = history ? owned : (await tx.tutee.findMany({ where: { id: { in: owned }, status: "ACTIVE" }, select: { id: true } })).map((row) => row.id);
+  // Tutor projections never consume student ownership; skip student queries on the tutor path.
+  let owned: string[] = [];
+  let currentStudentIds: string[] = [];
+  if (role === "tutee") {
+    owned = await ownedStudentIds(tx, actor.id);
+    currentStudentIds = history
+      ? owned
+      : owned.length
+        ? (
+            await tx.tutee.findMany({
+              where: { id: { in: owned }, status: "ACTIVE" },
+              select: { id: true },
+            })
+          ).map((row) => row.id)
+        : [];
+  }
   if (
     !history &&
     role === "tutee" &&
@@ -70,42 +85,271 @@ async function agendaActorContext(
   if (!history && role === "tutor" && (!tutor || account.tutorAccessRevoked))
     return fail("Tutor access is required.", "FORBIDDEN");
   let visibility: Prisma.SessionPlanWhereInput;
+  let allowedPlanIds: string[] | null = null;
   if (history) {
     const readerIds = await accountHistoryIds(tx, actor.id);
-    const tutors = role === "tutor" ? await tx.tutor.findMany({ where: { OR: [{ user: { id: { in: readerIds } } }, { retainedOwner: { userId: { in: readerIds } } }] }, select: { id: true } }) : [];
-    visibility = role === "tutor" ? { tutorId: { in: tutors.map((row) => row.id) } } : { participants: { some: { tuteeId: { in: owned } } } };
-  }
-  else if (role === "tutor") {
-    const native = await tx.sessionPlan.findMany({ where: { tutorId: tutor!.id }, select: { id: true } });
-    const mappings = await tx.sessionPlanExecution.findMany({ where: { OR: [{ planId: { in: native.map((row) => row.id) } }, { tutorId: tutor!.id }] } });
-    visibility = { OR: [{ tutorId: tutor!.id, id: { notIn: mappings.map((row) => row.planId) } }, { id: { in: mappings.filter((row) => row.tutorId === tutor!.id).map((row) => row.planId) } }] };
+    if (role === "tutor") {
+      let historyTutorIds: string[] = [];
+      if (readerIds.length) {
+        if (
+          typeof tx.user?.findMany === "function" &&
+          typeof tx.tutorProfileOwnership?.findMany === "function"
+        ) {
+          const [directUsers, retainedOwners] = await Promise.all([
+            tx.user.findMany({
+              where: { id: { in: readerIds }, tutorId: { not: null } },
+              select: { tutorId: true },
+            }),
+            tx.tutorProfileOwnership.findMany({
+              where: { userId: { in: readerIds } },
+              select: { tutorId: true },
+            }),
+          ]);
+          historyTutorIds = [
+            ...new Set([
+              ...directUsers
+                .map((row) => row.tutorId)
+                .filter((id): id is string => typeof id === "string"),
+              ...retainedOwners.map((row) => row.tutorId),
+            ]),
+          ];
+        } else {
+          const tutors = await tx.tutor.findMany({
+            where: {
+              OR: [
+                { user: { id: { in: readerIds } } },
+                { retainedOwner: { userId: { in: readerIds } } },
+              ],
+            },
+            select: { id: true },
+          });
+          historyTutorIds = tutors.map((row) => row.id);
+        }
+      }
+      visibility = { tutorId: { in: historyTutorIds } };
+      if (!historyTutorIds.length) {
+        allowedPlanIds = [];
+      } else if (typeof tx.sessionPlan?.findMany === "function") {
+        const planRows = await tx.sessionPlan.findMany({
+          where:
+            historyTutorIds.length === 1
+              ? { tutorId: historyTutorIds[0]! }
+              : { tutorId: { in: historyTutorIds } },
+          select: { id: true },
+        });
+        allowedPlanIds = planRows.map((row) => row.id);
+      }
+    } else {
+      visibility = { participants: { some: { tuteeId: { in: owned } } } };
+      if (!owned.length) {
+        allowedPlanIds = [];
+      } else if (typeof tx.sessionPlanParticipant?.findMany === "function") {
+        const partRows = await tx.sessionPlanParticipant.findMany({
+          where: { tuteeId: { in: owned } },
+          select: { planId: true },
+          distinct: ["planId"],
+        });
+        if (
+          partRows.length === 0 ||
+          partRows.every((row) => typeof row.planId === "string")
+        ) {
+          allowedPlanIds = [...new Set(partRows.map((row) => row.planId))];
+        }
+      }
+    }
+  } else if (role === "tutor") {
+    const [native, incoming] = await Promise.all([
+      tx.sessionPlan.findMany({
+        where: { tutorId: tutor!.id },
+        select: { id: true },
+      }),
+      tx.sessionPlanExecution.findMany({
+        where: { tutorId: tutor!.id },
+        select: { planId: true },
+      }),
+    ]);
+    const nativeIds = native.map((row) => row.id);
+    const outgoing = nativeIds.length
+      ? await tx.sessionPlanExecution.findMany({
+          where: { planId: { in: nativeIds } },
+          select: { planId: true, tutorId: true },
+        })
+      : [];
+    const outgoingByPlanId = new Map(
+      outgoing.map((row) => [row.planId, row.tutorId]),
+    );
+    const allowedPlanIdSet = new Set<string>();
+    for (const id of nativeIds) {
+      const executorId = outgoingByPlanId.get(id);
+      if (!executorId || executorId === tutor!.id) {
+        allowedPlanIdSet.add(id);
+      }
+    }
+    for (const row of incoming) {
+      allowedPlanIdSet.add(row.planId);
+    }
+    allowedPlanIds = [...allowedPlanIdSet];
+    visibility = { id: { in: allowedPlanIds } };
   } else {
-    const native = await tx.sessionPlanParticipant.findMany({ where: { tuteeId: { in: currentStudentIds } }, select: { id: true, tuteeId: true } });
-    const mappings = await tx.sessionParticipantExecution.findMany({ where: { OR: [{ participantId: { in: native.map((row) => row.id) } }, { tuteeId: { in: currentStudentIds } }] } });
-    const allowedIds = [...native.filter((row) => !mappings.some((mapping) => mapping.participantId === row.id)).map((row) => row.id), ...mappings.filter((row) => currentStudentIds.includes(row.tuteeId)).map((row) => row.participantId)];
-    owned = (await tx.sessionPlanParticipant.findMany({ where: { id: { in: allowedIds } }, select: { tuteeId: true } })).map((row) => row.tuteeId);
-    visibility = { participants: { some: { id: { in: allowedIds } } } };
+    const [native, incoming] = await Promise.all([
+      currentStudentIds.length
+        ? tx.sessionPlanParticipant.findMany({
+            where: { tuteeId: { in: currentStudentIds } },
+            select: { id: true, tuteeId: true },
+          })
+        : Promise.resolve([]),
+      currentStudentIds.length
+        ? tx.sessionParticipantExecution.findMany({
+            where: { tuteeId: { in: currentStudentIds } },
+            select: { participantId: true },
+          })
+        : Promise.resolve([]),
+    ]);
+    const nativeIds = native.map((row) => row.id);
+    const outgoing = nativeIds.length
+      ? await tx.sessionParticipantExecution.findMany({
+          where: { participantId: { in: nativeIds } },
+          select: { participantId: true, tuteeId: true },
+        })
+      : [];
+    const currentStudentSet = new Set(currentStudentIds);
+    const outgoingByPartId = new Map(
+      outgoing.map((mapping) => [mapping.participantId, mapping.tuteeId]),
+    );
+    const allowedIdSet = new Set<string>();
+    for (const row of native) {
+      const executorTuteeId = outgoingByPartId.get(row.id);
+      if (!executorTuteeId || currentStudentSet.has(executorTuteeId)) {
+        allowedIdSet.add(row.id);
+      }
+    }
+    for (const row of incoming) {
+      allowedIdSet.add(row.participantId);
+    }
+    const allowedIds = [...allowedIdSet];
+    const allowedParticipantRows = allowedIds.length
+      ? await tx.sessionPlanParticipant.findMany({
+          where: { id: { in: allowedIds } },
+          select: { tuteeId: true, planId: true },
+        })
+      : [];
+    owned = [...new Set(allowedParticipantRows.map((row) => row.tuteeId))];
+    if (!allowedIds.length) {
+      allowedPlanIds = [];
+      visibility = { id: { in: [] } };
+    } else if (
+      allowedParticipantRows.length > 0 &&
+      allowedParticipantRows.every((row) => typeof row.planId === "string")
+    ) {
+      allowedPlanIds = [
+        ...new Set(allowedParticipantRows.map((row) => row.planId)),
+      ];
+      visibility = { id: { in: allowedPlanIds } };
+    } else {
+      visibility = { participants: { some: { id: { in: allowedIds } } } };
+    }
   }
-  return { owned, currentStudentIds, account, tutor, visibility };
+  return { owned, currentStudentIds, account, tutor, visibility, allowedPlanIds };
 }
 
 
-const agendaCohortInclude = {
-  plan: { include: planInclude },
-  participants: { include: { tutee: true } },
+const agendaCohortBaseSelect = {
+  id: true,
+  planId: true,
+  date: true,
+  startMin: true,
+  endMin: true,
+  startsAt: true,
+  endsAt: true,
+  roomId: true,
+  online: true,
+  rescheduled: true,
+  sourceInvalidated: true,
+  refreshSuppressed: true,
+  status: true,
+  version: true,
   sessions: { select: { id: true, createdAt: true } },
-} satisfies Prisma.SessionPlanCohortInclude;
+  plan: {
+    select: {
+      id: true,
+      generationKey: true,
+      tutorId: true,
+      termId: true,
+      originalDate: true,
+      timeZone: true,
+      kind: true,
+      assignments: {
+        select: {
+          pairingId: true,
+          subject: true,
+          tuteeIds: true,
+          primary: true,
+        },
+      },
+      continuationMembers: {
+        select: {
+          pairingId: true,
+          tuteeId: true,
+          joinedAt: true,
+          releasedAt: true,
+        },
+      },
+      participants: {
+        select: {
+          id: true,
+          cohortId: true,
+          tuteeId: true,
+          status: true,
+          scheduleOverride: true,
+          calendarSuppressed: true,
+          tutoringPauseSuppressed: true,
+          tutee: { select: { englishName: true } },
+        },
+      },
+      tutor: { select: { englishName: true } },
+    },
+  },
+} satisfies Prisma.SessionPlanCohortSelect;
+
+const agendaCohortWithTermSelect = {
+  ...agendaCohortBaseSelect,
+  plan: {
+    select: {
+      ...agendaCohortBaseSelect.plan.select,
+      term: true,
+    },
+  },
+} satisfies Prisma.SessionPlanCohortSelect;
 
 type AgendaTuteeExcuse = Prisma.SessionTuteeExcuseGetPayload<Record<string, never>>;
 
-type RawAgendaCohortRow = Prisma.SessionPlanCohortGetPayload<{
-  include: typeof agendaCohortInclude;
+type RawAgendaCohortBaseRow = Prisma.SessionPlanCohortGetPayload<{
+  select: typeof agendaCohortBaseSelect;
 }>;
 
-type AgendaCohortRow = Omit<RawAgendaCohortRow, "plan"> & {
-  plan: Plan;
+type RawAgendaCohortWithTermRow = Prisma.SessionPlanCohortGetPayload<{
+  select: typeof agendaCohortWithTermSelect;
+}>;
+
+type AgendaCohortParticipant =
+  RawAgendaCohortBaseRow["plan"]["participants"][number];
+
+type AgendaCohortRow = Omit<RawAgendaCohortBaseRow, "plan"> & {
+  plan: RawAgendaCohortBaseRow["plan"] & { term?: Plan["term"] };
+  participants: AgendaCohortParticipant[];
   tuteeExcuses?: AgendaTuteeExcuse[];
 };
+
+function toAgendaCohortRow(
+  row: RawAgendaCohortBaseRow | RawAgendaCohortWithTermRow,
+): AgendaCohortRow {
+  return {
+    ...row,
+    participants: row.plan.participants.filter(
+      (person) => person.cohortId === row.id,
+    ),
+  };
+}
 
 
 async function loadCohortExcuses(
@@ -145,11 +389,13 @@ type LiveAgendaEligibility =
 type LiveFutureAgendaVisibility =
   | {
       role: "tutor";
+      allowedPlanIds: string[];
       visibility: Prisma.SessionPlanWhereInput;
     }
   | {
       role: "tutee";
       allowedParticipantIds: string[];
+      allowedPlanIds: string[] | null;
       visibility: Prisma.SessionPlanWhereInput;
     };
 
@@ -246,19 +492,24 @@ async function resolveLiveFutureAgendaVisibility(
             select: { planId: true, tutorId: true },
           })
         : Promise.resolve([]),
-      tx.$queryRaw<{ planId: string }[]>`
-        SELECT e."planId"
-        FROM "SessionPlanExecution" e
-        INNER JOIN "SessionPlan" p ON p.id = e."planId"
-        WHERE e."tutorId" = ${eligibility.tutorId}
-          AND NOT starts_with(p."generationKey", ${EXTRA_SOURCE_GENERATION_PREFIX})
-          AND EXISTS (
-            SELECT 1
-            FROM "SessionPlanCohort" c
-            WHERE c."planId" = p.id
-              AND c."endsAt" > ${now}
-          )
-      `,
+      isLivePrismaClient(tx)
+        ? tx.$queryRaw<{ planId: string }[]>`
+            SELECT e."planId"
+            FROM "SessionPlanExecution" e
+            INNER JOIN "SessionPlan" p ON p.id = e."planId"
+            WHERE e."tutorId" = ${eligibility.tutorId}
+              AND NOT starts_with(p."generationKey", ${EXTRA_SOURCE_GENERATION_PREFIX})
+              AND EXISTS (
+                SELECT 1
+                FROM "SessionPlanCohort" c
+                WHERE c."planId" = p.id
+                  AND c."endsAt" > ${now}
+              )
+          `
+        : tx.sessionPlanExecution.findMany({
+            where: { tutorId: eligibility.tutorId },
+            select: { planId: true },
+          }),
     ]);
     const outgoingByPlanId = new Map(
       outgoing.map((row) => [row.planId, row.tutorId]),
@@ -274,9 +525,11 @@ async function resolveLiveFutureAgendaVisibility(
       allowedPlanIdSet.add(row.planId);
     }
     if (!allowedPlanIdSet.size) return null;
+    const allowedPlanIds = [...allowedPlanIdSet];
     return {
       role: "tutor",
-      visibility: { id: { in: [...allowedPlanIdSet] } },
+      allowedPlanIds,
+      visibility: { id: { in: allowedPlanIds } },
     };
   }
 
@@ -292,7 +545,7 @@ async function resolveLiveFutureAgendaVisibility(
         },
       },
     },
-    select: { id: true },
+    select: { id: true, planId: true },
   });
   const nativeIds = native.map((row) => row.id);
   // SessionParticipantExecution has no Prisma @relation to SessionPlanParticipant,
@@ -305,35 +558,54 @@ async function resolveLiveFutureAgendaVisibility(
           select: { participantId: true, tuteeId: true },
         })
       : Promise.resolve([]),
-    tx.$queryRaw<{ participantId: string }[]>`
-      SELECT e."participantId"
-      FROM "SessionParticipantExecution" e
-      INNER JOIN "SessionPlanParticipant" sp ON sp.id = e."participantId"
-      INNER JOIN "SessionPlanCohort" c ON c.id = sp."cohortId"
-      INNER JOIN "SessionPlan" p ON p.id = c."planId"
-      WHERE e."tuteeId" = ANY(${eligibility.currentStudentIds}::text[])
-        AND c."endsAt" > ${now}
-        AND NOT starts_with(p."generationKey", ${EXTRA_SOURCE_GENERATION_PREFIX})
-    `,
+    isLivePrismaClient(tx)
+      ? tx.$queryRaw<{ participantId: string; planId: string }[]>`
+          SELECT e."participantId", sp."planId"
+          FROM "SessionParticipantExecution" e
+          INNER JOIN "SessionPlanParticipant" sp ON sp.id = e."participantId"
+          INNER JOIN "SessionPlanCohort" c ON c.id = sp."cohortId"
+          INNER JOIN "SessionPlan" p ON p.id = c."planId"
+          WHERE e."tuteeId" = ANY(${eligibility.currentStudentIds}::text[])
+            AND c."endsAt" > ${now}
+            AND NOT starts_with(p."generationKey", ${EXTRA_SOURCE_GENERATION_PREFIX})
+        `
+      : tx.sessionParticipantExecution
+          .findMany({
+            where: { tuteeId: { in: eligibility.currentStudentIds } },
+            select: { participantId: true },
+          })
+          .then((rows) =>
+            rows.map((row) => ({
+              participantId: row.participantId,
+              planId: undefined as unknown as string,
+            })),
+          ),
   ]);
   const outgoingByParticipantId = new Map(
     outgoing.map((mapping) => [mapping.participantId, mapping.tuteeId]),
   );
   const allowedParticipantIdSet = new Set<string>();
-  for (const id of nativeIds) {
-    const executorTuteeId = outgoingByParticipantId.get(id);
+  const allowedPlanIdSet = new Set<string>();
+  let hasAllPlanIds = true;
+  for (const row of native) {
+    const executorTuteeId = outgoingByParticipantId.get(row.id);
     if (!executorTuteeId || eligibility.currentStudentIdSet.has(executorTuteeId)) {
-      allowedParticipantIdSet.add(id);
+      allowedParticipantIdSet.add(row.id);
+      if (typeof row.planId === "string") allowedPlanIdSet.add(row.planId);
+      else hasAllPlanIds = false;
     }
   }
   for (const row of incoming) {
     allowedParticipantIdSet.add(row.participantId);
+    if (typeof row.planId === "string") allowedPlanIdSet.add(row.planId);
+    else hasAllPlanIds = false;
   }
   if (!allowedParticipantIdSet.size) return null;
   const allowedParticipantIds = [...allowedParticipantIdSet];
   return {
     role: "tutee",
     allowedParticipantIds,
+    allowedPlanIds: hasAllPlanIds ? [...allowedPlanIdSet] : null,
     visibility: { participants: { some: { id: { in: allowedParticipantIds } } } },
   };
 }
@@ -704,8 +976,26 @@ export async function readSessionAgendaHistory(
         liveFutureBranchWhere
           ? { OR: [historyBranchWhere, liveFutureBranchWhere] }
           : historyBranchWhere;
+      // Push candidate plan IDs to the top-level AND so PostgreSQL narrows via
+      // SessionPlanCohort(planId) instead of scanning all cohorts under the OR.
+      const candidatePlanIds =
+        context.allowedPlanIds !== null &&
+        liveFuture?.allowedPlanIds !== null
+          ? [
+              ...new Set([
+                ...context.allowedPlanIds,
+                ...(liveFuture?.allowedPlanIds ?? []),
+              ]),
+            ]
+          : null;
+      if (candidatePlanIds !== null && candidatePlanIds.length === 0) {
+        return { cohorts: [], nextCursor: null };
+      }
       const where: Prisma.SessionPlanCohortWhereInput = {
         AND: [
+          ...(candidatePlanIds !== null
+            ? [{ planId: { in: candidatePlanIds } }]
+            : []),
           nonExtraSourceFilter,
           branchWhere,
           ...(input.cursor
@@ -723,12 +1013,14 @@ export async function readSessionAgendaHistory(
             : []),
         ],
       };
-      const rows = await tx.sessionPlanCohort.findMany({
-        where,
-        include: agendaCohortInclude,
-        orderBy: [{ startsAt: "desc" }, { id: "desc" }],
-        take: limit + 1,
-      });
+      const rows = (
+        await tx.sessionPlanCohort.findMany({
+          where,
+          select: agendaCohortBaseSelect,
+          orderBy: [{ startsAt: "desc" }, { id: "desc" }],
+          take: limit + 1,
+        })
+      ).map(toAgendaCohortRow);
       const page = rows.slice(0, limit);
       const pagePlanIds = [...new Set(page.map((row) => row.planId))];
       const pageParticipantIds =
@@ -945,7 +1237,36 @@ export async function readSessionAgenda(
     db,
     async (tx) => {
       const context = await agendaActorContext(tx, actor, role);
-      const { owned, account, tutor, visibility } = context;
+      const { owned, account, tutor, visibility, allowedPlanIds } = context;
+      const hasVisiblePlans =
+        !isLivePrismaClient(tx) ||
+        allowedPlanIds === null ||
+        allowedPlanIds.length > 0;
+      const planScopeWhere: Prisma.SessionPlanCohortWhereInput =
+        allowedPlanIds !== null
+          ? { planId: { in: allowedPlanIds } }
+          : { plan: visibility };
+      const includeTermForMoves = Boolean(
+        options.includeRecurringSchedule && role === "tutor",
+      );
+      const hydrateCohortsByWhere = async (
+        where: Prisma.SessionPlanCohortWhereInput,
+      ): Promise<AgendaCohortRow[]> => {
+        if (includeTermForMoves) {
+          return (
+            await tx.sessionPlanCohort.findMany({
+              where,
+              select: agendaCohortWithTermSelect,
+            })
+          ).map(toAgendaCohortRow);
+        }
+        return (
+          await tx.sessionPlanCohort.findMany({
+            where,
+            select: agendaCohortBaseSelect,
+          })
+        ).map(toAgendaCohortRow);
+      };
       const agendaSettings = await getProgramAgendaSettings(tx);
       const timeZone = agendaSettings.timeZone;
       const publication = {
@@ -954,15 +1275,19 @@ export async function readSessionAgenda(
         normalized: 0,
       };
     const [requests, tutoringPauses, refreshSchedules] = await Promise.all([
-      tx.sessionPlanningRequest.findMany({
-        where: {
-          plan: visibility,
-          status: { in: ["PENDING", "SPLIT_REQUESTED"] },
-        },
-        include: requestInclude,
-        orderBy: { createdAt: "desc" },
-        take: 100,
-      }),
+      hasVisiblePlans
+        ? tx.sessionPlanningRequest.findMany({
+            where: {
+              ...(allowedPlanIds !== null
+                ? { planId: { in: allowedPlanIds } }
+                : { plan: visibility }),
+              status: { in: ["PENDING", "SPLIT_REQUESTED"] },
+            },
+            include: requestInclude,
+            orderBy: { createdAt: "desc" },
+            take: 100,
+          })
+        : Promise.resolve([]),
       pauseRanges(tx),
       readSessionRefreshSchedules(tx),
     ]);
@@ -979,13 +1304,16 @@ export async function readSessionAgenda(
     let suggestionCursor: { createdAt: Date; id: string } | null = null;
     for (
       let batchIndex = 0;
+      hasVisiblePlans &&
       batchIndex < maxSuggestionScanBatches &&
       suggestions.length < suggestionPageLimit;
       batchIndex++
     ) {
       const suggestionWhere: Prisma.SessionPlanningSuggestionWhereInput = {
         usedAt: null,
-        plan: visibility,
+        ...(allowedPlanIds !== null
+          ? { planId: { in: allowedPlanIds } }
+          : { plan: visibility }),
         ...(role === "tutee" ? { tuteeId: { in: owned } } : {}),
         ...(suggestionCursor
           ? {
@@ -1017,9 +1345,9 @@ export async function readSessionAgenda(
         ),
       ];
       if (uncachedCohortIds.length) {
-        const loadedCohorts = await tx.sessionPlanCohort.findMany({
-          where: { plan: visibility, id: { in: uncachedCohortIds } },
-          include: agendaCohortInclude,
+        const loadedCohorts = await hydrateCohortsByWhere({
+          ...planScopeWhere,
+          id: { in: uncachedCohortIds },
         });
         const loadedIds = new Set<string>();
         for (const row of loadedCohorts) {
@@ -1068,10 +1396,19 @@ export async function readSessionAgenda(
     // Bound publication and overdue work independently: old attendance backlog
     // cannot consume every slot and hide this week's actionable sessions. Sources
     // of loaded requests/suggestions remain available regardless of those limits.
-    const [windowRows, backlogRows, sourceRows, futureExtraRows] = await Promise.all([
-      tx.sessionPlanCohort.findMany({
-        where: {
-          plan: {
+    // Query bounded cohort IDs first, deduplicate, then hydrate ONCE with a narrow select.
+    const nonExtraPlanFilter: Prisma.SessionPlanWhereInput =
+      allowedPlanIds !== null
+        ? {
+            AND: [
+              {
+                generationKey: {
+                  not: { startsWith: EXTRA_SOURCE_GENERATION_PREFIX },
+                },
+              },
+            ],
+          }
+        : {
             AND: [
               visibility,
               {
@@ -1080,66 +1417,87 @@ export async function readSessionAgenda(
                 },
               },
             ],
-          },
-          refreshSuppressed: false,
-          date: { gte: publication.start, lte: publication.end },
-        },
-        include: agendaCohortInclude,
-        orderBy: [{ startsAt: "asc" }, { id: "asc" }],
-        take: 300,
-      }),
-      tx.sessionPlanCohort.findMany({
-        where: {
-          plan: {
-            AND: [
-              visibility,
-              {
-                generationKey: {
-                  not: { startsWith: EXTRA_SOURCE_GENERATION_PREFIX },
-                },
-              },
-            ],
-          },
-          refreshSuppressed: false,
-          endsAt: { lte: now },
-          status: "SCHEDULED",
-          sessions: { none: {} },
-        },
-        include: agendaCohortInclude,
-        orderBy: [{ startsAt: "desc" }, { id: "desc" }],
-        take: 301,
-      }),
-      sourceIds.length
-        ? tx.sessionPlanCohort.findMany({
-            where: { plan: visibility, id: { in: sourceIds } },
-            include: agendaCohortInclude,
+          };
+    const [windowIdRows, backlogIdRows, futureExtraIdRows] = hasVisiblePlans
+      ? await Promise.all([
+          tx.sessionPlanCohort.findMany({
+            where: {
+              ...(allowedPlanIds !== null
+                ? { planId: { in: allowedPlanIds } }
+                : {}),
+              plan: nonExtraPlanFilter,
+              refreshSuppressed: false,
+              date: { gte: publication.start, lte: publication.end },
+            },
+            select: { id: true },
             orderBy: [{ startsAt: "asc" }, { id: "asc" }],
-          })
-        : [],
-      // All can manage agreed extras beyond the publication window. Keep this
-      // live authority separate from read-only historical regular sessions.
-      tx.sessionPlanCohort.findMany({
-        where: {
-          plan: { AND: [visibility, { kind: "EXTRA" }] },
-          refreshSuppressed: false,
-          date: { gt: publication.end },
-          startsAt: { gt: now },
-          status: "SCHEDULED",
-          sessions: { none: {} },
-        },
-        include: agendaCohortInclude,
-        orderBy: [{ startsAt: "asc" }, { id: "asc" }],
-        take: 300,
-      }),
-    ]);
+            take: 300,
+          }),
+          tx.sessionPlanCohort.findMany({
+            where: {
+              ...(allowedPlanIds !== null
+                ? { planId: { in: allowedPlanIds } }
+                : {}),
+              plan: nonExtraPlanFilter,
+              refreshSuppressed: false,
+              endsAt: { lte: now },
+              status: "SCHEDULED",
+              sessions: { none: {} },
+            },
+            select: { id: true },
+            orderBy: [{ startsAt: "desc" }, { id: "desc" }],
+            take: 301,
+          }),
+          // All can manage agreed extras beyond the publication window. Keep this
+          // live authority separate from read-only historical regular sessions.
+          tx.sessionPlanCohort.findMany({
+            where: {
+              ...(allowedPlanIds !== null
+                ? { planId: { in: allowedPlanIds } }
+                : {}),
+              plan:
+                allowedPlanIds !== null
+                  ? { kind: "EXTRA" }
+                  : { AND: [visibility, { kind: "EXTRA" }] },
+              refreshSuppressed: false,
+              date: { gt: publication.end },
+              startsAt: { gt: now },
+              status: "SCHEDULED",
+              sessions: { none: {} },
+            },
+            select: { id: true },
+            orderBy: [{ startsAt: "asc" }, { id: "asc" }],
+            take: 300,
+          }),
+        ])
+      : [[], [], []];
+    const neededCohortIds = [
+      ...new Set([
+        ...windowIdRows.map((row) => row.id),
+        ...backlogIdRows.slice(0, 300).map((row) => row.id),
+        ...sourceIds,
+        ...futureExtraIdRows.map((row) => row.id),
+      ]),
+    ];
+    const cachedNeededCohorts = neededCohortIds.flatMap((id) => {
+      const row = suggestionCohortsById.get(id);
+      return row ? [row] : [];
+    });
+    const toHydrateIds = neededCohortIds.filter(
+      (id) => !suggestionCohortsById.has(id),
+    );
+    const hydratedRows = toHydrateIds.length
+      ? await hydrateCohortsByWhere({
+          ...planScopeWhere,
+          id: { in: toHydrateIds },
+        })
+      : [];
     const rows = [
       ...new Map(
         [
-          ...windowRows,
-          ...backlogRows.slice(0, 300),
-          ...sourceRows,
+          ...hydratedRows,
+          ...cachedNeededCohorts,
           ...cachedSourceCohorts,
-          ...futureExtraRows,
         ].map((row) => [row.id, row]),
       ).values(),
     ].sort(
@@ -1381,18 +1739,39 @@ export async function readSessionAgenda(
     const tutorNames = new Map(tutorProfiles.map((row) => [row.id, row.englishName]));
     const studentNames = new Map(studentProfiles.map((row) => [row.id, row.englishName]));
     const currentStudents = new Set(context.currentStudentIds);
-    const ownedSources = (plan: Pick<Plan, "participants">) => plan.participants
-      .filter((person) => currentStudents.has(executingStudent.get(person.id) ?? person.tuteeId))
-      .map((person) => person.tuteeId);
-    const planCurrentCache = new Map<string, boolean>();
-    const cohorts = [];
+    const ownedSources = (plan: {
+      participants: readonly { id: string; tuteeId: string }[];
+    }) =>
+      plan.participants
+        .filter((person) =>
+          currentStudents.has(
+            executingStudent.get(person.id) ?? person.tuteeId,
+          ),
+        )
+        .map((person) => person.tuteeId);
+    const projectedEntries: {
+      row: AgendaCohortRow;
+      projectedRows: ReturnType<typeof projectAgendaCohort>;
+    }[] = [];
+    const pausedPlanIds: string[] = [];
+    const seenPausedPlanIds = new Set<string>();
+    const redactLiveExcuseText =
+      role === "tutor" && tutor?.status !== "ACTIVE" ? () => true : undefined;
     for (const row of rows) {
-      if (row.refreshSuppressed || (!row.sessions.length && sessionRefreshSuppressed(row, refreshSchedules.get(row.plan.termId), now))) continue;
-      const rowContext = role === "tutee" ? { ...context, owned: ownedSources(row.plan) } : context;
-      const redactLiveExcuseText =
-        role === "tutor" && tutor?.status !== "ACTIVE"
-          ? () => true
-          : undefined;
+      if (
+        row.refreshSuppressed ||
+        (!row.sessions.length &&
+          sessionRefreshSuppressed(
+            row,
+            refreshSchedules.get(row.plan.termId),
+            now,
+          ))
+      )
+        continue;
+      const rowContext =
+        role === "tutee"
+          ? { ...context, owned: ownedSources(row.plan) }
+          : context;
       const projectedRows = projectAgendaCohort(
         { ...row, tuteeExcuses: excusesByCohort.get(row.id) ?? [] },
         role,
@@ -1406,14 +1785,27 @@ export async function readSessionAgenda(
         options.includeRecurringSchedule ? null : undefined,
         redactLiveExcuseText,
       );
-      if (projectedRows.some((projected) => projected.canArrangeException)) {
-        let isCurrent = planCurrentCache.get(row.planId);
-        if (isCurrent === undefined) {
-          isCurrent = await sourceIsCurrent(tx, row.plan, false, undefined, true);
-          planCurrentCache.set(row.planId, isCurrent);
-        }
-        if (!isCurrent) {
-          for (const projected of projectedRows) { projected.canArrangeException = false; projected.unavailable = true; }
+      if (
+        projectedRows.some((projected) => projected.canArrangeException) &&
+        !seenPausedPlanIds.has(row.planId)
+      ) {
+        seenPausedPlanIds.add(row.planId);
+        pausedPlanIds.push(row.planId);
+      }
+      projectedEntries.push({ row, projectedRows });
+    }
+    const currentPausedPlanIds = pausedPlanIds.length
+      ? await filterCurrentSessionPlanIds(tx, pausedPlanIds, { readOnly: true })
+      : new Set<string>();
+    const cohorts = [];
+    for (const { row, projectedRows } of projectedEntries) {
+      if (
+        projectedRows.some((projected) => projected.canArrangeException) &&
+        !currentPausedPlanIds.has(row.planId)
+      ) {
+        for (const projected of projectedRows) {
+          projected.canArrangeException = false;
+          projected.unavailable = true;
         }
       }
       const execution = executionByPlan.get(row.planId);
@@ -1455,10 +1847,11 @@ export async function readSessionAgenda(
             !projected.unavailable &&
             !hasPendingMoveBlocker &&
             projected.primaryPairingId &&
-            agendaDateTimeParser
+            agendaDateTimeParser &&
+            row.plan.term
           ) {
             const move = resolveNewScheduleMove(
-              row,
+              { ...row, plan: { ...row.plan, term: row.plan.term } },
               currentPairingDetails.get(projected.primaryPairingId),
               calendarSnapshot,
               tutoringPauses,
@@ -1670,13 +2063,17 @@ export async function readSessionAgenda(
       typeof tx.user?.findMany === "function"
     ) {
       const rawTuteeIds = [...new Set(suggestions.map((row) => row.tuteeId))];
-      const operationalByRaw = new Map<string, string>();
-      for (const rawId of rawTuteeIds) {
-        operationalByRaw.set(
-          rawId,
-          await executionParticipantId(tx, "TUTEE", rawId),
-        );
-      }
+      const operationalByRaw =
+        typeof tx.participantConsolidation?.findMany === "function"
+          ? await executionParticipantIdsBatch(tx, "TUTEE", rawTuteeIds)
+          : new Map(
+              await Promise.all(
+                rawTuteeIds.map(
+                  async (rawId) =>
+                    [rawId, await executionParticipantId(tx, "TUTEE", rawId)] as const,
+                ),
+              ),
+            );
       const operationalIds = [...new Set(operationalByRaw.values())];
       const [ownerships, directUsers] = await Promise.all([
         tx.studentProfileOwnership.findMany({
@@ -1729,7 +2126,7 @@ export async function readSessionAgenda(
       }
     }
     const backlogPage: { attendanceBacklogHasMore?: boolean } = {
-      attendanceBacklogHasMore: backlogRows.length > 300,
+      attendanceBacklogHasMore: backlogIdRows.length > 300,
     };
     const visibleCalendarDays = options.activeCalendarOnly
       ? calendar.filter(

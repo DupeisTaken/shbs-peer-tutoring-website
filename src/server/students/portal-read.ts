@@ -1,4 +1,6 @@
+import { DEFAULT_TIME_ZONE } from "~/i18n/config";
 import { programDateKey } from "~/lib/program-time";
+import { DEFAULT_PROGRAM_TIMING_SETTINGS } from "~/lib/program-timing";
 import { type SchoolCalendarOverride } from "~/lib/school-calendar";
 import {
   consolidateStudentSessionBlocks,
@@ -9,8 +11,6 @@ import {
   executionSourceIdsBatch,
   supersededPairingIds,
 } from "~/server/participant-execution";
-import { getProgramTimeZone } from "~/server/program/time-zone";
-import { getProgramTimingSettings } from "~/server/program/timing-settings";
 import { filterCurrentSessionPlanIds } from "~/server/session-planning";
 import {
   readSessionRefreshSchedules,
@@ -43,87 +43,80 @@ export function getStudentPortalSnapshot(
       ]);
       const cardsPage = input.cardsPage ?? input.page;
       const appealsPage = input.appealsPage ?? input.page;
-      const [student, schedule, sessionRows, cardRows, appealRows, timeZone] =
-        await Promise.all([
-          user.studentId
-            ? tx.tutee.findUnique({
-                where: { id: user.studentId },
-                select: {
-                  id: true,
-                  englishName: true,
-                  status: true,
-                  intakeTermId: true,
-                  pairings: {
-                    where: { pairing: { term: { active: true } } },
-                    select: {
-                      pairingId: true,
-                      pairing: {
-                        select: {
-                          subject: true,
-                          timeSlotId: true,
-                          scheduleConfirmed: true,
-                          roomMode: true,
-                          roomNeedsAssignment: true,
-                          dayOfWeek: true,
-                          startMin: true,
-                          endMin: true,
-                          room: { select: { name: true } },
-                          tutor: {
-                            select: {
-                              englishName: true,
-                              user: { select: { username: true } },
-                            },
-                          },
-                        },
-                      },
-                    },
+      const ownedSet = new Set(owned);
+      const pairingOwnerIds =
+        user.studentId && !ownedSet.has(user.studentId)
+          ? [...owned, user.studentId]
+          : owned;
+      const [
+        studentRow,
+        allOwnedPairings,
+        sessionRows,
+        cardRows,
+        appealRows,
+        programSettings,
+      ] = await Promise.all([
+        user.studentId
+          ? tx.tutee.findUnique({
+              where: { id: user.studentId },
+              select: {
+                id: true,
+                englishName: true,
+                status: true,
+                intakeTermId: true,
+              },
+            })
+          : Promise.resolve(null),
+        // A verified account can retain several profiles across intakes. Query pairings once
+        // across explicit ownership and project both `schedule` and `student.pairings` from it
+        // instead of issuing duplicate Pairing/Room/Tutor/User joins.
+        pairingOwnerIds.length
+          ? tx.pairing.findMany({
+              where: {
+                term: { active: true },
+                tutees: {
+                  some: {
+                    tuteeId: { in: pairingOwnerIds },
                   },
                 },
-              })
-            : Promise.resolve(null),
-          // A verified account can retain several profiles across intakes. Query pairings once
-          // across explicit ownership, so the current pointer cannot hide another current subject.
-          owned.length
-            ? tx.pairing.findMany({
-                where: {
-                  term: { active: true },
-                  tutees: {
-                    some: {
-                      tuteeId: { in: owned },
-                      tutee: { status: { not: "INACTIVE" } },
-                    },
+              },
+              orderBy: [
+                { dayOfWeek: "asc" },
+                { startMin: "asc" },
+                { id: "asc" },
+              ],
+              select: {
+                id: true,
+                subject: true,
+                timeSlotId: true,
+                groupId: true,
+                scheduleConfirmed: true,
+                roomMode: true,
+                roomNeedsAssignment: true,
+                dayOfWeek: true,
+                startMin: true,
+                endMin: true,
+                room: { select: { name: true } },
+                tutor: {
+                  select: {
+                    englishName: true,
+                    user: { select: { username: true } },
                   },
                 },
-                orderBy: [
-                  { dayOfWeek: "asc" },
-                  { startMin: "asc" },
-                  { id: "asc" },
-                ],
-                select: {
-                  id: true,
-                  subject: true,
-                  timeSlotId: true,
-                  groupId: true,
-                  scheduleConfirmed: true,
-                  roomMode: true,
-                  roomNeedsAssignment: true,
-                  dayOfWeek: true,
-                  startMin: true,
-                  endMin: true,
-                  room: { select: { name: true } },
-                  tutor: {
-                    select: {
-                      englishName: true,
-                      user: { select: { username: true } },
-                    },
+                tutees: {
+                  where: { tuteeId: { in: pairingOwnerIds } },
+                  select: {
+                    tuteeId: true,
+                    tutee: { select: { status: true } },
                   },
                 },
-              })
-            : Promise.resolve([]),
-          owned.length
-            ? typeof tx.$queryRaw === "function"
-              ? tx
-                  .$queryRaw<{ blockKey: string }[]>`
+              },
+            })
+          : Promise.resolve([]),
+        owned.length
+          ? typeof tx.$queryRaw === "function"
+            ? tx
+                .$queryRaw<{ blockKey: string }[]>`
                     SELECT COALESCE(s."mergeGroupId", s.id) AS "blockKey"
                     FROM "SessionTutee" st
                     JOIN "Session" s ON s.id = st."sessionId"
@@ -132,62 +125,99 @@ export function getStudentPortalSnapshot(
                     ORDER BY MAX(s.date) DESC, COALESCE(s."mergeGroupId", s.id) DESC
                     LIMIT 21 OFFSET ${input.page * 20}
                   `
-                  .then((rows) => ({
-                    kind: "sql" as const,
-                    blockKeys: rows.slice(0, 20).map((r) => r.blockKey),
-                    sessionsMore: rows.length > 20,
-                  }))
-              : tx.sessionTutee
-                  .findMany({
-                    where: { tuteeId: { in: owned } },
-                    select: {
-                      tuteeId: true,
-                      status: true,
-                      absenceReason: true,
-                      session: {
-                        select: {
-                          id: true,
-                          mergeGroupId: true,
-                          date: true,
-                          pairing: { select: { subject: true } },
-                        },
+                .then((rows) => ({
+                  kind: "sql" as const,
+                  blockKeys: rows.slice(0, 20).map((r) => r.blockKey),
+                  sessionsMore: rows.length > 20,
+                }))
+            : tx.sessionTutee
+                .findMany({
+                  where: { tuteeId: { in: owned } },
+                  select: {
+                    tuteeId: true,
+                    status: true,
+                    absenceReason: true,
+                    session: {
+                      select: {
+                        id: true,
+                        mergeGroupId: true,
+                        date: true,
+                        pairing: { select: { subject: true } },
                       },
                     },
-                  })
-                  .then((rows) => ({
-                    kind: "memory" as const,
-                    ...paginateStudentSessionBlocks(rows, input.page, 20),
-                  }))
-            : Promise.resolve({
-                kind: "memory" as const,
-                sessions: [],
-                sessionsMore: false,
-              }),
-          owned.length
-            ? tx.disciplinaryCard.findMany({
-                where: { tuteeId: { in: owned } },
-                orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-                take: 21,
-                skip: cardsPage * 20,
-                select: {
-                  id: true,
-                  color: true,
-                  reason: true,
-                  reviewStatus: true,
-                  createdAt: true,
-                },
-              })
-            : Promise.resolve([]),
-          owned.length
-            ? tx.studentAppeal.findMany({
-                where: { studentId: { in: owned } },
-                orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-                take: 21,
-                skip: appealsPage * 20,
-              })
-            : Promise.resolve([]),
-          getProgramTimeZone(tx),
-        ]);
+                  },
+                })
+                .then((rows) => ({
+                  kind: "memory" as const,
+                  ...paginateStudentSessionBlocks(rows, input.page, 20),
+                }))
+          : Promise.resolve({
+              kind: "memory" as const,
+              sessions: [],
+              sessionsMore: false,
+            }),
+        owned.length
+          ? tx.disciplinaryCard.findMany({
+              where: { tuteeId: { in: owned } },
+              orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+              take: 21,
+              skip: cardsPage * 20,
+              select: {
+                id: true,
+                color: true,
+                reason: true,
+                reviewStatus: true,
+                createdAt: true,
+              },
+            })
+          : Promise.resolve([]),
+        owned.length
+          ? tx.studentAppeal.findMany({
+              where: { studentId: { in: owned } },
+              orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+              take: 21,
+              skip: appealsPage * 20,
+            })
+          : Promise.resolve([]),
+        typeof tx.programSettings?.findUnique === "function"
+          ? tx.programSettings.findUnique({
+              where: { id: "program" },
+              select: {
+                timeZone: true,
+                cardAppealWindowSchoolDays: true,
+              },
+            })
+          : Promise.resolve(null),
+      ]);
+      const timeZone = programSettings?.timeZone ?? DEFAULT_TIME_ZONE;
+      const cardAppealWindowSchoolDays =
+        programSettings?.cardAppealWindowSchoolDays ??
+        DEFAULT_PROGRAM_TIMING_SETTINGS.cardAppealWindowSchoolDays;
+      const schedule = allOwnedPairings
+        .filter((row) =>
+          row.tutees.some(
+            (pt) => ownedSet.has(pt.tuteeId) && pt.tutee.status !== "INACTIVE",
+          ),
+        )
+        .map((row) => ({
+          id: row.id,
+          subject: row.subject,
+          timeSlotId: row.timeSlotId,
+          groupId: row.groupId,
+          scheduleConfirmed: row.scheduleConfirmed,
+          roomMode: row.roomMode,
+          roomNeedsAssignment: row.roomNeedsAssignment,
+          dayOfWeek: row.dayOfWeek,
+          startMin: row.startMin,
+          endMin: row.endMin,
+          room: row.room,
+          tutor: row.tutor,
+        }));
+      const studentPairingRows = studentRow
+        ? allOwnedPairings.filter((row) =>
+            row.tutees.some((pt) => pt.tuteeId === studentRow.id),
+          )
+        : [];
       const sessionsMore = sessionRows.sessionsMore;
       const cardsMore = cardRows.length > 20;
       const cards = cardRows.slice(0, 20);
@@ -200,7 +230,7 @@ export function getStudentPortalSnapshot(
       const candidates = [
         ...new Set([
           ...schedule.map((row) => row.id),
-          ...(student?.pairings.map((row) => row.pairingId) ?? []),
+          ...studentPairingRows.map((row) => row.id),
         ]),
       ];
       const [
@@ -208,7 +238,6 @@ export function getStudentPortalSnapshot(
         appealedCardIds,
         consolidatedSessions,
         supersededList,
-        timing,
         selfExcuses,
       ] = await Promise.all([
         cards.length
@@ -274,7 +303,6 @@ export function getStudentPortalSnapshot(
         // A transfer retains the original assignment for attendance. Both current
         // schedule views omit those originals, including independently owned profiles.
         supersededPairingIds(tx, candidates),
-        getProgramTimingSettings(tx),
         owned.length && typeof tx.sessionTuteeExcuse?.findMany === "function"
           ? Promise.all([
               executionSourceIdsBatch(tx, "TUTEE", owned),
@@ -583,11 +611,24 @@ export function getStudentPortalSnapshot(
       return {
         serverNow: new Date().toISOString(),
         user,
-        student: student && {
-          ...student,
-          pairings: student.pairings
-            .filter((row) => !superseded.has(row.pairingId))
-            .map(({ pairing }) => ({ pairing })),
+        student: studentRow && {
+          ...studentRow,
+          pairings: studentPairingRows
+            .filter((row) => !superseded.has(row.id))
+            .map((row) => ({
+              pairing: {
+                subject: row.subject,
+                timeSlotId: row.timeSlotId,
+                scheduleConfirmed: row.scheduleConfirmed,
+                roomMode: row.roomMode,
+                roomNeedsAssignment: row.roomNeedsAssignment,
+                dayOfWeek: row.dayOfWeek,
+                startMin: row.startMin,
+                endMin: row.endMin,
+                room: row.room,
+                tutor: row.tutor,
+              },
+            })),
         },
         schedule: schedule.filter((row) => !superseded.has(row.id)),
         sessions: consolidatedSessions.map((block) => ({
@@ -608,7 +649,7 @@ export function getStudentPortalSnapshot(
             c.createdAt,
             calendar,
             timeZone,
-            timing.cardAppealWindowSchoolDays,
+            cardAppealWindowSchoolDays,
           ),
           hasExistingAppeal: appealedCards.has(c.id),
           existingAppealState: appealedCardStates.get(c.id) ?? null,

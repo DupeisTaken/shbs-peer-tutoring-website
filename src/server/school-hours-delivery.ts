@@ -24,25 +24,77 @@ export const schoolHoursCategory = "school_hours";
 const chainLock = "school-hours-chain";
 const mailbox = z.string().email().max(254);
 
+const deliveryReportMetaSelect = {
+  id: true,
+  supersededById: true,
+  linkRevokedAt: true,
+  linkVersion: true,
+  intendedRecipients: true,
+  linkTokenHash: true,
+} as const;
+
+const deliveryReportWithSnapshotSelect = {
+  ...deliveryReportMetaSelect,
+  snapshot: true,
+} as const;
+
+type DeliveryReportMeta = {
+  id: string;
+  supersededById: string | null;
+  linkRevokedAt: Date | null;
+  linkVersion: number;
+  intendedRecipients: string[];
+  linkTokenHash: string;
+};
+
+type DeliveryReport = DeliveryReportMeta & {
+  snapshot?: unknown;
+};
+
+type DeliveryFailure =
+  | { status: "SKIPPED"; reason: string }
+  | { status: "BLOCKED"; reason: string }
+  | null;
+
+type DeliveryRowScope = {
+  recipient: string;
+  schoolHoursReportId: string | null;
+  schoolHoursReminderSourceId: string | null;
+  schoolHoursReminderLinkVersion: number | null;
+};
+
 /** Global mail-off is a recoverable block for school instructions, not an opt-out
  * account notification. External recipients need no site account or emailInfo flag. */
 async function deliveryState(
   tx: TransactionDb,
-  row: {
-    recipient: string;
-    schoolHoursReportId: string | null;
-    schoolHoursReminderSourceId: string | null;
-    schoolHoursReminderLinkVersion: number | null;
-  },
-) {
+  row: DeliveryRowScope,
+  includeSnapshot: boolean,
+): Promise<{
+  report: DeliveryReport | null;
+  failure: DeliveryFailure;
+}> {
+  // Narrow projections omit TOASTed `openingBaseline` and `sourceBaseline`, and
+  // also omit `snapshot` during finishSchoolHoursDelivery where no email is rendered.
   const [config, settings, features, report] = await Promise.all([
-    tx.schoolHoursSchedule.findUnique({ where: { id: "program" } }),
-    tx.programSettings.findUnique({ where: { id: "program" } }),
+    tx.schoolHoursSchedule.findUnique({
+      where: { id: "program" },
+      select: { enabled: true, recipientEmails: true },
+    }),
+    tx.programSettings.findUnique({
+      where: { id: "program" },
+      select: { emailNotificationsEnabled: true },
+    }),
     getFeatures(tx),
     row.schoolHoursReportId
-      ? tx.schoolHoursReport.findUnique({
-          where: { id: row.schoolHoursReportId },
-        })
+      ? includeSnapshot
+        ? tx.schoolHoursReport.findUnique({
+            where: { id: row.schoolHoursReportId },
+            select: deliveryReportWithSnapshotSelect,
+          })
+        : tx.schoolHoursReport.findUnique({
+            where: { id: row.schoolHoursReportId },
+            select: deliveryReportMetaSelect,
+          })
       : null,
   ]);
   const skipped = (reason: string) => ({ status: "SKIPPED" as const, reason });
@@ -98,14 +150,30 @@ export async function admitSchoolHoursDelivery(
   expectedAttemptId: string | null,
 ) {
   return inTransaction(db, async (tx) => {
-    const observed = await tx.emailDelivery.findUnique({ where: { id } });
+    const observed = await tx.emailDelivery.findUnique({
+      where: { id },
+      select: { category: true, schoolHoursReportId: true },
+    });
     if (
       observed?.category !== schoolHoursCategory ||
       !observed.schoolHoursReportId
     )
       return null;
     await lockSchoolHoursDelivery(tx, id);
-    const row = await tx.emailDelivery.findUniqueOrThrow({ where: { id } });
+    const row = await tx.emailDelivery.findUniqueOrThrow({
+      where: { id },
+      select: {
+        status: true,
+        recipient: true,
+        attempts: true,
+        leaseUntil: true,
+        attemptId: true,
+        schoolHoursReportId: true,
+        schoolHoursScheduledFor: true,
+        schoolHoursReminderSourceId: true,
+        schoolHoursReminderLinkVersion: true,
+      },
+    });
     if (
       !["PENDING", "SENDING"].includes(row.status) ||
       (row.schoolHoursScheduledFor &&
@@ -116,7 +184,7 @@ export async function admitSchoolHoursDelivery(
       row.attemptId !== expectedAttemptId
     )
       return null;
-    const { report, failure } = await deliveryState(tx, row);
+    const { report, failure } = await deliveryState(tx, row, true);
     if (failure || !report || row.attempts >= 5) {
       await tx.emailDelivery.update({
         where: { id },
@@ -170,12 +238,26 @@ export async function finishSchoolHoursDelivery(
   sent: boolean,
 ) {
   return inTransaction(db, async (tx) => {
-    const observed = await tx.emailDelivery.findUnique({ where: { id } });
+    const observed = await tx.emailDelivery.findUnique({
+      where: { id },
+      select: { category: true },
+    });
     if (observed?.category !== schoolHoursCategory) return;
     await lockSchoolHoursDelivery(tx, id);
-    const row = await tx.emailDelivery.findUniqueOrThrow({ where: { id } });
+    const row = await tx.emailDelivery.findUniqueOrThrow({
+      where: { id },
+      select: {
+        status: true,
+        attemptId: true,
+        attempts: true,
+        recipient: true,
+        schoolHoursReportId: true,
+        schoolHoursReminderSourceId: true,
+        schoolHoursReminderLinkVersion: true,
+      },
+    });
     if (row.status !== "SENDING" || row.attemptId !== attemptId) return;
-    const failure = sent ? null : (await deliveryState(tx, row)).failure;
+    const failure = sent ? null : (await deliveryState(tx, row, false)).failure;
     await tx.emailDelivery.update({
       where: { id },
       data: {

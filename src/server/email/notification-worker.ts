@@ -133,11 +133,10 @@ async function probeNotificationWork(now: Date) {
     SELECT
       COALESCE((SELECT tz FROM settings), 'Asia/Shanghai') AS "timeZone",
       COALESCE((SELECT enabled FROM settings), false) AS "emailEnabled",
-      EXISTS (
-        SELECT 1 FROM "EmailDelivery" d
-        WHERE (
-          (
-            (d.status = 'PENDING' OR (d.status = 'SENDING' AND d.category IN ('request_service', 'monthly_hours', 'school_hours')))
+      (
+        (
+          SELECT 1 FROM "EmailDelivery" d
+          WHERE d.status = 'PENDING'
             AND d."availableAt" <= ${now}
             AND (d."leaseUntil" IS NULL OR d."leaseUntil" <= ${now})
             AND NOT EXISTS (
@@ -145,13 +144,38 @@ async function probeNotificationWork(now: Date) {
               JOIN "RecoveryDeliveryCancellation" c ON c."effectId" = e.id
               WHERE e."deliveryId" = d.id
             )
-          )
-          OR (
-            d."attemptStartedAt" IS NOT NULL
+          ORDER BY d."availableAt" ASC
+          LIMIT 1
+        ) IS NOT NULL
+        OR (
+          SELECT 1 FROM "EmailDelivery" d
+          WHERE d.status = 'SENDING'
+            AND d.category IN ('request_service', 'monthly_hours', 'school_hours')
+            AND d."availableAt" <= ${now}
+            AND (d."leaseUntil" IS NULL OR d."leaseUntil" <= ${now})
+            AND NOT EXISTS (
+              SELECT 1 FROM "RecoveryDeliveryEffect" e
+              JOIN "RecoveryDeliveryCancellation" c ON c."effectId" = e.id
+              WHERE e."deliveryId" = d.id
+            )
+          ORDER BY d."availableAt" ASC
+          LIMIT 1
+        ) IS NOT NULL
+        OR (
+          SELECT 1 FROM "EmailDelivery" d
+          WHERE d.status = 'PENDING'
+            AND d."attemptStartedAt" IS NOT NULL
             AND d.category NOT IN ('security', 'request_service', 'monthly_hours', 'school_hours')
-            AND (d.status = 'PENDING' OR (d.status = 'SENDING' AND (d."leaseUntil" IS NULL OR d."leaseUntil" <= ${now})))
-          )
-        )
+          LIMIT 1
+        ) IS NOT NULL
+        OR (
+          SELECT 1 FROM "EmailDelivery" d
+          WHERE d.status = 'SENDING'
+            AND d."attemptStartedAt" IS NOT NULL
+            AND d.category NOT IN ('security', 'request_service', 'monthly_hours', 'school_hours')
+            AND (d."leaseUntil" IS NULL OR d."leaseUntil" <= ${now})
+          LIMIT 1
+        ) IS NOT NULL
       ) AS "drainDue",
       LEAST(
         (SELECT MIN("availableAt") FROM "EmailDelivery" WHERE status IN ('PENDING', 'SENDING') AND "availableAt" > ${now}),

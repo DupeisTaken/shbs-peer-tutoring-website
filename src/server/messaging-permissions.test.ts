@@ -42,6 +42,12 @@ vi.mock("./policy-acceptance", () => ({
     slug: string,
     revision?: string,
   ) => helpers.findAccountPolicy(db, userId, slug, revision),
+  hasAccountPolicy: (
+    db: unknown,
+    userId: string,
+    slug: string,
+    revision?: string,
+  ) => helpers.findAccountPolicy(db, userId, slug, revision),
 }));
 
 vi.mock("./participant-execution", () => ({
@@ -413,10 +419,7 @@ describe("eligibleMessageRecipients", () => {
       suspendedAt: null,
       role: { not: "VIEWER" },
       id: { not: "user-1", notIn: ["blocked-1"] },
-      OR: [
-        { schoolDeparture: { is: null } },
-        { schoolDeparture: { is: { reason: null } } },
-      ],
+      NOT: { schoolDeparture: { is: { reason: { not: null } } } },
     });
   });
 

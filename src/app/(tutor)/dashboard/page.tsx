@@ -28,6 +28,7 @@ import { SchoolCalendarNotice } from "~/app/_components/school-calendar-notice";
 import { PersonalTutorHistory } from "~/app/history/personal-tutor-history";
 import { isInterviewChairRole } from "~/lib/interview-chair";
 import { formatMonthlyHours } from "~/lib/monthly-hours-format";
+import { effectivePreferredMaximum } from "~/lib/tutor-workload";
 import { pageMetadata } from "~/server/branding-metadata";
 
 export async function generateMetadata() {
@@ -47,7 +48,7 @@ export default async function TutorDashboard() {
     interviewAssignmentCount,
     mySubjectsData,
     selectedSlotCount,
-    workloadPref,
+    tutorWorkloadRow,
   ] = await Promise.all([
     api.tutor.me(),
     getTranslations(),
@@ -67,8 +68,17 @@ export default async function TutorDashboard() {
           })
           .catch(() => null)
       : Promise.resolve(null),
-    api.tutor?.workloadPreference?.().catch(() => null) ??
-      Promise.resolve(null),
+    // Read only the tutor's scalar preference columns instead of invoking
+    // `api.tutor.workloadPreference()`, which opens a RepeatableRead transaction
+    // and scans active-term pairings solely to compute `preferredMaximum`.
+    db.tutor?.findUnique
+      ? db.tutor
+          .findUnique({
+            where: { id: liveTutorId },
+            select: { status: true, preferredAssignedBlocks: true },
+          })
+          .catch(() => null)
+      : Promise.resolve(null),
   ]);
   const subjectSummary = mySubjectsData
     ? (() => {
@@ -89,7 +99,12 @@ export default async function TutorDashboard() {
       ? {
           selectedSlots: selectedSlotCount,
           preferredMaximum:
-            workloadPref !== null ? workloadPref.preferredMaximum : undefined,
+            tutorWorkloadRow !== null
+              ? effectivePreferredMaximum(
+                  tutorWorkloadRow.status,
+                  tutorWorkloadRow.preferredAssignedBlocks,
+                )
+              : undefined,
         }
       : null;
 

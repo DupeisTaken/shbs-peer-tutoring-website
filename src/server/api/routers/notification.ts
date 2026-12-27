@@ -101,7 +101,7 @@ export const notificationRouter = createTRPCRouter({
     .input(z.object({ id: z.string().min(1) }))
     .mutation(async ({ ctx, input }) => withHistoryReadMutation(ctx.db, { userId: ctx.session.user.id, historyAccessRevision: ctx.session.historyAccessRevision ?? 0 }, async (tx) =>
       tx.notification.updateMany({
-        where: { id: input.id, AND: [await notificationOwnershipWhere(tx, ctx.session.user.id)], readAt: null, recoveryWithdrawnAt: null },
+        where: { id: input.id, AND: [await notificationOwnershipWhere(tx, ctx.session.user.id, { recordId: input.id })], readAt: null, recoveryWithdrawnAt: null },
         data: { readAt: new Date() },
       }),
     )),

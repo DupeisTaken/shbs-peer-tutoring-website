@@ -30,19 +30,29 @@ export async function generateMetadata() {
 
 export default async function AdminHome() {
   await requirePageActor({ requireManagementRead: true });
-  const [programFormat, t, features] = await Promise.all([
+  // Launch all independent SSR reads in one parallel wave (preserving tRPC
+  // viewer/management projection and eligibility guards) and chain `crewSummary`
+  // directly off `getFeatures(db)` so it does not wait for i18n formatting.
+  const featuresPromise = getFeatures(db);
+  const [
+    programFormat,
+    t,
+    features,
+    dashboard,
+    summary,
+    crew,
+    needsAttention,
+    emailQuota,
+  ] = await Promise.all([
     getFormatter(),
     getTranslations(),
-    getFeatures(db),
+    featuresPromise,
+    api.admin.dashboardSummary(),
+    api.admin.periodSummary(),
+    featuresPromise.then((f) => (f.CREW ? api.admin.crewSummary() : null)),
+    renderDashboardNeedsAttention(),
+    renderEmailQuotaCard("h2", { hideWhenBalanceExhausted: true }),
   ]);
-  const [dashboard, summary, crew, needsAttention, emailQuota] =
-    await Promise.all([
-      api.admin.dashboardSummary(),
-      api.admin.periodSummary(),
-      features.CREW ? api.admin.crewSummary() : Promise.resolve(null),
-      renderDashboardNeedsAttention(),
-      renderEmailQuotaCard("h2", { hideWhenBalanceExhausted: true }),
-    ]);
 
   const sh = features.SERVICE_HOURS;
   const activeTutors = summary.rows.filter((r) => r.active).length;

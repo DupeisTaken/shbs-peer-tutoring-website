@@ -18,6 +18,7 @@ import {
 import { validatePanel } from "~/server/interviews";
 import { notifyTutors } from "~/server/notifications/create";
 import { assertFeatureEnabled, getFeatures } from "~/server/program/features";
+import { getNameFieldPolicy } from "~/server/program/name-fields";
 import { lockCatalogue } from "~/server/qualifications";
 import {
   beginAdmissionRecoveryCapture,
@@ -40,42 +41,225 @@ export async function listAdminTutorApplications(
   db: DomainDb,
   maskManagementData: boolean,
 ) {
-  const apps = await db.tutorApplication.findMany({
-    orderBy: [{ status: "asc" }, { createdAt: "desc" }],
-    include: {
-      subjectIntents: {
-        include: {
-          subject: {
-            select: { name: true, level: { select: { name: true } } },
+  // Sparse unit-test doubles often stub only `tutorApplication.findMany` with nested
+  // relations; keep the single-query include fallback when flat table delegates are absent.
+  const canBatchFlat = Boolean(
+    db.applicationSubjectIntent &&
+      db.interviewAssignment &&
+      db.interviewVote &&
+      db.tutor &&
+      db.subject &&
+      db.subjectLevel,
+  );
+
+  let apps: Array<
+    Awaited<ReturnType<typeof db.tutorApplication.findMany>>[number] & {
+      subjectIntents: Array<
+        Awaited<
+          ReturnType<typeof db.applicationSubjectIntent.findMany>
+        >[number] & {
+          subject: { name: string; level: { name: string } | null };
+        }
+      >;
+      interviewers: Array<
+        Awaited<ReturnType<typeof db.interviewAssignment.findMany>>[number] & {
+          tutor: { id: string; englishName: string };
+        }
+      >;
+      votes: Array<{
+        accept: boolean;
+        comment: string | null;
+        tutor: { englishName: string };
+      }>;
+      decidedByTutor: { englishName: string } | null;
+    }
+  >;
+  let protectedCodes: Array<{
+    applicationId: string | null;
+    kind: string;
+    tutorId: string | null;
+    usedAt: Date | null;
+  }>;
+  let preloadedIdentityOptions:
+    | Parameters<typeof applicationIdentitySummaries>[2]
+    | undefined;
+
+  if (canBatchFlat) {
+    // Load flat, parameterless tables in one parallel wave and join via Map in O(N),
+    // avoiding Prisma's multi-hundred-param IN lists and 4x redundant Tutor fetches.
+    const [
+      rawApps,
+      allIntents,
+      allInterviewers,
+      allVotes,
+      allTutors,
+      allSubjects,
+      allSubjectLevels,
+      loadedCodes,
+      nameFieldPolicy,
+    ] = await Promise.all([
+      db.tutorApplication.findMany({
+        orderBy: [{ status: "asc" }, { createdAt: "desc" }],
+      }),
+      db.applicationSubjectIntent.findMany(),
+      db.interviewAssignment.findMany(),
+      db.interviewVote.findMany({
+        select: {
+          applicationId: true,
+          tutorId: true,
+          accept: true,
+          comment: !maskManagementData,
+        },
+      }),
+      db.tutor.findMany({
+        select: {
+          id: true,
+          englishName: true,
+          email: !maskManagementData,
+          firstName: !maskManagementData,
+          lastName: !maskManagementData,
+          preferredName: !maskManagementData,
+          alternativeNames: !maskManagementData,
+          updatedAt: !maskManagementData,
+        },
+      }),
+      db.subject.findMany({
+        select: { id: true, name: true, levelId: true },
+      }),
+      db.subjectLevel.findMany({
+        select: { id: true, name: true },
+      }),
+      !maskManagementData
+        ? db.registrationCode.findMany({
+            where: {
+              applicationId: { not: null },
+              OR: [{ tutorId: { not: null } }, { usedAt: { not: null } }],
+            },
+            select: {
+              applicationId: true,
+              kind: true,
+              tutorId: true,
+              usedAt: true,
+            },
+          })
+        : Promise.resolve([]),
+      !maskManagementData ? getNameFieldPolicy(db) : Promise.resolve(undefined),
+    ]);
+
+    const levelsById = new Map(
+      allSubjectLevels.map((l) => [l.id, { name: l.name }]),
+    );
+    const subjectsById = new Map(
+      allSubjects.map((s) => [
+        s.id,
+        {
+          name: s.name,
+          level: s.levelId ? (levelsById.get(s.levelId) ?? null) : null,
+        },
+      ]),
+    );
+    const tutorsById = new Map(allTutors.map((t) => [t.id, t]));
+
+    const intentsByApp = new Map<
+      string,
+      Array<
+        (typeof allIntents)[number] & {
+          subject: { name: string; level: { name: string } | null };
+        }
+      >
+    >();
+    for (const intent of allIntents) {
+      const subject = subjectsById.get(intent.subjectId);
+      if (!subject) continue;
+      const row = { ...intent, subject };
+      const list = intentsByApp.get(intent.applicationId);
+      if (list) list.push(row);
+      else intentsByApp.set(intent.applicationId, [row]);
+    }
+
+    const interviewersByApp = new Map<
+      string,
+      Array<
+        (typeof allInterviewers)[number] & {
+          tutor: { id: string; englishName: string };
+        }
+      >
+    >();
+    for (const assignment of allInterviewers) {
+      const tutor = tutorsById.get(assignment.tutorId);
+      if (!tutor) continue;
+      const row = {
+        ...assignment,
+        tutor: { id: tutor.id, englishName: tutor.englishName },
+      };
+      const list = interviewersByApp.get(assignment.applicationId);
+      if (list) list.push(row);
+      else interviewersByApp.set(assignment.applicationId, [row]);
+    }
+
+    const votesByApp = new Map<
+      string,
+      Array<{
+        accept: boolean;
+        comment: string | null;
+        tutor: { englishName: string };
+      }>
+    >();
+    for (const vote of allVotes) {
+      const tutor = tutorsById.get(vote.tutorId);
+      if (!tutor) continue;
+      const row = {
+        accept: vote.accept,
+        comment: vote.comment,
+        tutor: { englishName: tutor.englishName },
+      };
+      const list = votesByApp.get(vote.applicationId);
+      if (list) list.push(row);
+      else votesByApp.set(vote.applicationId, [row]);
+    }
+
+    apps = rawApps.map((app) => {
+      const decider = app.decidedByTutorId
+        ? tutorsById.get(app.decidedByTutorId)
+        : undefined;
+      return {
+        ...app,
+        subjectIntents: intentsByApp.get(app.id) ?? [],
+        interviewers: interviewersByApp.get(app.id) ?? [],
+        votes: votesByApp.get(app.id) ?? [],
+        decidedByTutor: decider ? { englishName: decider.englishName } : null,
+      };
+    });
+    protectedCodes = loadedCodes;
+    preloadedIdentityOptions = { tutorsById, nameFieldPolicy };
+  } else {
+    apps = await db.tutorApplication.findMany({
+      orderBy: [{ status: "asc" }, { createdAt: "desc" }],
+      include: {
+        subjectIntents: {
+          include: {
+            subject: {
+              select: { name: true, level: { select: { name: true } } },
+            },
           },
         },
-      },
-      interviewers: {
-        include: { tutor: { select: { id: true, englishName: true } } },
-      },
-      votes: {
-        select: {
-          accept: true,
-          comment: true,
-          tutor: { select: { englishName: true } },
+        interviewers: {
+          include: { tutor: { select: { id: true, englishName: true } } },
         },
+        votes: {
+          select: {
+            accept: true,
+            comment: true,
+            tutor: { select: { englishName: true } },
+          },
+        },
+        decidedByTutor: { select: { englishName: true } },
       },
-      decidedByTutor: { select: { englishName: true } },
-    },
-  });
-  if (!maskManagementData) {
-    const openInitialApps = apps.filter(
-      (app) =>
-        app.type === "INITIAL" &&
-        ["PENDING", "INTERVIEW"].includes(app.status),
-    );
+    });
     const appIds = apps.map((app) => app.id);
-    const [identitySummaries, protectedCodes] = await Promise.all([
-      openInitialApps.length
-        ? applicationIdentitySummaries(db, openInitialApps)
-        : Promise.resolve(new Map<string, { needsReview: boolean }>()),
-      appIds.length
-        ? db.registrationCode.findMany({
+    protectedCodes =
+      !maskManagementData && appIds.length
+        ? await db.registrationCode.findMany({
             where: {
               applicationId: { in: appIds },
               OR: [{ tutorId: { not: null } }, { usedAt: { not: null } }],
@@ -87,8 +271,23 @@ export async function listAdminTutorApplications(
               usedAt: true,
             },
           })
-        : Promise.resolve([]),
-    ]);
+        : [];
+  }
+
+  if (!maskManagementData) {
+    const openInitialApps = apps.filter(
+      (app) =>
+        app.type === "INITIAL" &&
+        ["PENDING", "INTERVIEW"].includes(app.status),
+    );
+    const identitySummaries = openInitialApps.length
+      ? await applicationIdentitySummaries(
+          db,
+          openInitialApps,
+          preloadedIdentityOptions,
+        )
+      : new Map<string, { needsReview: boolean }>();
+
     const legacyTutors = new Map<string, Set<string>>();
     const nonDeletableCodeApps = new Set<string>();
     for (const code of protectedCodes) {

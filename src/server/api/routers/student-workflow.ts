@@ -312,15 +312,11 @@ export const studentWorkflowRouter = createTRPCRouter({
       ),
     ),
   mine: protectedProcedure.query(async ({ ctx }) => {
-    const user = await ctx.db.user.findUnique({
-      where: { id: ctx.session.user.id },
-    });
-    if (!user || user.suspendedAt) throw new TRPCError({ code: "FORBIDDEN" });
     await expireStudentRequests(ctx.db);
-    const rows = await studentRequestRows(ctx.db, undefined, user.id);
+    // `protectedProcedure` already verified the live non-suspended account.
     // Already scoped by retained/direct ownership, including explicitly owned unverified
     // materialized requests. A matching email never adds a row here.
-    return rows;
+    return studentRequestRows(ctx.db, undefined, ctx.session.user.id);
   }),
   legacyParticipation: protectedProcedure.query(({ ctx }) =>
     readLegacyStudentParticipation(ctx.db, ctx.session.user.id),

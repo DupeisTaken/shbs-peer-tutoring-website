@@ -50,6 +50,13 @@ export default async function StudentPage({
   if (!hasTuteePortalAccess) {
     return null;
   }
+  const view = resolveTuteeView(params.view);
+  const isStaffSupport = ["HEAD", "ADMIN", "COORDINATOR"].includes(actor.role);
+  const needsTutorSupportSetting =
+    view === "support" &&
+    !isStaffSupport &&
+    !!actor.tutorId &&
+    !actor.tutorAccessRevoked;
   const [t, signup, intake, workflows] = await Promise.all([
     getTranslations("tuteePortal"),
     getTranslations("public.signup"),
@@ -61,10 +68,12 @@ export default async function StudentPage({
         const [currentPeriod, features, studentSettings] = await Promise.all([
           getActivePeriodOrNull(tx),
           getFeatures(tx),
-          tx.studentSettings.findUnique({
-            where: { id: "program" },
-            select: { shareFeedbackWithTutors: true },
-          }),
+          needsTutorSupportSetting
+            ? tx.studentSettings.findUnique({
+                where: { id: "program" },
+                select: { shareFeedbackWithTutors: true },
+              })
+            : Promise.resolve(null),
         ]);
         const restriction = await readStudentSignupRestriction(
           tx,
@@ -81,11 +90,10 @@ export default async function StudentPage({
       },
       { isolationLevel: "RepeatableRead" },
     ),
-    getTranslations("workflows"),
+    view === "support" ? getTranslations("workflows") : Promise.resolve(null),
   ]);
   const { currentPeriod, features, restriction, shareFeedbackWithTutors } =
     intake;
-  const isStaffSupport = ["HEAD", "ADMIN", "COORDINATOR"].includes(actor.role);
   const canViewTutorSupport =
     !!actor.tutorId && !actor.tutorAccessRevoked && shareFeedbackWithTutors;
   const feedbackHref = isStaffSupport
@@ -93,7 +101,6 @@ export default async function StudentPage({
     : canViewTutorSupport
       ? "/student-support"
       : "/student?view=attendance";
-  const view = resolveTuteeView(params.view);
   const viewScope = currentPeriod?.termId ?? "no-period";
   const period = currentPeriod
     ? getPeriodDisplay(currentPeriod, features.QUARTER_SYSTEM)
@@ -154,7 +161,7 @@ export default async function StudentPage({
             <LegacyParticipation />
           </>
         )}
-        {view === "support" && (
+        {view === "support" && workflows && (
           <section className="card space-y-3 p-5">
             <p className="muted text-sm">{t("supportHelp")}</p>
             <div className="flex flex-wrap items-center gap-3">

@@ -13,6 +13,7 @@ import {
   peopleSelect,
 } from "~/server/messaging/permissions";
 import { assertCanMutateTargetUser } from "~/server/target-protection";
+import { isLivePrismaClient } from "~/server/db-scope";
 import {
   inTransaction,
   lockEntity,
@@ -26,11 +27,55 @@ async function supervisionParticipantIds(
   tx: TransactionDb,
   userId: string,
 ): Promise<string[]> {
+  if (isLivePrismaClient(tx)) {
+    const rows = await tx.$queryRaw<Array<{ id: string }>>`
+      WITH resolved_reader AS (
+        SELECT u.id AS "readerId"
+        FROM "User" u
+        WHERE u.id = ${userId}
+          AND u."mergedIntoId" IS NULL
+          AND u."recoveryVoidedAt" IS NULL
+        UNION ALL
+        SELECT rdr.id AS "readerId"
+        FROM "User" src
+        JOIN "RetiredHistoryOwnership" rho
+          ON rho."sourceUserId" = src.id
+         AND rho.state = 'ASSIGNED'
+        JOIN "User" rdr
+          ON rdr.id = rho."readerUserId"
+         AND rdr."mergedIntoId" IS NULL
+         AND rdr."recoveryVoidedAt" IS NULL
+        WHERE src.id = ${userId}
+          AND src."mergedIntoId" IS NOT NULL
+          AND src."recoveryVoidedAt" IS NULL
+      ),
+      family AS (
+        SELECT rr."readerId" AS id, 0 AS ord
+        FROM resolved_reader rr
+        UNION ALL
+        SELECT orig.id, 1 AS ord
+        FROM resolved_reader rr
+        JOIN "RetiredHistoryOwnership" rho
+          ON rho."readerUserId" = rr."readerId"
+         AND rho.state = 'ASSIGNED'
+        JOIN "User" orig
+          ON orig.id = rho."sourceUserId"
+         AND orig."mergedIntoId" IS NOT NULL
+         AND orig."recoveryVoidedAt" IS NULL
+      )
+      SELECT id
+      FROM family
+      ORDER BY ord ASC, id ASC
+    `;
+    return rows.length ? rows.map((row) => row.id) : [userId];
+  }
   const readerId = await accountHistoryReaderId(tx, userId);
   if (!readerId) return [userId];
   const history = await accountHistoryIds(tx, readerId);
   return history.length ? history : [userId];
 }
+
+const SUPERVISION_SEARCH_ARRAY_LIMIT = 200;
 
 export async function listSupervisedMessages(
   db: DomainDb,
@@ -51,31 +96,65 @@ export async function listSupervisedMessages(
       } else if (input.visibility === "VISIBLE") {
         conditions.push(Prisma.sql`m."hiddenAt" IS NULL`);
       }
+      let broadSearchPattern: string | null = null;
       if (input.search) {
         const pattern = `%${input.search.replace(/[!%_]/g, "!$&")}%`;
         // Unaudited supervision never queries m.body; message content requires audited review.
-        conditions.push(
-          Prisma.sql`(
-            EXISTS (
-              SELECT 1 FROM "User" u
-              WHERE (u.id = m."senderId" OR u.id = m."recipientId")
-                AND (u.name ILIKE ${pattern} ESCAPE '!' OR u.username ILIKE ${pattern} ESCAPE '!')
-            )
-            OR EXISTS (
-              SELECT 1
-              FROM "RetiredHistoryOwnership" rho
-              JOIN "User" src ON src.id = rho."sourceUserId"
-              JOIN "User" rdr ON rdr.id = rho."readerUserId"
-              WHERE rho.state = 'ASSIGNED'
-                AND src."mergedIntoId" IS NOT NULL
-                AND src."recoveryVoidedAt" IS NULL
-                AND rdr."mergedIntoId" IS NULL
-                AND rdr."recoveryVoidedAt" IS NULL
-                AND (rho."sourceUserId" = m."senderId" OR rho."sourceUserId" = m."recipientId")
-                AND (rdr.name ILIKE ${pattern} ESCAPE '!' OR rdr.username ILIKE ${pattern} ESCAPE '!')
-            )
-          )`,
-        );
+        // Single-pass `User LEFT JOIN assigned_retired` resolves both direct matches and
+        // retired sources assigned to matching live readers within this RepeatableRead snapshot.
+        const matched = await tx.$queryRaw<Array<{ id: string }>>`
+          WITH assigned_retired AS (
+            SELECT rho."readerUserId", rho."sourceUserId"
+            FROM "RetiredHistoryOwnership" rho
+            JOIN "User" src
+              ON src.id = rho."sourceUserId"
+             AND src."mergedIntoId" IS NOT NULL
+             AND src."recoveryVoidedAt" IS NULL
+            WHERE rho.state = 'ASSIGNED'
+              AND rho."readerUserId" IS NOT NULL
+          ),
+          matched_pairs AS (
+            SELECT u.id AS direct_id, ar."sourceUserId" AS retired_id
+            FROM "User" u
+            LEFT JOIN assigned_retired ar
+              ON ar."readerUserId" = u.id
+             AND u."mergedIntoId" IS NULL
+             AND u."recoveryVoidedAt" IS NULL
+            WHERE u.name ILIKE ${pattern} ESCAPE '!'
+               OR u.username ILIKE ${pattern} ESCAPE '!'
+          ),
+          matched_ids AS (
+            SELECT DISTINCT id
+            FROM matched_pairs mp
+            CROSS JOIN LATERAL (
+              VALUES (mp.direct_id), (mp.retired_id)
+            ) AS v(id)
+            WHERE v.id IS NOT NULL
+          )
+          SELECT id
+          FROM matched_ids
+          LIMIT ${SUPERVISION_SEARCH_ARRAY_LIMIT + 1}
+        `;
+        if (matched.length === 0) {
+          return { more: false, rows: [] };
+        }
+        if (matched.length <= SUPERVISION_SEARCH_ARRAY_LIMIT) {
+          const matchedIds = matched.map((row) => row.id);
+          conditions.push(
+            Prisma.sql`(
+              m."senderId" = ANY(${matchedIds}::text[])
+              OR m."recipientId" = ANY(${matchedIds}::text[])
+            )`,
+          );
+        } else {
+          broadSearchPattern = pattern;
+          conditions.push(
+            Prisma.sql`(
+              m."senderId" IN (SELECT id FROM matched_ids)
+              OR m."recipientId" IN (SELECT id FROM matched_ids)
+            )`,
+          );
+        }
       }
       if (input.participantId) {
         const participantHistory = await supervisionParticipantIds(
@@ -108,6 +187,50 @@ export async function listSupervisedMessages(
           )`,
         );
       }
+      const query =
+        broadSearchPattern !== null
+          ? Prisma.sql`
+              WITH assigned_retired AS (
+                SELECT rho."readerUserId", rho."sourceUserId"
+                FROM "RetiredHistoryOwnership" rho
+                JOIN "User" src
+                  ON src.id = rho."sourceUserId"
+                 AND src."mergedIntoId" IS NOT NULL
+                 AND src."recoveryVoidedAt" IS NULL
+                WHERE rho.state = 'ASSIGNED'
+                  AND rho."readerUserId" IS NOT NULL
+              ),
+              matched_pairs AS (
+                SELECT u.id AS direct_id, ar."sourceUserId" AS retired_id
+                FROM "User" u
+                LEFT JOIN assigned_retired ar
+                  ON ar."readerUserId" = u.id
+                 AND u."mergedIntoId" IS NULL
+                 AND u."recoveryVoidedAt" IS NULL
+                WHERE u.name ILIKE ${broadSearchPattern} ESCAPE '!'
+                   OR u.username ILIKE ${broadSearchPattern} ESCAPE '!'
+              ),
+              matched_ids AS (
+                SELECT DISTINCT id
+                FROM matched_pairs mp
+                CROSS JOIN LATERAL (
+                  VALUES (mp.direct_id), (mp.retired_id)
+                ) AS v(id)
+                WHERE v.id IS NOT NULL
+              )
+              SELECT m.id, m."senderId", m."recipientId", m."createdAt", m."hiddenAt"
+              FROM "DirectMessage" m
+              WHERE ${Prisma.join(conditions, " AND ")}
+              ORDER BY m."createdAt" DESC, m.id DESC
+              LIMIT 31 OFFSET ${input.page * 30}
+            `
+          : Prisma.sql`
+              SELECT m.id, m."senderId", m."recipientId", m."createdAt", m."hiddenAt"
+              FROM "DirectMessage" m
+              WHERE ${Prisma.join(conditions, " AND ")}
+              ORDER BY m."createdAt" DESC, m.id DESC
+              LIMIT 31 OFFSET ${input.page * 30}
+            `;
       const rows = await tx.$queryRaw<
         {
           id: string;
@@ -116,15 +239,7 @@ export async function listSupervisedMessages(
           createdAt: Date;
           hiddenAt: Date | null;
         }[]
-      >(
-        Prisma.sql`
-          SELECT m.id, m."senderId", m."recipientId", m."createdAt", m."hiddenAt"
-          FROM "DirectMessage" m
-          WHERE ${Prisma.join(conditions, " AND ")}
-          ORDER BY m."createdAt" DESC, m.id DESC
-          LIMIT 31 OFFSET ${input.page * 30}
-        `,
-      );
+      >(query);
       const pageRows = rows.slice(0, 30);
       const participantIds = [
         ...new Set(pageRows.flatMap((r) => [r.senderId, r.recipientId])),

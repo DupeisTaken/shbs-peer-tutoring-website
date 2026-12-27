@@ -6,11 +6,16 @@ import { loadMessageCatalogSync } from "~/server/i18n/catalog-loader";
 /** Bounded LRU cache of flattened interface message catalogs (avoids re-flattening ~8,400 keys per call). */
 export const MAX_FLATTENED_MESSAGE_CACHE_ENTRIES = 4;
 
-type FlattenedMessageCacheGlobalState = typeof globalThis & {
-  shbsFlattenedMessagesLru?: Map<Locale, Readonly<Record<string, string>>>;
+type FlattenedLocaleEntry = {
+  flat: Readonly<Record<string, string>>;
+  sortedKeys: readonly string[];
 };
 
-function getFlattenedCache(): Map<Locale, Readonly<Record<string, string>>> {
+type FlattenedMessageCacheGlobalState = typeof globalThis & {
+  shbsFlattenedMessagesLru?: Map<Locale, FlattenedLocaleEntry>;
+};
+
+function getFlattenedCache(): Map<Locale, FlattenedLocaleEntry> {
   const g = globalThis as FlattenedMessageCacheGlobalState;
   g.shbsFlattenedMessagesLru ??= new Map();
   return g.shbsFlattenedMessagesLru;
@@ -30,7 +35,7 @@ function flatten(
   return out;
 }
 
-function getFlattenedLocale(locale: Locale): Readonly<Record<string, string>> {
+function getFlattenedLocaleEntry(locale: Locale): FlattenedLocaleEntry {
   const cache = getFlattenedCache();
   const cached = cache.get(locale);
   if (cached) {
@@ -38,14 +43,18 @@ function getFlattenedLocale(locale: Locale): Readonly<Record<string, string>> {
     cache.set(locale, cached);
     return cached;
   }
-  const flattened = flatten(loadMessageCatalogSync(locale));
+  const flat = flatten(loadMessageCatalogSync(locale));
+  const entry: FlattenedLocaleEntry = {
+    flat,
+    sortedKeys: Object.keys(flat).sort(),
+  };
   while (cache.size >= MAX_FLATTENED_MESSAGE_CACHE_ENTRIES) {
     const oldest = cache.keys().next().value;
     if (oldest === undefined) break;
     cache.delete(oldest);
   }
-  cache.set(locale, flattened);
-  return flattened;
+  cache.set(locale, entry);
+  return entry;
 }
 
 /** Clear cached flattened maps (for isolated unit/property tests). */
@@ -60,9 +69,15 @@ export function flattenedMessageCacheSizeForTest(): number {
 
 /** The writer and review-request admission share the same trusted message bases. */
 export function interfaceMessageBases(locale: string) {
-  const english = getFlattenedLocale(DEFAULT_LOCALE);
-  const local = isLocale(locale) ? getFlattenedLocale(locale) : english;
-  return { english, local };
+  const englishEntry = getFlattenedLocaleEntry(DEFAULT_LOCALE);
+  const localEntry = isLocale(locale)
+    ? getFlattenedLocaleEntry(locale)
+    : englishEntry;
+  return {
+    english: englishEntry.flat,
+    local: localEntry.flat,
+    sortedKeys: englishEntry.sortedKeys,
+  };
 }
 
 /** This validates content only. Actual language existence and actor authority

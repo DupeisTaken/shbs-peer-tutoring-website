@@ -29,6 +29,15 @@ export type TutorDirectorySource = {
   };
 };
 
+export type PreloadedDirectoryAccount = {
+  id: string;
+  mergedIntoId: string | null;
+  recoveryVoidedAt: Date | null;
+  name: string | null;
+  email: string;
+  username: string | null;
+};
+
 /** A directory row is a presentation choice, not an authorization or membership
  * union. Keep all original logins/participations reachable through staff details. */
 export async function groupDirectoryRows<
@@ -47,6 +56,12 @@ export async function groupDirectoryRows<
   tutorSources: TutorDirectorySource[],
   options?: {
     studentOwners?: readonly { tuteeId: string; userId: string }[];
+    preloadedStudentOwners?: readonly { tuteeId: string; userId: string }[];
+    preloadedHistoryMappings?: readonly {
+      sourceUserId: string;
+      readerUserId: string | null;
+    }[];
+    preloadedAccounts?: ReadonlyMap<string, PreloadedDirectoryAccount>;
   },
 ) {
   const personIds = [
@@ -55,6 +70,7 @@ export async function groupDirectoryRows<
   const readerIds = [
     ...new Set(rows.flatMap((row) => (row.userId ? [row.userId] : []))),
   ];
+  const readerIdSet = new Set(readerIds);
   const [people, historyMappings] = await Promise.all([
     personIds.length
       ? db.person.findMany({
@@ -94,12 +110,22 @@ export async function groupDirectoryRows<
           },
         })
       : Promise.resolve([]),
-    readerIds.length
-      ? db.retiredHistoryOwnership.findMany({
-          where: { readerUserId: { in: readerIds }, state: "ASSIGNED" },
-          select: { sourceUserId: true, readerUserId: true },
-        })
-      : Promise.resolve([]),
+    options?.preloadedHistoryMappings !== undefined
+      ? Promise.resolve(
+          readerIds.length
+            ? options.preloadedHistoryMappings.filter(
+                (row) =>
+                  row.readerUserId !== null &&
+                  readerIdSet.has(row.readerUserId),
+              )
+            : [],
+        )
+      : readerIds.length
+        ? db.retiredHistoryOwnership.findMany({
+            where: { readerUserId: { in: readerIds }, state: "ASSIGNED" },
+            select: { sourceUserId: true, readerUserId: true },
+          })
+        : Promise.resolve([]),
   ]);
   const tuteeIds = people.flatMap((person) =>
     person.tutees.map((row) => row.id),
@@ -110,18 +136,25 @@ export async function groupDirectoryRows<
       ...historyMappings.map((row) => row.sourceUserId),
     ]),
   ];
-  const [studentOwners, directoryAccounts] = await Promise.all([
-    options?.studentOwners !== undefined
-      ? Promise.resolve(options.studentOwners)
+  const preloadedStudentOwners =
+    options?.preloadedStudentOwners ?? options?.studentOwners;
+  const preloadedAccounts = options?.preloadedAccounts;
+  const missingAccountIds = preloadedAccounts
+    ? directoryAccountIds.filter((id) => !preloadedAccounts.has(id))
+    : directoryAccountIds;
+
+  const [studentOwners, fetchedAccounts] = await Promise.all([
+    preloadedStudentOwners !== undefined
+      ? Promise.resolve(preloadedStudentOwners)
       : tuteeIds.length
         ? db.studentProfileOwnership.findMany({
             where: { tuteeId: { in: tuteeIds } },
             select: { tuteeId: true, userId: true },
           })
         : Promise.resolve([]),
-    directoryAccountIds.length
+    missingAccountIds.length
       ? db.user.findMany({
-          where: { id: { in: directoryAccountIds } },
+          where: { id: { in: missingAccountIds } },
           select: {
             id: true,
             mergedIntoId: true,
@@ -136,7 +169,12 @@ export async function groupDirectoryRows<
   const studentOwnerById = new Map(
     studentOwners.map((row) => [row.tuteeId, row.userId]),
   );
-  const accountById = new Map(directoryAccounts.map((row) => [row.id, row]));
+  const accountById = new Map<string, PreloadedDirectoryAccount>(
+    preloadedAccounts,
+  );
+  for (const row of fetchedAccounts) {
+    accountById.set(row.id, row);
+  }
   const historyByReader = new Map<string, Set<string>>();
   for (const id of readerIds) {
     const reader = accountById.get(id);

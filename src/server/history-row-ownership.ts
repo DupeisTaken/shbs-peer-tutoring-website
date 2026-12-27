@@ -2,6 +2,7 @@ import { TRPCError } from "@trpc/server";
 import type { Notification, Prisma } from "../../generated/prisma";
 import { notificationCategories } from "~/lib/notification-categories";
 import { accountHistoryIds } from "./account-history";
+import { isLivePrismaClient } from "./db-scope";
 import type { DomainDb } from "./transactions";
 
 /** Recognized notification categories that support admin badge locks (`reminders`
@@ -131,7 +132,21 @@ export async function listOwnedNotifications(
        AND o."recoveryVoidedAt" IS NULL
     ),
     owned_notifications AS (
-      (
+      SELECT
+        ln.id,
+        ln."userId",
+        ln.title,
+        ln.category,
+        ln.body,
+        ln.event,
+        ln.context,
+        ln.link,
+        ln."inAppOnly",
+        ln."readAt",
+        ln."createdAt",
+        ln."recoveryWithdrawnAt"
+      FROM family f
+      CROSS JOIN LATERAL (
         SELECT
           n.id,
           n."userId",
@@ -146,9 +161,8 @@ export async function listOwnedNotifications(
           n."createdAt",
           n."recoveryWithdrawnAt"
         FROM "Notification" n
-        JOIN family f
-          ON f."userId" = n."userId"
-        WHERE n."recoveryWithdrawnAt" IS NULL
+        WHERE n."userId" = f."userId"
+          AND n."recoveryWithdrawnAt" IS NULL
           AND NOT EXISTS (
             SELECT 1
             FROM "HistoryRowOwnership" h
@@ -157,7 +171,7 @@ export async function listOwnedNotifications(
           )
         ORDER BY n."createdAt" DESC, n.id DESC
         LIMIT ${limit}
-      )
+      ) ln
       UNION ALL
       (
         SELECT
@@ -205,7 +219,82 @@ export async function listOwnedNotifications(
 
 /** Original recipients are evidence. An exact reviewed override controls access
  * without rewriting that evidence or revealing other rows of the former reader. */
-export async function notificationOwnershipWhere(db: DomainDb, userId: string): Promise<Prisma.NotificationWhereInput> {
+export async function notificationOwnershipWhere(
+  db: DomainDb,
+  userId: string,
+  options?: { recordId?: string },
+): Promise<Prisma.NotificationWhereInput> {
+  if (options?.recordId) {
+    const recordId = options.recordId;
+    const [family, override] = await Promise.all([
+      accountHistoryIds(db, userId),
+      typeof db.historyRowOwnership.findUnique === "function"
+        ? db.historyRowOwnership.findUnique({
+            where: {
+              entity_recordId: { entity: "Notification", recordId },
+            },
+            select: { recordId: true, readerUserId: true },
+          })
+        : db.historyRowOwnership
+            .findMany({
+              where: { entity: "Notification", recordId },
+              select: { recordId: true, readerUserId: true },
+            })
+            .then((rows) => rows[0] ?? null),
+    ]);
+    if (!family.length) {
+      return { id: { in: [] } };
+    }
+    if (!override) {
+      return { id: recordId, userId: { in: family } };
+    }
+    return override.readerUserId === userId
+      ? { id: recordId }
+      : { id: { in: [] } };
+  }
+  if (isLivePrismaClient(db)) {
+    const family = await accountHistoryIds(db, userId);
+    if (!family.length) {
+      return { id: { in: [] } };
+    }
+    // Scope override reads to rows granted to `userId` or overriding `family`'s
+    // notifications so unrelated HistoryRowOwnership rows are never shipped.
+    const overrides = await db.$queryRaw<
+      Array<{ recordId: string; granted: boolean }>
+    >`
+      SELECT
+        h."recordId",
+        TRUE AS granted
+      FROM "HistoryRowOwnership" h
+      WHERE h.entity = 'Notification'
+        AND h."readerUserId" = ${userId}
+      UNION
+      SELECT
+        h."recordId",
+        COALESCE(h."readerUserId" = ${userId}, FALSE) AS granted
+      FROM "Notification" n
+      JOIN "HistoryRowOwnership" h
+        ON h.entity = 'Notification'
+       AND h."recordId" = n.id
+      WHERE n."userId" = ANY(${family}::text[])
+    `;
+    if (!overrides.length) {
+      return { userId: { in: family } };
+    }
+    const overriddenIds = overrides.map((row) => row.recordId);
+    const grantedIds = overrides
+      .filter((row) => row.granted)
+      .map((row) => row.recordId);
+    if (!grantedIds.length) {
+      return { userId: { in: family }, id: { notIn: overriddenIds } };
+    }
+    return {
+      OR: [
+        { userId: { in: family }, id: { notIn: overriddenIds } },
+        { id: { in: grantedIds } },
+      ],
+    };
+  }
   const [family, overrides] = await Promise.all([
     accountHistoryIds(db, userId),
     db.historyRowOwnership.findMany({
@@ -213,6 +302,9 @@ export async function notificationOwnershipWhere(db: DomainDb, userId: string): 
       select: { recordId: true, readerUserId: true },
     }),
   ]);
+  if (!family.length) {
+    return { id: { in: [] } };
+  }
   if (!overrides.length) {
     return { userId: { in: family } };
   }

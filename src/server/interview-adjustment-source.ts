@@ -81,50 +81,57 @@ export async function inspectInterviewAdjustmentSources(
   for (let start = 0; start < candidates.length; start += 100) {
     const rows = candidates.slice(start, start + 100);
     const ids = rows.map((row) => row.id);
-    const typed = await db.$queryRaw<TypedClaim[]>`
-      WITH claims AS (
-        SELECT c.value->>'id' AS "adjustmentId", a."entityId" AS "applicationId",
-          c.value->>'tutorId' AS "recordedTutorId",
-          COALESCE(bool_or(c.value->>'type' = 'EXTRA'
-            AND c.value->>'reason' = ${INTERVIEW_HOURS_REASON}), false) AS "canonicalShape"
-        FROM "AuditLog" a
-        CROSS JOIN LATERAL jsonb_array_elements(CASE
-          WHEN a.operation = 'interviewService.record' THEN CASE
-            WHEN jsonb_typeof(a.details#>'{effects,credits}') = 'array'
-            THEN a.details#>'{effects,credits}' ELSE '[]'::jsonb END
-          ELSE CASE WHEN jsonb_typeof(a.details#>'{effects,retainedService,credits}') = 'array'
-            THEN a.details#>'{effects,retainedService,credits}' ELSE '[]'::jsonb END
-          END) c(value)
-        WHERE a.entity = 'TutorApplication' AND (
-          (a.operation = 'interviewService.record'
-            AND a.details#>'{effects,interviewServiceVersion}' = '1'::jsonb)
-          OR (a.operation = 'admin.assignInterviewers'
-            AND a.details#>'{effects,panelRepairVersion}' = '1'::jsonb))
-          AND c.value->>'id' = ANY(${ids}::text[])
-        GROUP BY c.value->>'id', a."entityId", c.value->>'tutorId'
-      ), ranked AS (
-        SELECT *, row_number() OVER (PARTITION BY "adjustmentId"
-          ORDER BY "applicationId" NULLS FIRST, "recordedTutorId" NULLS FIRST) AS claim_rank
-        FROM claims
-      ) SELECT "adjustmentId", "applicationId", "recordedTutorId", "canonicalShape"
-        FROM ranked WHERE claim_rank <= 3
-    `;
-    // Legacy assignment evidence survives sibling credit damage and establishes
-    // the recorded owner independently of a corrupted current adjustment owner.
-    const legacy = await db.$queryRaw<LegacyClaim[]>`
-      WITH claims AS (
-        SELECT DISTINCT ('interview_' || a.id || '_' || p."tutorId") AS "adjustmentId",
-          a.id AS "applicationId", p."tutorId" AS "recordedTutorId"
-        FROM "TutorApplication" a
-        JOIN "InterviewAssignment" p ON p."applicationId" = a.id
-        WHERE a."interviewCompletedAt" IS NOT NULL AND p.attended
-          AND ('interview_' || a.id || '_' || p."tutorId") = ANY(${ids}::text[])
-      ), ranked AS (
-        SELECT *, row_number() OVER (PARTITION BY "adjustmentId"
-          ORDER BY "applicationId", "recordedTutorId") AS claim_rank FROM claims
-      ) SELECT "adjustmentId", "applicationId", "recordedTutorId"
-        FROM ranked WHERE claim_rank <= 3
-    `;
+    // Run typed audit-log claim inspection and legacy assignment evidence lookup
+    // concurrently; explicit `operation IN (...)` lets PostgreSQL use
+    // AuditLog_entity_operation_createdAt_idx instead of scanning all TutorApplication logs.
+    const [typed, legacy] = await Promise.all([
+      db.$queryRaw<TypedClaim[]>`
+        WITH claims AS (
+          SELECT c.value->>'id' AS "adjustmentId", a."entityId" AS "applicationId",
+            c.value->>'tutorId' AS "recordedTutorId",
+            COALESCE(bool_or(c.value->>'type' = 'EXTRA'
+              AND c.value->>'reason' = ${INTERVIEW_HOURS_REASON}), false) AS "canonicalShape"
+          FROM "AuditLog" a
+          CROSS JOIN LATERAL jsonb_array_elements(CASE
+            WHEN a.operation = 'interviewService.record' THEN CASE
+              WHEN jsonb_typeof(a.details#>'{effects,credits}') = 'array'
+              THEN a.details#>'{effects,credits}' ELSE '[]'::jsonb END
+            ELSE CASE WHEN jsonb_typeof(a.details#>'{effects,retainedService,credits}') = 'array'
+              THEN a.details#>'{effects,retainedService,credits}' ELSE '[]'::jsonb END
+            END) c(value)
+          WHERE a.entity = 'TutorApplication'
+            AND a.operation IN ('interviewService.record', 'admin.assignInterviewers')
+            AND (
+              (a.operation = 'interviewService.record'
+                AND a.details#>'{effects,interviewServiceVersion}' = '1'::jsonb)
+              OR (a.operation = 'admin.assignInterviewers'
+                AND a.details#>'{effects,panelRepairVersion}' = '1'::jsonb))
+            AND c.value->>'id' = ANY(${ids}::text[])
+          GROUP BY c.value->>'id', a."entityId", c.value->>'tutorId'
+        ), ranked AS (
+          SELECT *, row_number() OVER (PARTITION BY "adjustmentId"
+            ORDER BY "applicationId" NULLS FIRST, "recordedTutorId" NULLS FIRST) AS claim_rank
+          FROM claims
+        ) SELECT "adjustmentId", "applicationId", "recordedTutorId", "canonicalShape"
+          FROM ranked WHERE claim_rank <= 3
+      `,
+      // Legacy assignment evidence survives sibling credit damage and establishes
+      // the recorded owner independently of a corrupted current adjustment owner.
+      db.$queryRaw<LegacyClaim[]>`
+        WITH claims AS (
+          SELECT DISTINCT ('interview_' || a.id || '_' || p."tutorId") AS "adjustmentId",
+            a.id AS "applicationId", p."tutorId" AS "recordedTutorId"
+          FROM "TutorApplication" a
+          JOIN "InterviewAssignment" p ON p."applicationId" = a.id
+          WHERE a."interviewCompletedAt" IS NOT NULL AND p.attended
+            AND ('interview_' || a.id || '_' || p."tutorId") = ANY(${ids}::text[])
+        ), ranked AS (
+          SELECT *, row_number() OVER (PARTITION BY "adjustmentId"
+            ORDER BY "applicationId", "recordedTutorId") AS claim_rank FROM claims
+        ) SELECT "adjustmentId", "applicationId", "recordedTutorId"
+          FROM ranked WHERE claim_rank <= 3
+      `,
+    ]);
     const applicationIds = [
       ...new Set(
         [
@@ -146,9 +153,27 @@ export async function inspectInterviewAdjustmentSources(
         })
       : [];
     const appById = new Map(applications.map((app) => [app.id, app]));
+    const typedById = new Map<string, TypedClaim[]>();
+    for (const claim of typed) {
+      let list = typedById.get(claim.adjustmentId);
+      if (!list) {
+        list = [];
+        typedById.set(claim.adjustmentId, list);
+      }
+      list.push(claim);
+    }
+    const legacyById = new Map<string, LegacyClaim[]>();
+    for (const claim of legacy) {
+      let list = legacyById.get(claim.adjustmentId);
+      if (!list) {
+        list = [];
+        legacyById.set(claim.adjustmentId, list);
+      }
+      list.push(claim);
+    }
     for (const row of rows) {
-      const rowTyped = typed.filter((claim) => claim.adjustmentId === row.id);
-      const rowLegacy = legacy.filter((claim) => claim.adjustmentId === row.id);
+      const rowTyped = typedById.get(row.id) ?? [];
+      const rowLegacy = legacyById.get(row.id) ?? [];
       const identities = new Set<string>();
       const proven = new Map<string, string>();
       let unresolved = false;

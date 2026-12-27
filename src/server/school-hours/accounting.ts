@@ -159,25 +159,69 @@ export function buildSchoolHoursOwnershipIndex(
     owners.push(user.id);
   }
 
+  const rootUserCache = new Map<string, string | null>();
   const rootUser = (id: string): string | null => {
+    const cached = rootUserCache.get(id);
+    if (cached !== undefined) return cached;
     const seen = new Set<string>();
+    const path: string[] = [];
     let user = userMap.get(id);
     while (user?.mergedIntoId) {
-      if (seen.has(user.id)) return null;
+      if (seen.has(user.id)) {
+        for (const nodeId of path) rootUserCache.set(nodeId, null);
+        rootUserCache.set(id, null);
+        return null;
+      }
+      const nextCached = rootUserCache.get(user.id);
+      if (nextCached !== undefined) {
+        for (const nodeId of path) rootUserCache.set(nodeId, nextCached);
+        rootUserCache.set(id, nextCached);
+        return nextCached;
+      }
       seen.add(user.id);
+      path.push(user.id);
       user = userMap.get(user.mergedIntoId);
     }
-    return user?.id ?? null;
+    const result = user?.id ?? null;
+    for (const nodeId of path) rootUserCache.set(nodeId, result);
+    rootUserCache.set(id, result);
+    return result;
   };
 
+  const tutorKeyCache = new Map<string, string | null>();
   const tutorKey = (id: string): string | null => {
+    const cached = tutorKeyCache.get(id);
+    if (cached !== undefined) return cached;
     const tutor = tutorMap.get(id);
-    if (!tutor) return null;
-    const owners = [...(directTutorOwners.get(id) ?? [])];
-    if (tutor.retainedOwner) owners.push(tutor.retainedOwner.userId);
-    const roots = [...new Set(owners.map(rootUser))];
-    if (roots.includes(null) || roots.length > 1) return null;
-    return roots[0] ? `user:${roots[0]}` : `tutor:${id}`;
+    if (!tutor) {
+      tutorKeyCache.set(id, null);
+      return null;
+    }
+    const direct = directTutorOwners.get(id);
+    let root: string | null | undefined;
+    let conflict = false;
+    const consider = (userId: string) => {
+      const r = rootUser(userId);
+      if (r === null) {
+        conflict = true;
+      } else if (root === undefined) {
+        root = r;
+      } else if (root !== r) {
+        conflict = true;
+      }
+    };
+    if (direct) {
+      for (const userId of direct) {
+        consider(userId);
+        if (conflict) break;
+      }
+    }
+    if (!conflict && tutor.retainedOwner) {
+      consider(tutor.retainedOwner.userId);
+    }
+    const result = conflict ? null : root ? `user:${root}` : `tutor:${id}`;
+    tutorKeyCache.set(id, result);
+    return result;
   };
 
   const resolveBeneficiary = (id: string): string | null => {

@@ -39,15 +39,77 @@ export const schoolHoursReminderInput = z
   .strict();
 const unfinished = ["PENDING", "SENDING", "BLOCKED", "FAILED"];
 
+const recipientReportMetaSelect = {
+  id: true,
+  linkVersion: true,
+  intendedRecipients: true,
+  linkRevokedAt: true,
+  supersededById: true,
+  timeZone: true,
+} as const;
+
+const recipientReportWithSnapshotSelect = {
+  ...recipientReportMetaSelect,
+  snapshot: true,
+} as const;
+
+const recipientDeliveryBaseSelect = {
+  id: true,
+  category: true,
+  recipient: true,
+  schoolHoursReportId: true,
+  schoolHoursReminderSourceId: true,
+} as const;
+
+type RecipientReportMeta = {
+  id: string;
+  linkVersion: number;
+  intendedRecipients: string[];
+  linkRevokedAt: Date | null;
+  supersededById: string | null;
+  timeZone: string;
+};
+
+type RecipientReport = RecipientReportMeta & {
+  snapshot?: unknown;
+};
+
 /** A personal link resolves its mailbox from the signed receipt. Neither a form
  * field, a site login nor possession of the shared report link chooses a target. */
-async function recipient(db: DomainDb, token: string) {
+async function recipient(
+  db: DomainDb,
+  token: string,
+  includeSnapshot = false,
+): Promise<{
+  delivery: {
+    id: string;
+    category: string;
+    recipient: string;
+    schoolHoursReportId: string | null;
+    schoolHoursReminderSourceId: string | null;
+  };
+  report: RecipientReport;
+  rootId: string;
+}> {
   const parsed = parseSchoolHoursRecipientToken(token);
   if (!parsed) return fault("unavailable");
-  const delivery = await db.emailDelivery.findUnique({
-    where: { id: parsed.deliveryId },
-    include: { schoolHoursReport: true },
-  });
+  // Explicitly omit TOASTed `sourceBaseline` (and `snapshot` on reminder
+  // schedule/cancel mutations that never render the report payload).
+  const delivery = includeSnapshot
+    ? await db.emailDelivery.findUnique({
+        where: { id: parsed.deliveryId },
+        select: {
+          ...recipientDeliveryBaseSelect,
+          schoolHoursReport: { select: recipientReportWithSnapshotSelect },
+        },
+      })
+    : await db.emailDelivery.findUnique({
+        where: { id: parsed.deliveryId },
+        select: {
+          ...recipientDeliveryBaseSelect,
+          schoolHoursReport: { select: recipientReportMetaSelect },
+        },
+      });
   const report = delivery?.schoolHoursReport;
   if (
     delivery?.category !== "school_hours" ||
@@ -65,7 +127,10 @@ async function recipient(db: DomainDb, token: string) {
   const root =
     rootId === delivery.id
       ? delivery
-      : await db.emailDelivery.findUnique({ where: { id: rootId } });
+      : await db.emailDelivery.findUnique({
+          where: { id: rootId },
+          select: recipientDeliveryBaseSelect,
+        });
   if (
     !root ||
     root.schoolHoursReminderSourceId ||
@@ -105,7 +170,7 @@ export async function getSchoolHoursRecipientState(
   token: string,
   recordOpen = false,
 ) {
-  const scope = await recipient(db, token);
+  const scope = await recipient(db, token, true);
   const report = publicSchoolHoursReport(scope.report.snapshot);
   const [config, reminders] = await Promise.all([
     db.schoolHoursSchedule.findUnique({
@@ -172,6 +237,12 @@ export async function scheduleSchoolHoursRecipientReminder(
         recipient: delivery.recipient,
         schoolHoursSendKey: sendKey,
       },
+      select: {
+        id: true,
+        schoolHoursReminderSourceId: true,
+        schoolHoursReminderIntentHash: true,
+        schoolHoursScheduledFor: true,
+      },
     });
     if (existing) {
       if (
@@ -186,6 +257,7 @@ export async function scheduleSchoolHoursRecipientReminder(
     }
     const config = await tx.schoolHoursSchedule.findUnique({
       where: { id: "program" },
+      select: { recipientEmails: true },
     });
     if (!config?.recipientEmails.includes(delivery.recipient))
       return fault("recipientRemoved");
@@ -226,6 +298,7 @@ export async function scheduleSchoolHoursRecipientReminder(
         availableAt: scheduledFor,
         destination: `/admin/service-hours/school-reports/${report.id}`,
       },
+      select: { id: true },
     });
     return { id: row.id, scheduledFor };
   });
@@ -241,6 +314,7 @@ export async function cancelSchoolHoursRecipientReminder(
     const { rootId } = await recipient(tx, token);
     const row = await tx.emailDelivery.findFirst({
       where: { id: reminderId, schoolHoursReminderSourceId: rootId },
+      select: { id: true, status: true },
     });
     if (!row) return fault("unavailable");
     if (row.status === "SENDING") return fault("sending");

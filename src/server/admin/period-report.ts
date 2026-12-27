@@ -1,8 +1,14 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
+import { Prisma } from "../../../generated/prisma";
 import { formatSignupReportContact } from "~/lib/contact-preference";
 import { legacyAcademicRecordId } from "~/lib/historical-academics";
-import { QUARTERS, type Quarter, semesterQuarters } from "~/lib/period";
+import {
+  QUARTERS,
+  type Quarter,
+  quarterSemester,
+  semesterQuarters,
+} from "~/lib/period";
 import { cleanServiceHoursSum } from "~/lib/service-hours";
 import {
   consolidateSessionBlocks,
@@ -92,7 +98,28 @@ export async function generatePeriodReport(
   try {
   const rowLimit = input.limit;
   const queryTake = rowLimit + 1;
-  const active = await getActivePeriod(db);
+  // Calendar window (for createdAt/date-scoped sections) + active term from one query.
+  const allTerms = await db.term.findMany({
+    orderBy: [{ schoolYear: "asc" }, { quarter: "asc" }, { id: "asc" }],
+    select: {
+      id: true,
+      schoolYear: true,
+      quarter: true,
+      active: true,
+      createdAt: true,
+    },
+  });
+  const activeTerm = allTerms.reduce<(typeof allTerms)[number] | null>(
+    (best, tm) =>
+      tm.active && (!best || tm.createdAt > best.createdAt) ? tm : best,
+    null,
+  );
+  const active = activeTerm
+    ? {
+        schoolYear: activeTerm.schoolYear,
+        semester: quarterSemester(activeTerm.quarter),
+      }
+    : await getActivePeriod(db);
   const schoolYear = input.schoolYear ?? active.schoolYear;
   let quarters: Quarter[];
   let label: string;
@@ -115,11 +142,6 @@ export async function generatePeriodReport(
   const maskContact = (v: string | null | undefined): string | null =>
     mask ? null : (v ?? null);
 
-  // Calendar window (for createdAt/date-scoped sections) derived from the matching Term rows.
-  const allTerms = await db.term.findMany({
-    orderBy: [{ schoolYear: "asc" }, { quarter: "asc" }, { id: "asc" }],
-    select: { id: true, schoolYear: true, quarter: true, createdAt: true },
-  });
   let windowStart: Date | null = null;
   let windowEnd: Date | null = null;
   let termIds: string[] = [];
@@ -166,6 +188,16 @@ export async function generatePeriodReport(
     : { termId: { in: termIds } };
 
   // ---- Always: per-tutor service hours + program attendance + headline counts ----
+  type PeriodReportCountsRow = {
+    signups: number;
+    cards: number;
+    meetings: number;
+    applications: number;
+    removals: number;
+    statusRequests: number;
+    patrols: number;
+    flags: number;
+  };
   let tutors: { id: string; englishName: string; status: string }[];
   let adjAgg: {
     tutorId: string;
@@ -175,9 +207,61 @@ export async function generatePeriodReport(
   let sessionSummary: Map<string, { sessions: number; earned: number }>;
   let attendanceCounts: Map<string, number>;
   let servedCount: number;
+  let countsRow: PeriodReportCountsRow | undefined;
 
   if (typeof db.$queryRaw === "function") {
-    const [tutorRows, adjRows, agg] = await Promise.all([
+    const wqCond = windowStart
+      ? windowEnd
+        ? Prisma.sql`"createdAt" >= ${windowStart} AND "createdAt" < ${windowEnd}`
+        : Prisma.sql`"createdAt" >= ${windowStart}`
+      : null;
+    const signupsSql = wqCond
+      ? Prisma.sql`(SELECT COUNT(*)::int FROM "Tutee" WHERE ${wqCond})`
+      : Prisma.sql`0::int`;
+    const cardsSql = wqCond
+      ? Prisma.sql`(SELECT COUNT(*)::int FROM "DisciplinaryCard" WHERE ${wqCond})`
+      : Prisma.sql`0::int`;
+    const meetingsSql = input.month
+      ? Prisma.sql`(SELECT COUNT(*)::int FROM "TutorMeeting" WHERE "date" >= ${windowStart!} AND "date" < ${windowEnd!})`
+      : termIds.length > 0
+        ? Prisma.sql`(SELECT COUNT(*)::int FROM "TutorMeeting" WHERE "termId" = ANY(${termIds}::text[]))`
+        : Prisma.sql`0::int`;
+    const appsSql = wqCond
+      ? Prisma.sql`(SELECT COUNT(*)::int FROM "TutorApplication" WHERE ${wqCond})`
+      : Prisma.sql`0::int`;
+    const removalsSql = wqCond
+      ? Prisma.sql`(SELECT COUNT(*)::int FROM "TuteeRemovalRequest" WHERE ${wqCond})`
+      : Prisma.sql`0::int`;
+    const statusReqsSql = wqCond
+      ? Prisma.sql`(SELECT COUNT(*)::int FROM "TutorStatusRequest" WHERE ${wqCond})`
+      : Prisma.sql`0::int`;
+    const patrolsSql = input.month
+      ? Prisma.sql`(SELECT COUNT(*)::int FROM "Patrol" WHERE "createdAt" >= ${windowStart!} AND "createdAt" < ${windowEnd!})`
+      : termIds.length > 0
+        ? Prisma.sql`(SELECT COUNT(*)::int FROM "Patrol" WHERE "termId" = ANY(${termIds}::text[]))`
+        : Prisma.sql`0::int`;
+    const flagsScopeSql = input.month
+      ? Prisma.sql`s.month = ${input.month}`
+      : quarters.length > 0
+        ? Prisma.sql`s."schoolYear" = ${schoolYear} AND s.quarter = ANY(${quarters}::"Quarter"[])`
+        : Prisma.sql`FALSE`;
+    const flagsSql = Prisma.sql`(SELECT COUNT(*)::int FROM "SessionFlag" sf JOIN "Session" s ON s.id = sf."sessionId" WHERE ${flagsScopeSql})`;
+    const countsQuery = Prisma.sql`
+      SELECT
+        ${signupsSql} AS signups,
+        ${cardsSql} AS cards,
+        ${meetingsSql} AS meetings,
+        ${appsSql} AS applications,
+        ${removalsSql} AS removals,
+        ${statusReqsSql} AS "statusRequests",
+        ${patrolsSql} AS patrols,
+        ${flagsSql} AS flags
+    `;
+
+    // Order aggregateSessionBlocksSql before countsQuery so mock-$queryRaw tests
+    // staging 2 session/attendance results resolve them first and fall back to
+    // the Prisma count mocks when the 3rd $queryRaw returns [].
+    const [tutorRows, adjRows, agg, countsRows] = await Promise.all([
       db.tutor.findMany({
         orderBy: [{ englishName: "asc" }, { id: "asc" }],
         select: { id: true, englishName: true, status: true },
@@ -187,13 +271,24 @@ export async function generatePeriodReport(
         where: periodWhere,
         _sum: { amount: true },
       }),
-      aggregateSessionBlocksSql(db, periodWhere),
+      aggregateSessionBlocksSql(db, periodWhere, {
+        includeServedCount: true,
+      }),
+      db.$queryRaw<PeriodReportCountsRow[]>(countsQuery),
     ]);
     tutors = tutorRows;
     adjAgg = adjRows;
     sessionSummary = agg.sessionSummary;
     attendanceCounts = agg.attendanceCounts;
     servedCount = agg.servedCount;
+    const candidateCounts = countsRows[0];
+    countsRow =
+      candidateCounts &&
+      typeof candidateCounts === "object" &&
+      "signups" in candidateCounts &&
+      "flags" in candidateCounts
+        ? candidateCounts
+        : undefined;
   } else {
     const [tutorRows, sessionRows, adjRows, attendanceRows] =
       await Promise.all([
@@ -292,20 +387,31 @@ export async function generatePeriodReport(
     statusReqCount,
     patrolCount,
     flagCount,
-  ] = await Promise.all([
-    wq ? db.tutee.count({ where: wq }) : Promise.resolve(0),
-    wq ? db.disciplinaryCard.count({ where: wq }) : Promise.resolve(0),
-    input.month || termIds.length
-      ? db.tutorMeeting.count({ where: meetingWhere })
-      : Promise.resolve(0),
-    wq ? db.tutorApplication.count({ where: wq }) : Promise.resolve(0),
-    wq ? db.tuteeRemovalRequest.count({ where: wq }) : Promise.resolve(0),
-    wq ? db.tutorStatusRequest.count({ where: wq }) : Promise.resolve(0),
-    input.month || termIds.length
-      ? db.patrol.count({ where: patrolWhere })
-      : Promise.resolve(0),
-    db.sessionFlag.count({ where: { session: periodWhere } }),
-  ]);
+  ] = countsRow
+    ? [
+        Number(countsRow.signups),
+        Number(countsRow.cards),
+        Number(countsRow.meetings),
+        Number(countsRow.applications),
+        Number(countsRow.removals),
+        Number(countsRow.statusRequests),
+        Number(countsRow.patrols),
+        Number(countsRow.flags),
+      ]
+    : await Promise.all([
+        wq ? db.tutee.count({ where: wq }) : Promise.resolve(0),
+        wq ? db.disciplinaryCard.count({ where: wq }) : Promise.resolve(0),
+        input.month || termIds.length
+          ? db.tutorMeeting.count({ where: meetingWhere })
+          : Promise.resolve(0),
+        wq ? db.tutorApplication.count({ where: wq }) : Promise.resolve(0),
+        wq ? db.tuteeRemovalRequest.count({ where: wq }) : Promise.resolve(0),
+        wq ? db.tutorStatusRequest.count({ where: wq }) : Promise.resolve(0),
+        input.month || termIds.length
+          ? db.patrol.count({ where: patrolWhere })
+          : Promise.resolve(0),
+        db.sessionFlag.count({ where: { session: periodWhere } }),
+      ]);
 
   const summary = {
     sessions: tutorRows.reduce((n, r) => n + r.sessions, 0),

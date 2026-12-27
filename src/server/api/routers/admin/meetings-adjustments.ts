@@ -23,6 +23,7 @@ import {
 import { getActivePeriod } from "~/server/period";
 import { assertFeatureEnabled } from "~/server/program/features";
 import { getProgramTimeZone } from "~/server/program/time-zone";
+import { isLivePrismaClient } from "~/server/db-scope";
 import { inTransaction, lockEntity } from "~/server/transactions";
 
 export const adminMeetingsAdjustmentsProcedures = {
@@ -48,9 +49,19 @@ export const adminMeetingsAdjustmentsProcedures = {
             )
           : undefined,
         orderBy: { date: "desc" },
-        include: {
+        select: {
+          id: true,
+          title: true,
+          date: true,
+          termId: true,
           attendances: {
-            include: { tutor: { select: { englishName: true } } },
+            select: {
+              tutorId: true,
+              status: true,
+              excusedAt: true,
+              reason: true,
+              tutor: { select: { englishName: true } },
+            },
           },
         },
       }),
@@ -190,34 +201,111 @@ export const adminMeetingsAdjustmentsProcedures = {
             recordId: row.id,
           })),
         ]);
-        const recordedByTutor = new Map(
-          recorded.map((row) => [row.tutorId, row]),
-        );
+        // Collapse duplicate tutorId entries (last-write-wins, matching prior
+        // sequential loop semantics) in sorted tutorId order before upserting so
+        // batched ON CONFLICT DO UPDATE never touches the same key twice.
+        const finalEntryByTutor = new Map<
+          string,
+          (typeof input.entries)[number]["status"]
+        >();
         for (const e of input.entries) {
-          const previous = recordedByTutor.get(e.tutorId);
-          await tx.meetingAttendance.upsert({
-            where: {
-              meetingId_tutorId: {
-                meetingId: input.meetingId,
-                tutorId: e.tutorId,
-              },
-            },
+          finalEntryByTutor.set(e.tutorId, e.status);
+        }
+        const dedupEntries = [...finalEntryByTutor.entries()].sort(([a], [b]) =>
+          a < b ? -1 : a > b ? 1 : 0,
+        );
+        if (dedupEntries.length > 0) {
+          const recordedByTutor = new Map(
+            recorded.map((row) => [row.tutorId, row]),
+          );
+          if (isLivePrismaClient(tx)) {
+            // Use Prisma delegates (never raw $executeRaw) so `auditCaptureScope`
+            // records per-row before/after snapshots and `wrapDelegateWithNotify`
+            // emits `shbs_schedule` PG NOTIFY while still staying O(1) SQL queries.
+            const toCreate: Array<{
+              meetingId: string;
+              tutorId: string;
+              status: (typeof dedupEntries)[number][1];
+              excusedAt: null;
+            }> = [];
+            const updateBuckets = new Map<
+              string,
+              {
+                status: (typeof dedupEntries)[number][1];
+                clearReason: boolean;
+                tutorIds: string[];
+              }
+            >();
+            for (const [tutorId, status] of dedupEntries) {
+              const previous = recordedByTutor.get(tutorId);
+              if (!previous) {
+                toCreate.push({
+                  meetingId: input.meetingId,
+                  tutorId,
+                  status,
+                  excusedAt: null,
+                });
+                continue;
+              }
+              const clearReason = Boolean(previous.excusedAt);
+              const bucketKey = `${status}:${clearReason ? "1" : "0"}`;
+              const bucket = updateBuckets.get(bucketKey);
+              if (bucket) {
+                bucket.tutorIds.push(tutorId);
+              } else {
+                updateBuckets.set(bucketKey, {
+                  status,
+                  clearReason,
+                  tutorIds: [tutorId],
+                });
+              }
+            }
+            if (toCreate.length > 0) {
+              await tx.meetingAttendance.createManyAndReturn({
+                data: toCreate,
+              });
+            }
             // A staff save adopts the row even when its status did not change.
-            // Superseded self-service text must not become a staff audit note.
-            update: {
-              status: e.status,
-              excusedAt: null,
-              ...(previous?.excusedAt ? { reason: null } : {}),
-            },
-            create: {
-              meetingId: input.meetingId,
-              tutorId: e.tutorId,
-              status: e.status,
-              excusedAt: null,
-            },
-          });
-          if (previous) {
-            recordedByTutor.set(e.tutorId, { ...previous, excusedAt: null });
+            // Superseded self-service text (`excusedAt != null`) is cleared while
+            // staff-entered notes (`excusedAt == null`) stay intact.
+            for (const bucket of updateBuckets.values()) {
+              await tx.meetingAttendance.updateMany({
+                where: {
+                  meetingId: input.meetingId,
+                  tutorId: { in: bucket.tutorIds },
+                },
+                data: {
+                  status: bucket.status,
+                  excusedAt: null,
+                  ...(bucket.clearReason ? { reason: null } : {}),
+                },
+              });
+            }
+          } else {
+            for (const [tutorId, status] of dedupEntries) {
+              const previous = recordedByTutor.get(tutorId);
+              await tx.meetingAttendance.upsert({
+                where: {
+                  meetingId_tutorId: {
+                    meetingId: input.meetingId,
+                    tutorId,
+                  },
+                },
+                // A staff save adopts the row even when its status did not change.
+                // Superseded self-service text must not become a staff audit note.
+                update: {
+                  status,
+                  excusedAt: null,
+                  ...(previous?.excusedAt ? { reason: null } : {}),
+                },
+                create: {
+                  meetingId: input.meetingId,
+                  tutorId,
+                  status,
+                  excusedAt: null,
+                },
+              });
+            }
           }
         }
         for (const id of tutorIds) await reconcileMeetingHours(tx, id);
@@ -250,7 +338,15 @@ export const adminMeetingsAdjustmentsProcedures = {
       const rows = await ctx.db.serviceHourAdjustment.findMany({
         where: input?.month ? { month: input.month } : {},
         orderBy: { createdAt: "desc" },
-        include: { tutor: { select: { englishName: true } } },
+        select: {
+          id: true,
+          tutorId: true,
+          month: true,
+          type: true,
+          amount: true,
+          reason: true,
+          tutor: { select: { englishName: true } },
+        },
       });
       const { inspectInterviewAdjustmentSources } =
         await import("~/server/interview-adjustment-source");

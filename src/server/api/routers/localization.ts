@@ -1,5 +1,6 @@
 import { interfaceMessageBases } from "~/server/i18n/interface-message-validation";
 import { applyLocalizationStringWrite } from "~/server/i18n/localization-apply";
+import * as messageOverridesCache from "~/server/i18n/message-overrides-cache";
 import {
   MAX_TRANSLATION_LOCALE_LENGTH,
   translationSetterInputs,
@@ -7,8 +8,11 @@ import {
 import { z } from "zod";
 
 import { createTRPCRouter, translatorProcedure } from "~/server/api/trpc";
+import { db as rootDb } from "~/server/db";
+import { databaseScope } from "~/server/db-scope";
 import { LOCALES } from "~/i18n/config";
 import { listManagedLanguages } from "~/server/i18n/languages";
+import type { DomainDb } from "~/server/transactions";
 
 const pendingStringDraftPayload = z.object({
   locale: z.string(),
@@ -66,11 +70,48 @@ export function classifyInterfaceStringSource(
   return hasBundled ? "bundled" : "untranslated";
 }
 
-/** Resolve to a known language (built-in or translator-added); unknown codes fall back to English. */
-async function resolveLocale(locale: string): Promise<string> {
-  if (isBuiltin(locale)) return locale;
-  const langs = await listManagedLanguages();
-  return langs.some((l) => l.code === locale) ? locale : "en";
+/** Resolve target + reference locales, querying managed languages at most once if any is custom. */
+async function resolveTargetAndRefLocales(
+  rawLocale: string,
+  rawRefs?: readonly string[],
+): Promise<{ locale: string; refCodes: string[] }> {
+  const needsCustomLookup =
+    !isBuiltin(rawLocale) || (rawRefs ?? []).some((code) => !isBuiltin(code));
+  const managedCodes = needsCustomLookup
+    ? new Set((await listManagedLanguages()).map((l) => l.code))
+    : null;
+  const resolveOne = (code: string) =>
+    isBuiltin(code) || Boolean(managedCodes?.has(code)) ? code : "en";
+  const locale = resolveOne(rawLocale);
+  const refCodes: string[] = [];
+  for (const raw of rawRefs ?? []) {
+    const rl = resolveOne(raw);
+    if (rl !== locale && rl !== "en" && !refCodes.includes(rl)) {
+      refCodes.push(rl);
+    }
+  }
+  return { locale, refCodes };
+}
+
+/**
+ * Read live DB `MessageOverride` rows for one locale, reusing the shared TTL cache
+ * when reading from the root Prisma client outside a transaction.
+ */
+async function loadMessageOverrides(db: DomainDb, locale: string) {
+  const loader = () =>
+    db.messageOverride.findMany({
+      where: { locale },
+      select: { key: true, value: true },
+    });
+  if (
+    db === rootDb &&
+    !databaseScope.getStore() &&
+    "readCachedMessageOverrides" in messageOverridesCache &&
+    typeof messageOverridesCache.readCachedMessageOverrides === "function"
+  ) {
+    return messageOverridesCache.readCachedMessageOverrides(locale, loader);
+  }
+  return loader();
 }
 
 const localizationLocaleQueryInput = z.object({
@@ -95,23 +136,44 @@ export const localizationRouter = createTRPCRouter({
   strings: translatorProcedure
     .input(localizationLocaleQueryInput)
     .query(async ({ ctx, input }) => {
-      const locale = await resolveLocale(input.locale);
-      const { english: enFlat, local: localeFlat } =
-        interfaceMessageBases(locale);
-      const overrides = await ctx.db.messageOverride.findMany({
-        where: { locale },
-        select: { key: true, value: true },
-      });
+      const { locale, refCodes } = await resolveTargetAndRefLocales(
+        input.locale,
+        input.refLocales,
+      );
+      const {
+        english: enFlat,
+        local: localeFlat,
+        sortedKeys,
+      } = interfaceMessageBases(locale);
+      const isAdminTier = ["HEAD", "ADMIN"].includes(ctx.session.role);
+
+      const [overrides, drafts, refData] = await Promise.all([
+        loadMessageOverrides(ctx.db, locale),
+        isAdminTier
+          ? Promise.resolve(null)
+          : ctx.db.translationDraft.findMany({
+              where: {
+                authorId: ctx.session.user.id,
+                state: "PENDING",
+                operation: "localization.setString",
+              },
+              orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+            }),
+        Promise.all(
+          refCodes.map(async (rl) => {
+            const flat = interfaceMessageBases(rl).local;
+            const ovr = await loadMessageOverrides(ctx.db, rl);
+            return {
+              locale: rl,
+              flat,
+              map: new Map(ovr.map((o) => [o.key, o.value])),
+            };
+          }),
+        ),
+      ]);
+
       const overrideMap = new Map(overrides.map((o) => [o.key, o.value]));
-      if (!["HEAD", "ADMIN"].includes(ctx.session.role)) {
-        const drafts = await ctx.db.translationDraft.findMany({
-          where: {
-            authorId: ctx.session.user.id,
-            state: "PENDING",
-            operation: "localization.setString",
-          },
-          orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-        });
+      if (drafts) {
         overlayPendingStringDrafts(
           overrideMap,
           drafts,
@@ -121,49 +183,25 @@ export const localizationRouter = createTRPCRouter({
         );
       }
 
-      // Resolve the requested reference languages (dedup; drop the target + English).
-      const refCodes: string[] = [];
-      for (const raw of input.refLocales ?? []) {
-        const rl = await resolveLocale(raw);
-        if (rl !== locale && rl !== "en" && !refCodes.includes(rl))
-          refCodes.push(rl);
-      }
-      const refData = await Promise.all(
-        refCodes.map(async (rl) => {
-          const flat = interfaceMessageBases(rl).local;
-          const ovr = await ctx.db.messageOverride.findMany({
-            where: { locale: rl },
-            select: { key: true, value: true },
-          });
-          return {
-            locale: rl,
-            flat,
-            map: new Map(ovr.map((o) => [o.key, o.value])),
-          };
-        }),
-      );
-
-      return Object.keys(enFlat)
-        .sort()
-        .map((key) => {
-          const override = overrideMap.get(key) ?? null;
-          return {
+      return sortedKeys.map((key) => {
+        const override = overrideMap.get(key) ?? null;
+        return {
+          key,
+          en: enFlat[key]!,
+          base: localeFlat[key] ?? enFlat[key]!,
+          override,
+          source: classifyInterfaceStringSource(
+            locale,
             key,
-            en: enFlat[key]!,
-            base: localeFlat[key] ?? enFlat[key]!,
+            localeFlat,
             override,
-            source: classifyInterfaceStringSource(
-              locale,
-              key,
-              localeFlat,
-              override,
-            ),
-            refs: refData.map((r) => ({
-              locale: r.locale,
-              value: r.map.get(key) ?? r.flat[key] ?? enFlat[key]!,
-            })),
-          };
-        });
+          ),
+          refs: refData.map((r) => ({
+            locale: r.locale,
+            value: r.map.get(key) ?? r.flat[key] ?? enFlat[key]!,
+          })),
+        };
+      });
     }),
 
   /**
@@ -174,16 +212,12 @@ export const localizationRouter = createTRPCRouter({
   baseCatalog: translatorProcedure
     .input(localizationLocaleQueryInput)
     .query(async ({ input }) => {
-      const locale = await resolveLocale(input.locale);
+      const { locale, refCodes } = await resolveTargetAndRefLocales(
+        input.locale,
+        input.refLocales,
+      );
       const { english: enFlat, local: localeFlat } =
         interfaceMessageBases(locale);
-      const refCodes: string[] = [];
-      for (const raw of input.refLocales ?? []) {
-        const rl = await resolveLocale(raw);
-        if (rl !== locale && rl !== "en" && !refCodes.includes(rl)) {
-          refCodes.push(rl);
-        }
-      }
       const catalogs: Record<string, Readonly<Record<string, string>>> = {
         en: enFlat,
       };
@@ -209,23 +243,39 @@ export const localizationRouter = createTRPCRouter({
   overrides: translatorProcedure
     .input(localizationLocaleQueryInput)
     .query(async ({ ctx, input }) => {
-      const locale = await resolveLocale(input.locale);
+      const { locale, refCodes } = await resolveTargetAndRefLocales(
+        input.locale,
+        input.refLocales,
+      );
       const { english: enFlat, local: localeFlat } =
         interfaceMessageBases(locale);
-      const rows = await ctx.db.messageOverride.findMany({
-        where: { locale },
-        select: { key: true, value: true },
-      });
+      const isAdminTier = ["HEAD", "ADMIN"].includes(ctx.session.role);
+      const refOverrides: Record<string, Record<string, string>> = {};
+
+      const [rows, drafts] = await Promise.all([
+        loadMessageOverrides(ctx.db, locale),
+        isAdminTier
+          ? Promise.resolve(null)
+          : ctx.db.translationDraft.findMany({
+              where: {
+                authorId: ctx.session.user.id,
+                state: "PENDING",
+                operation: "localization.setString",
+              },
+              orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+            }),
+        Promise.all(
+          refCodes.map(async (rl) => {
+            const ovr = await loadMessageOverrides(ctx.db, rl);
+            refOverrides[rl] = Object.fromEntries(
+              ovr.map((o) => [o.key, o.value]),
+            );
+          }),
+        ),
+      ]);
+
       const overrideMap = new Map(rows.map((o) => [o.key, o.value]));
-      if (!["HEAD", "ADMIN"].includes(ctx.session.role)) {
-        const drafts = await ctx.db.translationDraft.findMany({
-          where: {
-            authorId: ctx.session.user.id,
-            state: "PENDING",
-            operation: "localization.setString",
-          },
-          orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-        });
+      if (drafts) {
         overlayPendingStringDrafts(
           overrideMap,
           drafts,
@@ -234,26 +284,6 @@ export const localizationRouter = createTRPCRouter({
           localeFlat,
         );
       }
-
-      const refCodes: string[] = [];
-      for (const raw of input.refLocales ?? []) {
-        const rl = await resolveLocale(raw);
-        if (rl !== locale && rl !== "en" && !refCodes.includes(rl)) {
-          refCodes.push(rl);
-        }
-      }
-      const refOverrides: Record<string, Record<string, string>> = {};
-      await Promise.all(
-        refCodes.map(async (rl) => {
-          const ovr = await ctx.db.messageOverride.findMany({
-            where: { locale: rl },
-            select: { key: true, value: true },
-          });
-          refOverrides[rl] = Object.fromEntries(
-            ovr.map((o) => [o.key, o.value]),
-          );
-        }),
-      );
 
       return {
         locale,

@@ -1,3 +1,4 @@
+import { isLivePrismaClient } from "./db-scope";
 import type { DomainDb } from "./transactions";
 
 /** Permanent credential family, used for anti-replay budgets rather than private
@@ -37,6 +38,34 @@ export async function accountHistoryReaderId(db: DomainDb, sourceUserId: string)
 /** Missing and quarantined mappings fail closed after the authoritative backfill.
  * A Person group or immutable retirement edge is never a private-read grant. */
 export async function accountHistoryIds(db: DomainDb, userId: string) {
+  if (isLivePrismaClient(db)) {
+    const rows = await db.$queryRaw<Array<{ id: string }>>`
+      WITH live_reader AS (
+        SELECT u.id
+        FROM "User" u
+        WHERE u.id = ${userId}
+          AND u."mergedIntoId" IS NULL
+          AND u."recoveryVoidedAt" IS NULL
+      )
+      SELECT id
+      FROM (
+        SELECT lr.id, 0 AS ord
+        FROM live_reader lr
+        UNION ALL
+        SELECT orig.id, 1 AS ord
+        FROM live_reader lr
+        JOIN "RetiredHistoryOwnership" rho
+          ON rho."readerUserId" = lr.id
+         AND rho.state = 'ASSIGNED'
+        JOIN "User" orig
+          ON orig.id = rho."sourceUserId"
+         AND orig."mergedIntoId" IS NOT NULL
+         AND orig."recoveryVoidedAt" IS NULL
+      ) family
+      ORDER BY ord ASC, id ASC
+    `;
+    return rows.map((row) => row.id);
+  }
   const user = await db.user.findUnique({ where: { id: userId }, select: { mergedIntoId: true, recoveryVoidedAt: true } });
   if (!user || user.mergedIntoId || user.recoveryVoidedAt) return [];
   const ownerships = await db.retiredHistoryOwnership.findMany({

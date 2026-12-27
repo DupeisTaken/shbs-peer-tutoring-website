@@ -4560,10 +4560,7 @@ describe("Cluster 7: Edge/proxy security boundaries (c385067c0, 6de9e2a9d, 7702b
             suspendedAt: null,
             role: { not: "VIEWER" },
             id: { not: senderId, notIn: snapshot },
-            OR: [
-              { schoolDeparture: { is: null } },
-              { schoolDeparture: { is: { reason: null } } },
-            ],
+            NOT: { schoolDeparture: { is: { reason: { not: null } } } },
           });
         },
       ),

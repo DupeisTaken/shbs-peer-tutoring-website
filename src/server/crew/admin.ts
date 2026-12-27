@@ -245,22 +245,18 @@ export function setPatrolOrder(
   });
 }
 
-/** Headline current-semester crew totals for the dashboard + activity: patrols, crew hours,
- *  open discrepancy flags, active members, and pending application / opt-out request counts. */
-export async function getCrewSummary(db: DomainDb) {
-  const scope = await getActiveSemesterPatrolScope(db);
-  const [patrolAgg, flagCount, crewCount, appCount, reqCount] =
+type CrewSummaryCountsRow = {
+  openFlags: number;
+  members: number;
+  openApplications: number;
+  openRequests: number;
+};
+
+async function loadCrewSummaryCountsFallback(
+  db: DomainDb,
+): Promise<CrewSummaryCountsRow> {
+  const [openFlags, members, openApplications, openRequests] =
     await Promise.all([
-      scope
-        ? db.patrol.aggregate({
-            where: { termId: { in: scope.termIds } },
-            _sum: { hours: true },
-            _count: { _all: true },
-          })
-        : Promise.resolve({
-            _sum: { hours: 0 },
-            _count: { _all: 0 },
-          }),
       db.sessionFlag.count({ where: { state: "PENDING" } }),
       db.user.count({
         where: {
@@ -272,13 +268,63 @@ export async function getCrewSummary(db: DomainDb) {
       db.crewApplication.count({ where: { status: "PENDING" } }),
       db.crewStatusRequest.count({ where: { state: "PENDING" } }),
     ]);
+  return { openFlags, members, openApplications, openRequests };
+}
+
+/** Headline current-semester crew totals for the dashboard + activity: patrols, crew hours,
+ *  open discrepancy flags, active members, and pending application / opt-out request counts. */
+export async function getCrewSummary(db: DomainDb) {
+  // Run the 4 independent counts in 1 SQL round-trip concurrently with active
+  // semester scope + patrol aggregation (falling back cleanly when $queryRaw is
+  // absent or mocked to return []).
+  const patrolPromise = getActiveSemesterPatrolScope(db).then((scope) =>
+    scope
+      ? db.patrol.aggregate({
+          where: { termId: { in: scope.termIds } },
+          _sum: { hours: true },
+          _count: { _all: true },
+        })
+      : { _sum: { hours: 0 }, _count: { _all: 0 } },
+  );
+  const countsPromise: Promise<CrewSummaryCountsRow> =
+    typeof (db as Partial<DomainDb>).$queryRaw === "function"
+      ? db
+          .$queryRaw<CrewSummaryCountsRow[]>`
+            SELECT
+              (SELECT COUNT(*)::int FROM "SessionFlag" WHERE state = 'PENDING'::"SessionFlagState") AS "openFlags",
+              (SELECT COUNT(*)::int FROM "User" WHERE "crewStatus" = 'ACTIVE'::"CrewStatus" AND "mergedIntoId" IS NULL AND "recoveryVoidedAt" IS NULL) AS members,
+              (SELECT COUNT(*)::int FROM "CrewApplication" WHERE status = 'PENDING'::"CrewApplicationStatus") AS "openApplications",
+              (SELECT COUNT(*)::int FROM "CrewStatusRequest" WHERE state = 'PENDING'::"CrewRequestState") AS "openRequests"
+          `
+          .then((rows) => {
+            const row = rows[0];
+            if (
+              !row ||
+              typeof row !== "object" ||
+              !("openFlags" in row) ||
+              !("members" in row) ||
+              !("openApplications" in row) ||
+              !("openRequests" in row)
+            ) {
+              return loadCrewSummaryCountsFallback(db);
+            }
+            return {
+              openFlags: Number(row.openFlags),
+              members: Number(row.members),
+              openApplications: Number(row.openApplications),
+              openRequests: Number(row.openRequests),
+            };
+          })
+      : loadCrewSummaryCountsFallback(db);
+
+  const [patrolAgg, counts] = await Promise.all([patrolPromise, countsPromise]);
   return {
     patrols: patrolAgg._count._all,
     hours: patrolAgg._sum.hours ?? 0,
-    openFlags: flagCount,
-    members: crewCount,
-    openApplications: appCount,
-    openRequests: reqCount,
+    openFlags: counts.openFlags,
+    members: counts.members,
+    openApplications: counts.openApplications,
+    openRequests: counts.openRequests,
   };
 }
 

@@ -9,6 +9,7 @@ import { getFeatures } from "~/server/program/features";
 import { currentStudentSignupPayload } from "~/server/student-signup-answers";
 import { studentRequestExecutionAssignmentsBatch } from "~/server/student-request-execution";
 import { surveyInput } from "~/server/student-survey";
+import { isLivePrismaClient } from "~/server/db-scope";
 import { inTransaction, type DomainDb } from "~/server/transactions";
 import { historicalOwners } from "~/server/tutee-history";
 
@@ -63,10 +64,41 @@ export async function getPendingSignupSummary(
   return computePendingSignupSummary(db, options);
 }
 
+type RawPendingSurveyRow = {
+  id: string;
+  tuteeId: string | null;
+  intakeTermId: string;
+  state: string;
+  confirmedAt: Date | null;
+  invalidatedAt: Date | null;
+  submittedAt: Date;
+  priorityAt: Date | null;
+  firstChoiceId: string | null;
+  secondChoiceId: string | null;
+  englishName: string | null;
+  droppedSubjectIds: string[];
+};
+
+type NormalizedPendingSurvey = {
+  id: string;
+  tuteeId: string | null;
+  intakeTermId: string;
+  state: string;
+  confirmedAt: Date | null;
+  invalidatedAt: Date | null;
+  submittedAt: Date;
+  priorityAt: Date | null;
+  firstChoiceId: string;
+  secondChoiceId: string | undefined;
+  englishName: string;
+  droppedSubjectIds: string[];
+};
+
 async function computePendingSignupSummary(
   db: DomainDb,
   options?: { includeIntakeRows?: boolean },
 ) {
+  const includeIntakeRows = Boolean(options?.includeIntakeRows);
   const compute = async (tx: DomainDb) => {
     const [activeTerm, invalidLegacy, subjects] = await Promise.all([
       tx.term.findFirst({
@@ -83,36 +115,133 @@ async function computePendingSignupSummary(
 
     const subjectById = new Map(subjects.map((subject) => [subject.id, subject]));
 
-    const surveys = activeTerm
-      ? await tx.studentSurvey.findMany({
-          where: { intakeTermId: activeTerm.id },
-          orderBy: [{ submittedAt: "asc" }, { id: "asc" }],
-          select: {
-            id: true,
-            tuteeId: true,
-            intakeTermId: true,
-            state: true,
-            confirmedAt: true,
-            invalidatedAt: true,
-            submittedAt: true,
-            priorityAt: true,
-            payload: true,
-            currentPayload: true,
-            reviews: {
-              where: {
-                kind: "SUBJECT_DROP",
-                state: "APPROVED",
-                reopenedAt: null,
-              },
+    // On live Prisma clients, extract only the 2-3 needed JSONB answer fields
+    // inside Postgres instead of transferring full payloads and running Zod on
+    // every survey row.
+    const useSqlSurveyProjection = isLivePrismaClient(tx);
+
+    const surveys: NormalizedPendingSurvey[] = activeTerm
+      ? useSqlSurveyProjection
+        ? (
+            await tx.$queryRaw<RawPendingSurveyRow[]>`
+              WITH drops AS (
+                SELECT
+                  r."surveyId",
+                  ARRAY_AGG(r."subjectId") AS "droppedSubjectIds"
+                FROM "StudentRequestReview" r
+                JOIN "StudentSurvey" s2 ON s2.id = r."surveyId"
+                WHERE s2."intakeTermId" = ${activeTerm.id}
+                  AND r.kind = 'SUBJECT_DROP'::"StudentReviewKind"
+                  AND r.state = 'APPROVED'::"TuteeRequestState"
+                  AND r."reopenedAt" IS NULL
+                  AND r."subjectId" IS NOT NULL
+                  AND r."subjectId" <> ''
+                GROUP BY r."surveyId"
+              )
+              SELECT
+                s.id,
+                s."tuteeId",
+                s."intakeTermId",
+                s.state::text AS state,
+                s."confirmedAt",
+                s."invalidatedAt",
+                s."submittedAt",
+                s."priorityAt",
+                (CASE
+                  WHEN s."currentPayload" IS NOT NULL AND jsonb_typeof(s."currentPayload") = 'object'
+                    THEN s."currentPayload"
+                  ELSE s.payload
+                END)->>'firstChoiceId' AS "firstChoiceId",
+                (CASE
+                  WHEN s."currentPayload" IS NOT NULL AND jsonb_typeof(s."currentPayload") = 'object'
+                    THEN s."currentPayload"
+                  ELSE s.payload
+                END)->>'secondChoiceId' AS "secondChoiceId",
+                CASE
+                  WHEN ${includeIntakeRows} THEN
+                    (CASE
+                      WHEN s."currentPayload" IS NOT NULL AND jsonb_typeof(s."currentPayload") = 'object'
+                        THEN s."currentPayload"
+                      ELSE s.payload
+                    END)->>'englishName'
+                  ELSE NULL
+                END AS "englishName",
+                COALESCE(d."droppedSubjectIds", ARRAY[]::text[]) AS "droppedSubjectIds"
+              FROM "StudentSurvey" s
+              LEFT JOIN drops d ON d."surveyId" = s.id
+              WHERE s."intakeTermId" = ${activeTerm.id}
+              ORDER BY s."submittedAt" ASC, s.id ASC
+            `
+          ).map((row) => {
+            const trimmedSecond = row.secondChoiceId?.trim();
+            return {
+              id: row.id,
+              tuteeId: row.tuteeId,
+              intakeTermId: row.intakeTermId,
+              state: row.state,
+              confirmedAt: row.confirmedAt,
+              invalidatedAt: row.invalidatedAt,
+              submittedAt: row.submittedAt,
+              priorityAt: row.priorityAt,
+              firstChoiceId: row.firstChoiceId ?? "",
+              secondChoiceId: trimmedSecond?.length ? trimmedSecond : undefined,
+              englishName: (row.englishName ?? "").trim(),
+              droppedSubjectIds: row.droppedSubjectIds ?? [],
+            };
+          })
+        : (
+            await tx.studentSurvey.findMany({
+              where: { intakeTermId: activeTerm.id },
+              orderBy: [{ submittedAt: "asc" }, { id: "asc" }],
               select: {
-                kind: true,
+                id: true,
+                tuteeId: true,
+                intakeTermId: true,
                 state: true,
-                subjectId: true,
-                reopenedAt: true,
+                confirmedAt: true,
+                invalidatedAt: true,
+                submittedAt: true,
+                priorityAt: true,
+                payload: true,
+                currentPayload: true,
+                reviews: {
+                  where: {
+                    kind: "SUBJECT_DROP",
+                    state: "APPROVED",
+                    reopenedAt: null,
+                  },
+                  select: {
+                    kind: true,
+                    state: true,
+                    subjectId: true,
+                    reopenedAt: true,
+                  },
+                },
               },
-            },
-          },
-        })
+            })
+          ).map((row) => {
+            const isOpenConfirmed =
+              !row.invalidatedAt &&
+              row.state === "OPEN" &&
+              row.confirmedAt != null;
+            const parsed = isOpenConfirmed
+              ? surveyInput.parse(currentStudentSignupPayload(row))
+              : null;
+            return {
+              id: row.id,
+              tuteeId: row.tuteeId,
+              intakeTermId: row.intakeTermId,
+              state: row.state,
+              confirmedAt: row.confirmedAt,
+              invalidatedAt: row.invalidatedAt,
+              submittedAt: row.submittedAt,
+              priorityAt: row.priorityAt ?? null,
+              firstChoiceId: parsed?.firstChoiceId ?? "",
+              secondChoiceId: parsed?.secondChoiceId,
+              englishName: parsed?.englishName ?? "",
+              droppedSubjectIds: activeDroppedSubjectIds(row.reviews ?? []),
+            };
+          })
       : [];
 
     const linkedTuteeIds = surveys.flatMap((row) =>
@@ -125,16 +254,19 @@ async function computePendingSignupSummary(
       (row) => !row.invalidatedAt && row.state === "OPEN" && row.confirmedAt != null,
     );
 
+    const invalidLegacyTuteeIds = invalidLegacy.map((row) => row.tuteeId);
     const excludedLegacyIds = [
-      ...new Set([
-        ...linkedTuteeIds,
-        ...invalidLegacy.map((row) => row.tuteeId),
-      ]),
+      ...new Set([...linkedTuteeIds, ...invalidLegacyTuteeIds]),
     ];
 
     const [executionBySurveyId, legacyPendingRows, studentReviews] =
       await Promise.all([
-        studentRequestExecutionAssignmentsBatch(tx, openConfirmedSurveys),
+        studentRequestExecutionAssignmentsBatch(
+          tx,
+          openConfirmedSurveys,
+          undefined,
+          { includePairingSubject: true },
+        ),
         tx.tutee.findMany({
           where: {
             status: "PENDING",
@@ -161,32 +293,46 @@ async function computePendingSignupSummary(
           : Promise.resolve(0),
       ]);
 
-    const assignedPairingIds = [
-      ...new Set(
-        [...executionBySurveyId.values()].flatMap((assignments) =>
-          assignments.map((assignment) => assignment.pairingId),
-        ),
-      ),
-    ];
+    const pairingSubjectById = new Map<string, string>();
+    const missingSubjectPairingIds = new Set<string>();
+    for (const assignments of executionBySurveyId.values()) {
+      for (const assignment of assignments) {
+        if (assignment.pairingSubject !== undefined) {
+          pairingSubjectById.set(assignment.pairingId, assignment.pairingSubject);
+        } else {
+          missingSubjectPairingIds.add(assignment.pairingId);
+        }
+      }
+    }
     const unlinkedLegacyIds = legacyPendingRows
       .filter((row) => !row.user)
       .map((row) => row.id);
 
     const [assignedPairings, retainedOwners] = await Promise.all([
-      assignedPairingIds.length
+      missingSubjectPairingIds.size
         ? tx.pairing.findMany({
-            where: { id: { in: assignedPairingIds } },
+            where: { id: { in: [...missingSubjectPairingIds] } },
             select: { id: true, subject: true },
           })
         : Promise.resolve([]),
       unlinkedLegacyIds.length
         ? historicalOwners(tx, unlinkedLegacyIds)
-        : Promise.resolve(new Map<string, null>()),
+        : Promise.resolve(
+            new Map<
+              string,
+              Awaited<ReturnType<typeof historicalOwners>> extends Map<
+                string,
+                infer V
+              >
+                ? V
+                : never
+            >(),
+          ),
     ]);
 
-    const pairingSubjectById = new Map(
-      assignedPairings.map((pairing) => [pairing.id, pairing.subject]),
-    );
+    for (const pairing of assignedPairings) {
+      pairingSubjectById.set(pairing.id, pairing.subject);
+    }
 
     const matchingCandidates: {
       id: string;
@@ -198,10 +344,9 @@ async function computePendingSignupSummary(
     }[] = [];
 
     for (const row of openConfirmedSurveys) {
-      const input = surveyInput.parse(currentStudentSignupPayload(row));
       const requestedSubjects = [
-        input.firstChoiceId,
-        ...(input.secondChoiceId ? [input.secondChoiceId] : []),
+        row.firstChoiceId,
+        ...(row.secondChoiceId ? [row.secondChoiceId] : []),
       ].map(
         (id) =>
           subjectById.get(id) ?? {
@@ -215,9 +360,7 @@ async function computePendingSignupSummary(
           .map((assignment) => pairingSubjectById.get(assignment.pairingId))
           .filter((subject): subject is string => subject !== undefined),
       );
-      const droppedSubjectIds = new Set(
-        activeDroppedSubjectIds(row.reviews ?? []),
-      );
+      const droppedSubjectIds = new Set(row.droppedSubjectIds);
       const droppedSubjectNames = new Set(
         [...droppedSubjectIds]
           .map((id) => subjectById.get(id)?.name)
@@ -235,7 +378,7 @@ async function computePendingSignupSummary(
         matchingCandidates.push({
           id: row.id,
           tuteeId: row.tuteeId,
-          name: input.englishName,
+          name: row.englishName,
           submittedAt: row.submittedAt,
           priorityAt: row.priorityAt ?? null,
           subjects: requestedSubjects,
@@ -244,7 +387,7 @@ async function computePendingSignupSummary(
     }
 
     let usernameByTuteeId = new Map<string, string | null>();
-    if (options?.includeIntakeRows && matchingCandidates.length) {
+    if (includeIntakeRows && matchingCandidates.length) {
       const matchingTuteeIds = matchingCandidates.flatMap((row) =>
         row.tuteeId ? [row.tuteeId] : [],
       );
@@ -284,6 +427,9 @@ async function computePendingSignupSummary(
     return {
       activeTerm,
       linkedTuteeIds,
+      invalidLegacyTuteeIds,
+      retainedLegacyOwners: retainedOwners,
+      resolvedLegacyOwnerIds: new Set(unlinkedLegacyIds),
       unverified: unverifiedSurveys,
       matching,
       unverifiedCount: unverifiedSurveys.length + unverifiedLegacyCount,

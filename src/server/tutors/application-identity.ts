@@ -43,23 +43,96 @@ const identity = (row: ApplicationIdentityNames): ApplicationIdentityNames => ({
 });
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
-async function promotionContext(db: DomainDb, applications: ApplicationIdentitySource[]) {
-  const emails = [...new Set(applications.map((app) => app.email.trim().toLowerCase()).filter(Boolean))];
-  const [accounts, tutors, policy] = await Promise.all([
-    db.user.findMany({ where: { email: { in: emails }, mergedIntoId: null, recoveryVoidedAt: null }, select: {
-      id: true, email: true, name: true, legacyName: true, firstName: true, lastName: true,
-      preferredName: true, alternativeNames: true, emailVerifiedAt: true, tutorId: true,
-      profileVersion: true, role: true, tutorAccessRevoked: true,
-    } }),
-    db.tutor.findMany({ where: { email: { in: emails } }, select: {
-      id: true, email: true, englishName: true, firstName: true, lastName: true,
-      preferredName: true, alternativeNames: true, updatedAt: true,
-    } }),
-    getNameFieldPolicy(db),
+export type PreloadedPromotionTutor = {
+  id: string;
+  email: string | null;
+  englishName: string;
+  firstName: string | null;
+  lastName: string | null;
+  preferredName: string | null;
+  alternativeNames: string | null;
+  updatedAt: Date;
+};
+
+export type PreloadedPromotionContext = {
+  tutorsById?: ReadonlyMap<string, PreloadedPromotionTutor>;
+  nameFieldPolicy?: Awaited<ReturnType<typeof getNameFieldPolicy>>;
+};
+
+async function promotionContext(
+  db: DomainDb,
+  applications: ApplicationIdentitySource[],
+  preloaded?: PreloadedPromotionContext,
+) {
+  const emails = [
+    ...new Set(
+      applications.map((app) => app.email.trim().toLowerCase()).filter(Boolean),
+    ),
+  ];
+  const emailSet = new Set(emails);
+  const preloadedTutors = preloaded?.tutorsById
+    ? (() => {
+        const matched = new Map<string, PreloadedPromotionTutor>();
+        for (const tutor of preloaded.tutorsById.values()) {
+          if (tutor.email && emailSet.has(tutor.email)) {
+            matched.set(tutor.email, tutor);
+          }
+        }
+        return matched;
+      })()
+    : null;
+
+  const [accounts, fetchedTutors, policy] = await Promise.all([
+    emails.length
+      ? db.user.findMany({
+          where: {
+            email: { in: emails },
+            mergedIntoId: null,
+            recoveryVoidedAt: null,
+          },
+          select: {
+            id: true,
+            email: true,
+            name: true,
+            legacyName: true,
+            firstName: true,
+            lastName: true,
+            preferredName: true,
+            alternativeNames: true,
+            emailVerifiedAt: true,
+            tutorId: true,
+            profileVersion: true,
+            role: true,
+            tutorAccessRevoked: true,
+          },
+        })
+      : Promise.resolve([]),
+    preloadedTutors !== null
+      ? Promise.resolve(null)
+      : emails.length
+        ? db.tutor.findMany({
+            where: { email: { in: emails } },
+            select: {
+              id: true,
+              email: true,
+              englishName: true,
+              firstName: true,
+              lastName: true,
+              preferredName: true,
+              alternativeNames: true,
+              updatedAt: true,
+            },
+          })
+        : Promise.resolve([]),
+    preloaded?.nameFieldPolicy !== undefined
+      ? Promise.resolve(preloaded.nameFieldPolicy)
+      : getNameFieldPolicy(db),
   ]);
   return {
     accounts: new Map(accounts.map((account) => [account.email, account])),
-    tutors: new Map(tutors.map((tutor) => [tutor.email!, tutor])),
+    tutors:
+      preloadedTutors ??
+      new Map((fetchedTutors ?? []).map((tutor) => [tutor.email!, tutor])),
     policy: { states: policy.policies.TUTOR, version: policy.version },
   };
 }
@@ -99,8 +172,12 @@ export async function applicationPromotionReadiness(db: DomainDb, app: Applicati
 }
 
 /** Lists fetch policy/accounts/rosters once, avoiding correction-history reads for every row. */
-export async function applicationIdentitySummaries(db: DomainDb, applications: ApplicationIdentitySource[]) {
-  const context = await promotionContext(db, applications);
+export async function applicationIdentitySummaries(
+  db: DomainDb,
+  applications: ApplicationIdentitySource[],
+  preloaded?: PreloadedPromotionContext,
+) {
+  const context = await promotionContext(db, applications, preloaded);
   return new Map(applications.map((app) => {
     const readiness = readinessFor(app, context);
     return [app.id, { needsReview: !readiness.ready, readiness }] as const;

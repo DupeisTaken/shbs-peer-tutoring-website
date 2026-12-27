@@ -9,6 +9,7 @@ import {
 import { requesterLabels } from "~/lib/requester-labels";
 import { accountHistoryIds } from "~/server/account-history";
 import { checkpointAdapterRequiresHead } from "~/server/recovery/checkpoint-contract";
+import { isLivePrismaClient } from "~/server/db-scope";
 import { inTransaction, type DomainDb } from "~/server/transactions";
 import { extractCheckpointId } from "./replay-locks";
 
@@ -16,6 +17,72 @@ export async function reviewRequesterOptions(database: DomainDb) {
   return inTransaction(
     database,
     async (tx) => {
+      if (isLivePrismaClient(tx)) {
+        // Two-stage recursive loose index scan over ApprovalRequest_requesterId_createdAt_id_idx
+        // plus User PK join avoids scanning the entire ApprovalRequest table.
+        const rows = await tx.$queryRaw<
+          Array<{
+            requesterId: string;
+            requesterName: string;
+            userId: string | null;
+            name: string | null;
+            username: string | null;
+            email: string | null;
+          }>
+        >`
+          WITH RECURSIVE distinct_requesters AS (
+            (
+              SELECT ar."requesterId"
+              FROM "ApprovalRequest" ar
+              ORDER BY ar."requesterId" ASC
+              LIMIT 1
+            )
+            UNION ALL
+            SELECT next_r."requesterId"
+            FROM distinct_requesters d
+            CROSS JOIN LATERAL (
+              SELECT ar."requesterId"
+              FROM "ApprovalRequest" ar
+              WHERE ar."requesterId" > d."requesterId"
+              ORDER BY ar."requesterId" ASC
+              LIMIT 1
+            ) next_r
+          )
+          SELECT
+            latest."requesterId",
+            latest."requesterName",
+            u.id AS "userId",
+            u.name,
+            u.username,
+            u.email
+          FROM distinct_requesters d
+          CROSS JOIN LATERAL (
+            SELECT ar."requesterId", ar."requesterName"
+            FROM "ApprovalRequest" ar
+            WHERE ar."requesterId" = d."requesterId"
+            ORDER BY ar."createdAt" DESC, ar.id DESC
+            LIMIT 1
+          ) latest
+          LEFT JOIN "User" u ON u.id = latest."requesterId"
+        `;
+        const requests = rows.map((row) => ({
+          requesterId: row.requesterId,
+          requesterName: row.requesterName,
+        }));
+        const users = rows.flatMap((row) =>
+          row.userId !== null
+            ? [
+                {
+                  id: row.userId,
+                  name: row.name,
+                  username: row.username,
+                  email: row.email,
+                },
+              ]
+            : [],
+        );
+        return requesterLabels(requests, users);
+      }
       const requests = await tx.approvalRequest.findMany({
         distinct: ["requesterId"],
         select: { requesterId: true, requesterName: true },
