@@ -810,7 +810,11 @@ afterEach(() => {
 });
 
 afterAll(async () => {
-  await db.$disconnect();
+  try {
+    await resetTestDatabase(db);
+  } finally {
+    await db.$disconnect();
+  }
 });
 
 // ============================================================================

@@ -335,7 +335,11 @@ async function retireThroughChronologicalChain(
 
 describe("PG16 Stateful Identity & Authority Matrix Fuzzing", () => {
   afterAll(async () => {
-    await db.$disconnect();
+    try {
+      await resetTestDatabase(db);
+    } finally {
+      await db.$disconnect();
+    }
   });
 
   it("verifies exact Prisma enum coverage for all 7 Roles and all 6 TutorStatuses", () => {
