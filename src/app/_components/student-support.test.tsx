@@ -1101,3 +1101,22 @@ it("localizes query and mutation errors in zh instead of exposing raw English or
   expect(alerts.join(" ")).not.toContain("INTERNAL_SERVER_ERROR");
   expect(alerts.join(" ")).not.toContain("This changed since you loaded it");
 });
+
+it("does not query feedbackListPage or render orphaned Pager for non-eligible participants even when sharing is enabled", () => {
+  state.role = "STUDENT";
+  state.realQueries = true;
+  state.settings.mockReturnValue({
+    data: true,
+    isSuccess: true,
+    isFetching: false,
+    error: null,
+    refetch: state.refetch,
+  });
+  state.feedbackRefetch.mockClear();
+
+  render(withClient(<StudentSupport canReadTutorFeedback={false} />));
+
+  expect(screen.getByText("privateFeedback")).toBeTruthy();
+  expect(state.feedbackRefetch).not.toHaveBeenCalled();
+  expect(screen.queryByRole("navigation", { name: "feedback" })).toBeNull();
+});

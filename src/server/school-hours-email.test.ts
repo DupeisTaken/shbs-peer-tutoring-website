@@ -548,7 +548,9 @@ it("keeps full debt pending until future earnings offset it in saved reports and
     const csv = schoolHoursCsv(report).content;
     expect(csv).toContain("0 = nothing to enter");
     expect(csv).toContain("full negative balance is retained automatically");
-    expect(csv).toContain(example.carryOut);
+    expect(csv).toContain(`,${example.carryIn},${example.carryOut},`);
+    expect(csv).not.toContain(`"'${example.carryIn}"`);
+    expect(csv).not.toContain(`"'${example.carryOut}"`);
     expect(csv).not.toContain("negative = deduct");
   }
 });

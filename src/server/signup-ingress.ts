@@ -124,6 +124,17 @@ export function ingressMaxBodyBytes(
   return DEFAULT_TRPC_MAX_BODY_BYTES;
 }
 
+/** Shared read-only app-chrome/config procedures routinely batched alongside
+ * authenticated queries; verified sessions retain auth-pool isolation on these
+ * without widening pre-rate-limit cookie verification onto pure public-signup reads. */
+const SHARED_CONFIG_READ_PATHS: ReadonlySet<string> = new Set([
+  "program.profilePolicy",
+  "program.nameFieldPolicy",
+  "program.features",
+  "studentWorkflow.policyStatus",
+  "i18n.languages",
+]);
+
 export function signupLane(path: string): SignupLane | null {
   if (
     [
@@ -360,18 +371,29 @@ export async function signupIngress(
       return reject(413, "Too many batched operations");
     const lanes = paths.map(signupLane);
     const hasNonSignupOp = lanes.some((lane) => lane === null);
-    // Verify session cookies whenever any operation in the batch is outside the
-    // public signup lanes so mixed batches cannot bypass per-user auth concurrency
-    // or route protected procedures through the public concurrency pool.
-    const sessionCandidates = hasNonSignupOp
-      ? extractSessionCookieCandidates(req.headers.get("cookie"))
-      : null;
+    // Keep pure public-signup routes (mail, complete, and signup-only reads) on
+    // the unverified public signup path when no non-signup operation is present,
+    // so forged cookies never trigger JWT decryption ahead of public signup burst
+    // limits. Mixed batches containing non-signup operations and shared config
+    // read procedures (program.features, program.profilePolicy, etc.) verify the
+    // session cookie so verified traffic retains auth-pool isolation.
+    const hasStrictPublicSignupPath = paths.some((p, i) => {
+      const lane = lanes[i];
+      return (
+        lane !== null && (lane !== "read" || !SHARED_CONFIG_READ_PATHS.has(p))
+      );
+    });
+    const sessionCandidates =
+      hasNonSignupOp || !hasStrictPublicSignupPath
+        ? extractSessionCookieCandidates(req.headers.get("cookie"))
+        : null;
     const verifiedSession = sessionCandidates
       ? await verifySessionCookieCandidates(sessionCandidates)
       : null;
     const verifiedUserId = verifiedSession?.userId ?? null;
     const hasVerifiedSession = verifiedSession !== null;
-    const publicRequest = !hasNonSignupOp || !hasVerifiedSession;
+    const publicRequest =
+      (!hasNonSignupOp && hasStrictPublicSignupPath) || !hasVerifiedSession;
     const pool = publicRequest ? "public" : "auth";
     let acquiredAuthUserId: string | null = null;
     if (publicRequest || verifiedUserId === null) {
@@ -396,11 +418,21 @@ export async function signupIngress(
     }
     try {
       // Count every public operation, including malformed JSON/input, and mixed batches.
+      // Verified signed-in users calling shared "read" config procedures are metered by
+      // trpc-auth:user:<userId> below rather than shared-IP unauthenticated read bursts.
       const network = signupNetwork(req.headers);
       let nonSignupOps = 0;
-      for (const lane of lanes) {
+      for (let i = 0; i < lanes.length; i++) {
+        const lane = lanes[i];
+        const opPath = paths[i] ?? "";
         if (lane) {
-          signupBurst(lane, network);
+          if (
+            lane !== "read" ||
+            !hasVerifiedSession ||
+            !SHARED_CONFIG_READ_PATHS.has(opPath)
+          ) {
+            signupBurst(lane, network);
+          }
         } else {
           nonSignupOps++;
         }

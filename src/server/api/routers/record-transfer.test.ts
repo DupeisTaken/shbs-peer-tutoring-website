@@ -1635,3 +1635,67 @@ it("returns BAD_REQUEST instead of INTERNAL_SERVER_ERROR on malformed, empty, or
     }),
   ).rejects.toMatchObject({ code: "BAD_REQUEST" });
 });
+
+it("round-trips exported Patrol rows with null creditAwardedAt and skips existing merged User rows without mutating personId", async () => {
+  const crewUser = await db.user.create({
+    data: {
+      id: "crew-roundtrip",
+      name: "Crew Roundtrip",
+      email: "crew-roundtrip@example.test",
+      role: "CREW",
+      crewStatus: "ACTIVE",
+      emailVerifiedAt: new Date(),
+    },
+  });
+  const survivor = await db.user.create({
+    data: {
+      id: "survivor-roundtrip",
+      name: "Survivor Student",
+      email: "survivor-roundtrip@example.test",
+      role: "STUDENT",
+      emailVerifiedAt: new Date(),
+    },
+  });
+  const merged = await db.user.create({
+    data: {
+      id: "merged-roundtrip",
+      name: "Merged Student",
+      email: "merged-roundtrip@example.test",
+      role: "STUDENT",
+      emailVerifiedAt: new Date(),
+      mergedIntoId: survivor.id,
+      passwordHash: null,
+    },
+  });
+  await db.patrol.create({
+    data: {
+      id: "patrol-null-award",
+      crewUserId: crewUser.id,
+      hours: 0.5,
+      creditAwardedAt: null,
+    },
+  });
+
+  const exported = await caller().recordTransfer.export({});
+  const patrolFile = exported.files.find((f) => f.name === "Patrol.csv")!;
+  const userFile = exported.files.find((f) => f.name === "User.csv")!;
+  expect(patrolFile).toBeTruthy();
+  expect(userFile).toBeTruthy();
+
+  const preview = await caller().recordTransfer.preview({
+    files: [patrolFile, userFile],
+  });
+  expect(preview.summary).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ table: "Patrol", created: 0, skipped: 1 }),
+      expect.objectContaining({ table: "User", created: 0 }),
+    ]),
+  );
+
+  // Skipped existing User rows must not receive unsolicited Person initialization.
+  const mergedAfter = await db.user.findUniqueOrThrow({
+    where: { id: merged.id },
+    select: { personId: true },
+  });
+  expect(mergedAfter.personId).toBeNull();
+});

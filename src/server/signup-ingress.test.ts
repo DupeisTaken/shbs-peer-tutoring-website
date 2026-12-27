@@ -1498,3 +1498,86 @@ it("enforces per-user auth concurrency and op limits on mixed batches containing
     await Promise.all(pending);
   }
 });
+
+it("keeps verified signed-in batches containing shared read signup-lane queries in the auth pool and exempt from unauthenticated IP bursts", async () => {
+  vi.stubEnv("SIGNUP_TRUST_PROXY", "true");
+  const sharedIp = "192.0.2.230";
+  const validStaff = await signedSessionCookie("authjs.session-token", {
+    sub: "staff-shared-ip",
+  });
+
+  // Exhaust unauthenticated IP burst limits (240/min) on the shared campus IP.
+  const handle = vi.fn(async () => new Response("ok"));
+  for (let i = 0; i < 240; i++) {
+    const res = await signupIngress(
+      new Request("http://localhost/api/trpc/admin.users", {
+        headers: { "x-signup-client-ip": sharedIp },
+      }),
+      handle,
+    );
+    expect(res.status).toBe(200);
+  }
+  expect(
+    (
+      await signupIngress(
+        new Request("http://localhost/api/trpc/admin.users", {
+          headers: { "x-signup-client-ip": sharedIp },
+        }),
+        handle,
+      )
+    ).status,
+  ).toBe(429);
+
+  // Also saturate publicInFlight completely.
+  const publicReleases: Array<() => void> = [];
+  const holdPublic = () =>
+    new Promise<Response>((resolve) => {
+      publicReleases.push(() => resolve(new Response("ok")));
+    });
+  const pendingPublic: Array<Promise<Response>> = [];
+  for (let i = 0; i < 32; i++) {
+    pendingPublic.push(
+      signupIngress(
+        new Request("http://localhost/api/trpc/tutee.signupOptions", {
+          headers: { "x-signup-client-ip": "192.0.2.231" },
+        }),
+        holdPublic,
+      ),
+    );
+  }
+  try {
+    await vi.waitFor(() => expect(publicReleases).toHaveLength(32));
+
+    // Authenticated staff batch combining shared read signup-lane procedures with admin.* stays in auth pool.
+    const staffBatch = await signupIngress(
+      new Request(
+        "http://localhost/api/trpc/program.profilePolicy,program.nameFieldPolicy,program.features,studentWorkflow.policyStatus,i18n.languages,admin.tutees,account.me?batch=1",
+        {
+          headers: {
+            cookie: validStaff,
+            "x-signup-client-ip": sharedIp,
+          },
+        },
+      ),
+      async () => new Response("staff-batch-ok"),
+    );
+    expect(staffBatch.status).toBe(200);
+
+    // Signup mail/complete mutations still enter the public pool even with a verified cookie.
+    const signedInSignupMail = await signupIngress(
+      new Request("http://localhost/api/trpc/tutee.submitSurvey", {
+        method: "POST",
+        headers: {
+          cookie: validStaff,
+          "x-signup-client-ip": sharedIp,
+        },
+        body: "{}",
+      }),
+      async () => new Response("should-be-throttled"),
+    );
+    expect(signedInSignupMail.status).toBe(429);
+  } finally {
+    for (const release of publicReleases) release();
+    await Promise.all(pendingPublic);
+  }
+});

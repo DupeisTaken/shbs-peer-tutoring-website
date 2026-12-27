@@ -24,8 +24,13 @@ import {
   normalizeImportedEmail,
 } from "~/server/record-transfer-boundary";
 import { lockImportedSessionSources } from "~/server/record-transfer-session-lock";
+import { LockDagViolationError } from "~/server/lock-dag";
 import { lockApplicationReview } from "~/server/request-review";
-import { lockEntity, type TransactionDb } from "~/server/transactions";
+import {
+  isSerializationOrSnapshotConflict,
+  lockEntity,
+  type TransactionDb,
+} from "~/server/transactions";
 import {
   catalogue,
   fail,
@@ -460,23 +465,6 @@ export async function applyRecords(
         const row = Object.fromEntries(
           file.columns.map((c, i) => [c.name, parseValue(cells[i]!, c)]),
         );
-        if (table === "User" || table === "Tutor" || table === "Tutee") {
-          const kind = table.toUpperCase() as PersonSource["kind"];
-          identitySources.set(`${kind}:${String(row.id)}`, {
-            kind,
-            id: String(row.id),
-          });
-        }
-        if (table === "StudentProfileOwnership") {
-          identitySources.set(`TUTEE:${String(row.tuteeId)}`, {
-            kind: "TUTEE",
-            id: String(row.tuteeId),
-          });
-          identitySources.set(`USER:${String(row.userId)}`, {
-            kind: "USER",
-            id: String(row.userId),
-          });
-        }
         // JSON null and SQL NULL have different meanings. jsonb_populate_record alone
         // collapses them; retain explicit JSON nulls in both comparison and insertion.
         const jsonNulls = new Set(
@@ -511,7 +499,7 @@ export async function applyRecords(
           SELECT ${Prisma.join(
             file.columns.map((c) =>
               legacyPatrolCredit && c.name === "creditAwardedAt"
-                ? Prisma.sql`current_row."creditAwardedAt" IS NOT DISTINCT FROM CASE WHEN current_row.hours > 0 THEN COALESCE(incoming."creditAwardedAt", current_row."createdAt") ELSE NULL END`
+                ? Prisma.sql`(current_row."creditAwardedAt" IS NULL OR current_row."creditAwardedAt" IS NOT DISTINCT FROM CASE WHEN current_row.hours > 0 THEN COALESCE(incoming."creditAwardedAt", current_row."createdAt") ELSE NULL END)`
                 : Prisma.sql`current_row.${identifier(c.name)} IS NOT DISTINCT FROM incoming.${identifier(c.name)}`,
             ),
             " AND ",
@@ -689,11 +677,32 @@ export async function applyRecords(
           SELECT ${Prisma.join(names.map((name) => (jsonNulls.has(name) ? Prisma.sql`'null'::jsonb` : identifier(name))))} FROM jsonb_populate_record(NULL::${identifier(table)}, ${JSON.stringify(row)}::jsonb)`);
         result.created++;
         inserted.push({ table, row, line: index + 2 });
+        if (table === "Tutor" || table === "Tutee") {
+          const kind = table.toUpperCase() as PersonSource["kind"];
+          identitySources.set(`${kind}:${String(row.id)}`, {
+            kind,
+            id: String(row.id),
+          });
+        }
+        if (table === "StudentProfileOwnership") {
+          identitySources.set(`TUTEE:${String(row.tuteeId)}`, {
+            kind: "TUTEE",
+            id: String(row.tuteeId),
+          });
+          identitySources.set(`USER:${String(row.userId)}`, {
+            kind: "USER",
+            id: String(row.userId),
+          });
+        }
         if (table === "Patrol") insertedPatrolIds.add(String(row.id));
         if (table === "Session") insertedSessionIds.add(String(row.id));
       } catch (error) {
-        const detail =
-          error instanceof TRPCError ? error.message : databaseError(error);
+        if (error instanceof TRPCError) {
+          fail(`${table}.csv, row ${index + 2}: ${error.message}`);
+        }
+        if (isNonDataTransferError(error)) throw error;
+        const detail = databaseError(error);
+        if (detail === null) throw error;
         fail(`${table}.csv, row ${index + 2}: ${detail}`);
       }
     }
@@ -760,52 +769,113 @@ export async function applyRecords(
         );
     }
   }
-  // Initialize only after all explicit owner references pass validation. This is
-  // also safe on identical archive retries: established groups and source edit
-  // versions remain untouched, and preview/audit failure rolls everything back.
-  for (const source of identitySources.values())
-    await initializePersonSource(tx, source);
-  // Older archives have no credit ledger. Preserve their awarded hours and timestamps,
-  // but reserve their evidence just as the migration does; restoring cannot reopen credit.
-  const patrolIds = [
-    ...new Set(
-      inserted.flatMap(({ table, row }) =>
-        table === "Patrol"
-          ? [String(row.id)]
-          : table === "PatrolObservation"
-            ? [String(row.patrolId)]
-            : [],
+  // Initialize only newly inserted identity/ownership rows after all explicit owner
+  // references pass validation. Skipped existing rows are never rewritten, and any
+  // database constraint/trigger failure maps cleanly to BAD_REQUEST instead of 500.
+  try {
+    for (const source of identitySources.values())
+      await initializePersonSource(tx, source);
+    // Older archives have no credit ledger. Preserve their awarded hours and timestamps,
+    // but reserve their evidence just as the migration does; restoring cannot reopen credit.
+    const patrolIds = [
+      ...new Set(
+        inserted.flatMap(({ table, row }) =>
+          table === "Patrol"
+            ? [String(row.id)]
+            : table === "PatrolObservation"
+              ? [String(row.patrolId)]
+              : [],
+        ),
       ),
-    ),
-  ];
-  if (patrolIds.length) {
-    const patrols = await tx.patrol.findMany({
-      where: { id: { in: patrolIds }, hours: { gt: 0 } },
-      include: { observations: true },
-      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-    });
-    for (const patrol of patrols) {
-      if (!patrol.creditAwardedAt)
-        await tx.$executeRaw`UPDATE "Patrol" SET "creditAwardedAt" = "createdAt" WHERE id = ${patrol.id} AND "creditAwardedAt" IS NULL`;
-      await reservePatrolEvidence(
-        tx,
-        patrol,
-        patrol.observations.length
-          ? patrol.observations
-          : [{ observedAt: patrol.createdAt }],
-        true,
-      );
+    ];
+    if (patrolIds.length) {
+      const patrols = await tx.patrol.findMany({
+        where: { id: { in: patrolIds }, hours: { gt: 0 } },
+        include: { observations: true },
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      });
+      for (const patrol of patrols) {
+        if (!patrol.creditAwardedAt)
+          await tx.$executeRaw`UPDATE "Patrol" SET "creditAwardedAt" = "createdAt" WHERE id = ${patrol.id} AND "creditAwardedAt" IS NULL`;
+        await reservePatrolEvidence(
+          tx,
+          patrol,
+          patrol.observations.length
+            ? patrol.observations
+            : [{ observedAt: patrol.createdAt }],
+          true,
+        );
+      }
     }
+  } catch (error) {
+    if (error instanceof TRPCError || isNonDataTransferError(error)) throw error;
+    const detail = databaseError(error);
+    if (detail === null) throw error;
+    fail(detail);
   }
   return summary;
 }
 
-function databaseError(error: unknown) {
+function errorCodeChain(error: unknown): string[] {
+  const codes: string[] = [];
+  let cur: unknown = error;
+  for (let depth = 0; depth < 6 && cur && typeof cur === "object"; depth++) {
+    const rec = cur as Record<string, unknown>;
+    if (typeof rec.code === "string") codes.push(rec.code);
+    if (
+      rec.cause &&
+      typeof rec.cause === "object" &&
+      typeof (rec.cause as Record<string, unknown>).originalCode === "string"
+    ) {
+      codes.push(String((rec.cause as Record<string, unknown>).originalCode));
+    }
+    if (typeof rec.originalCode === "string") codes.push(rec.originalCode);
+    cur = rec.cause;
+  }
+  return codes;
+}
+
+function isNonDataTransferError(error: unknown): boolean {
+  if (error instanceof LockDagViolationError) return true;
+  if (isSerializationOrSnapshotConflict(error)) return true;
+  const codes = errorCodeChain(error);
+  return codes.some((c) => c === "40P01" || c === "55P03" || c === "57014");
+}
+
+function isDataConstraintError(error: unknown): boolean {
+  const codes = errorCodeChain(error);
+  if (
+    codes.some(
+      (c) =>
+        /^2[23][0-9A-Z]{3}$/i.test(c) ||
+        c === "P0001" ||
+        /^P20(?:0[0-9]|1[0-9])$/.test(c),
+    )
+  ) {
+    return true;
+  }
+  const message = error instanceof Error ? error.message : "";
+  return /23505|23503|23502|23514|22P02|unique constraint|duplicate key|foreign key|check constraint|not-null constraint/i.test(
+    message,
+  );
+}
+
+function databaseError(error: unknown): string | null {
+  if (!isDataConstraintError(error)) return null;
   // Driver errors can echo private values. Keep the diagnostic actionable without raw SQL.
   const message = error instanceof Error ? error.message : "";
-  if (/23505|unique constraint|duplicate key/i.test(message))
+  const codes = errorCodeChain(error);
+  if (
+    codes.includes("23505") ||
+    codes.includes("P2002") ||
+    /23505|unique constraint|duplicate key/i.test(message)
+  )
     return "A unique value already belongs to another record; check IDs, names and email addresses.";
-  if (/23503|foreign key/i.test(message))
+  if (
+    codes.includes("23503") ||
+    codes.includes("P2003") ||
+    /23503|foreign key/i.test(message)
+  )
     return "A referenced record is missing. Include its CSV or use an existing ID.";
   return "The row violates a database constraint. Check required values and referenced IDs.";
 }

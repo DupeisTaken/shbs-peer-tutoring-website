@@ -1,5 +1,5 @@
 import type { DomainDb } from "~/server/transactions";
-import { toCsv } from "~/lib/csv";
+import { csvDecimal, toCsv, type CsvCell } from "~/lib/csv";
 import { schoolHoursVisibleRows } from "~/lib/school-hours-visibility";
 import { schoolHoursPriorEditions } from "~/lib/school-hours-corrections";
 import { schoolHoursSnapshotSchema } from "./school-hours-input";
@@ -207,7 +207,7 @@ export function schoolHoursCsv(report: SchoolHoursPublicReport) {
       ),
     ),
   ].sort((a, b) => a - b);
-  const rows: (string | number | null)[][] = [
+  const rows: CsvCell[][] = [
     [
       "Report month",
       "Revision",
@@ -277,8 +277,8 @@ export function schoolHoursCsv(report: SchoolHoursPublicReport) {
       ),
       ...(carryPolicy
         ? [
-            row.carryInHours ?? null,
-            row.carryOutHours ?? null,
+            csvDecimal(row.carryInHours),
+            csvDecimal(row.carryOutHours),
             nonnegativePolicy
               ? "Post in 0.1 h (6 min) increments. A 0 means nothing to enter now. Carry in + raw changes - posted change = carry out. The full negative balance is retained automatically and automatically offsets future earned hours; never post it separately."
               : "Post in 0.1 h (6 min) increments. Carry in + raw changes - posted change = carry out. Carry is retained automatically; never post it separately.",

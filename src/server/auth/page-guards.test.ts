@@ -208,6 +208,48 @@ describe("page-guards Layer 1 (evaluateActorEligibility)", () => {
       }).ok,
     ).toBe(true);
   });
+
+  it("enforces requireManagementRead across staff, observers, and non-management roles", () => {
+    expect(
+      evaluateActorEligibility(makeActor({ role: "ADMIN" }), {
+        requireManagementRead: true,
+      }).ok,
+    ).toBe(true);
+    expect(
+      evaluateActorEligibility(makeActor({ role: "VIEWER" }), {
+        requireManagementRead: true,
+      }).ok,
+    ).toBe(true);
+    expect(
+      evaluateActorEligibility(makeActor({ role: "TUTOR" }), {
+        requireManagementRead: true,
+      }),
+    ).toMatchObject({
+      ok: false,
+      reason: "FORBIDDEN",
+      redirectTo: "/",
+    });
+    expect(
+      evaluateActorEligibility(
+        makeActor({ role: "ADMIN", emailVerifiedAt: null }),
+        { requireManagementRead: true },
+      ),
+    ).toMatchObject({
+      ok: false,
+      reason: "ONBOARDING_REQUIRED",
+      redirectTo: "/onboarding/email",
+    });
+    expect(
+      evaluateActorEligibility(
+        makeActor({ role: "VIEWER", suspendedAt: new Date() }),
+        { requireManagementRead: true },
+      ),
+    ).toMatchObject({
+      ok: false,
+      reason: "SUSPENDED",
+      redirectTo: "/suspended",
+    });
+  });
 });
 
 describe("page-guards Layer 3 (checkFreshActorEligibility)", () => {

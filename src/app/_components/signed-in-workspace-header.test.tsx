@@ -247,3 +247,37 @@ it("renders WorkspaceHeader with direct staff destinations and Program Overview 
     screen.getByRole("link", { name: "account.title" }).getAttribute("href"),
   ).toBe("/my-account");
 });
+
+it("returns null/undefined from header and landing link helpers for unverified or temp-password onboarding accounts", async () => {
+  const session = { user: { id: "u-onboarding" } } as Session;
+  for (const flags of [
+    { emailVerifiedAt: null, mustChangePassword: false },
+    { emailVerifiedAt: new Date("2026-01-01T00:00:00Z"), mustChangePassword: true },
+  ]) {
+    mocks.user.mockResolvedValue({
+      name: "Onboarding Tutor",
+      email: "onboarding@example.test",
+      username: "onboarding",
+      role: "TUTOR",
+      crewStatus: null,
+      tuteeMember: false,
+      studentId: null,
+      tutorAccessRevoked: false,
+      canTranslate: false,
+      suspendedAt: null,
+      mergedIntoId: null,
+      recoveryVoidedAt: null,
+      schoolDeparture: null,
+      tutor: null,
+      ...flags,
+    });
+    expect(
+      await getSignedInWorkspaceHeader({
+        href: "/about",
+        title: "About",
+        session,
+      }),
+    ).toBeNull();
+    expect(await getSignedInLandingLinks({ session })).toBeUndefined();
+  }
+});

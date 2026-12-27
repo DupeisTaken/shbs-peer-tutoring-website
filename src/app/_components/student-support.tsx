@@ -31,7 +31,15 @@ import {
 } from "./session-view-state";
 import { viewEnum, viewPage } from "~/lib/session-view-state";
 
-export function StudentSupport({ viewScope = "" }: { viewScope?: string }) {
+export function StudentSupport({
+  viewScope = "",
+  canReadTutorFeedback = true,
+}: {
+  viewScope?: string;
+  /** Whether a non-staff participant is an active participating tutor eligible
+   * to view tutor-shared feedback when enabled (`fetchFeedbackPage` contract). */
+  canReadTutorFeedback?: boolean;
+}) {
   const queryClient = useContext(QueryClientContext);
   const utils = api.useUtils();
   const [feedbackViewDenied, setFeedbackViewDenied] = useState(false);
@@ -84,7 +92,7 @@ export function StudentSupport({ viewScope = "" }: { viewScope?: string }) {
     enabled:
       !accountDenied &&
       !feedbackViewDenied &&
-      !(!staff && setting.data === false),
+      !(!staff && (!canReadTutorFeedback || setting.data === false)),
   });
   const [appealPage, setAppealPage] = useSessionViewState({
     id: "support-appeal-page-v1",
@@ -105,7 +113,9 @@ export function StudentSupport({ viewScope = "" }: { viewScope?: string }) {
   const feedbackInput = { page: feedbackPage };
   const appealsInput = { page: appealPage, state: appealState };
   const feedback = api.student.feedbackListPage.useQuery(feedbackInput, {
-    enabled: (!!staff || setting.data === true) && !feedbackViewDenied,
+    enabled:
+      (!!staff || (canReadTutorFeedback && setting.data === true)) &&
+      !feedbackViewDenied,
   });
   const appeals = api.student.appeals.useQuery(appealsInput, {
     enabled: !!staff && !appealsViewDenied,
@@ -154,7 +164,8 @@ export function StudentSupport({ viewScope = "" }: { viewScope?: string }) {
   const canReadFeedback =
     !accountDenied &&
     !nextFeedbackDenied &&
-    (!!staff || (!setting.error && setting.data === true));
+    (!!staff ||
+      (canReadTutorFeedback && !setting.error && setting.data === true));
   useSessionPageScroll({
     id: "student-support-v1",
     scope: `${viewScope}:${staff ? panel : "feedback"}:${feedbackPage}:${appealPage}:${appealState}`,
@@ -394,7 +405,7 @@ export function StudentSupport({ viewScope = "" }: { viewScope?: string }) {
               <p role="status" className="muted text-sm">
                 {t("feedbackVisibilityLoading")}
               </p>
-            ) : !staff && !setting.data ? (
+            ) : !staff && (!setting.data || !canReadTutorFeedback) ? (
               <p className="muted">{t("privateFeedback")}</p>
             ) : null}
             {canReadFeedback && !feedback.data && !feedback.error && (
@@ -421,12 +432,14 @@ export function StudentSupport({ viewScope = "" }: { viewScope?: string }) {
                   </p>
                 </article>
               ))}
-            <Pager
-              label={t("feedback")}
-              page={feedbackPage}
-              setPage={setFeedbackPage}
-              more={canReadFeedback && (feedback.data?.more ?? false)}
-            />
+            {(Boolean(staff) || canReadFeedback) && (
+              <Pager
+                label={t("feedback")}
+                page={feedbackPage}
+                setPage={setFeedbackPage}
+                more={canReadFeedback && (feedback.data?.more ?? false)}
+              />
+            )}
           </section>
         </div>
         <div hidden={panel !== "appeals"}>

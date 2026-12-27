@@ -58,6 +58,7 @@ const SKIP_PROFILE_COMPLETION_ROUTES = new Set([
   "/tutee/account",
   "/tutee-signup",
   "/tutee-signup/account",
+  "/tutee-signup/appeal",
   "/tutor",
   "/viewer",
   "/signin",

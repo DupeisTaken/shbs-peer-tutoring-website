@@ -48,6 +48,7 @@ export function StudentPolicyGate({
       "/tutee/account",
       "/tutee-signup",
       "/tutee-signup/account",
+      "/tutee-signup/appeal",
       "/tutor",
       "/viewer",
       "/signin",

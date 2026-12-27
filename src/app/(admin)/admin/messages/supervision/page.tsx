@@ -1,9 +1,16 @@
-import { pageMetadata } from "~/server/branding-metadata";
+import { brandingMetadata, pageMetadata } from "~/server/branding-metadata";
 import Link from "next/link";
 import { getTranslations } from "next-intl/server";
-import { requireAdminMessagesPageActor } from "~/server/auth/page-guards";
+import {
+  checkRequestActorEligibility,
+  requireAdminMessagesPageActor,
+} from "~/server/auth/page-guards";
 import { MessageAdmin } from "~/app/_components/message-admin";
 export async function generateMetadata() {
+  const eligibility = await checkRequestActorEligibility({
+    requireMessageSupervisor: true,
+  });
+  if (!eligibility.ok) return brandingMetadata();
   return pageMetadata("messaging.supervision");
 }
 

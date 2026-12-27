@@ -19,6 +19,7 @@ import {
 } from "./helpers";
 
 import { returnDestination } from "~/lib/return-destination";
+import { sanitizeAuthRedirectUrl } from "~/server/auth/config";
 import { canonicalOfferedGrades } from "~/server/program/profile-policy";
 import { emailOrigin, notificationDestination } from "~/server/email/urls";
 import { shortSignupHref } from "~/lib/public-signup-links";
@@ -4964,6 +4965,54 @@ describe("Cluster 7: Edge/proxy security boundaries (c385067c0, 6de9e2a9d, 7702b
           );
         },
       ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("keeps Auth.js callbacks.redirect strictly same-origin and blocks double-slash/backslash/control tricks while preserving /signin error flows", () => {
+    const baseUrl = "https://school.example.edu";
+    const maliciousArb = fc.oneof(
+      fc.constantFrom(
+        "//evil.example",
+        "//evil.example/path",
+        "/\\evil.example",
+        "/%2fevil.example",
+        "/%5cevil.example",
+        "https://evil.example/phish",
+        "javascript:alert(1)",
+        "/dashboard\r\nSet-Cookie: a=b",
+        "https://user:pass@school.example.edu/admin",
+      ),
+      fc
+        .stringMatching(/^[a-z0-9.-]{1,16}$/)
+        .map((host) => `//${host}.example/p`),
+    );
+
+    fc.assert(
+      fc.property(maliciousArb, (url) => {
+        expect(sanitizeAuthRedirectUrl(url, baseUrl)).toBe(baseUrl);
+      }),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    const safePathArb = fc.constantFrom(
+      "/",
+      "/dashboard",
+      "/admin/users?role=ADMIN",
+      "/signin?error=CredentialsSignin",
+      "/signin?callbackUrl=%2Fregister%3Finvitation%3Dinv123",
+      "/signin?error=CredentialsSignin&callbackUrl=%2Fdashboard",
+      `${baseUrl}/signin?error=AccessDenied`,
+      `${baseUrl}/student?view=schedule#upcoming`,
+    );
+    fc.assert(
+      fc.property(safePathArb, (url) => {
+        const sanitized = sanitizeAuthRedirectUrl(url, baseUrl);
+        const parsed = new URL(sanitized);
+        expect(parsed.origin).toBe(baseUrl);
+        expect(parsed.pathname.startsWith("//")).toBe(false);
+        expect(sanitized).toBe(new URL(url, baseUrl).href);
+      }),
       { numRuns: PROP_RUNS.standard },
     );
   });

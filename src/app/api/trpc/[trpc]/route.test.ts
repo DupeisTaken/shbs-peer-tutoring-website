@@ -661,4 +661,47 @@ describe("/api/trpc/[trpc] route", () => {
       expect(fulfillCalled).toBe(false);
     }
   });
+
+  it("rejects malformed JSON bodies on POST before invoking zero-input or batched resolvers", async () => {
+    const single = await POST(
+      new Request("http://localhost/api/trpc/echo", {
+        method: "POST",
+        headers: {
+          origin: "http://localhost",
+          "content-type": "application/json",
+        },
+        body: "{broken",
+      }),
+    );
+    expect(single.status).toBe(400);
+    expect(single.headers.get("cache-control")).toBe("private, no-store");
+    expect(single.headers.get("x-content-type-options")).toBe("nosniff");
+    const singleJson = (await single.json()) as {
+      error?: { json?: { data?: { code?: string; httpStatus?: number } } };
+    };
+    expect(singleJson.error?.json?.data).toMatchObject({
+      code: "BAD_REQUEST",
+      httpStatus: 400,
+    });
+
+    const batch = await POST(
+      new Request("http://localhost/api/trpc/echo,ping?batch=1", {
+        method: "POST",
+        headers: {
+          origin: "http://localhost",
+          "content-type": "application/json",
+        },
+        body: "{broken",
+      }),
+    );
+    expect(batch.status).toBe(400);
+    const batchJson = (await batch.json()) as Array<{
+      error?: { json?: { data?: { code?: string; httpStatus?: number } } };
+    }>;
+    expect(Array.isArray(batchJson)).toBe(true);
+    expect(batchJson[0]?.error?.json?.data).toMatchObject({
+      code: "BAD_REQUEST",
+      httpStatus: 400,
+    });
+  });
 });

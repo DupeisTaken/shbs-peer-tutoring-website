@@ -34,6 +34,8 @@ export default async function Home() {
 
     if (account && !account.mergedIntoId && !account.recoveryVoidedAt) {
       if (account.suspendedAt) redirect("/suspended");
+      if (account.mustChangePassword === true || account.emailVerifiedAt === null)
+        redirect("/onboarding/email");
 
       const signedInLinks = resolveSignedInLandingLinks({
         account,

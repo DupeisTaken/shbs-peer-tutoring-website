@@ -1,14 +1,17 @@
 import { getTranslations } from "next-intl/server";
 import { StudentRegistration } from "../student-registration";
 import { auth } from "~/server/auth";
+import { pageMetadata } from "~/server/branding-metadata";
 import { PublicFormPage } from "~/app/_components/public-form-page";
 import { getSignedInWorkspaceHeader } from "~/app/_components/signed-in-workspace-header";
 
-export const metadata = {
-  title: "Confirm Tutee Signup",
-  robots: { index: false, follow: false },
-  referrer: "no-referrer" as const,
-};
+export async function generateMetadata() {
+  return {
+    ...(await pageMetadata("survey.accountTitle")),
+    robots: { index: false, follow: false },
+    referrer: "no-referrer" as const,
+  };
+}
 export default async function StudentAccountPage({
   searchParams,
 }: {
