@@ -46,6 +46,12 @@ export default async function RootLayout({
   const themeCookie = cookieStore.get(THEME_COOKIE)?.value;
   const theme = isTheme(themeCookie) ? themeCookie : DEFAULT_THEME;
   const identity = sessionIdentity(session);
+  const mountSignedInGates = Boolean(
+    session?.user?.id &&
+      session.suspended !== true &&
+      session.mustChangePassword !== true &&
+      session.emailVerified !== false,
+  );
   // Serve the immutable base locale catalog via a content-hashed external script
   // (cached forever in the browser, populated on globalThis for SSR) so repeat
   // SSR HTML payloads avoid re-serializing 118-227 KB of static translation JSON.
@@ -77,10 +83,14 @@ export default async function RootLayout({
             <NavigationHistoryTracker />
             {session?.user?.id ? (
               <TRPCReactProvider identity={identity}>
-                <TranslationIntentRecoveryLink actorId={session.user.id} />
-                <Suspense fallback={null}>
-                  <SignedInGates identity={identity} />
-                </Suspense>
+                {mountSignedInGates && (
+                  <>
+                    <TranslationIntentRecoveryLink actorId={session.user.id} />
+                    <Suspense fallback={null}>
+                      <SignedInGates identity={identity} />
+                    </Suspense>
+                  </>
+                )}
                 {children}
               </TRPCReactProvider>
             ) : (

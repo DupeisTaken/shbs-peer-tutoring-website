@@ -97,6 +97,53 @@ declare module "next-auth/jwt" {
 }
 
 /**
+ * Sanitize Auth.js `callbacks.redirect` targets to strictly same-origin URLs free
+ * of protocol-relative (`//`), backslash (`/\`), control-character, or encoded
+ * path-separator tricks, while preserving legitimate same-origin Auth.js redirects
+ * (including `/signin?callbackUrl=%2F...` and `/signin?error=...` flows).
+ */
+export function sanitizeAuthRedirectUrl(url: string, baseUrl: string): string {
+  let base: URL;
+  try {
+    base = new URL(baseUrl);
+  } catch {
+    return baseUrl;
+  }
+  const fallback = base.origin;
+  if (
+    typeof url !== "string" ||
+    !url ||
+    /[\\\s\u0000-\u001f\u007f]/.test(url) ||
+    /%(?:0[0-9a-f]|1[0-9a-f]|7f)/i.test(url) ||
+    url.startsWith("//")
+  ) {
+    return fallback;
+  }
+  try {
+    const parsed = new URL(url, base);
+    if (
+      parsed.origin !== base.origin ||
+      parsed.username ||
+      parsed.password ||
+      parsed.pathname.startsWith("//") ||
+      /%(?:2f|5c)|%25(?:2f|5c)/i.test(parsed.pathname)
+    ) {
+      return fallback;
+    }
+    const decodedPathname = decodeURIComponent(parsed.pathname);
+    if (
+      decodedPathname.startsWith("//") ||
+      /[\\\u0000-\u001f\u007f]/.test(decodedPathname)
+    ) {
+      return fallback;
+    }
+    return parsed.href;
+  } catch {
+    return fallback;
+  }
+}
+
+/**
  * Provider-independent base Auth.js config.
  *
  * Contains the proxy session configuration: the JWT session strategy, custom sign-in page,
@@ -163,6 +210,11 @@ export const authConfig = {
       )
         return true;
       return !!auth?.user;
+    },
+    /** Keep Auth.js redirect destinations strictly same-origin and free of
+     * double-slash, backslash, or control-character path tricks. */
+    redirect({ url, baseUrl }) {
+      return sanitizeAuthRedirectUrl(url, baseUrl);
     },
     /** Expose role + tutorId + live access-boundary state (decoded from the JWT) on the session. Pure — no DB access. */
     session({ session, token }) {

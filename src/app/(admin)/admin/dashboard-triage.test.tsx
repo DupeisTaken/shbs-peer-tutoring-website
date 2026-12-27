@@ -83,6 +83,12 @@ vi.mock("~/server/auth", () => ({
   }),
 }));
 
+vi.mock("next/navigation", () => ({
+  redirect: (url: string) => {
+    throw new Error(`redirect:${url}`);
+  },
+}));
+
 vi.mock("~/server/portal-access", () => ({
   accountPortalAccess: async () => ({
     canReadManagement: true,
@@ -309,22 +315,15 @@ describe("AdminHome triage ordering and shared Pending Signups rule", () => {
     ).toBeNull();
   });
 
-  it("omits staff triage when onboarding is incomplete (unverified email or mustChangePassword)", async () => {
+  it("redirects incomplete onboarding (unverified email or mustChangePassword) away from AdminHome without running triage", async () => {
     mocks.emailVerifiedAt = null;
-    render(await AdminHome(), { wrapper });
+    await expect(AdminHome()).rejects.toThrow("redirect:/onboarding/email");
     expect(mocks.getDashboardTriage).not.toHaveBeenCalled();
-    expect(
-      screen.queryByRole("heading", { name: "admin.activity.hero.title" }),
-    ).toBeNull();
 
-    cleanup();
     mocks.emailVerifiedAt = new Date("2026-01-01T00:00:00Z");
     mocks.mustChangePassword = true;
-    render(await AdminHome(), { wrapper });
+    await expect(AdminHome()).rejects.toThrow("redirect:/onboarding/email");
     expect(mocks.getDashboardTriage).not.toHaveBeenCalled();
-    expect(
-      screen.queryByRole("heading", { name: "admin.activity.hero.title" }),
-    ).toBeNull();
   });
 
   it("preserves fractional quarter-hour values across hero, bars, breakdown, crew hours, and recent attendance (#1059)", async () => {

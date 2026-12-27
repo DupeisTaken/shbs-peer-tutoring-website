@@ -208,7 +208,7 @@ const EXPECTED_TRPC_POLICY_REGISTRY: Record<string, ProcedurePolicyTier> = {
   "corrections.patrols": "viewer",
   "crew.applicationStatus": "public",
   "crew.claimMyInvitation": "protected",
-  "crew.myApplication": "protected",
+  "crew.myApplication": "public",
   "crew.myPatrols": "protected",
   "crew.myStatus": "protected",
   "crew.patrolConfig": "crew",

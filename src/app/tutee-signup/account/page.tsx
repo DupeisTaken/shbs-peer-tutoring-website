@@ -1,1 +1,1 @@
-export { default, metadata } from "../../signup/account/page";
+export { default, generateMetadata } from "../../signup/account/page";

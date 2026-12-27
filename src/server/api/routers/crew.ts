@@ -279,9 +279,14 @@ export const crewRouter = createTRPCRouter({
       }),
     ),
 
-  /** Signed-in verified account Crew application status (no mailbox code needed). */
-  myApplication: protectedProcedure.query(({ ctx }) =>
-    getSignedInCrewStatus(ctx.db, ctx.session.user.id),
+  /** Signed-in account Crew application status (no mailbox code needed). Uses
+   * `publicProcedure` (like `tutee.signupBootstrap` / `application.options`) so
+   * signed-in accounts still completing onboarding receive `{ needsOnboarding: true }`
+   * instead of a pre-resolver 403. */
+  myApplication: publicProcedure.query(({ ctx }) =>
+    ctx.session?.user?.id
+      ? getSignedInCrewStatus(ctx.db, ctx.session.user.id)
+      : null,
   ),
 
   /** Signed-in verified account direct Crew application (no email entry or verification). */

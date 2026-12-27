@@ -3,7 +3,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import * as fc from "fast-check";
 import { strToU8, zipSync } from "fflate";
-import { toCsv, type CsvCell } from "~/lib/csv";
+import { csvDecimal, toCsv } from "~/lib/csv";
 import {
   decodeRecordCell,
   parseRecordCsv,
@@ -371,8 +371,49 @@ describe("Cluster 1: CSV formula-injection neutralization & RFC-4180 integrity (
     );
   });
 
+  it("keeps validated negative/positive exact decimal strings numeric via csvDecimal while still neutralizing formulas", () => {
+    const decimalArb = fc
+      .tuple(
+        fc.boolean(),
+        fc.nat({ max: 100_000 }),
+        fc.option(fc.stringMatching(/^\d{1,16}$/), { nil: null }),
+      )
+      .map(
+        ([neg, whole, frac]) =>
+          `${neg ? "-" : ""}${whole}${frac !== null ? `.${frac}` : ""}`,
+      );
+
+    fc.assert(
+      fc.property(decimalArb, (dec) => {
+        expect(toCsv([[csvDecimal(dec)]])).toBe(dec);
+        expect(toCsv([[null, csvDecimal(dec), null]])).toBe(`,${dec},`);
+      }),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    const formulaBypassArb = fc.constantFrom(
+      "-1+1",
+      "-SUM(A1:A2)",
+      "-cmd|'/C calc'!A0",
+      "+0.25",
+      "=1-2",
+      "@SUM(1,2)",
+      " -0.25",
+      "\t-0.25",
+      "-0.25 ",
+      "-.25",
+    );
+    fc.assert(
+      fc.property(formulaBypassArb, (payload) => {
+        const csv = toCsv([[csvDecimal(payload)]]);
+        expect(csv.startsWith('"\'')).toBe(true);
+      }),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
   it("preserves exact RFC-4180 row counts, cell counts, and cell semantics across commas, quotes, CR/LF, numbers, and nulls", () => {
-    const cellArb: fc.Arbitrary<CsvCell> = fc.oneof(
+    const cellArb: fc.Arbitrary<string | number | null> = fc.oneof(
       trickyTextArb,
       fc.integer({ min: -1_000_000, max: 1_000_000 }),
       fc.constant(null),

@@ -837,3 +837,39 @@ it("#1014 verifyCrewApplication extends codeExpiresAt on first verification (not
     Date.now() + 10 * 60_000,
   );
 });
+
+it("returns needsOnboarding from crew.myApplication for unverified signed-in accounts and null when signed out", async () => {
+  const anon = createCaller({ db, session: null, headers });
+  expect(await anon.crew.myApplication()).toBeNull();
+
+  const onboardingUser = await db.user.create({
+    data: {
+      id: "crew-onboarding-user",
+      name: "Onboarding Applicant",
+      email: "onboarding-crew@example.test",
+      role: "TUTOR",
+      emailVerifiedAt: null,
+      mustChangePassword: false,
+    },
+  });
+  const caller = createCaller({
+    db,
+    session: {
+      user: {
+        id: onboardingUser.id,
+        name: onboardingUser.name,
+        email: onboardingUser.email,
+      },
+      role: "TUTOR",
+      tutorId: null,
+      sessionVersion: 0,
+      historyAccessRevision: 0,
+      expires: "2099-01-01T00:00:00Z",
+    },
+    headers,
+  });
+  expect(await caller.crew.myApplication()).toEqual({
+    ready: false,
+    needsOnboarding: true,
+  });
+});

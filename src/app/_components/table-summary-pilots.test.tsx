@@ -93,6 +93,14 @@ vi.mock("./read-only", () => ({ useReadOnly: () => mocks.readOnly }));
 vi.mock("./room-grid", () => ({ RoomGrid: () => null }));
 vi.mock("./charts", () => ({ BarList: () => null, SegmentBar: () => null }));
 vi.mock("~/server/db", () => ({ db: {} }));
+vi.mock("~/server/auth/page-guards", () => ({
+  requirePageActor: async () => ({
+    session: { user: { id: "admin-1" }, role: "ADMIN" },
+    actor: { id: "admin-1", role: "ADMIN" },
+    access: { canReadManagement: true, managementReadOnly: false },
+    liveTutorId: null,
+  }),
+}));
 vi.mock("~/server/program/features", () => ({
   getFeatures: async () => ({ SERVICE_HOURS: true, CREW: false }),
 }));

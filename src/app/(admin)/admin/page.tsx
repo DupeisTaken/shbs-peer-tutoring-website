@@ -4,6 +4,7 @@ import { SessionPagePosition } from "~/app/_components/session-view-state";
 import { getFormatter, getTranslations } from "next-intl/server";
 
 import { db } from "~/server/db";
+import { requirePageActor } from "~/server/auth/page-guards";
 import { formatMonthlyHours } from "~/lib/monthly-hours-format";
 import { getFeatures } from "~/server/program/features";
 import { api } from "~/trpc/server";
@@ -28,6 +29,7 @@ export async function generateMetadata() {
 }
 
 export default async function AdminHome() {
+  await requirePageActor({ requireManagementRead: true });
   const [programFormat, t, features] = await Promise.all([
     getFormatter(),
     getTranslations(),

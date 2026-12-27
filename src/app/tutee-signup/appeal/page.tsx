@@ -1,13 +1,16 @@
 import { getTranslations } from "next-intl/server";
+import { pageMetadata } from "~/server/branding-metadata";
 import { PublicFormPage } from "~/app/_components/public-form-page";
 import { getSignedInWorkspaceHeader } from "~/app/_components/signed-in-workspace-header";
 import { SignupAppeal } from "./signup-appeal";
 
-export const metadata = {
-  title: "Review Tutee Signup",
-  robots: { index: false, follow: false },
-  referrer: "no-referrer" as const,
-};
+export async function generateMetadata() {
+  return {
+    ...(await pageMetadata("signupAppeal.title")),
+    robots: { index: false, follow: false },
+    referrer: "no-referrer" as const,
+  };
+}
 
 /** This email capability is checked on the server by every read/write. The page
  * never looks up requests by contact email or exposes their submitted answers. */

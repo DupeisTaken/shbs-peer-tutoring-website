@@ -52,7 +52,9 @@ vi.mock("~/app/_components/school-departure", () => ({
   DepartureBanner: () => null,
 }));
 vi.mock("~/app/_components/policy-consent", () => ({
-  PolicyConsent: () => null,
+  PolicyConsent: ({ slug }: { slug: string }) => (
+    <div data-testid="policy-consent" data-slug={slug} />
+  ),
 }));
 vi.mock("~/app/_components/session-view-state", () => ({
   SessionPagePosition: () => null,
@@ -518,5 +520,59 @@ it.each([
     expect(mocks.schedule).toHaveBeenLastCalledWith(
       expect.objectContaining({ departed: expectedDeparted }),
     );
+    if (expectedDeparted) {
+      expect(screen.queryByTestId("policy-consent")).toBeNull();
+    } else {
+      expect(screen.getByTestId("policy-consent")).toBeTruthy();
+    }
   },
 );
+
+it.each(["GRADUATED", "OPTED_OUT", "ARCHIVED"] as const)(
+  "omits PolicyConsent on /dashboard for read-only inactive tutor status %s",
+  async (status) => {
+    mocks.requestUser.mockResolvedValueOnce({
+      id: "tutor-login",
+      name: "Synthetic Tutor",
+      role: "TUTOR",
+      emailVerifiedAt: new Date("2026-01-01T00:00:00Z"),
+      mustChangePassword: false,
+      suspendedAt: null,
+      mergedIntoId: null,
+      recoveryVoidedAt: null,
+      tutorId: "tutor",
+      tutorAccessRevoked: false,
+      tuteeMember: false,
+      crewStatus: null,
+      canTranslate: false,
+      schoolDeparture: null,
+      tutor: { id: "tutor", status },
+    });
+    mocks.me.mockResolvedValueOnce({ status });
+    render(await TutorDashboard());
+    expect(screen.queryByTestId("policy-consent")).toBeNull();
+  },
+);
+
+it("retains PolicyConsent on /dashboard for PENDING tutors completing activation", async () => {
+  mocks.requestUser.mockResolvedValueOnce({
+    id: "tutor-login",
+    name: "Synthetic Tutor",
+    role: "TUTOR",
+    emailVerifiedAt: new Date("2026-01-01T00:00:00Z"),
+    mustChangePassword: false,
+    suspendedAt: null,
+    mergedIntoId: null,
+    recoveryVoidedAt: null,
+    tutorId: "tutor",
+    tutorAccessRevoked: false,
+    tuteeMember: false,
+    crewStatus: null,
+    canTranslate: false,
+    schoolDeparture: null,
+    tutor: { id: "tutor", status: "PENDING" },
+  });
+  mocks.me.mockResolvedValueOnce({ status: "PENDING" });
+  render(await TutorDashboard());
+  expect(screen.getByTestId("policy-consent")).toBeTruthy();
+});

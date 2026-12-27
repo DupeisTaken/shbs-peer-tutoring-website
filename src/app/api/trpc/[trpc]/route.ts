@@ -1,7 +1,10 @@
 import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { emailOrigin } from "~/server/email/urls";
 import { isHealthProbeRequest } from "~/server/health-probe";
-import { signupIngress } from "~/server/signup-ingress";
+import {
+  DEFAULT_TRPC_MAX_BODY_BYTES,
+  signupIngress,
+} from "~/server/signup-ingress";
 import {
   ShutdownAdmissionClosedError,
   trackInFlightRequest,
@@ -23,13 +26,13 @@ const PERIMETER_REJECT_HEADERS = {
 
 function rejectPerimeter(
   req: Request,
-  status: 403 | 415 | 503,
+  status: 400 | 403 | 415 | 503,
   message: string,
 ): Response {
   const code =
     status === 403
       ? "FORBIDDEN"
-      : status === 415
+      : status === 400 || status === 415
         ? "BAD_REQUEST"
         : "INTERNAL_SERVER_ERROR";
   const payload = {
@@ -208,16 +211,41 @@ const handler = (incoming: Request) => {
 
   const healthProbe = isHealthProbeRequest(incoming);
   const run = () =>
-    signupIngress(incoming, (req) =>
-      fetchRequestHandler({
+    signupIngress(incoming, async (req) => {
+      let validatedReq = req;
+      if (req.method.toUpperCase() === "POST" && req.body) {
+        const rawBytes = new Uint8Array(await req.arrayBuffer());
+        // Pre-validate standard-size JSON POST bodies so malformed JSON cannot
+        // execute zero-input mutations or partial batches (207). Large payloads
+        // (>32 KiB) are restricted by ingress to procedures with required Zod
+        // input schemas that always parse JSON inside tRPC, avoiding double-parsing
+        // multi-megabyte transfer archives.
+        if (
+          rawBytes.byteLength > 0 &&
+          rawBytes.byteLength <= DEFAULT_TRPC_MAX_BODY_BYTES
+        ) {
+          try {
+            JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(rawBytes));
+          } catch {
+            return rejectPerimeter(req, 400, "Invalid JSON request body");
+          }
+        }
+        validatedReq = new Request(req.url, {
+          method: req.method,
+          headers: req.headers,
+          signal: req.signal,
+          body: rawBytes,
+        });
+      }
+      return fetchRequestHandler({
         endpoint: "/api/trpc",
-        req,
-        allowMethodOverride: isStudentAbortReceiptPost(req),
+        req: validatedReq,
+        allowMethodOverride: isStudentAbortReceiptPost(validatedReq),
         router:
-          !healthProbe && isStreamingTrpcRequest(req)
+          !healthProbe && isStreamingTrpcRequest(validatedReq)
             ? wrapRouterForStreamingDrain(appRouter)
             : appRouter,
-        createContext: () => createContext(req),
+        createContext: () => createContext(validatedReq),
         responseMeta: () => ({
           headers: {
             "Cache-Control": "private, no-store",
@@ -239,8 +267,8 @@ const handler = (incoming: Request) => {
             });
           }
         },
-      }),
-    );
+      });
+    });
 
   // Readiness probes must bypass the shutdown drain barrier so they return 503 immediately.
   if (healthProbe) return run();

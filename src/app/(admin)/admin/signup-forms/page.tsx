@@ -16,7 +16,8 @@ import { api } from "~/trpc/react";
 import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
 import { formatClientError } from "~/lib/client-error-message";
 import { useSafeLocale } from "~/app/_components/use-safe-locale";
-import { InlineNotice } from "~/app/_components/ui/patterns";
+import { useReadOnly } from "~/app/_components/read-only";
+import { InlineNotice, StatePanel } from "~/app/_components/ui/patterns";
 import { StatusToast } from "~/app/_components/ui/top-toast";
 import { SectionTabs } from "~/app/_components/ui/section-tabs";
 import { DisclosureSection } from "~/app/_components/ui/disclosure-section";
@@ -30,9 +31,14 @@ export default function SignupFormsPage() {
   const t = useTranslations("signupFields");
   const allText = useTranslations();
   const locale = useSafeLocale();
+  const readOnly = useReadOnly();
   const approvals = useTranslations("approvals");
-  const query = api.program.signupFieldSettings.useQuery();
-  const names = api.program.nameFieldSettings.useQuery();
+  const query = api.program.signupFieldSettings.useQuery(undefined, {
+    enabled: !readOnly,
+  });
+  const names = api.program.nameFieldSettings.useQuery(undefined, {
+    enabled: !readOnly,
+  });
   const utils = api.useUtils();
   const denied = useSessionAccessDenied(query);
   const namesDenied = useSessionAccessDenied(names);
@@ -40,13 +46,13 @@ export default function SignupFormsPage() {
     id: "signup-forms.form.v1",
     initialState: "tutee",
     parse: viewEnum(["tutee", "tutor"]),
-    enabled: !denied,
+    enabled: !readOnly && !denied,
   });
   useSessionPageScroll({
     id: "signup-forms",
     scope: form,
     ready: !!query.data && !!names.data,
-    enabled: !denied && !namesDenied,
+    enabled: !readOnly && !denied && !namesDenied,
   });
   const [edit, setEdit] = useState<{ field: string; state: FieldState } | null>(
     null,
@@ -75,19 +81,38 @@ export default function SignupFormsPage() {
       locale,
       err?.data?.code ? formatClientError(err, allText) : fallback,
     );
+  if (readOnly)
+    return (
+      <div className="max-w-3xl space-y-5">
+        <header>
+          <h1 className="page-title">{t("title")}</h1>
+        </header>
+        <StatePanel
+          kind="denied"
+          title={allText("participantRecovery.accessDenied")}
+        >
+          {t("readOnly")}
+        </StatePanel>
+      </div>
+    );
   if (query.isLoading) return <p role="status">{t("loading")}</p>;
   if (denied || !query.data)
     return (
-      <div className="card space-y-3 p-5">
-        <p role="alert">
-          {query.error ? localizeError(query.error) : t("loadFailed")}
-        </p>
-        <button
-          className="btn-secondary min-h-11 lg:min-h-10"
-          onClick={() => void query.refetch()}
-        >
-          {t("reload")}
-        </button>
+      <div className="max-w-3xl space-y-5">
+        <header>
+          <h1 className="page-title">{t("title")}</h1>
+        </header>
+        <div className="card space-y-3 p-5">
+          <p role="alert">
+            {query.error ? localizeError(query.error) : t("loadFailed")}
+          </p>
+          <button
+            className="btn-secondary min-h-11 lg:min-h-10"
+            onClick={() => void query.refetch()}
+          >
+            {t("reload")}
+          </button>
+        </div>
       </div>
     );
   const { fields, canEdit, secondaryEmailBindingEnabled } = query.data;

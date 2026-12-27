@@ -177,8 +177,10 @@ export default async function TutorDashboard() {
           <>
             {/* Pinned announcements persist; ordinary announcements can be dismissed. */}
             <AnnouncementsBanner />
-            <PolicyConsent slug="tutor-policy" />
             <DepartureBanner />
+            {!access.departed && (!inactive || pending) && (
+              <PolicyConsent slug="tutor-policy" />
+            )}
             <TutorActivation pending={pending} />
             {inactive && !pending && (
               <InlineNotice

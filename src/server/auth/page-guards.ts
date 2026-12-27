@@ -42,6 +42,8 @@ export type ActorEligibilityRequirements = {
   forbidRoles?: readonly string[];
   /** Require live tutor workspace access (blocks management-linked ARCHIVED tutors while preserving pure archived tutors). */
   requireTutorWorkspace?: boolean;
+  /** Require live management read access (staff or observer). */
+  requireManagementRead?: boolean;
   /** Require live management read access without read-only masking (staff triage). */
   requireManagementWrite?: boolean;
   /** Require messaging manager (`HEAD`, `ADMIN`, `COORDINATOR`). */
@@ -128,6 +130,14 @@ export function evaluateActorEligibility<TActor extends GuardedActorRecord>(
     requirements.allowedRoles &&
     !requirements.allowedRoles.includes(actor.role)
   ) {
+    return {
+      ok: false,
+      reason: "FORBIDDEN",
+      redirectTo: requirements.forbiddenRedirect ?? "/",
+    };
+  }
+
+  if (requirements.requireManagementRead && !access.canReadManagement) {
     return {
       ok: false,
       reason: "FORBIDDEN",

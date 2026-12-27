@@ -7,10 +7,19 @@ type LandingViewProps = {
   signedInLinks?: SignedInLinkMap;
 };
 
-const state = vi.hoisted(() => ({
-  studentId: null as string | null,
-  tuteeMember: false,
-}));
+const state = vi.hoisted(
+  (): {
+    studentId: string | null;
+    tuteeMember: boolean;
+    emailVerifiedAt: Date | null;
+    mustChangePassword: boolean;
+  } => ({
+    studentId: null,
+    tuteeMember: false,
+    emailVerifiedAt: new Date("2026-01-01T00:00:00Z"),
+    mustChangePassword: false,
+  }),
+);
 vi.mock("~/server/auth", () => ({
   auth: async () => ({ user: { id: "alumni" }, role: "STUDENT" }),
 }));
@@ -71,3 +80,24 @@ it.each([
     expect(links.byPath["/tutee"]?.href).toBe(expectedTuteeHref);
   },
 );
+
+it("redirects signed-in accounts requiring email verification or password setup from / to /onboarding/email", async () => {
+  Object.assign(state, {
+    studentId: null,
+    tuteeMember: false,
+    emailVerifiedAt: null,
+    mustChangePassword: false,
+  });
+  await expect(Home()).rejects.toThrow("/onboarding/email");
+
+  Object.assign(state, {
+    emailVerifiedAt: new Date("2026-01-01T00:00:00Z"),
+    mustChangePassword: true,
+  });
+  await expect(Home()).rejects.toThrow("/onboarding/email");
+
+  Object.assign(state, {
+    emailVerifiedAt: new Date("2026-01-01T00:00:00Z"),
+    mustChangePassword: false,
+  });
+});

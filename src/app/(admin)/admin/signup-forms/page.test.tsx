@@ -11,6 +11,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { NextIntlClientProvider } from "next-intl";
 import en from "../../../../../messages/en.json";
 import SignupFormsPage from "./page";
+import { ReadOnlyProvider } from "~/app/_components/read-only";
 import { FieldDialog } from "~/app/_components/signup-field-dialog";
 import { signupSettings } from "~/lib/signup-fields";
 const mocks = vi.hoisted(() => ({
@@ -363,4 +364,21 @@ it("lets admins customize contact selection methods and editable samples on the 
       sample: "e.g. WeChat ID: myhandle",
     }),
   );
+});
+
+it("renders page heading + denied panel and disables queries for read-only VIEWER sessions", () => {
+  mocks.query.mockReturnValue({ data: undefined, isLoading: false });
+  wrap(
+    <ReadOnlyProvider value={true}>
+      <SignupFormsPage />
+    </ReadOnlyProvider>,
+  );
+  expect(
+    screen.getByRole("heading", { level: 1, name: en.signupFields.title }),
+  ).toBeTruthy();
+  expect(
+    screen.getByText(en.participantRecovery.accessDenied),
+  ).toBeTruthy();
+  expect(screen.getByText(en.signupFields.readOnly)).toBeTruthy();
+  expect(mocks.query).toHaveBeenCalledWith(undefined, { enabled: false });
 });

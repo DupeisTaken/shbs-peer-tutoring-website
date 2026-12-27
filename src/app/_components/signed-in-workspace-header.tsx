@@ -34,6 +34,8 @@ export const SIGNED_IN_HEADER_ACCOUNT_SELECT = {
   suspendedAt: true,
   mergedIntoId: true,
   recoveryVoidedAt: true,
+  emailVerifiedAt: true,
+  mustChangePassword: true,
   schoolDeparture: true,
   tutor: { select: { username: true, status: true } },
 } as const;
@@ -197,7 +199,14 @@ export async function getSignedInWorkspaceHeader({
     getTranslations(),
     getFeatures(db),
   ]);
-  if (!me || me.suspendedAt || me.mergedIntoId || me.recoveryVoidedAt) {
+  if (
+    !me ||
+    me.suspendedAt ||
+    me.mergedIntoId ||
+    me.recoveryVoidedAt ||
+    me.mustChangePassword === true ||
+    me.emailVerifiedAt === null
+  ) {
     return null;
   }
 
@@ -240,7 +249,14 @@ export async function getSignedInLandingLinks({
     getTranslations(),
     getFeatures(db),
   ]);
-  if (!me || me.suspendedAt || me.mergedIntoId || me.recoveryVoidedAt) {
+  if (
+    !me ||
+    me.suspendedAt ||
+    me.mergedIntoId ||
+    me.recoveryVoidedAt ||
+    me.mustChangePassword === true ||
+    me.emailVerifiedAt === null
+  ) {
     return undefined;
   }
 
