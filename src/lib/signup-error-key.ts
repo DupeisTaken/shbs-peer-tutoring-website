@@ -54,6 +54,9 @@ const INVITATION_ERROR_KEYS = {
 export function resolveSignupErrorKey(
   error: SignupErrorLike,
 ): SignupErrorResolution | null {
+  if (!error || typeof error.message !== "string") {
+    return null;
+  }
   if (Object.hasOwn(INVITATION_ERROR_KEYS, error.message)) {
     return {
       namespace: "accountInvitation",
@@ -63,10 +66,17 @@ export function resolveSignupErrorKey(
     };
   }
   if (error.message === "SIGNUP_RETRY") {
+    const rawSeconds = error.data?.retryAfterSeconds;
+    const seconds =
+      typeof rawSeconds === "number" &&
+      Number.isFinite(rawSeconds) &&
+      rawSeconds > 0
+        ? rawSeconds
+        : 60;
     return {
       namespace: "signupProtection",
       key: "retry",
-      params: { seconds: error.data?.retryAfterSeconds ?? 60 },
+      params: { seconds },
     };
   }
   if (error.message === "SIGNUP_MAIL_FAILED") {

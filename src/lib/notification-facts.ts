@@ -56,7 +56,7 @@ export function notificationAttendanceStatus(
     EXCUSED_ABSENT: { en: "Excused absence", zh: "请假缺席" },
     UNEXCUSED_ABSENT: { en: "Unexcused absence", zh: "无故缺席" },
   };
-  return labels[status]?.[locale] ?? "—";
+  return Object.hasOwn(labels, status) ? labels[status]![locale] : "—";
 }
 
 export function notificationInstant(

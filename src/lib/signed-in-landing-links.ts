@@ -61,6 +61,16 @@ export type SignedInLinkMap = {
   translations?: SignedInLinkTarget;
 };
 
+const KNOWN_LANDING_ROLES = [
+  "HEAD",
+  "ADMIN",
+  "COORDINATOR",
+  "VIEWER",
+  "TUTOR",
+  "CREW",
+  "STUDENT",
+];
+
 /**
  * Server-authoritative resolver that maps public signup/join links on Program Home
  * and published custom pages to direct workspace entry links whenever the signed-in
@@ -87,7 +97,8 @@ export function resolveSignedInLandingLinks({
     !account ||
     account.suspendedAt ||
     account.mergedIntoId ||
-    account.recoveryVoidedAt
+    account.recoveryVoidedAt ||
+    !KNOWN_LANDING_ROLES.includes(account.role)
   ) {
     return { byPath: {} };
   }

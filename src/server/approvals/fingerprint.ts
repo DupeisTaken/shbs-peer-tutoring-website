@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 export const canonicalJson = (item: unknown): unknown =>
   Array.isArray(item)
     ? item.map(canonicalJson)
-    : item && typeof item === "object"
+    : item && typeof item === "object" && !(item instanceof Date)
       ? Object.fromEntries(
           Object.entries(item)
             .sort(([a], [b]) => a.localeCompare(b))

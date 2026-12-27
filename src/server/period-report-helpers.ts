@@ -1,3 +1,4 @@
+import { sumServiceHours } from "~/lib/service-hours";
 import type { DomainDb } from "./transactions";
 
 /**
@@ -146,18 +147,20 @@ export function foldCrewStats(
   usersById: ReadonlyMap<string, CrewUserNode>,
   maxHops = MAX_RETIREMENT_CHAIN_HOPS,
 ): CrewStatRow[] {
-  const byCanonical = new Map<string, { patrols: number; hours: number }>();
+  const byCanonical = new Map<string, { patrols: number; hours: number[] }>();
   for (const row of patrolAgg) {
     const canonicalId = resolveCanonicalCrewUserId(
       row.crewUserId,
       usersById,
       maxHops,
     );
-    const previous = byCanonical.get(canonicalId) ?? { patrols: 0, hours: 0 };
-    byCanonical.set(canonicalId, {
-      patrols: previous.patrols + row._count._all,
-      hours: previous.hours + (row._sum.hours ?? 0),
-    });
+    let totals = byCanonical.get(canonicalId);
+    if (!totals) {
+      totals = { patrols: 0, hours: [] };
+      byCanonical.set(canonicalId, totals);
+    }
+    totals.patrols += row._count._all;
+    totals.hours.push(row._sum.hours ?? 0);
   }
 
   return [...byCanonical.entries()]
@@ -167,7 +170,7 @@ export function foldCrewStats(
         userId,
         member: user?.name ?? user?.username ?? "?",
         patrols: totals.patrols,
-        hours: totals.hours,
+        hours: sumServiceHours(totals.hours),
       };
     })
     .sort(

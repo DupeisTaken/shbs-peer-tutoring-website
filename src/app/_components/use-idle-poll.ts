@@ -21,16 +21,34 @@ let activityInitialized = false;
 let lastActivityAt = Date.now();
 let hiddenState =
   typeof document !== "undefined" && document.visibilityState === "hidden";
-const listeners = new Set<ActivityListener>();
+const listeners = new Map<ActivityListener, number>();
 
 function emitActivity() {
-  for (const listener of listeners) listener();
+  for (const listener of listeners.keys()) listener();
+}
+
+function effectiveInteractionThrottleMs(): number {
+  let minThreshold = 1_000;
+  for (const idleAfterMs of listeners.values()) {
+    if (Number.isFinite(idleAfterMs) && idleAfterMs > 0 && idleAfterMs < minThreshold) {
+      minThreshold = idleAfterMs;
+    }
+  }
+  return minThreshold;
 }
 
 function handleUserInteraction() {
   const now = Date.now();
-  // Throttle noisy events (wheel/pointer) to at most once per second.
-  if (now - lastActivityAt < 1_000 && !hiddenState) return;
+  const delta = now - lastActivityAt;
+  // Throttle noisy events (wheel/pointer) to at most once per second (or below
+  // the shortest subscribed idle threshold), while never freezing on backward clock jumps.
+  if (
+    delta >= 0 &&
+    delta < effectiveInteractionThrottleMs() &&
+    !hiddenState
+  ) {
+    return;
+  }
   activityInitialized = true;
   lastActivityAt = now;
   hiddenState =
@@ -71,9 +89,12 @@ function ensureGlobalActivityListeners() {
   }
 }
 
-function subscribeGlobalActivity(listener: ActivityListener): () => void {
+function subscribeGlobalActivity(
+  listener: ActivityListener,
+  idleAfterMs: number,
+): () => void {
   ensureGlobalActivityListeners();
-  listeners.add(listener);
+  listeners.set(listener, idleAfterMs);
   return () => {
     listeners.delete(listener);
   };
@@ -132,7 +153,7 @@ export function useUserActivityState(
     const sync = () => {
       clearTimeout(idleTimer);
       const snap = getActivitySnapshot();
-      const elapsed = Date.now() - snap.lastActivityAt;
+      const elapsed = Math.max(0, Date.now() - snap.lastActivityAt);
       const idle = snap.hidden || elapsed >= idleAfterMs;
       setState((prev) =>
         prev.idle === idle && prev.hidden === snap.hidden
@@ -149,7 +170,7 @@ export function useUserActivityState(
 
     // Subscribe first so global listeners initialize `lastActivityAt` before the
     // initial `sync()` computes elapsed inactivity on a cold chunk mount.
-    const unsubscribe = subscribeGlobalActivity(sync);
+    const unsubscribe = subscribeGlobalActivity(sync, idleAfterMs);
     sync();
     return () => {
       clearTimeout(idleTimer);
@@ -196,7 +217,10 @@ export function useIdlePollInterval({
     // never when `enabled` itself toggles (e.g., explicit access-denial recovery or dialog reopen).
     if (wasEnabled && enabled && wasInactive && !inactive) {
       const now = Date.now();
-      if (now - lastResumeAtRef.current >= RESUME_REFETCH_THROTTLE_MS) {
+      if (
+        now < lastResumeAtRef.current ||
+        now - lastResumeAtRef.current >= RESUME_REFETCH_THROTTLE_MS
+      ) {
         lastResumeAtRef.current = now;
         onResumeRef.current?.();
       }

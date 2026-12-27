@@ -86,7 +86,7 @@ export function useSignupSubmission({
   });
   const attempt = useRef<CapturedSignupSubmission | null>(null);
   const admitted = useRef(false);
-  const submissionAllowed = useRef(false);
+  const submissionAllowed = useRef(canSubmitNow);
   const [working, setWorking] = useState(false);
   const [held, setHeld] = useState(false);
   const [dispatched, setDispatched] = useState(false);
@@ -109,6 +109,10 @@ export function useSignupSubmission({
     if (captured) setDispatched(false);
     setWorking(true);
     setHeld(true);
+    // Only a deterministic 4xx thrown by the actual submit write itself proves
+    // the intent never committed; a 4xx on receipt recovery (e.g. 429/401/403)
+    // must keep an already-dispatched intent frozen to prevent duplicate writes.
+    let inSubmitWrite = false;
     try {
       if (submission.mode === "signedIn") {
         if (retry) {
@@ -128,10 +132,12 @@ export function useSignupSubmission({
         }
         if (!submissionAllowed.current) return;
         setDispatched(true);
+        inSubmitWrite = true;
         const saved = await submitSignedIn.mutateAsync({
           ...submission.answers,
           clientKey: submission.clientKey,
         });
+        inSubmitWrite = false;
         setAcknowledgement({
           ...saved,
           email: submission.email,
@@ -158,19 +164,22 @@ export function useSignupSubmission({
         // Once a feature write is dispatched, a missing reply can mean success.
         // CAPTCHA cancellation on a later retry must keep this intent frozen.
         setDispatched(true);
+        inSubmitWrite = true;
         const saved = await submit.mutateAsync({
           ...submission.answers,
           clientKey: submission.clientKey,
           captchaGrant,
         });
+        inSubmitWrite = false;
         setAcknowledgement({ ...saved, email: submission.answers.email });
         return saved;
       });
     } catch (err) {
-      // Deterministic 4xx server rejections did not commit; release the held draft so the user
-      // can correct fields and submit a fresh intent without getting trapped in a frozen fieldset.
-      // Ambiguous failures (network drop / 5xx) keep the captured snapshot and key for receipt recovery.
-      if (isDeterministicClientRejection(err)) {
+      // Deterministic 4xx server rejections from the submit write itself did not commit;
+      // release the held draft so the user can correct fields and submit a fresh intent
+      // without getting trapped in a frozen fieldset. Ambiguous failures (network drop /
+      // 5xx) and receipt-check failures keep the captured snapshot and key for recovery.
+      if (inSubmitWrite && isDeterministicClientRejection(err)) {
         attempt.current = null;
         setHeld(false);
         setDispatched(false);

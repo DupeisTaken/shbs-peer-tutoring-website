@@ -10,7 +10,18 @@ export function publicQrUrlLines(url: string): string[] {
       candidate.lastIndexOf("/"),
       candidate.lastIndexOf("."),
     );
-    const end = boundary >= 16 ? boundary + 1 : 32;
+    let end = boundary >= 16 ? boundary + 1 : 32;
+    const prevCode = remaining.charCodeAt(end - 1);
+    const nextCode = remaining.charCodeAt(end);
+    if (
+      end > 1 &&
+      prevCode >= 0xd800 &&
+      prevCode <= 0xdbff &&
+      nextCode >= 0xdc00 &&
+      nextCode <= 0xdfff
+    ) {
+      end -= 1;
+    }
     lines.push(remaining.slice(0, end));
     remaining = remaining.slice(end);
   }

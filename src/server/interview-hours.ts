@@ -64,6 +64,7 @@ export function sameInterviewCompletionEvidence(
       (p) => p.attended === input.attendedTutorIds.includes(p.tutorId),
     ) &&
     credits.length === input.attendedTutorIds.length &&
+    new Set(credits.map((row) => row.tutorId)).size === credits.length &&
     credits.every(
       (row) =>
         input.attendedTutorIds.includes(row.tutorId) &&

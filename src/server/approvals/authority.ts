@@ -395,6 +395,16 @@ export async function proposalAuthority(
   });
 }
 
+const SELF_DEPARTURE_ROLES = [
+  "STUDENT",
+  "TUTOR",
+  "CREW",
+  "COORDINATOR",
+  "ADMIN",
+  "HEAD",
+];
+const PARTICIPANT_SELF_SERVICE_ROLES = ["STUDENT", "TUTOR", "CREW", "VIEWER"];
+
 /** Submission and replay both use current authority. An own factual school-departure
  * request is a separate participant workflow, never permission to edit another account. */
 export function canRequestProposal(
@@ -406,26 +416,34 @@ export function canRequestProposal(
   participantSelfService = false,
 ) {
   const input =
-    value && typeof value === "object"
+    value && typeof value === "object" && !Array.isArray(value)
       ? (value as Record<string, unknown>)
       : {};
+  const hasActorId = typeof userId === "string" && userId.length > 0;
   // Coordinators may only request tutoring-access changes for their own account.
   if (operation === "admin.setUserCanTutor" && role === "COORDINATOR") {
-    return input.userId === userId;
+    return hasActorId && input.userId === userId;
   }
   if (authority.requesterRoles.includes(role)) return true;
   if (
     operation === "departure.setState" &&
-    role !== "VIEWER" &&
+    SELF_DEPARTURE_ROLES.includes(role) &&
+    hasActorId &&
     input.userId === userId &&
     ["GRADUATED", "TRANSFERRED", "RETURN"].includes(String(input.action))
   )
     return true;
-  const membership = input.membership as { rank?: unknown } | undefined;
+  const membership =
+    input.membership &&
+    typeof input.membership === "object" &&
+    !Array.isArray(input.membership)
+      ? (input.membership as { rank?: unknown })
+      : undefined;
   return (
     participantSelfService &&
     operation === "admin.setMemberships" &&
-    !["COORDINATOR", "ADMIN", "HEAD"].includes(role) &&
+    PARTICIPANT_SELF_SERVICE_ROLES.includes(role) &&
+    hasActorId &&
     input.userId === userId &&
     membership?.rank === "NONE"
   );

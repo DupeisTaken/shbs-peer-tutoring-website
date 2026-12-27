@@ -34,19 +34,51 @@ export function schoolHoursRoundedDuration(value: number, signed = false) {
   };
 }
 
+const CARRY_DECIMAL_RE = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
+
+function isExactFourPlaceMinuteCarry(value: string): boolean {
+  if (value.length > 1000) return false;
+  const [mantissaPart, expPart] = value.split(/e/i);
+  const unsigned = mantissaPart!.replace(/^[+-]/, "");
+  const dotIndex = unsigned.indexOf(".");
+  const fracDigits = dotIndex === -1 ? 0 : unsigned.length - dotIndex - 1;
+  const rawDigits = (
+    dotIndex === -1 ? unsigned : unsigned.replace(".", "")
+  ).replace(/^0+/, "");
+  if (!rawDigits) return true;
+  const trimmedRaw = rawDigits.replace(/0+$/, "");
+  const trailingZeros = rawDigits.length - trimmedRaw.length;
+  const parsedExp = expPart ? Number(expPart) : 0;
+  if (!Number.isSafeInteger(parsedExp)) return false;
+  let exp10 = parsedExp - fracDigits + trailingZeros;
+  let scaled = BigInt(trimmedRaw) * 60n;
+  while (scaled % 10n === 0n) {
+    scaled /= 10n;
+    exp10 += 1;
+  }
+  return exp10 >= -4;
+}
+
 /** Carry is retained in the snapshot as exact decimal hours. This compact minute
  * label is informational only; it must never be used as a posting instruction.
  * Remove minute-conversion noise near whole minutes without losing tiny carries. */
 export function formatSchoolHoursCarryMinutes(value: string): string {
-  const minutes = Number(value) * 60;
+  const trimmed = value.trim();
+  if (!CARRY_DECIMAL_RE.test(trimmed)) return "—";
+  const mantissa = trimmed.split(/e/i)[0]!;
+  if (!/[1-9]/.test(mantissa)) return "0";
+  const minutes = Number(trimmed) * 60;
   if (!Number.isFinite(minutes)) return "—";
-  if (minutes === 0) return "0";
+  if (minutes === 0) return "≈ 0";
   const whole = Math.round(minutes);
   if (whole !== 0 && Math.abs(minutes - whole) <= 1e-10)
     return whole.toString();
   const rounded = Number(minutes.toFixed(4));
   if (rounded === 0) return "≈ 0";
-  return rounded === minutes ? rounded.toString() : `≈ ${rounded}`;
+  const isExact =
+    rounded === minutes ||
+    (Math.abs(minutes) < 1e11 && isExactFourPlaceMinuteCarry(trimmed));
+  return isExact ? rounded.toString() : `≈ ${rounded}`;
 }
 
 /** Four-place summaries follow the monthly overview convention, but are never

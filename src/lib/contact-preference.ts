@@ -106,13 +106,39 @@ const PRESET_PATTERNS: Record<Exclude<ContactMethodPreset, "other">, RegExp> = {
   call: /^(?:llamada\s+telef[oó]nica|appel\s+t[eé]l[eé]phonique|τηλεφωνικ[ήη]\s+κλήση|phone\s+call|call\s+me|call|phone|anruf|打电话|打電話|电话|電話|전화)(?:\s*(?:[:：,，-]|—)\s*|\s+|$)/i,
 };
 
+/** Return the remainder of `trimmed` after a case-insensitive `rawLabel` prefix,
+ * preserving exact UTF-16 indices even when Unicode case folding changes length (e.g. `İ` -> `i\u0307`). */
+function sliceAfterCaseInsensitivePrefix(
+  trimmed: string,
+  rawLabel: string,
+): string | null {
+  const loweredLabel = rawLabel.trim().toLowerCase();
+  if (!loweredLabel) return null;
+  const loweredValue = trimmed.toLowerCase();
+  if (!loweredValue.startsWith(loweredLabel)) return null;
+  if (loweredValue === loweredLabel) return "";
+  if (
+    trimmed.length === loweredValue.length &&
+    trimmed.slice(0, loweredLabel.length).toLowerCase() === loweredLabel
+  ) {
+    return trimmed.slice(loweredLabel.length);
+  }
+  let acc = 0;
+  let index = 0;
+  for (const ch of trimmed) {
+    if (acc >= loweredLabel.length) break;
+    acc += ch.toLowerCase().length;
+    index += ch.length;
+  }
+  return trimmed.slice(0, index).toLowerCase() === loweredLabel
+    ? trimmed.slice(index)
+    : null;
+}
+
 function matchesLocalizedLabel(trimmed: string, label: string): boolean {
-  const normalizedLabel = label.trim().toLowerCase();
-  if (!normalizedLabel) return false;
-  const normalized = trimmed.toLowerCase();
-  if (normalized === normalizedLabel) return true;
-  if (!normalized.startsWith(normalizedLabel)) return false;
-  const rest = trimmed.slice(normalizedLabel.length);
+  const rest = sliceAfterCaseInsensitivePrefix(trimmed, label);
+  if (rest === null) return false;
+  if (rest === "") return true;
   return /^(?:\s*(?:[:：,，-]|—)\s*|\s+)/.test(rest);
 }
 
@@ -142,15 +168,12 @@ function stripPresetPrefix(
   const trimmed = value.trim();
   if (!trimmed) return "";
   for (const label of Object.values(labels)) {
-    const normalizedLabel = label.trim();
-    if (!normalizedLabel) continue;
-    if (trimmed.toLowerCase() === normalizedLabel.toLowerCase()) return "";
-    if (trimmed.toLowerCase().startsWith(normalizedLabel.toLowerCase())) {
-      const rest = trimmed.slice(normalizedLabel.length);
-      const separatorMatch = /^(?:\s*(?:[:：,，-]|—)\s*|\s+)/.exec(rest);
-      if (separatorMatch) {
-        return rest.slice(separatorMatch[0].length).trim();
-      }
+    const rest = sliceAfterCaseInsensitivePrefix(trimmed, label);
+    if (rest === null) continue;
+    if (rest === "") return "";
+    const separatorMatch = /^(?:\s*(?:[:：,，-]|—)\s*|\s+)/.exec(rest);
+    if (separatorMatch) {
+      return rest.slice(separatorMatch[0].length).trim();
     }
   }
   for (const pattern of Object.values(PRESET_PATTERNS)) {

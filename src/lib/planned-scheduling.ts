@@ -13,10 +13,15 @@ export type TutorPlannedSchedule = PlannedInterval & {
 
 export type TutorPlannedBooking = TutorPlannedSchedule & { id: string };
 
-/** Strict overlap allows adjacent teaching blocks and never compares slot IDs. */
+/** Strict half-open overlap allows adjacent blocks, rejects empty/inverted intervals, and never compares slot IDs. */
 export function plannedIntervalsOverlap(a: PlannedInterval, b: PlannedInterval) {
-  return a.dayOfWeek === b.dayOfWeek &&
-    a.startMin < b.endMin && a.endMin > b.startMin;
+  return (
+    a.dayOfWeek === b.dayOfWeek &&
+    a.startMin < a.endMin &&
+    b.startMin < b.endMin &&
+    a.startMin < b.endMin &&
+    a.endMin > b.startMin
+  );
 }
 
 /** Only a caller's explicit current reservation unit may be excluded. Equal

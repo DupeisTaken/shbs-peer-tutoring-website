@@ -113,9 +113,10 @@ export function renderSessionCalendar(events: readonly SessionCalendarEvent[]): 
   ];
   const identities = new Set<string>();
   for (const event of events) {
+    const uid = calendarText(event.uid);
     if (
-      !event.uid ||
-      identities.has(event.uid) ||
+      !uid ||
+      identities.has(uid) ||
       !Number.isSafeInteger(event.revision) ||
       event.revision < 0 ||
       event.revision > MAX_ICS_SEQUENCE ||
@@ -123,10 +124,10 @@ export function renderSessionCalendar(events: readonly SessionCalendarEvent[]): 
     ) {
       throw new Error("Invalid calendar event identity or revision.");
     }
-    identities.add(event.uid);
+    identities.add(uid);
     lines.push(
       "BEGIN:VEVENT",
-      `UID:${calendarText(event.uid)}`,
+      `UID:${uid}`,
       `SEQUENCE:${event.revision}`,
       `DTSTAMP:${instant(event.updatedAt)}`,
       `LAST-MODIFIED:${instant(event.updatedAt)}`,

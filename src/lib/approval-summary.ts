@@ -183,6 +183,12 @@ export const approvalSummaryContexts: Record<string, readonly string[]> = {
   "home.setAboutMode": [],
 };
 
+const own = <T,>(
+  map: Readonly<Record<string, T>>,
+  key: string | undefined,
+): T | undefined =>
+  key !== undefined && Object.hasOwn(map, key) ? map[key] : undefined;
+
 const object = (value: unknown): ReviewRecord | undefined =>
   value !== null &&
   typeof value === "object" &&
@@ -338,7 +344,7 @@ export function approvalReferences(
   const primary =
     operation === "admin.reorderCatalogue" && input.kind === "levels"
       ? "SubjectLevel"
-      : APPROVAL_OPERATIONS[operation];
+      : own(APPROVAL_OPERATIONS, operation);
   const index = new Map<string, ReviewRecord[]>();
   const add = (entity: string, value: unknown) => {
     for (const row of unpack(value)) {
@@ -353,7 +359,7 @@ export function approvalReferences(
   for (const [table, value] of Object.entries(evidence)) {
     // A child wrapper names its own table, never its parent. Do not recursively
     // search arbitrary nested user-authored payloads for apparent records.
-    add(aliases[table] ?? table.split(".").at(-1)!, value);
+    add(own(aliases, table) ?? table.split(".").at(-1)!, value);
   }
   const saved = object(evidence.reviewReferences);
   if (saved?.version === 1)
@@ -415,7 +421,7 @@ export function approvalReferences(
           const pageTitles =
             entity === "CustomPage" ? object(row.title) : undefined;
           const name = [
-            ...(pageTitles ? [pageTitles[locale], pageTitles.en] : []),
+            ...(pageTitles ? [own(pageTitles, locale), pageTitles.en] : []),
             ...fields.map((key) => row[key]),
             ...(entity === "StudentSurvey"
               ? [
@@ -442,11 +448,11 @@ export function approvalReferences(
     const facts: ReviewFact[] = [];
     if (!ambiguous && !ancestors.has(key)) {
       const next = new Set(ancestors).add(key);
-      for (const field of identityFields[entity] ?? []) {
+      for (const field of own(identityFields, entity) ?? []) {
         if (!Object.hasOwn(merged, field)) continue;
         const value = merged[field];
         const foreign =
-          auditReferenceEntity(entity, field) ?? foreignEntities[field];
+          auditReferenceEntity(entity, field) ?? own(foreignEntities, field);
         facts.push({
           key: field,
           value:
@@ -497,7 +503,7 @@ export function approvalReferences(
   ): ReviewReference | null => {
     const singular = key.replace(/Ids$/, "Id");
     const owner = ownerEntity
-      ? (aliases[ownerEntity] ?? ownerEntity.split(".").at(-1))
+      ? (own(aliases, ownerEntity) ?? ownerEntity.split(".").at(-1))
       : primary;
     const entity =
       (key === "code" || key === "codes") && owner === "Language"
@@ -514,7 +520,7 @@ export function approvalReferences(
             (key === "applicationId" && owner === "CrewApplication")
           ? owner
           : (auditReferenceEntity(owner, singular) ??
-            foreignEntities[singular]);
+            own(foreignEntities, singular));
     return entity ? byId(entity, id, new Set()) : null;
   };
 }
@@ -536,7 +542,7 @@ export function approvalSummary({
 }) {
   const input = object(payload) ?? {};
   const known = Object.hasOwn(approvalSummaryContexts, operation);
-  const contexts = approvalSummaryContexts[operation] ?? [];
+  const contexts = own(approvalSummaryContexts, operation) ?? [];
   const contextual = new Set(contexts);
   const summaryFacts = [...facts];
   for (const key of contexts)

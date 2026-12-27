@@ -346,6 +346,7 @@ async function datedOccurrence(
     cohort.plan.assignments,
     students,
     cohort.plan.continuationMembers,
+    cohort.startsAt,
   );
   const tutorSubjectLabel = formatSubjectLabel(tutorSubjects);
   const tutorName = safeLabel(cohort.plan.tutor.englishName).slice(0, 80);
@@ -444,6 +445,7 @@ async function datedOccurrence(
         cohort.plan.assignments,
         recipientTuteeIds,
         cohort.plan.continuationMembers,
+        cohort.startsAt,
       );
       const ownSubjectLabel = formatSubjectLabel(ownSubjects);
       const tuteeLabel = {

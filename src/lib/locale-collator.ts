@@ -8,20 +8,37 @@ const COLLATOR_OPTIONS: Intl.CollatorOptions = {
 const collatorCache = new Map<string | undefined, Intl.Collator>();
 
 /** Bounded LRU cache of numeric, base-sensitivity `Intl.Collator` instances
- * shared across table and roster sorting paths. */
+ * shared across table and roster sorting paths. Malformed or empty locale tags
+ * fall back safely to the runtime default collator without polluting the cache. */
 export function getLocaleCollator(locale?: string): Intl.Collator {
-  const cached = collatorCache.get(locale);
+  const trimmed = locale?.trim().replace(/_/g, "-");
+  const normalized =
+    trimmed !== undefined && trimmed.length > 0 ? trimmed : undefined;
+  const cached = collatorCache.get(normalized);
   if (cached) {
-    collatorCache.delete(locale);
-    collatorCache.set(locale, cached);
+    collatorCache.delete(normalized);
+    collatorCache.set(normalized, cached);
     return cached;
   }
-  const collator = new Intl.Collator(locale, COLLATOR_OPTIONS);
+  let key = normalized;
+  let collator: Intl.Collator;
+  try {
+    collator = new Intl.Collator(key, COLLATOR_OPTIONS);
+  } catch {
+    key = undefined;
+    const fallback = collatorCache.get(undefined);
+    if (fallback) {
+      collatorCache.delete(undefined);
+      collatorCache.set(undefined, fallback);
+      return fallback;
+    }
+    collator = new Intl.Collator(undefined, COLLATOR_OPTIONS);
+  }
   if (collatorCache.size >= MAX_COLLATOR_CACHE_ENTRIES) {
     const oldest = collatorCache.keys().next();
     if (!oldest.done) collatorCache.delete(oldest.value);
   }
-  collatorCache.set(locale, collator);
+  collatorCache.set(key, collator);
   return collator;
 }
 

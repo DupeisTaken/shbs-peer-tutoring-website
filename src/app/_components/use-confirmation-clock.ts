@@ -4,6 +4,7 @@ import {
   confirmationState,
   type AnchoredConfirmation,
 } from "~/lib/confirmation-timing";
+import { MAX_SCHEDULED_WAKEUP_DELAY_MS } from "~/lib/idle-poll";
 
 /** The displayed state and the click-time guard read the same server-anchored clock.
  * Focus/visibility recovery handles throttled background callbacks without counting ticks. */
@@ -27,8 +28,12 @@ export function useConfirmationClock(anchor: AnchoredConfirmation | null) {
         elapsed -
         Math.max(0, anchor.receivedAt - anchor.requestStartedAt);
       // Wake at exact label boundaries, then only at expiry after becoming eligible.
+      // Cap single sleeps below 32-bit setTimeout overflow (~24.8 days).
       const next = untilReady > 0 ? untilReady % 1_000 || 1_000 : untilExpiry;
-      timer = setTimeout(tick, Math.max(1, Math.min(next, untilExpiry)));
+      timer = setTimeout(
+        tick,
+        Math.max(1, Math.min(next, untilExpiry, MAX_SCHEDULED_WAKEUP_DELAY_MS)),
+      );
     };
     tick();
     window.addEventListener("focus", tick);

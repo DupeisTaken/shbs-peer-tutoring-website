@@ -40,6 +40,7 @@ export function zeroWindowBlockNeedsSlotUpdate(args: {
   durationMin: number;
 }): boolean {
   if (
+    args.members.length === 0 ||
     !args.members.every((row) => row.startMin === 0 && row.endMin === 0)
   ) {
     return false;
@@ -102,7 +103,9 @@ export function slotEditChangesRecordedAttendance(args: {
   }
   for (const [blockId, members] of blocks) {
     if (members.every((row) => row.startMin === 0 && row.endMin === 0)) {
-      const primary = members.find((row) => row.id === blockId) ?? members[0]!;
+      const primary =
+        members.find((row) => row.id === blockId) ??
+        members.reduce((best, row) => (row.id < best.id ? row : best));
       if (
         durationMin > 0 &&
         zeroWindowBlockNeedsSlotUpdate({ primary, members, durationMin })

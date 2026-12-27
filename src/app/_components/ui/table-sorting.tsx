@@ -37,7 +37,8 @@ function cellText(value: ReactNode): string {
     return String(value);
   if (isValidElement<CellProps>(value)) {
     if (typeof value.type !== "string" && value.type !== Fragment) return "";
-    if (value.props.className?.split(" ").includes("sr-only")) return "";
+    if (value.props.className?.trim().split(/\s+/).includes("sr-only"))
+      return "";
     return cellText(value.props.children);
   }
   return Children.toArray(value).map(cellText).join("");
@@ -77,7 +78,10 @@ export function sortTableChildren(
   const sortable = (column: ReactElement<CellProps>) =>
     column.type === "th" &&
     column.props["data-sortable"] !== false &&
-    !column.props.className?.split(" ").includes("table-actions-heading");
+    !column.props.className
+      ?.trim()
+      .split(/\s+/)
+      .includes("table-actions-heading");
   const index = columns.findIndex(
     (column, i) => sortable(column) && columnKey(column, i) === sort.key,
   );

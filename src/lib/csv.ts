@@ -8,18 +8,25 @@ export type CsvCell = string | number | null;
  * See https://owasp.org/www-community/attacks/CSV_Injection.
  */
 export function toCsv(rows: readonly (readonly CsvCell[])[]): string {
+  const controlPrefix = (text: string) => {
+    if (!text.length) return false;
+    const code = text.charCodeAt(0);
+    return code <= 0x1f || (code >= 0x7f && code <= 0x9f);
+  };
   return rows
     .map((row) =>
       row
         .map((cell) => {
           const value = cell == null ? "" : String(cell);
-          const prefix = value.trimStart();
-          const controlPrefix = (text: string) =>
-            text.charCodeAt(0) <= 0x1f || text.charCodeAt(0) === 0x7f;
+          // Strip invisible Unicode format/zero-width/bidi characters (\p{Cf}) and
+          // whitespace when inspecting for formula leaders or hidden control bytes.
+          const afterFormat = value.replace(/^\p{Cf}+/u, "");
+          const prefix = afterFormat.replace(/^[\s\p{Cf}]+/u, "");
           const unsafeText =
             typeof cell === "string" &&
             (/^[=+\-@＝＋－＠]/u.test(prefix) ||
               controlPrefix(value) ||
+              controlPrefix(afterFormat) ||
               controlPrefix(prefix));
           const text = unsafeText ? `'${value}` : value;
           return unsafeText || /[",\n\r]/u.test(text)

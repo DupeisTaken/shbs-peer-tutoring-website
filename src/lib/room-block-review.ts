@@ -61,15 +61,20 @@ export function roomBlockReview(
           .filter((row): row is Row => !!row)
       : [];
   };
-  const original = rows("RoomUnavailability").find(
-    (row) => row.id === input?.id,
-  );
-  const roomId = kind === "create" ? input?.roomId : original?.roomId;
+  const inputId =
+    typeof input?.id === "string" && input.id.length > 0 ? input.id : null;
+  const original = inputId
+    ? rows("RoomUnavailability").find((row) => row.id === inputId)
+    : undefined;
+  const rawRoomId = kind === "create" ? input?.roomId : original?.roomId;
+  const roomId =
+    typeof rawRoomId === "string" && rawRoomId.length > 0 ? rawRoomId : null;
   const context = record(evidence?.roomBlockContext);
-  const room =
-    context?.id === roomId
+  const room = roomId
+    ? context?.id === roomId
       ? context
-      : rows("Room").find((row) => row.id === roomId);
+      : rows("Room").find((row) => row.id === roomId)
+    : undefined;
   return {
     kind,
     roomName: typeof room?.name === "string" ? room.name : null,

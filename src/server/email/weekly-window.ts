@@ -41,39 +41,55 @@ export function addCivilDays(dateKey: string, days: number): string {
   return value.toISOString().slice(0, 10);
 }
 
+function isValidWeeklySchedule(schedule: WeeklyReminderSchedule): boolean {
+  return (
+    Number.isInteger(schedule.weekday) &&
+    schedule.weekday >= 1 &&
+    schedule.weekday <= 7 &&
+    Number.isFinite(schedule.windowMs) &&
+    schedule.windowMs > 0
+  );
+}
+
 /**
  * Return the active bounded local window containing `now` for `schedule`, or
- * `null` outside that weekly window or for an invalid time zone.
+ * `null` outside that weekly window or for an invalid time zone/schedule.
+ * Scans backward across candidate civil dates so windows crossing local midnight
+ * (or spanning DST transitions) remain active until `scheduledAt + windowMs`.
  */
 export function currentWeeklyWindow(
   now: Date,
   timeZone: string,
   schedule: WeeklyReminderSchedule,
 ): WeeklyReminderWindow | null {
-  if (!isProgramTimeZone(timeZone) || !Number.isFinite(now.getTime())) {
-    return null;
-  }
-  const dateKey = programDateKey(now, timeZone);
-  if (isoWeekdayOfDateKey(dateKey) !== schedule.weekday) {
-    return null;
-  }
-  let scheduledAt: Date;
-  try {
-    scheduledAt = parseProgramDateTime(
-      `${dateKey}T${schedule.localTime}`,
-      timeZone,
-    );
-  } catch {
-    return null;
-  }
-  const windowEnd = new Date(scheduledAt.getTime() + schedule.windowMs);
   if (
-    now.getTime() < scheduledAt.getTime() ||
-    now.getTime() >= windowEnd.getTime()
+    !isProgramTimeZone(timeZone) ||
+    !Number.isFinite(now.getTime()) ||
+    !isValidWeeklySchedule(schedule)
   ) {
     return null;
   }
-  return { dateKey, scheduledAt, windowEnd, timeZone };
+  const nowMs = now.getTime();
+  const today = programDateKey(now, timeZone);
+  const lookbackDays = Math.min(7, Math.ceil(schedule.windowMs / 86_400_000) + 1);
+  for (let delta = 0; delta <= lookbackDays; delta++) {
+    const dateKey = delta === 0 ? today : addCivilDays(today, -delta);
+    if (isoWeekdayOfDateKey(dateKey) !== schedule.weekday) continue;
+    let scheduledAt: Date;
+    try {
+      scheduledAt = parseProgramDateTime(
+        `${dateKey}T${schedule.localTime}`,
+        timeZone,
+      );
+    } catch {
+      continue;
+    }
+    const windowEnd = new Date(scheduledAt.getTime() + schedule.windowMs);
+    if (nowMs >= scheduledAt.getTime() && nowMs < windowEnd.getTime()) {
+      return { dateKey, scheduledAt, windowEnd, timeZone };
+    }
+  }
+  return null;
 }
 
 /** Whether `now` is still inside the bounded weekly window starting at `scheduledAt`. */
@@ -87,6 +103,8 @@ export function isWeeklyReminderDue(
   return (
     Number.isFinite(dueMs) &&
     Number.isFinite(nowMs) &&
+    Number.isFinite(windowMs) &&
+    windowMs > 0 &&
     nowMs >= dueMs &&
     nowMs < dueMs + windowMs
   );
@@ -102,7 +120,16 @@ export function computeNextWeeklyWakeMs(
   timeZone: string,
   schedule: WeeklyReminderSchedule,
 ): number | null {
-  if (!isProgramTimeZone(timeZone) || !Number.isFinite(nowMs)) return null;
+  if (
+    !isProgramTimeZone(timeZone) ||
+    !Number.isFinite(nowMs) ||
+    !isValidWeeklySchedule(schedule)
+  ) {
+    return null;
+  }
+  if (currentWeeklyWindow(new Date(nowMs), timeZone, schedule)) {
+    return nowMs;
+  }
   let dateKey = programDateKey(new Date(nowMs), timeZone);
   for (let offset = 0; offset < 15; offset++) {
     if (isoWeekdayOfDateKey(dateKey) === schedule.weekday) {
@@ -111,9 +138,8 @@ export function computeNextWeeklyWakeMs(
           `${dateKey}T${schedule.localTime}`,
           timeZone,
         ).getTime();
-        const windowEndMs = scheduledMs + schedule.windowMs;
-        if (nowMs < windowEndMs) {
-          return Math.max(nowMs, scheduledMs);
+        if (scheduledMs > nowMs) {
+          return scheduledMs;
         }
       } catch {
         // Ignore unparseable DST edge dates and scan to the next matching weekday.

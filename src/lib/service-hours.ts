@@ -33,6 +33,7 @@ export function sessionFactor(
  * For example, 35 -> 1, 70 -> 1, 71 -> 1.5 hours, before the attendance multiplier.
  */
 export function roundToHalfHour(durationMin: number): number {
+  if (!Number.isFinite(durationMin) || durationMin <= 0) return 0;
   const hours = durationMin / 60;
   const leftover = durationMin % 60;
   return leftover <= 10 ? Math.floor(hours * 2) / 2 : Math.ceil(hours * 2) / 2;
@@ -104,6 +105,70 @@ export function cleanServiceHoursSum(value: number): number {
     return Object.is(snapped, -0) ? 0 : snapped;
   }
   return value;
+}
+
+/**
+ * Exact, permutation-invariant IEEE-754 binary64 summation (Shewchuk adaptive
+ * floating-point expansion, equivalent to Python's `math.fsum` for finite sums)
+ * followed by `cleanServiceHoursSum`. Prevents order-dependent cancellation
+ * drift such as `(1 + 1 / 60) - 1 !== 1 / 60` when rows are reordered or sorted.
+ */
+export function sumServiceHours(values: readonly number[]): number {
+  const partials: number[] = [];
+  for (const raw of values) {
+    let x = raw;
+    if (!Number.isFinite(x)) {
+      return values.reduce((a, b) => a + b, 0);
+    }
+    if (x === 0) continue;
+    let i = 0;
+    for (const partial of partials) {
+      let y = partial;
+      if (Math.abs(x) < Math.abs(y)) {
+        const tmp = x;
+        x = y;
+        y = tmp;
+      }
+      const hi = x + y;
+      if (!Number.isFinite(hi)) {
+        return values.reduce((a, b) => a + b, 0);
+      }
+      const lo = y - (hi - x);
+      if (lo !== 0) {
+        partials[i++] = lo;
+      }
+      x = hi;
+    }
+    partials.length = i;
+    if (x !== 0) {
+      partials.push(x);
+    }
+  }
+  let n = partials.length;
+  let hi = 0;
+  if (n > 0) {
+    hi = partials[--n]!;
+    while (n > 0) {
+      const x = hi;
+      const y = partials[--n]!;
+      hi = x + y;
+      const lo = y - (hi - x);
+      if (lo !== 0) {
+        if (n > 0) {
+          const next = partials[n - 1]!;
+          if ((lo < 0 && next < 0) || (lo > 0 && next > 0)) {
+            const y2 = lo * 2;
+            const x2 = hi + y2;
+            if (y2 === x2 - hi) {
+              hi = x2;
+            }
+          }
+        }
+        break;
+      }
+    }
+  }
+  return cleanServiceHoursSum(hi);
 }
 
 /**

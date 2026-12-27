@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 const DATE_KEY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const ISO_DATE_PREFIX_RE = /^(\d{4}-\d{2}-\d{2})(?:$|[T\s])/;
 
 /** Validate that a YYYY-MM-DD string represents a real Gregorian calendar date. */
 export function isValidDateKey(value: string): boolean {
@@ -31,7 +32,14 @@ export function termDateKey(
   if (!value) return null;
   if (typeof value === "string") {
     const trimmed = value.trim();
-    if (isValidDateKey(trimmed)) return trimmed;
+    const prefixMatch = ISO_DATE_PREFIX_RE.exec(trimmed);
+    if (prefixMatch) {
+      const datePrefix = prefixMatch[1]!;
+      // Reject impossible Gregorian dates (e.g. "2025-02-29", "2026-04-31")
+      // instead of letting JS Date silently roll them into the next month.
+      if (!isValidDateKey(datePrefix)) return null;
+      if (trimmed.length === 10) return datePrefix;
+    }
     const parsed = new Date(trimmed);
     return Number.isNaN(parsed.getTime())
       ? null

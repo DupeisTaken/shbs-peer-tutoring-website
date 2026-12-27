@@ -30,7 +30,12 @@ export function navigateNotificationFragment(
   href: string,
   event: { preventDefault(): void },
 ) {
-  const target = new URL(href, window.location.href);
+  let target: URL;
+  try {
+    target = new URL(href, window.location.href);
+  } catch {
+    return;
+  }
   if (
     !target.hash ||
     target.origin !== window.location.origin ||

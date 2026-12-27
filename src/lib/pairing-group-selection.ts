@@ -97,11 +97,12 @@ export function resolveCombineAddition(
   const indexById = new Map(entries.map((entry, idx) => [entry.id, idx]));
   const candidate = byId.get(candidateId);
   if (!candidate?.selectable) return null;
-  if (selectedIds.includes(candidateId)) {
-    return { nextSelectedIds: [...selectedIds], autoSelectedIds: [] };
+  const uniqueSelectedIds = [...new Set(selectedIds)];
+  if (uniqueSelectedIds.includes(candidateId)) {
+    return { nextSelectedIds: uniqueSelectedIds, autoSelectedIds: [] };
   }
 
-  const selectedEntries = selectedIds
+  const selectedEntries = uniqueSelectedIds
     .map((id) => byId.get(id))
     .filter((entry): entry is CombineSelectableEntry => !!entry?.selectable);
 
@@ -134,11 +135,12 @@ export function resolveCombineAddition(
   if (seedEligibility.reason !== "incompleteCoverage") return null;
 
   const seedAxes = collectAxes(seed);
+  const selectedIdSet = new Set(uniqueSelectedIds);
   const selectablePool = entries.filter(
     (entry) =>
       entry.selectable &&
       entry.id !== candidateId &&
-      !selectedIds.includes(entry.id),
+      !selectedIdSet.has(entry.id),
   );
 
   type SearchSolution = {
@@ -258,7 +260,7 @@ export function resolveCombineRemoval(
   removeId: string,
 ): CombineRemovalResult {
   const byId = new Map(entries.map((entry) => [entry.id, entry]));
-  const remainingIds = selectedIds.filter(
+  const remainingIds = [...new Set(selectedIds)].filter(
     (id) => id !== removeId && byId.get(id)?.selectable,
   );
 
@@ -271,44 +273,74 @@ export function resolveCombineRemoval(
     return { nextSelectedIds: remainingIds, autoRemovedIds: [] };
   }
 
-  // remainingIds.length <= 5 (capped by MAX_COMBINED_ASSIGNMENTS = 6), so exact
-  // subset selection over valid subsets is tiny and deterministic.
+  // Prefer largest valid subset, breaking ties by earliest-selected anchor indices.
   let bestIndices: number[] | null = null;
-  const n = remainingEntries.length;
-  const totalMasks = 1 << n;
-  for (let mask = 1; mask < totalMasks; mask++) {
-    const indices: number[] = [];
-    const subset: CombineSelectableEntry[] = [];
-    for (let i = 0; i < n; i++) {
-      if ((mask & (1 << i)) !== 0) {
-        indices.push(i);
-        subset.push(remainingEntries[i]!);
-      }
-    }
-    if (subset.length < 2) continue;
-    if (!pairingGroupEligibility(entryPairings(subset)).eligible) continue;
-
+  const considerSubset = (indices: number[], subset: CombineSelectableEntry[]) => {
+    if (subset.length < 2) return;
+    if (!pairingGroupEligibility(entryPairings(subset)).eligible) return;
     if (!bestIndices) {
-      bestIndices = indices;
-      continue;
+      bestIndices = [...indices];
+      return;
     }
     if (indices.length > bestIndices.length) {
-      bestIndices = indices;
-      continue;
+      bestIndices = [...indices];
+      return;
     }
     if (indices.length === bestIndices.length) {
-      // Prefer keeping the tutor's earliest-selected anchor entries.
       for (let i = 0; i < indices.length; i++) {
         if (indices[i]! !== bestIndices[i]!) {
-          if (indices[i]! < bestIndices[i]!) bestIndices = indices;
+          if (indices[i]! < bestIndices[i]!) bestIndices = [...indices];
           break;
         }
       }
     }
+  };
+
+  const n = remainingEntries.length;
+  if (n <= 12) {
+    const totalMasks = 1 << n;
+    for (let mask = 1; mask < totalMasks; mask++) {
+      const indices: number[] = [];
+      const subset: CombineSelectableEntry[] = [];
+      for (let i = 0; i < n; i++) {
+        if ((mask & (1 << i)) !== 0) {
+          indices.push(i);
+          subset.push(remainingEntries[i]!);
+        }
+      }
+      considerSubset(indices, subset);
+    }
+  } else {
+    // Guard against 32-bit bitmask overflow/blowup on oversized caller inputs.
+    let budget = 4096;
+    const indices: number[] = [];
+    const subset: CombineSelectableEntry[] = [];
+    const dfs = (start: number, assignments: number) => {
+      if (budget <= 0) return;
+      budget--;
+      if (subset.length >= 2) {
+        considerSubset(indices, subset);
+      }
+      if (assignments >= MAX_COMBINED_ASSIGNMENTS) return;
+      for (let i = start; i < n; i++) {
+        const entry = remainingEntries[i]!;
+        const nextAssignments = assignments + entry.pairings.length;
+        if (entry.pairings.length === 0 || nextAssignments > MAX_COMBINED_ASSIGNMENTS) {
+          continue;
+        }
+        indices.push(i);
+        subset.push(entry);
+        dfs(i + 1, nextAssignments);
+        subset.pop();
+        indices.pop();
+      }
+    };
+    dfs(0, 0);
   }
 
-  const keptIds = bestIndices
-    ? bestIndices.map((i) => remainingIds[i]!)
+  const resolvedBest = bestIndices as number[] | null;
+  const keptIds = resolvedBest
+    ? resolvedBest.map((i) => remainingIds[i]!)
     : [remainingIds[0]!];
   const keptSet = new Set(keptIds);
   const autoRemovedIds = remainingIds.filter((id) => !keptSet.has(id));

@@ -55,8 +55,11 @@ export function notificationDestination(
     return "/my-account";
   if (!isNotificationEvent(event)) return "/my-account";
   const path = returnDestination(destination);
+  const decodedPathname = decodeURIComponent(
+    new URL(path, "https://internal.invalid").pathname,
+  );
   if (
-    path.startsWith("/admin") &&
+    decodedPathname.toLowerCase().startsWith("/admin") &&
     !["HEAD", "ADMIN", "COORDINATOR"].includes(role)
   )
     return "/";

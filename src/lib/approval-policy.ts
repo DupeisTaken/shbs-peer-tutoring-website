@@ -376,6 +376,34 @@ function applyHeadTargetProtection(
   };
 }
 
+function isCoordinatorExcludedFromRequest(
+  operation: string,
+  value: Record<string, unknown>,
+  context: {
+    currentRegistrationKind?: string;
+    currentAccountRole?: string;
+  },
+): boolean {
+  return (
+    operation.startsWith("messaging.") ||
+    operation === "admin.setUserRole" ||
+    (operation === "admin.setMemberships" &&
+      (["ADMIN", "COORDINATOR", "HEAD"].includes(
+        String((value.membership as { rank?: unknown } | undefined)?.rank),
+      ) ||
+        ["ADMIN", "COORDINATOR", "HEAD"].includes(
+          context.currentAccountRole ?? "",
+        ))) ||
+    (operation === "admin.issueRegistrationCode" &&
+      ["ADMIN", "COORDINATOR", "HEAD"].includes(String(value.kind))) ||
+    (operation === "admin.revokeRegistrationCode" &&
+      ["ADMIN", "COORDINATOR", "HEAD"].includes(
+        context.currentRegistrationKind ?? "",
+      )) ||
+    (operation === "tutor.decideInterview" && value.accept !== false)
+  );
+}
+
 /** Authority depends on effects, including legacy payloads. Context comes from live DB state;
  * callers cannot conceal dependent restoration effects from review. */
 export function classifyApproval(
@@ -480,7 +508,13 @@ function classifyApprovalBase(
     return {
       category: "REVERSAL",
       directRoles: ["ADMIN", "HEAD"],
-      requesterRoles: ["ADMIN", "COORDINATOR", "HEAD"],
+      requesterRoles: isCoordinatorExcludedFromRequest(
+        operation,
+        value,
+        context,
+      )
+        ? ["ADMIN", "HEAD"]
+        : ["ADMIN", "COORDINATOR", "HEAD"],
       reviewerRoles: ["ADMIN", "HEAD"],
     };
   if (significantSettings.has(operation))
@@ -544,14 +578,13 @@ function classifyApprovalBase(
     return {
       category: "REVERSAL",
       directRoles: ["ADMIN", "HEAD"],
-      requesterRoles:
-        operation.startsWith("messaging.") ||
-        (operation === "admin.revokeRegistrationCode" &&
-          ["ADMIN", "COORDINATOR"].includes(
-            context.currentRegistrationKind ?? "",
-          ))
-          ? ["ADMIN", "HEAD"]
-          : ["COORDINATOR", "ADMIN", "HEAD"],
+      requesterRoles: isCoordinatorExcludedFromRequest(
+        operation,
+        value,
+        context,
+      )
+        ? ["ADMIN", "HEAD"]
+        : ["COORDINATOR", "ADMIN", "HEAD"],
       reviewerRoles: ["ADMIN", "HEAD"],
     };
   // Supervision interventions remain immediate Admin/Head authority and never admit Coordinator requests.
@@ -565,7 +598,7 @@ function classifyApprovalBase(
   if (accountAccessOperations.has(operation)) {
     const managementCode =
       operation === "admin.issueRegistrationCode" &&
-      ["ADMIN", "COORDINATOR"].includes(String(value.kind));
+      ["ADMIN", "COORDINATOR", "HEAD"].includes(String(value.kind));
     // The resolver still validates recipient ownership and interview eligibility.
     // Only explicit rejection proposals (accept === false) admit recorded
     // Tutor/Coordinator chairs into the Admin/Head review queue; acceptance and

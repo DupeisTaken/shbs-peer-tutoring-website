@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { AbstractIntlMessages } from "next-intl";
 
 import {
@@ -28,10 +28,16 @@ type BundleListener = (messages: AbstractIntlMessages) => void;
 
 type ActiveBundleLoader = {
   subscribers: Set<BundleListener>;
+  restartIfExhaustedIdle: (nextRetryDelaysMs: readonly number[]) => void;
   dispose: () => void;
 };
 
 const activeBundleLoaders = new Map<string, ActiveBundleLoader>();
+
+function readRegistryBundle(bundleId: string): AbstractIntlMessages | undefined {
+  const registry = getI18nBundleRegistry();
+  return Object.hasOwn(registry, bundleId) ? registry[bundleId] : undefined;
+}
 
 function detachScript(script: HTMLScriptElement, remove: boolean): void {
   script.onload = null;
@@ -49,6 +55,10 @@ function subscribeBundleLoader(
   const existing = activeBundleLoaders.get(key);
   if (existing) {
     existing.subscribers.add(onLoaded);
+    // A brand-new subscriber joining after an earlier subscriber exhausted its
+    // bounded retry budget (while waiting for an `online` event) should get a
+    // fresh load cycle instead of remaining permanently stuck with no script.
+    existing.restartIfExhaustedIdle(retryDelaysMs);
     return () => {
       existing.subscribers.delete(onLoaded);
       if (existing.subscribers.size === 0) {
@@ -58,6 +68,7 @@ function subscribeBundleLoader(
   }
 
   const subscribers = new Set<BundleListener>([onLoaded]);
+  let activeRetryDelaysMs = retryDelaysMs;
   let activeScript: HTMLScriptElement | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let attempt = 0;
@@ -71,6 +82,13 @@ function subscribeBundleLoader(
     if (retryTimer !== null) {
       clearTimeout(retryTimer);
       retryTimer = null;
+    }
+  };
+
+  const attachOnline = () => {
+    if (!onlineListenerAttached && typeof window !== "undefined") {
+      window.addEventListener("online", handleOnline);
+      onlineListenerAttached = true;
     }
   };
 
@@ -95,7 +113,7 @@ function subscribeBundleLoader(
   };
 
   const adoptIfLoaded = (): boolean => {
-    const loaded = getI18nBundleRegistry()[bundleId];
+    const loaded = readRegistryBundle(bundleId);
     if (!loaded) return false;
     const listeners = Array.from(subscribers);
     subscribers.clear();
@@ -108,7 +126,7 @@ function subscribeBundleLoader(
 
   const scheduleRetry = () => {
     if (disposed || adoptIfLoaded()) return;
-    const delay = retryDelaysMs[retryIndex];
+    const delay = activeRetryDelaysMs[retryIndex];
     if (delay === undefined) {
       exhausted = true;
       if (onlineRecoveryUsed) finishLoader();
@@ -180,6 +198,16 @@ function subscribeBundleLoader(
 
   const loader: ActiveBundleLoader = {
     subscribers,
+    restartIfExhaustedIdle: (nextRetryDelaysMs) => {
+      if (disposed || activeScript || retryTimer !== null || !exhausted) return;
+      if (adoptIfLoaded()) return;
+      activeRetryDelaysMs = nextRetryDelaysMs;
+      retryIndex = 0;
+      exhausted = false;
+      onlineRecoveryUsed = false;
+      attachOnline();
+      loadAttempt();
+    },
     dispose: () => {
       subscribers.clear();
       finishLoader();
@@ -188,10 +216,7 @@ function subscribeBundleLoader(
 
   activeBundleLoaders.set(key, loader);
 
-  if (typeof window !== "undefined") {
-    window.addEventListener("online", handleOnline);
-    onlineListenerAttached = true;
-  }
+  attachOnline();
 
   loadAttempt();
 
@@ -220,9 +245,16 @@ export function useI18nBundle(
   scriptUrl: string | undefined,
   retryDelaysMs: readonly number[] = I18N_BUNDLE_RETRY_DELAYS_MS,
 ): I18nBundleState {
-  const registryMessages = bundleId
-    ? resolveI18nBundleMessages(bundleId)
+  const rawRegistryMessages = bundleId
+    ? (readRegistryBundle(bundleId) ??
+      (typeof window === "undefined"
+        ? resolveI18nBundleMessages(bundleId)
+        : undefined))
     : undefined;
+  const registryMessages =
+    rawRegistryMessages && typeof rawRegistryMessages === "object"
+      ? rawRegistryMessages
+      : undefined;
 
   const [loadedBundle, setLoadedBundle] = useState<{
     id: string;
@@ -232,6 +264,11 @@ export function useI18nBundle(
       ? { id: bundleId, messages: registryMessages }
       : null,
   );
+
+  const retryDelaysRef = useRef(retryDelaysMs);
+  useLayoutEffect(() => {
+    retryDelaysRef.current = retryDelaysMs;
+  }, [retryDelaysMs]);
 
   useEffect(() => {
     if (!bundleId || typeof document === "undefined") return;
@@ -257,7 +294,7 @@ export function useI18nBundle(
 
     // If the bundle landed in the registry between render and effect commit, adopt it
     // asynchronously (avoiding synchronous setState-in-effect) with zero extra requests.
-    const lateRegistryMessages = getI18nBundleRegistry()[bundleId];
+    const lateRegistryMessages = readRegistryBundle(bundleId);
     if (lateRegistryMessages) {
       queueMicrotask(() => {
         if (!cancelled) {
@@ -272,7 +309,7 @@ export function useI18nBundle(
     const unsubscribe = subscribeBundleLoader(
       bundleId,
       scriptUrl,
-      retryDelaysMs,
+      retryDelaysRef.current,
       (loaded) => {
         if (!cancelled) {
           setLoadedBundle({ id: bundleId, messages: loaded });
@@ -284,7 +321,7 @@ export function useI18nBundle(
       cancelled = true;
       unsubscribe();
     };
-  }, [bundleId, scriptUrl, registryMessages, loadedBundle?.id, retryDelaysMs]);
+  }, [bundleId, scriptUrl, registryMessages, loadedBundle?.id]);
 
   if (!bundleId) return { messages: undefined, isCurrent: true };
   if (registryMessages) return { messages: registryMessages, isCurrent: true };

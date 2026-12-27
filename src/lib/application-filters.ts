@@ -1,3 +1,4 @@
+import { getLocaleCollator } from "./locale-collator";
 import { matchesPersonSearch } from "./person-search";
 
 export const APPLICATION_COMPLETIONS = [
@@ -94,15 +95,14 @@ export function sortApplications<
 >(applications: readonly T[], sort: ApplicationSort, locale: string): T[] {
   if (!sort) return [...applications];
   const direction = sort.endsWith("_DESC") ? -1 : 1;
-  const collator = new Intl.Collator(locale, {
-    numeric: true,
-    sensitivity: "base",
-  });
+  const collator = sort.startsWith("NAME_")
+    ? getLocaleCollator(locale)
+    : null;
   return applications
     .map((application, index) => ({ application, index }))
     .sort((left, right) => {
       let comparison: number;
-      if (sort.startsWith("NAME_")) {
+      if (collator) {
         comparison =
           direction *
           collator.compare(left.application.name, right.application.name);

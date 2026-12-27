@@ -1,5 +1,5 @@
 import { getLocaleCollator } from "./locale-collator";
-import { cleanServiceHoursSum } from "./service-hours";
+import { sumServiceHours } from "./service-hours";
 import { viewEnum, viewFields, viewSearch } from "./session-view-state";
 
 export type ServiceHoursRow = {
@@ -84,19 +84,10 @@ export function selectServiceHoursRows(
 }
 
 export function serviceHoursSubtotal(rows: readonly ServiceHoursRow[]) {
-  const raw = rows.reduce(
-    (sum, row) => ({
-      earned: sum.earned + row.earned,
-      extras: sum.extras + row.extras,
-      punishments: sum.punishments + row.punishments,
-      total: sum.total + row.total,
-    }),
-    { earned: 0, extras: 0, punishments: 0, total: 0 },
-  );
   return {
-    earned: cleanServiceHoursSum(raw.earned),
-    extras: cleanServiceHoursSum(raw.extras),
-    punishments: cleanServiceHoursSum(raw.punishments),
-    total: cleanServiceHoursSum(raw.total),
+    earned: sumServiceHours(rows.map((row) => row.earned)),
+    extras: sumServiceHours(rows.map((row) => row.extras)),
+    punishments: sumServiceHours(rows.map((row) => row.punishments)),
+    total: sumServiceHours(rows.map((row) => row.total)),
   };
 }

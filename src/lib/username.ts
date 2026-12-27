@@ -53,9 +53,9 @@ export function defaultUsername(
     ? (last ? `${first.slice(0, 1)}${last}` : first) || "member"
     : "member";
   const year =
-    gradYear == null
+    gradYear == null || !Number.isFinite(gradYear)
       ? ""
-      : String(((gradYear % 100) + 100) % 100).padStart(2, "0");
+      : String(((Math.trunc(gradYear) % 100) + 100) % 100).padStart(2, "0");
   return `${stem.slice(0, USERNAME_BASE_LENGTH - year.length)}${year}`;
 }
 

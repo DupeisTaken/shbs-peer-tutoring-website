@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, type RefObject } from "react";
 
 /** A section reload is a cancellable read, so it needs its own focus handoff.
  * Never steal focus if the user moved to another section or a nested dialog. */
@@ -31,15 +31,18 @@ export function useProfileReloadFocus(
       )
       ?.focus();
   });
-  return {
-    beginReload: () => {
-      opener.current =
-        document.activeElement instanceof HTMLElement
-          ? document.activeElement
-          : null;
-    },
-    finishReload: (succeeded: boolean) => {
-      outcome.current = succeeded;
-    },
-  };
+  const beginReload = useCallback(() => {
+    outcome.current = null;
+    opener.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+  }, []);
+  const finishReload = useCallback((succeeded: boolean) => {
+    outcome.current = succeeded;
+  }, []);
+  return useMemo(
+    () => ({ beginReload, finishReload }),
+    [beginReload, finishReload],
+  );
 }

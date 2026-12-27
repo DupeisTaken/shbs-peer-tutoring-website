@@ -53,9 +53,20 @@ async function assertPendingNoShowFactorNotOne(
   const rosters = new Map(
     ids.map((id) => [id, new Map<string, TuteeAttendanceStatus>()]),
   );
-  for (const row of attendance) {
+  const isPrimaryRow = (row: (typeof attendance)[number]) =>
+    row.session.mergeGroupId == null ||
+    row.session.mergeGroupId === row.sessionId;
+  const orderedAttendance = [...attendance].sort(
+    (a, b) =>
+      Number(isPrimaryRow(b)) - Number(isPrimaryRow(a)) ||
+      (a.sessionId < b.sessionId ? -1 : a.sessionId > b.sessionId ? 1 : 0),
+  );
+  for (const row of orderedAttendance) {
     const id = row.session.mergeGroupId ?? row.sessionId;
-    rosters.get(id)?.set(row.tuteeId, row.status);
+    const roster = rosters.get(id);
+    if (roster && !roster.has(row.tuteeId)) {
+      roster.set(row.tuteeId, row.status);
+    }
   }
   for (const flagSession of pending) {
     const roster = rosters.get(flagSession.mergeGroupId ?? flagSession.id);

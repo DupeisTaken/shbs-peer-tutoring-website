@@ -1,4 +1,4 @@
-import type { QueryKey } from "@tanstack/react-query";
+import { hashKey, type QueryKey } from "@tanstack/react-query";
 import { settleRefreshes } from "./settle-refreshes";
 import { invalidateWorkloads } from "./workload-cache";
 import {
@@ -31,6 +31,9 @@ export function invalidateTuteeViews(
   },
   options?: RefreshOptions,
 ) {
+  const excludedTuteesHash = options?.excludeTuteesKey
+    ? hashKey(options.excludeTuteesKey)
+    : null;
   // Optional reporting preserves React Query's wait for every matching read.
   return settleRefreshes([
     ...(options?.skipTutees
@@ -44,7 +47,16 @@ export function invalidateTuteeViews(
                     ? { excludeKey: options.excludeTuteesKey }
                     : undefined,
                 )
-              : utils.admin.tutees.invalidate(),
+              : excludedTuteesHash !== null
+                ? utils.admin.tutees.invalidate(undefined, {
+                    predicate(query) {
+                      return (
+                        query.queryKey === undefined ||
+                        hashKey(query.queryKey) !== excludedTuteesHash
+                      );
+                    },
+                  })
+                : utils.admin.tutees.invalidate(),
         ]),
     ...[
       utils.admin.tuteeStats,
