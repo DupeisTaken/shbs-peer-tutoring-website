@@ -8,12 +8,8 @@ import {
   notificationLockFor,
 } from "~/lib/notification-categories";
 import { db } from "~/server/db";
-<<<<<<< HEAD
 import { deferUntilCommit, isLivePrismaClient } from "~/server/db-scope";
-=======
-import { deferUntilCommit } from "~/server/db-scope";
 import { EMAIL_NOTIFICATIONS_SETTING_LOCK } from "~/server/lock-keys";
->>>>>>> 66dacddf5 (fix(server): resolve post-#1545 reliability, transaction, worker, and error-boundary bugs)
 import { monthlyHoursCategory } from "~/server/monthly-hours";
 import { admitMonthlyHoursDelivery } from "~/server/monthly-hours-delivery";
 import {
