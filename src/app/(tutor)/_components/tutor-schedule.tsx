@@ -62,6 +62,7 @@ function ChairWorkspaceLink({
  * Native chair links match the detail reader and restart dashboard fragment arrival. */
 export function TutorSchedule({
   active,
+  departed = false,
   interviewsEnabled,
   meetingsEnabled,
   compact = false,
@@ -69,6 +70,8 @@ export function TutorSchedule({
   now: initialNow,
 }: {
   active: boolean;
+  /** True when the account has a confirmed SchoolDeparture (server blocks current session planning). */
+  departed?: boolean;
   interviewsEnabled: boolean;
   meetingsEnabled: boolean;
   now: Date;
@@ -79,6 +82,7 @@ export function TutorSchedule({
   const t = useTranslations("unifiedSchedule");
   const eventText = useTranslations("agendaEvents");
   const format = useFormatter();
+  const canParticipate = active && !departed;
   const [now, setNow] = useState(initialNow);
   useVisibilityAwareInterval(() => setNow(new Date()), 30_000, true);
   const [view, setView] = useState<ScheduleView>("upcoming");
@@ -90,7 +94,7 @@ export function TutorSchedule({
   const interviewEvents = api.personalSchedule.interviews.useInfiniteQuery(
     { view, includeSummary: false },
     {
-      enabled: active && interviewsEnabled && useInfiniteInterviews,
+      enabled: canParticipate && interviewsEnabled && useInfiniteInterviews,
       refetchInterval: false,
       getNextPageParam: (page) => page.pageInfo.nextCursor ?? undefined,
     },
@@ -98,17 +102,17 @@ export function TutorSchedule({
   const meetingEvents = api.personalSchedule.meetings.useInfiniteQuery(
     { view, includeSummary: false },
     {
-      enabled: active && meetingsEnabled && useInfiniteMeetings,
+      enabled: canParticipate && meetingsEnabled && useInfiniteMeetings,
       refetchInterval: false,
       getNextPageParam: (page) => page.pageInfo.nextCursor ?? undefined,
     },
   );
   const interviews = api.personalSchedule.interviews.useQuery(undefined, {
-    enabled: active && interviewsEnabled,
+    enabled: canParticipate && interviewsEnabled,
     refetchInterval: false,
   });
   const meetings = api.personalSchedule.meetings.useQuery(undefined, {
-    enabled: active && meetingsEnabled,
+    enabled: canParticipate && meetingsEnabled,
     refetchInterval: false,
   });
   const interviewSummaryDenied = useSessionAccessDenied(interviews);
@@ -120,9 +124,9 @@ export function TutorSchedule({
   useSchedulePollSync({
     role: "tutor",
     includeRecurringSchedule: true,
-    includeInterviews: active && interviewsEnabled && !interviewsDenied,
-    includeMeetings: active && meetingsEnabled && !meetingsDenied,
-    enabled: active,
+    includeInterviews: canParticipate && interviewsEnabled && !interviewsDenied,
+    includeMeetings: canParticipate && meetingsEnabled && !meetingsDenied,
+    enabled: canParticipate,
     suppressInterviews: interviewsDenied,
     suppressMeetings: meetingsDenied,
   });
@@ -131,7 +135,7 @@ export function TutorSchedule({
   const [meetingId, setMeetingId] = useState<string | null>(null);
   const [allMeetings, setAllMeetings] = useState(false);
   useEffect(() => {
-    if (!compact || !active) return;
+    if (!compact || !canParticipate) return;
     const arrive = () => {
       if (document.querySelector("dialog[open]")) return;
       const hash = window.location.hash;
@@ -156,7 +160,7 @@ export function TutorSchedule({
     return () => window.removeEventListener("hashchange", arrive);
   }, [
     compact,
-    active,
+    canParticipate,
     hasInterviewsTab,
     interviewsEnabled,
     meetingsEnabled,
@@ -164,18 +168,19 @@ export function TutorSchedule({
     meetingsDenied,
   ]);
   const [mountedOwners, setMountedOwners] = useState({
-    interviews: active && interviewsEnabled,
-    meetings: active && meetingsEnabled,
+    interviews: canParticipate && interviewsEnabled,
+    meetings: canParticipate && meetingsEnabled,
   });
   // Retain each owner once admitted, including through feature revocation, so
   // in-flight writes and drafts survive while its private DOM is concealed.
   if (
-    (active && interviewsEnabled && !mountedOwners.interviews) ||
-    (active && meetingsEnabled && !mountedOwners.meetings)
+    (canParticipate && interviewsEnabled && !mountedOwners.interviews) ||
+    (canParticipate && meetingsEnabled && !mountedOwners.meetings)
   ) {
     setMountedOwners({
-      interviews: mountedOwners.interviews || (active && interviewsEnabled),
-      meetings: mountedOwners.meetings || (active && meetingsEnabled),
+      interviews:
+        mountedOwners.interviews || (canParticipate && interviewsEnabled),
+      meetings: mountedOwners.meetings || (canParticipate && meetingsEnabled),
     });
   }
   const interviewRows =
@@ -773,85 +778,95 @@ export function TutorSchedule({
 
   return (
     <div className="space-y-6">
-      <div id="attendance" tabIndex={-1} className="scroll-mt-6">
-        <SessionAgenda
-          role="tutor"
-          pollManaged
-          heading={t("agenda")}
-          supplementalEvents={events}
-          view={view}
-          onViewChange={setView}
-          renderOverview={renderOverview}
-          pagination={
-            <div className="space-y-2">
-              {active && interviewsEnabled && (
-                <>
-                  <QueryFeedback
-                    hasData={!!activeInterviewEvents.data && !interviewsDenied}
-                    loading={activeInterviewEvents.isLoading}
-                    error={!!activeInterviewEvents.error || interviewsDenied}
-                    retrying={activeInterviewEvents.isFetching}
-                    loadingTitle={t("loadingInterviews")}
-                    errorTitle={t(
-                      interviewsDenied ? "denied" : "interviewsFailed",
-                    )}
-                    retryLabel={t("retry")}
-                    onRetry={() => void activeInterviewEvents.refetch()}
-                  />
-                  {hasMoreInterviews && !interviewsDenied && (
-                    <Button
-                      size="compact"
-                      disabled={activeInterviewEvents.isFetching}
-                      onClick={() => {
-                        if (!useInfiniteInterviews) {
-                          setPagedUpcomingInterviews(true);
-                        } else {
-                          void interviewEvents.fetchNextPage();
+      {!departed && (
+        <>
+          <div id="attendance" tabIndex={-1} className="scroll-mt-6">
+            <SessionAgenda
+              role="tutor"
+              pollManaged
+              heading={t("agenda")}
+              supplementalEvents={events}
+              view={view}
+              onViewChange={setView}
+              renderOverview={renderOverview}
+              pagination={
+                <div className="space-y-2">
+                  {active && interviewsEnabled && (
+                    <>
+                      <QueryFeedback
+                        hasData={
+                          !!activeInterviewEvents.data && !interviewsDenied
                         }
-                      }}
-                    >
-                      {t("moreInterviews")}
-                    </Button>
-                  )}
-                </>
-              )}
-              {active && meetingsEnabled && (
-                <>
-                  <QueryFeedback
-                    hasData={!!activeMeetingEvents.data && !meetingsDenied}
-                    loading={activeMeetingEvents.isLoading}
-                    error={!!activeMeetingEvents.error || meetingsDenied}
-                    retrying={activeMeetingEvents.isFetching}
-                    loadingTitle={t("loadingMeetings")}
-                    errorTitle={t(meetingsDenied ? "denied" : "meetingsFailed")}
-                    retryLabel={t("retry")}
-                    onRetry={() => void activeMeetingEvents.refetch()}
-                  />
-                  {hasMoreMeetings && !meetingsDenied && (
-                    <Button
-                      size="compact"
-                      disabled={activeMeetingEvents.isFetching}
-                      onClick={() => {
-                        if (!useInfiniteMeetings) {
-                          setPagedUpcomingMeetings(true);
-                        } else {
-                          void meetingEvents.fetchNextPage();
+                        loading={activeInterviewEvents.isLoading}
+                        error={
+                          !!activeInterviewEvents.error || interviewsDenied
                         }
-                      }}
-                    >
-                      {t("moreMeetings")}
-                    </Button>
+                        retrying={activeInterviewEvents.isFetching}
+                        loadingTitle={t("loadingInterviews")}
+                        errorTitle={t(
+                          interviewsDenied ? "denied" : "interviewsFailed",
+                        )}
+                        retryLabel={t("retry")}
+                        onRetry={() => void activeInterviewEvents.refetch()}
+                      />
+                      {hasMoreInterviews && !interviewsDenied && (
+                        <Button
+                          size="compact"
+                          disabled={activeInterviewEvents.isFetching}
+                          onClick={() => {
+                            if (!useInfiniteInterviews) {
+                              setPagedUpcomingInterviews(true);
+                            } else {
+                              void interviewEvents.fetchNextPage();
+                            }
+                          }}
+                        >
+                          {t("moreInterviews")}
+                        </Button>
+                      )}
+                    </>
                   )}
-                </>
-              )}
-            </div>
-          }
-        />
-      </div>
-      <p className="muted text-sm">{t("calendarScope")}</p>
+                  {active && meetingsEnabled && (
+                    <>
+                      <QueryFeedback
+                        hasData={!!activeMeetingEvents.data && !meetingsDenied}
+                        loading={activeMeetingEvents.isLoading}
+                        error={!!activeMeetingEvents.error || meetingsDenied}
+                        retrying={activeMeetingEvents.isFetching}
+                        loadingTitle={t("loadingMeetings")}
+                        errorTitle={t(
+                          meetingsDenied ? "denied" : "meetingsFailed",
+                        )}
+                        retryLabel={t("retry")}
+                        onRetry={() => void activeMeetingEvents.refetch()}
+                      />
+                      {hasMoreMeetings && !meetingsDenied && (
+                        <Button
+                          size="compact"
+                          disabled={activeMeetingEvents.isFetching}
+                          onClick={() => {
+                            if (!useInfiniteMeetings) {
+                              setPagedUpcomingMeetings(true);
+                            } else {
+                              void meetingEvents.fetchNextPage();
+                            }
+                          }}
+                        >
+                          {t("moreMeetings")}
+                        </Button>
+                      )}
+                    </>
+                  )}
+                </div>
+              }
+            />
+          </div>
+          <p className="muted text-sm">{t("calendarScope")}</p>
+        </>
+      )}
       {mountedOwners.interviews && (
         <ScheduleInterviewDetails
-          enabled={active && interviewsEnabled && !interviewsDenied}
+          enabled={canParticipate && interviewsEnabled && !interviewsDenied}
           compact={compact}
           applicationId={interviewId}
           showAll={allInterviews}
@@ -863,7 +878,7 @@ export function TutorSchedule({
       )}
       {mountedOwners.meetings && (
         <ScheduleMeetingDetails
-          enabled={active && meetingsEnabled && !meetingsDenied}
+          enabled={canParticipate && meetingsEnabled && !meetingsDenied}
           meetingId={meetingId}
           showAll={allMeetings}
           onClose={() => {

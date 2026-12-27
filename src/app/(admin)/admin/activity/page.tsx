@@ -745,11 +745,13 @@ function Row({
 }) {
   const content = (
     <>
-      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 [overflow-wrap:anywhere] [&>*]:min-w-0">
         {children}
       </div>
       {trailing != null && trailing !== "" && (
-        <span className="muted shrink-0 text-xs sm:ms-auto">{trailing}</span>
+        <span className="muted min-w-0 text-xs [overflow-wrap:anywhere] sm:ms-auto sm:shrink-0">
+          {trailing}
+        </span>
       )}
     </>
   );

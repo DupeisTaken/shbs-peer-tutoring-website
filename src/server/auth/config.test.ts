@@ -6,6 +6,10 @@ it("allows signed-out mailbox recovery without opening adjacent protected routes
   for (const [pathname, allowed] of [
     ["/unsubscribe?token=signed-link", true],
     ["/request-appeal?token=signed-link", true],
+    ["/login", true],
+    ["/login?callbackUrl=%2Fdashboard", true],
+    ["/login/admin", false],
+    ["/login-private", false],
     // Modern mailbox appeals carry their own authority in the fragment. A login
     // redirect cannot preserve that fragment in its server-generated callback.
     ["/tutee-signup/appeal", true],

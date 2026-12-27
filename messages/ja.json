@@ -1424,7 +1424,7 @@
         "crew": "巡回班の申込",
         "site": "サイトのホーム",
         "download": "PNGをダウンロード",
-        "downloadLabel": "{destination}のQR PNGをダウンロード"
+        "downloadLabel": "PNGをダウンロード — {destination}のQR"
       },
       "signupWindow": {
         "heading": "生徒申請の受付開始",

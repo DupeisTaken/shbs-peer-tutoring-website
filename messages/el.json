@@ -1424,7 +1424,7 @@
         "crew": "Εγγραφή περιπόλου",
         "site": "Αρχική σελίδα",
         "download": "Λήψη PNG",
-        "downloadLabel": "Λήψη QR PNG για {destination}"
+        "downloadLabel": "Λήψη PNG — QR {destination}"
       },
       "signupWindow": {
         "heading": "Έναρξη εγγραφών μαθητών",

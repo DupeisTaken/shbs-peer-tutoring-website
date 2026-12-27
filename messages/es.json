@@ -451,7 +451,7 @@
   },
   "tutorDetails": {
     "open": "Ver detalles del usuario",
-    "openFor": "Ver detalles de usuario de {name}",
+    "openFor": "Ver detalles del usuario: {name}",
     "title": "Detalles del usuario · {name}",
     "loading": "Cargando detalles del usuario…",
     "error": "No se pudieron cargar los detalles del usuario. Inténtalo de nuevo.",
@@ -1424,7 +1424,7 @@
         "crew": "Inscripción en la ronda",
         "site": "Página de inicio",
         "download": "Descargar PNG",
-        "downloadLabel": "Descargar QR PNG de {destination}"
+        "downloadLabel": "Descargar PNG — QR de {destination}"
       },
       "signupWindow": {
         "heading": "Apertura de inscripciones de estudiantes",

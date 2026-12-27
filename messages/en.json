@@ -1424,7 +1424,7 @@
         "crew": "Crew signup",
         "site": "Website home",
         "download": "Download PNG",
-        "downloadLabel": "Download {destination} QR PNG"
+        "downloadLabel": "Download PNG — {destination} QR"
       },
       "signupWindow": {
         "heading": "Tutee Signup Opening",

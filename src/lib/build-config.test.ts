@@ -12,6 +12,7 @@ afterEach(() => {
 it("publishes short signup aliases with descriptive canonical destinations and legacy compatibility", async () => {
   const { default: config } = await import("../../next.config.js");
   expect(await config.redirects?.()).toEqual([
+    { source: "/login", destination: "/signin", permanent: true },
     { source: "/register", destination: "/register-account", permanent: true },
     { source: "/tutee", destination: "/tutee-signup", permanent: true },
     { source: "/tutor", destination: "/tutor-signup", permanent: true },

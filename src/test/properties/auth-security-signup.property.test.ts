@@ -410,10 +410,13 @@ describe("Cluster 1: Open-redirect prevention, email origin & safe links (fd2986
         "javascript:alert(1)",
         "/api/trpc/health",
         "/api",
+        "/login",
+        "/login?callbackUrl=/admin",
         "/signin",
         "/signin?callbackUrl=/admin",
         "/signout/confirm",
         "/%61pi/auth/signout",
+        "/%6cogin",
         "/%73ignin",
         "/%73ignout",
         "/messages\r\nSet-Cookie: a=1",
@@ -444,11 +447,11 @@ describe("Cluster 1: Open-redirect prevention, email origin & safe links (fd2986
         expect(/[\\\s\u0000-\u001f\u007f]/.test(out)).toBe(false);
         const parsed = new URL(out, "https://internal.invalid");
         const decodedPathname = decodeURIComponent(parsed.pathname);
-        expect(/^\/(?:api|signin|signout)(?:\/|$)/i.test(parsed.pathname)).toBe(
-          false,
-        );
         expect(
-          /^\/(?:api|signin|signout)(?:\/|$)/i.test(decodedPathname),
+          /^\/(?:api|login|signin|signout)(?:\/|$)/i.test(parsed.pathname),
+        ).toBe(false);
+        expect(
+          /^\/(?:api|login|signin|signout)(?:\/|$)/i.test(decodedPathname),
         ).toBe(false);
         expect(returnDestination(out, "https://app.example")).toBe(out);
         expect(returnDestination(out)).toBe(out);
@@ -465,6 +468,7 @@ describe("Cluster 1: Open-redirect prevention, email origin & safe links (fd2986
           "/%61pi/auth/signout",
           "/%61%70%69/trpc",
           "/%41pi/health",
+          "/%6cogin",
           "/%73ignin",
           "/%73%69%67%6e%69%6e",
           "/%73ignout",

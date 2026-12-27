@@ -142,7 +142,9 @@ export default async function StudentPage({
         {(view === "dashboard" || view === "requests") && !access.departed && (
           <LegacyContinuation key={viewScope} />
         )}
-        {view === "dashboard" && <TuteeOverview viewScope={viewScope} />}
+        {view === "dashboard" && (
+          <TuteeOverview viewScope={viewScope} departed={access.departed} />
+        )}
         {view === "requests" && (
           <>
             <StudentWorkspace
@@ -169,7 +171,12 @@ export default async function StudentPage({
           </section>
         )}
         {(view === "schedule" || view === "attendance" || view === "support") && (
-          <StudentPortal key={view} view={view} viewScope={viewScope} />
+          <StudentPortal
+            key={view}
+            view={view}
+            viewScope={viewScope}
+            departed={access.departed}
+          />
         )}
         {view === "schedule" && <TuteeScheduleAvailability />}
       </div>

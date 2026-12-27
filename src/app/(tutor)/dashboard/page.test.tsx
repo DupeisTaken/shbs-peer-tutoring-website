@@ -487,3 +487,36 @@ it("gives the main landmark tabIndex=-1 so skip links move programmatic focus (#
   expect(main.id).toBe("main-content");
   expect(main.tabIndex).toBe(-1);
 });
+
+it.each([
+  { reason: "GRADUATED", expectedDeparted: true },
+  { reason: null, expectedDeparted: false },
+])(
+  "passes departed=$expectedDeparted to TutorSchedule when schoolDeparture.reason is $reason",
+  async ({ reason, expectedDeparted }) => {
+    mocks.requestUser.mockResolvedValueOnce({
+      id: "tutor-login",
+      name: "Synthetic Tutor",
+      role: "TUTOR",
+      emailVerifiedAt: new Date("2026-01-01T00:00:00Z"),
+      mustChangePassword: false,
+      suspendedAt: null,
+      mergedIntoId: null,
+      recoveryVoidedAt: null,
+      tutorId: "tutor",
+      tutorAccessRevoked: false,
+      tuteeMember: false,
+      crewStatus: null,
+      canTranslate: false,
+      schoolDeparture: { reason, observerRevoked: false, tutorDerived: false },
+      tutor: { id: "tutor", status: reason ? "GRADUATED" : "ACTIVE" },
+    });
+    mocks.me.mockResolvedValueOnce({
+      status: reason ? "GRADUATED" : "ACTIVE",
+    });
+    render(await TutorDashboard());
+    expect(mocks.schedule).toHaveBeenLastCalledWith(
+      expect.objectContaining({ departed: expectedDeparted }),
+    );
+  },
+);

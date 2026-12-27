@@ -1014,6 +1014,17 @@ it("renders a compact <xl error summary bar post-attempt without stealing focus 
   const agreementJump = container.querySelector<HTMLButtonElement>(
     '[data-form-summary-waypoint="sec-agreement"]',
   )!;
+  // WCAG 2.5.3 (Label in Name): button uses its visible text (label + count)
+  // rather than a divergent aria-label, with the full status text in aria-describedby.
+  expect(agreementJump.getAttribute("aria-label")).toBeNull();
+  const descId = agreementJump.getAttribute("aria-describedby");
+  expect(descId).toBeTruthy();
+  expect(document.getElementById(descId!)?.textContent).toBe(
+    "1 item needs attention",
+  );
+  expect(agreementJump.textContent).toContain("Agreement");
+  expect(agreementJump.textContent).toContain("1");
+  expect(agreementJump.querySelector('[aria-hidden="true"]')).toBeNull();
   fireEvent.click(agreementJump);
   expect(document.activeElement).toBe(screen.getByLabelText("Agree to Policy"));
 });

@@ -939,9 +939,10 @@ it("emits zero heading elements (h1-h6) in loading, read-error, and access-denie
     </NextIntlClientProvider>
   );
 
-  // 1. Initial loading state (StatePanel via QueryFeedback).
+  // 1. Initial loading state (StatePanel via QueryFeedback) once opened.
   mocks.list.mockReturnValue({ data: undefined, error: null });
   const view = render(wrap());
+  openBell(view.container);
   expect(screen.getByText(en.participantRecovery.loading).tagName).toBe("P");
   expect(
     view.container.querySelectorAll("h1, h2, h3, h4, h5, h6"),
@@ -1142,4 +1143,16 @@ it("keeps decorative 9+ unread badge outside <details> so it stays visible while
   expect(badge.className).toContain("pointer-events-none");
   expect(summary.contains(badge)).toBe(false);
   expect(details.contains(badge)).toBe(false);
+});
+
+it("does not mount an aria-busy loading status region while the dropdown is closed", () => {
+  mocks.list.mockReturnValue({ data: undefined, error: null, isFetching: false });
+  const { container } = render(
+    <NextIntlClientProvider locale="en" messages={en} timeZone="Asia/Shanghai">
+      <NotificationBell />
+    </NextIntlClientProvider>,
+  );
+  expect(container.querySelector('[aria-busy="true"]')).toBeNull();
+  openBell(container);
+  expect(container.querySelector('[aria-busy="true"]')).toBeTruthy();
 });

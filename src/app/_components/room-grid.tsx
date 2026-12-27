@@ -357,8 +357,10 @@ export function RoomGrid(data: ScheduleData) {
         ) : (
           <div className="space-y-6">
             {selected.map((room) => (
-              <section key={room.id} className="space-y-2">
-                <h3 className="font-semibold">{room.name}</h3>
+              <section key={room.id} className="min-w-0 space-y-2">
+                <h3 className="font-semibold [overflow-wrap:anywhere]">
+                  {room.name}
+                </h3>
                 <SummaryTable sortable label={`${t("schedule")}: ${room.name}`}>
                   <thead>
                     <tr>
@@ -598,7 +600,7 @@ function ScheduleDetails({
                 key={pairing.id}
                 className={`rounded-lg border border-slate-200 p-3 ${pairing.tutorId === data.highlightTutorId ? "text-accent-800" : ""}`}
               >
-                <p className="font-medium">
+                <p className="font-medium [overflow-wrap:anywhere]">
                   {pairing.subject} ·{" "}
                   <ParticipantName
                     name={pairing.tutor.englishName}
@@ -607,7 +609,7 @@ function ScheduleDetails({
                     }
                   />
                 </p>
-                <p className="muted mt-1 text-sm">
+                <p className="muted mt-1 text-sm [overflow-wrap:anywhere]">
                   {data.rooms.find((item) => item.id === pairing.roomId)
                     ?.name ?? t("noRoom")}{" "}
                   ·{" "}

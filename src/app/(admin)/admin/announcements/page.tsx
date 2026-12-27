@@ -351,7 +351,7 @@ function AnnouncementCard({
       <div>
         <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-2 gap-y-1">
           {readOnly ? (
-            <span className="flex-1 font-semibold text-slate-900">
+            <span className="min-w-0 font-semibold [overflow-wrap:anywhere] text-slate-900">
               {a.title}
             </span>
           ) : (
@@ -395,7 +395,9 @@ function AnnouncementCard({
         )}
       </div>
       {readOnly ? (
-        <p className="whitespace-pre-wrap text-slate-700">{a.body}</p>
+        <p className="whitespace-pre-wrap [overflow-wrap:anywhere] text-slate-700">
+          {a.body}
+        </p>
       ) : (
         <div>
           <label className="block" htmlFor={`${fieldId}-body`}>

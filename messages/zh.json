@@ -451,7 +451,7 @@
   },
   "tutorDetails": {
     "open": "查看用户详情",
-    "openFor": "查看 {name} 的用户详情",
+    "openFor": "查看用户详情：{name}",
     "title": "用户详情 · {name}",
     "loading": "正在加载用户详情…",
     "error": "无法加载用户详情，请重试。",
@@ -1416,7 +1416,7 @@
         "crew": "巡查队报名",
         "site": "网站首页",
         "download": "下载 PNG",
-        "downloadLabel": "下载{destination}二维码 PNG"
+        "downloadLabel": "下载 PNG — {destination}二维码"
       },
       "signupWindow": {
         "heading": "学习伙伴报名开放时间",

@@ -293,7 +293,7 @@
   }
 
   .choice-control {
-    @apply focus-visible:ring-focus-ring inline-flex items-center justify-center rounded-md border border-slate-300 bg-white text-sm font-medium text-slate-600 focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden disabled:cursor-not-allowed disabled:opacity-50;
+    @apply focus-visible:ring-focus-ring inline-flex max-w-full min-w-0 items-center justify-center rounded-md border border-slate-300 bg-white text-center text-sm font-medium [overflow-wrap:anywhere] text-slate-600 focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden disabled:cursor-not-allowed disabled:opacity-50;
   }
   .choice-control[aria-pressed="true"] {
     @apply border-focus-ring bg-accent-50 text-accent-800;

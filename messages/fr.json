@@ -1424,7 +1424,7 @@
         "crew": "Inscription à la ronde",
         "site": "Accueil du site",
         "download": "Télécharger le PNG",
-        "downloadLabel": "Télécharger le QR PNG pour {destination}"
+        "downloadLabel": "Télécharger le PNG — QR {destination}"
       },
       "signupWindow": {
         "heading": "Ouverture des inscriptions des élèves",
