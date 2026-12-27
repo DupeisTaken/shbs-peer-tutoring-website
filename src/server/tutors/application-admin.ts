@@ -17,6 +17,7 @@ import {
 } from "~/server/interview-hours";
 import { validatePanel } from "~/server/interviews";
 import { notifyTutors } from "~/server/notifications/create";
+import { findDatabaseErrorCode } from "~/server/pg-errors";
 import { assertFeatureEnabled, getFeatures } from "~/server/program/features";
 import { getNameFieldPolicy } from "~/server/program/name-fields";
 import { lockCatalogue } from "~/server/qualifications";
@@ -36,6 +37,17 @@ import {
   reconcileApplicationPrelocked,
   resolveApplicationReconcileProfileLockIds,
 } from "~/server/tutors/application-status";
+
+async function orNullOnNotFound<T>(query: Promise<T>): Promise<T | null> {
+  try {
+    return await query;
+  } catch (error) {
+    if (findDatabaseErrorCode(error, ["P2025"]) !== null) {
+      return null;
+    }
+    throw error;
+  }
+}
 
 export async function listAdminTutorApplications(
   db: DomainDb,
@@ -407,10 +419,18 @@ export async function assignApplicationInterviewers(
     await lockCatalogue(tx);
     await lockSessionPlanning(tx);
     await lockApplicationReview(tx, input.applicationId);
-    const lockedApplication = await tx.tutorApplication.findUniqueOrThrow({
-      where: { id: input.applicationId },
-      include: { interviewers: true, votes: true },
-    });
+    const lockedApplication = await orNullOnNotFound(
+      tx.tutorApplication.findUniqueOrThrow({
+        where: { id: input.applicationId },
+        include: { interviewers: true, votes: true },
+      }),
+    );
+    if (!lockedApplication) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: "Application not found.",
+      });
+    }
     assertRequestProcessable(lockedApplication);
     const qualificationPanel = lockedApplication.type !== "INITIAL";
     const repairingPanel =
@@ -622,16 +642,20 @@ export async function assignApplicationInterviewers(
           },
         },
       });
-  });
-  // Notify the assigned panelists.
-  await notifyTutors(tutorIds, {
-    ...notificationInAppEvent("interview_panel_assigned", undefined, {
-      en: `You were assigned to the interview panel for ${app.name}.`,
-      zh: `你已被分配至 ${app.name} 的面试小组。`,
-    }),
-    title: "You're on an interview panel",
-    body: `Applicant: ${app.name}`,
-    link: "/schedule#tutor-interviews",
+    // Notify the assigned panelists atomically inside the transaction.
+    await notifyTutors(
+      tutorIds,
+      {
+        ...notificationInAppEvent("interview_panel_assigned", undefined, {
+          en: `You were assigned to the interview panel for ${lockedApplication.name}.`,
+          zh: `你已被分配至 ${lockedApplication.name} 的面试小组。`,
+        }),
+        title: "You're on an interview panel",
+        body: `Applicant: ${lockedApplication.name}`,
+        link: "/schedule#tutor-interviews",
+      },
+      tx,
+    );
   });
   return { ok: true };
 }
@@ -772,9 +796,17 @@ export async function deleteAdminApplication(
     await assertMutableProgramRecords(tx, [
       { entity: "TutorApplication", recordId: input.id },
     ]);
-    const row = await tx.tutorApplication.findUniqueOrThrow({
-      where: { id: input.id },
-    });
+    const row = await orNullOnNotFound(
+      tx.tutorApplication.findUniqueOrThrow({
+        where: { id: input.id },
+      }),
+    );
+    if (!row) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: "Application not found.",
+      });
+    }
     assertRequestProcessable(row);
     // Protect in-flight/completed interviews, recalled records, qualification requests,
     // promoted tutor provenance, and redeemed registration codes. Only unpromoted

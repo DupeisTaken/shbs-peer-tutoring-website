@@ -151,9 +151,15 @@ export async function resendStudentSurveyLink(
       actor.recoveryVoidedAt
     )
       throw new TRPCError({ code: "FORBIDDEN" });
-    const row = await tx.studentSurvey.findUniqueOrThrow({
+    const row = await tx.studentSurvey.findUnique({
       where: { id: surveyId },
     });
+    if (!row) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: "Student request not found.",
+      });
+    }
     assertRequestProcessable(row);
     const term = await tx.term.findUnique({
       where: { id: row.intakeTermId },

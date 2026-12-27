@@ -300,9 +300,30 @@ function create(kind: "TUTOR" | "TUTEE"): ParticipantCheckpointAdapter {
         blockers.push(
           "Unsupported participant descendant changes require a separate correction.",
         );
+      const membershipTuteeIds = [
+        ...new Set(
+          saved.memberships
+            .filter((link) => retained.some((row) => row.id === link.pairingId))
+            .map((link) => link.tuteeId),
+        ),
+      ];
+      const existingTuteeIds = new Set(
+        membershipTuteeIds.length > 0
+          ? (
+              await tx.tutee.findMany({
+                where: { id: { in: membershipTuteeIds } },
+                select: { id: true },
+              })
+            ).map((row) => row.id)
+          : [],
+      );
       const assignmentEvidence = [];
       for (const link of saved.memberships) {
         if (!retained.some((row) => row.id === link.pairingId)) continue;
+        if (!existingTuteeIds.has(link.tuteeId)) {
+          blockers.push("A captured learner was deleted.");
+          continue;
+        }
         const inspected = await inspectRecoveryAssignmentEligibility(tx, {
           ...link,
           expectedScheduleHash: link.scheduleHash,

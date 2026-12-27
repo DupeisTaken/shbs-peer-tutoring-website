@@ -548,6 +548,10 @@ export async function retryRequestNotice(
   });
 }
 
+export type RequestDeliveryAdmissionOutcome = {
+  terminal?: boolean;
+};
+
 /** A leased batch is only a candidate. Serialize actual transport admission with
  * clear/reflag, commit a unique SENDING fence, then release every domain lock before
  * SMTP. Clearing can cancel queued mail; an admitted attempt is already in progress. */
@@ -556,6 +560,7 @@ export async function admitRequestDelivery(
   id: string,
   leaseUntil: Date | null,
   expectedAttemptId: string | null,
+  outcome?: RequestDeliveryAdmissionOutcome,
 ) {
   return inTransaction(db, async (tx) => {
     const observed = await tx.emailDelivery.findUnique({ where: { id } });
@@ -603,6 +608,7 @@ export async function admitRequestDelivery(
           data: { state: "BLOCKED" },
         });
       }
+      if (outcome) outcome.terminal = true;
       return null;
     }
     if (row.attempts >= MAX_REQUEST_DELIVERY_ATTEMPTS) {
@@ -631,6 +637,7 @@ export async function admitRequestDelivery(
           },
         });
       }
+      if (outcome) outcome.terminal = true;
       return null;
     }
     const locale = await requestNoticeLocale(tx, row);

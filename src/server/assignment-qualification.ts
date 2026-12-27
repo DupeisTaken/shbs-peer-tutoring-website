@@ -50,7 +50,7 @@ export async function assignmentMismatches(
   if (!options?.prelockedCatalogue) await lockCatalogue(tx);
   const input = inputShape.parse(value);
   if (operation === "admin.updatePairing") {
-    const current = await tx.pairing.findUniqueOrThrow({
+    const current = await tx.pairing.findUnique({
       where: { id: input.id },
       select: {
         tutorId: true,
@@ -58,6 +58,12 @@ export async function assignmentMismatches(
         tutees: { select: { tuteeId: true } },
       },
     });
+    if (!current) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: "Pairing not found.",
+      });
+    }
     // Historical pairings remain editable for scheduling/removing students; only a new
     // tutor/course assignment or additional student needs renewed qualification evidence.
     if (

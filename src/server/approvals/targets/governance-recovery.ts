@@ -7,6 +7,7 @@ import {
 import { announcementCandidates } from "~/server/announcement-recipients";
 import { lockUsernameNamespace } from "~/server/auth/username-namespace";
 import { staleConflict } from "~/server/concurrency";
+import { approvalScope } from "~/server/db-scope";
 import {
   historicalApplyInput,
   lockHistoricalCorrections,
@@ -133,6 +134,26 @@ export async function guardGovernanceRecoveryTarget(
           message: "This announcement changed. Reload before saving.",
         });
       }
+    }
+    return;
+  }
+
+  if (
+    operation === "admin.deleteAnnouncement" &&
+    typeof fields.id === "string" &&
+    !approvalScope.getStore()
+  ) {
+    await lockUsernameNamespace(client);
+    await lockEntity(client, "announcements");
+    const existing = await client.announcement.findUnique({
+      where: { id: fields.id },
+      select: { id: true },
+    });
+    if (!existing) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: "Announcement not found.",
+      });
     }
     return;
   }

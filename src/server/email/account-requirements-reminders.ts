@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { Prisma } from "../../../generated/prisma";
+import { Prisma } from "../../../generated/prisma";
 import { academicSummary } from "~/lib/academics";
 import {
   ACCOUNT_REQUIREMENTS_CATEGORY,
@@ -463,7 +463,9 @@ export async function evaluateAccountRequirementsForUser(
 export async function queueAccountRequirementsReminders(
   client: DomainDb = db,
   now = new Date(),
+  options?: { shouldStop?: () => boolean },
 ): Promise<number> {
+  if (options?.shouldStop?.()) return 0;
   const settings = await client.programSettings.findUnique({
     where: { id: "program" },
   });
@@ -474,56 +476,102 @@ export async function queueAccountRequirementsReminders(
 
   // Defensive guard for minimal unit-test stubs that do not expose full models.
   if (typeof client.user?.findMany !== "function") return 0;
+  if (options?.shouldStop?.()) return 0;
 
   const shared = await loadSharedEvaluationContext(client);
-  const activeOrPendingTutees = await client.tutee.findMany({
-    where: { status: { in: ["ACTIVE", "PENDING"] } },
-    select: { id: true },
-  });
-  const activeOrPendingTuteeIds = activeOrPendingTutees.map((row) => row.id);
-  const ownedActiveRows = activeOrPendingTuteeIds.length
-    ? await client.studentProfileOwnership.findMany({
-        where: { tuteeId: { in: activeOrPendingTuteeIds } },
-        select: { userId: true },
-      })
-    : [];
-  const ownedCandidateUserIds = [
-    ...new Set(ownedActiveRows.map((row) => row.userId)),
-  ];
-
-  const membershipFilter: Prisma.UserWhereInput[] = [
-    { tutorAccessRevoked: false, tutor: { status: "ACTIVE" } },
-    { student: { status: { in: ["ACTIVE", "PENDING"] } } },
-  ];
-  if (shared.crewEnabled) {
-    membershipFilter.push({ crewStatus: "ACTIVE" });
-  }
-  if (ownedCandidateUserIds.length > 0) {
-    membershipFilter.push({ id: { in: ownedCandidateUserIds } });
-  }
+  const useCursorSql =
+    typeof (client as { $queryRaw?: unknown }).$queryRaw === "function";
 
   let cursor: string | undefined;
   let queued = 0;
 
   do {
-    const users = await client.user.findMany({
-      where: {
-        suspendedAt: null,
-        mergedIntoId: null,
-        recoveryVoidedAt: null,
-        mustChangePassword: false,
-        emailVerifiedAt: { not: null },
-        role: { not: "VIEWER" },
-        OR: [{ schoolDeparture: null }, { schoolDeparture: { reason: null } }],
-        AND: [{ OR: membershipFilter }],
-      },
-      select: candidateUserSelect,
-      orderBy: { id: "asc" },
-      take: PAGE_SIZE,
-      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
-    });
+    if (options?.shouldStop?.()) break;
+    let users: CandidateUser[];
+    let nextCursor: string | undefined;
 
-    if (!users.length) break;
+    if (useCursorSql) {
+      const cursorClause = cursor
+        ? Prisma.sql`AND u.id > ${cursor}`
+        : Prisma.empty;
+      const crewClause = shared.crewEnabled
+        ? Prisma.sql`OR u."crewStatus" = 'ACTIVE'`
+        : Prisma.empty;
+      const pageIds = await client.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+        SELECT u.id
+        FROM "User" u
+        WHERE u."suspendedAt" IS NULL
+          AND u."mergedIntoId" IS NULL
+          AND u."recoveryVoidedAt" IS NULL
+          AND u."mustChangePassword" = false
+          AND u."emailVerifiedAt" IS NOT NULL
+          AND u.role <> 'VIEWER'
+          AND NOT EXISTS (
+            SELECT 1 FROM "SchoolDeparture" sd
+            WHERE sd."userId" = u.id AND sd.reason IS NOT NULL
+          )
+          AND (
+            (
+              u."tutorAccessRevoked" = false
+              AND u."tutorId" IS NOT NULL
+              AND EXISTS (
+                SELECT 1 FROM "Tutor" tu
+                WHERE tu.id = u."tutorId" AND tu.status = 'ACTIVE'
+              )
+            )
+            OR (
+              u."studentId" IS NOT NULL
+              AND EXISTS (
+                SELECT 1 FROM "Tutee" st
+                WHERE st.id = u."studentId" AND st.status IN ('ACTIVE', 'PENDING')
+              )
+            )
+            ${crewClause}
+            OR EXISTS (
+              SELECT 1 FROM "StudentProfileOwnership" o
+              JOIN "Tutee" t ON t.id = o."tuteeId"
+              WHERE o."userId" = u.id AND t.status IN ('ACTIVE', 'PENDING')
+            )
+          )
+          ${cursorClause}
+        ORDER BY u.id ASC
+        LIMIT ${PAGE_SIZE}
+      `);
+      if (!pageIds.length) break;
+      nextCursor =
+        pageIds.length === PAGE_SIZE ? pageIds.at(-1)!.id : undefined;
+      if (options?.shouldStop?.()) break;
+      users = await client.user.findMany({
+        where: { id: { in: pageIds.map((row) => row.id) } },
+        select: candidateUserSelect,
+        orderBy: { id: "asc" },
+      });
+    } else {
+      users = await client.user.findMany({
+        where: {
+          suspendedAt: null,
+          mergedIntoId: null,
+          recoveryVoidedAt: null,
+          mustChangePassword: false,
+          emailVerifiedAt: { not: null },
+          role: { not: "VIEWER" },
+          OR: [
+            { schoolDeparture: null },
+            { schoolDeparture: { reason: null } },
+          ],
+        },
+        select: candidateUserSelect,
+        orderBy: { id: "asc" },
+        take: PAGE_SIZE,
+        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+      });
+      nextCursor = users.length === PAGE_SIZE ? users.at(-1)!.id : undefined;
+    }
+
+    if (!users.length) {
+      cursor = nextCursor;
+      continue;
+    }
 
     const activeTuteeUsers = await resolveActiveTuteeUserIds(client, users);
     const pageDeliveries: Array<{
@@ -539,6 +587,7 @@ export async function queueAccountRequirementsReminders(
     }> = [];
 
     for (const user of users) {
+      if (options?.shouldStop?.()) break;
       const evaluated = await evaluateCandidateUser(
         client,
         user,
@@ -573,6 +622,7 @@ export async function queueAccountRequirementsReminders(
       });
     }
 
+    if (options?.shouldStop?.()) break;
     if (pageDeliveries.length > 0) {
       const { created } = await upsertReminderDeliveries(client, {
         policy: "accountRequirements",
@@ -582,7 +632,7 @@ export async function queueAccountRequirementsReminders(
       queued += created;
     }
 
-    cursor = users.length === PAGE_SIZE ? users.at(-1)!.id : undefined;
+    cursor = nextCursor;
   } while (cursor);
 
   return queued;
@@ -717,6 +767,7 @@ export async function admitAccountRequirementsDelivery(
             return true;
           },
         },
+        outcome,
       );
 
       if (

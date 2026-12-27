@@ -6,9 +6,11 @@ import { lockAttendanceSchedule } from "~/server/attendance-schedule-lock";
 import {
   auditActorScope,
   databaseScope,
+  isPrismaTransactionClient,
   runWithAfterCommitScope,
 } from "~/server/db-scope";
 import {
+  hasActiveTransactionScope,
   inTransaction,
   isSerializationOrSnapshotConflict,
   lockEntity,
@@ -232,7 +234,11 @@ export async function inspectRecoveryCheckpoint(
   options?: { actorRole?: string },
 ) {
   const checkpointId = checkpointIdSchema.parse(input.checkpointId);
-  const ownsTransaction = "$transaction" in db && !databaseScope.getStore();
+  const ownsTransaction =
+    "$transaction" in db &&
+    !databaseScope.getStore() &&
+    !hasActiveTransactionScope() &&
+    !isPrismaTransactionClient(db);
   return inTransaction(
     db,
     async (tx) => {

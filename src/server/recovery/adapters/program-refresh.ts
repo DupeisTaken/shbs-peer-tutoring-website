@@ -288,55 +288,58 @@ export const programRefreshCheckpointAdapter: CheckpointAdapter = {
       drafts = [];
     const tutorIds = saved.tutors.map((row) => row.id);
     const tuteeIds = saved.tutees.map((row) => row.id);
-    const [tutorIdentities, tuteeIdentities, tutorRecords, tuteeRecords] =
-      await Promise.all([
-        participantIdentitiesBatch(tx, "TUTOR", tutorIds),
-        participantIdentitiesBatch(tx, "TUTEE", tuteeIds),
-        tutorIds.length > 0
-          ? tx.tutor.findMany({
-              where: { id: { in: tutorIds } },
-              select: { id: true, status: true, updatedAt: true },
-            })
-          : [],
-        tuteeIds.length > 0
-          ? tx.tutee.findMany({
-              where: { id: { in: tuteeIds } },
-              select: { id: true, status: true, updatedAt: true },
-            })
-          : [],
-      ]);
+    const [tutorRecords, tuteeRecords] = await Promise.all([
+      tutorIds.length > 0
+        ? tx.tutor.findMany({
+            where: { id: { in: tutorIds } },
+            select: { id: true, status: true, updatedAt: true },
+          })
+        : [],
+      tuteeIds.length > 0
+        ? tx.tutee.findMany({
+            where: { id: { in: tuteeIds } },
+            select: { id: true, status: true, updatedAt: true },
+          })
+        : [],
+    ]);
     const tutorRecordById = new Map(tutorRecords.map((row) => [row.id, row]));
     const tuteeRecordById = new Map(tuteeRecords.map((row) => [row.id, row]));
+    const [tutorIdentities, tuteeIdentities] = await Promise.all([
+      participantIdentitiesBatch(
+        tx,
+        "TUTOR",
+        tutorRecords.map((row) => row.id),
+      ),
+      participantIdentitiesBatch(
+        tx,
+        "TUTEE",
+        tuteeRecords.map((row) => row.id),
+      ),
+    ]);
     for (const [kind, rows] of [
       ["TUTOR", saved.tutors],
       ["TUTEE", saved.tutees],
     ] as const)
       for (const row of rows) {
+        const record =
+          kind === "TUTOR"
+            ? tutorRecordById.get(row.id)
+            : tuteeRecordById.get(row.id);
         const identity = (
           kind === "TUTOR" ? tutorIdentities : tuteeIdentities
         ).get(row.id);
-        if (!identity) {
-          throw new TRPCError({
-            code: "NOT_FOUND",
-            message:
-              kind === "TUTOR" ? "Tutor not found." : "Tutee not found.",
-          });
+        if (!record || !identity) {
+          blockers.push(
+            kind === "TUTOR"
+              ? "A captured tutor was deleted."
+              : "A captured learner was deleted.",
+          );
+          continue;
         }
         if (recoveryHash(identity.binding) !== row.bindingHash)
           blockers.push(
             "Refresh participant grouping or exact ownership changed.",
           );
-        const record =
-          kind === "TUTOR"
-            ? tutorRecordById.get(row.id)
-            : tuteeRecordById.get(row.id);
-        if (!record) {
-          throw new TRPCError({
-            code: "NOT_FOUND",
-            message:
-              kind === "TUTOR" ? "Tutor not found." : "Tutee not found.",
-          });
-        }
         currentMembers.push({ kind, record, identity });
       }
     const newTutors = await tx.tutor.findMany({
@@ -426,9 +429,22 @@ export const programRefreshCheckpointAdapter: CheckpointAdapter = {
     type ParticipantIdentityMap = Awaited<
       ReturnType<typeof participantIdentitiesBatch>
     >;
-    const extraSurveyTuteeIdentities: ParticipantIdentityMap =
+    const existingExtraSurveyTuteeIds =
       extraSurveyTuteeIds.length > 0
-        ? await participantIdentitiesBatch(tx, "TUTEE", extraSurveyTuteeIds)
+        ? (
+            await tx.tutee.findMany({
+              where: { id: { in: extraSurveyTuteeIds } },
+              select: { id: true },
+            })
+          ).map((row) => row.id)
+        : [];
+    const extraSurveyTuteeIdentities: ParticipantIdentityMap =
+      existingExtraSurveyTuteeIds.length > 0
+        ? await participantIdentitiesBatch(
+            tx,
+            "TUTEE",
+            existingExtraSurveyTuteeIds,
+          )
         : new Map<
             string,
             ParticipantIdentityMap extends Map<string, infer V> ? V : never
@@ -436,10 +452,8 @@ export const programRefreshCheckpointAdapter: CheckpointAdapter = {
     for (const survey of saved.surveys) {
       const current = surveyById.get(survey.id);
       if (!current) {
-        throw new TRPCError({
-          code: "NOT_FOUND",
-          message: "Student request not found.",
-        });
+        blockers.push("A captured student request was deleted.");
+        continue;
       }
       if (
         survey.state === "OPEN" &&
@@ -483,9 +497,11 @@ export const programRefreshCheckpointAdapter: CheckpointAdapter = {
           (kind === "TUTEE" && draftTutees.has(row.id))
         )
           continue;
-        const unchanged =
-          currentStatusByMemberKey.get(`${kind}:${row.id}`) === row.status;
-        if (unchanged) continue;
+        const currentStatus = currentStatusByMemberKey.get(
+          `${kind}:${row.id}`,
+        );
+        if (currentStatus === undefined || currentStatus === row.status)
+          continue;
         const access = await inspectRecoveryParticipantEligibility(tx, {
           kind,
           sourceId: row.id,
@@ -518,6 +534,43 @@ export const programRefreshCheckpointAdapter: CheckpointAdapter = {
     const savedTuteeStatusById = new Map(
       saved.tutees.map((row) => [row.id, row.status]),
     );
+    const extraMembershipTuteeIds = [
+      ...new Set(
+        saved.memberships
+          .filter((link) => !draftTutees.has(link.tuteeId))
+          .map((link) => link.tuteeId)
+          .filter((id) => !tuteeIds.includes(id)),
+      ),
+    ];
+    const extraMembershipTutorIds = [
+      ...new Set(
+        pairingRows
+          .map((row) => row.tutorId)
+          .filter((id) => !tutorIds.includes(id)),
+      ),
+    ];
+    const [extraMembershipTutees, extraMembershipTutors] = await Promise.all([
+      extraMembershipTuteeIds.length > 0
+        ? tx.tutee.findMany({
+            where: { id: { in: extraMembershipTuteeIds } },
+            select: { id: true },
+          })
+        : [],
+      extraMembershipTutorIds.length > 0
+        ? tx.tutor.findMany({
+            where: { id: { in: extraMembershipTutorIds } },
+            select: { id: true },
+          })
+        : [],
+    ]);
+    const existingTuteeIdSet = new Set([
+      ...tuteeRecordById.keys(),
+      ...extraMembershipTutees.map((row) => row.id),
+    ]);
+    const existingTutorIdSet = new Set([
+      ...tutorRecordById.keys(),
+      ...extraMembershipTutors.map((row) => row.id),
+    ]);
     for (const link of saved.memberships) {
       if (draftTutees.has(link.tuteeId)) continue;
       // Source-period and refresh-derived departure checks become valid only
@@ -525,10 +578,16 @@ export const programRefreshCheckpointAdapter: CheckpointAdapter = {
       // now; the same full ordinary eligibility guard runs before any reattach.
       const tutorId = pairingTutorById.get(link.pairingId);
       if (!tutorId) {
-        throw new TRPCError({
-          code: "NOT_FOUND",
-          message: "Pairing not found.",
-        });
+        blockers.push("A captured assignment was deleted.");
+        continue;
+      }
+      if (!existingTutorIdSet.has(tutorId)) {
+        blockers.push("A captured tutor was deleted.");
+        continue;
+      }
+      if (!existingTuteeIdSet.has(link.tuteeId)) {
+        blockers.push("A captured learner was deleted.");
+        continue;
       }
       const inspected = await inspectRecoveryAssignmentEligibility(tx, {
         pairingId: link.pairingId,

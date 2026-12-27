@@ -1,6 +1,6 @@
-import { createHash } from "node:crypto";
-import { open, stat } from "node:fs/promises";
-import { resolve } from "node:path";
+import { createHash, randomUUID } from "node:crypto";
+import { link, open, stat, unlink } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
 import { operatorAssert, OperatorError } from "./operator-cli";
 
 /** Stable serialization binds the reviewed report, target and every plan input. */
@@ -74,13 +74,45 @@ export async function writeOperatorJson(
   path: string,
   value: unknown,
 ): Promise<void> {
-  // Exclusive creation preserves previous evidence and prevents accidental replacement.
-  const file = await open(resolve(path), "wx", 0o600);
+  // Serialize, write, and sync to a sibling temp file, then publish exclusively
+  // via hard link so EEXIST is preserved atomically and mid-write failures never
+  // leave a 0-byte or truncated target file.
+  const resolved = resolve(path);
+  const serialized = `${JSON.stringify(value, null, 2)}\n`;
+  const tempPath = `${resolved}.tmp.${randomUUID()}`;
+  const file = await open(tempPath, "wx", 0o600);
   try {
-    await file.writeFile(`${JSON.stringify(value, null, 2)}\n`);
-    await file.sync();
+    try {
+      await file.writeFile(serialized);
+      await file.sync();
+    } finally {
+      await file.close();
+    }
+    await link(tempPath, resolved);
+    try {
+      const dir = await open(dirname(resolved), "r");
+      try {
+        await dir.sync();
+      } finally {
+        await dir.close();
+      }
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (
+        code !== "EINVAL" &&
+        code !== "EPERM" &&
+        code !== "EISDIR" &&
+        code !== "EBADF" &&
+        code !== "EACCES" &&
+        code !== "ENOTSUP" &&
+        code !== "EOPNOTSUPP" &&
+        code !== "ENOSYS"
+      ) {
+        throw error;
+      }
+    }
   } finally {
-    await file.close();
+    await unlink(tempPath).catch(() => undefined);
   }
 }
 export async function readOperatorPlan(

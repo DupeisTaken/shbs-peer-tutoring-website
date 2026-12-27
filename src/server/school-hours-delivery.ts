@@ -143,11 +143,16 @@ async function lockSchoolHoursDelivery(tx: TransactionDb, id: string) {
   await tx.$queryRaw`SELECT id FROM "EmailDelivery" WHERE id = ${id} FOR UPDATE`;
 }
 
+export type SchoolHoursAdmissionOutcome = {
+  terminal?: boolean;
+};
+
 export async function admitSchoolHoursDelivery(
   db: DomainDb,
   id: string,
   leaseUntil: Date | null,
   expectedAttemptId: string | null,
+  outcome?: SchoolHoursAdmissionOutcome,
 ) {
   return inTransaction(db, async (tx) => {
     const observed = await tx.emailDelivery.findUnique({
@@ -196,6 +201,7 @@ export async function admitSchoolHoursDelivery(
             failure?.reason ?? "Email delivery exhausted its retry budget.",
         },
       });
+      if (outcome) outcome.terminal = true;
       return null;
     }
     const admitted = await tx.emailDelivery.update({

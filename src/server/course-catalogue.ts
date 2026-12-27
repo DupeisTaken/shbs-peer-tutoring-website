@@ -120,11 +120,23 @@ export async function writeVariant(
   },
 ) {
   const before = input.id
-    ? await tx.subject.findUniqueOrThrow({ where: { id: input.id } })
+    ? await tx.subject.findUnique({ where: { id: input.id } })
     : null;
+  if (input.id && !before) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: "Subject not found.",
+    });
+  }
   const level = input.levelId
-    ? await tx.subjectLevel.findUniqueOrThrow({ where: { id: input.levelId } })
+    ? await tx.subjectLevel.findUnique({ where: { id: input.levelId } })
     : null;
+  if (input.levelId && !level) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: "Subject level not found.",
+    });
+  }
   if (
     before &&
     before.levelId !== input.levelId &&
@@ -179,6 +191,17 @@ export async function saveCourseGroup(
   }
   if (input.id && input.expectedGroup) {
     await assertCourseGroupCas(tx, input.id, input.expectedGroup);
+  } else if (input.id) {
+    const existingGroup = await tx.courseGroup.findUnique({
+      where: { id: input.id },
+      select: { id: true },
+    });
+    if (!existingGroup) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: "Course group not found.",
+      });
+    }
   }
   if (
     new Set(input.offerings.map((o) => o.levelId)).size !==

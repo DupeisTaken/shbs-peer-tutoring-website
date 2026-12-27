@@ -167,52 +167,54 @@ export async function queueProposal(
     try {
       return await inTransaction(
         db,
-        async (tx) => {
-          await acquireQueueLocks(tx, {
-            session,
-            operation,
-            value,
-            valueFields,
-            interviewCompletion,
-            interviewDecision,
-          });
-          let actor = await tx.user.findUniqueOrThrow({
-            where: { id: session.user.id },
-            select: {
-              name: true,
-              username: true,
-              role: true,
-              suspendedAt: true,
-              mergedIntoId: true,
-              recoveryVoidedAt: true,
-            },
-          });
-          const authority = await proposalAuthority(
-            tx,
-            operation,
-            value,
-            CATALOGUE_AUTHORITY_OPERATIONS.has(operation)
-              ? { prelockedNamespace: true }
-              : undefined,
-          );
-          if (
-            !authority ||
-            actor.suspendedAt ||
-            actor.mergedIntoId ||
-            actor.recoveryVoidedAt ||
-            !canRequestProposal(
-              authority,
-              actor.role,
-              session.user.id,
+        async (tx) =>
+          databaseScope.run(tx, async () => {
+            await acquireQueueLocks(tx, {
+              session,
               operation,
               value,
-              options.participantSelfService,
-            )
-          )
-            throw new TRPCError({
-              code: "FORBIDDEN",
-              message: "Your current role cannot submit this change.",
+              valueFields,
+              interviewCompletion,
+              interviewDecision,
             });
+            let actor = await tx.user.findUnique({
+              where: { id: session.user.id },
+              select: {
+                name: true,
+                username: true,
+                role: true,
+                suspendedAt: true,
+                mergedIntoId: true,
+                recoveryVoidedAt: true,
+              },
+            });
+            const authority = await proposalAuthority(
+              tx,
+              operation,
+              value,
+              CATALOGUE_AUTHORITY_OPERATIONS.has(operation)
+                ? { prelockedNamespace: true }
+                : undefined,
+            );
+            if (
+              !actor ||
+              !authority ||
+              actor.suspendedAt ||
+              actor.mergedIntoId ||
+              actor.recoveryVoidedAt ||
+              !canRequestProposal(
+                authority,
+                actor.role,
+                session.user.id,
+                operation,
+                value,
+                options.participantSelfService,
+              )
+            )
+              throw new TRPCError({
+                code: "FORBIDDEN",
+                message: "Your current role cannot submit this change.",
+              });
           if (
             options.participantSelfService &&
             operation === "admin.setMemberships"
@@ -474,7 +476,7 @@ export async function queueProposal(
             targets,
             digest,
           });
-        },
+        }),
         requiresRepeatableRead
           ? { isolationLevel: "RepeatableRead" }
           : undefined,
@@ -512,7 +514,7 @@ export async function queueProposalPrelocked(
   const value: unknown = superjson.deserialize(
     payload as unknown as Parameters<typeof superjson.deserialize>[0],
   );
-  const actor = await tx.user.findUniqueOrThrow({
+  const actor = await tx.user.findUnique({
     where: { id: session.user.id },
     select: {
       name: true,
@@ -525,6 +527,7 @@ export async function queueProposalPrelocked(
   });
   const authority = await proposalAuthority(tx, operation, value);
   if (
+    !actor ||
     !authority ||
     actor.suspendedAt ||
     actor.mergedIntoId ||

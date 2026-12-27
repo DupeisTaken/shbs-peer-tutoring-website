@@ -815,7 +815,11 @@ export async function correctAttendance(
 
           // System-invalidate excess excuse-linked AUTO red cards before creating
           // any session-linked unexcused card or syncing punishment removal (#1362).
-          if (wasEffectivelyExcused && !isNowEffectivelyExcused) {
+          if (
+            wasEffectivelyExcused &&
+            !isNowEffectivelyExcused &&
+            !settledDeferredPendingTuteeIds.has(tt.tuteeId)
+          ) {
             await reconcileExcuseAutoRedCardOnRevocation(tx, {
               tuteeId: tt.tuteeId,
               revokedExcuseId: cohortExcuseId ?? `session:${primaryId}`,

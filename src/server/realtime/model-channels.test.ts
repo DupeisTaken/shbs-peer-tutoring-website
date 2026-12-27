@@ -463,3 +463,167 @@ describe("SCHEDULE_MODELS realtime coverage (#1448)", () => {
     }
   });
 });
+
+describe("EmailDelivery and SessionPlanningRequest self-echo suppression (F4-01, F4-02)", () => {
+  it("wakes notifications on EmailDelivery creates/upserts and clean requeues while suppressing lifecycle self-echoes (F4-01)", () => {
+    for (const method of [
+      "create",
+      "createMany",
+      "createManyAndReturn",
+      "upsert",
+    ]) {
+      expect(
+        notificationsForModelMutation("emailDelivery", method, [
+          { data: { category: "info", event: "program_update" } },
+        ]),
+      ).toEqual([{ channel: "shbs_workers", payload: "notifications" }]);
+    }
+
+    // Explicit manual/admin requeues and settings unblocks wake notifications.
+    const cleanRequeuePayloads: Array<Record<string, unknown>> = [
+      {
+        status: "PENDING",
+        attempts: 0,
+        availableAt: new Date("2026-10-29T04:00:00Z"),
+        completedAt: null,
+        leaseUntil: null,
+        attemptId: null,
+        attemptStartedAt: null,
+        lastError: null,
+      },
+      {
+        status: "PENDING",
+        completedAt: null,
+        leaseUntil: null,
+        lastError: null,
+      },
+      {
+        status: "PENDING",
+        leaseUntil: null,
+      },
+    ];
+    for (const method of ["update", "updateMany", "updateManyAndReturn"]) {
+      for (const data of cleanRequeuePayloads) {
+        expect(
+          notificationsForModelMutation("emailDelivery", method, [
+            { where: { id: "del-1" }, data },
+          ]),
+        ).toEqual([{ channel: "shbs_workers", payload: "notifications" }]);
+      }
+    }
+
+    // Worker lifecycle transitions, backoff deferrals, lease releases, link-open stamps, and deletes emit no wake.
+    const lifecyclePayloads: Array<Record<string, unknown>> = [
+      { status: "SENDING", attemptId: "att-1", attempts: { increment: 1 } },
+      { status: "SENT", completedAt: new Date(), leaseUntil: null, lastError: null },
+      { status: "SKIPPED", completedAt: new Date(), leaseUntil: null },
+      { status: "FAILED", completedAt: new Date(), leaseUntil: null, lastError: "failed" },
+      { status: "BLOCKED", completedAt: new Date(), leaseUntil: null, lastError: "EMAIL_OFF" },
+      { status: "SUPERSEDED", completedAt: new Date(), leaseUntil: null },
+      { status: "CANCELLED", completedAt: new Date(), leaseUntil: null },
+      { status: "UNCERTAIN", leaseUntil: null, lastError: "uncertain" },
+      {
+        status: "PENDING",
+        attempts: 1,
+        leaseUntil: null,
+        availableAt: new Date("2026-10-29T04:02:00Z"),
+        lastError: "Email delivery failed; check the configured transport.",
+      },
+      {
+        status: "PENDING",
+        leaseUntil: null,
+        availableAt: new Date("2026-10-29T04:01:00Z"),
+      },
+      { leaseUntil: null },
+      { leaseUntil: null, availableAt: new Date("2026-10-29T04:01:00Z") },
+      { schoolHoursLinkOpenedAt: new Date("2026-10-29T04:00:00Z") },
+    ];
+    for (const method of ["update", "updateMany", "updateManyAndReturn"]) {
+      for (const data of lifecyclePayloads) {
+        expect(
+          notificationsForModelMutation("emailDelivery", method, [
+            { where: { id: "del-1" }, data },
+          ]),
+        ).toEqual([]);
+      }
+    }
+    for (const method of ["delete", "deleteMany"]) {
+      expect(
+        notificationsForModelMutation("emailDelivery", method, [
+          { where: { id: "del-1" } },
+        ]),
+      ).toEqual([]);
+    }
+
+    // Missing/non-plain update args fail safe by waking notifications.
+    expect(
+      notificationsForModelMutation("emailDelivery", "update", []),
+    ).toEqual([{ channel: "shbs_workers", payload: "notifications" }]);
+    expect(
+      notificationsForModelMutation("emailDelivery", "update", [
+        { where: { id: "del-1" }, data: new Date() },
+      ]),
+    ).toEqual([{ channel: "shbs_workers", payload: "notifications" }]);
+  });
+
+  it("suppresses both shbs_schedule and shbs_workers:session_planning on updatedAt-only SessionPlanningRequest fairness touches while keeping real updates (F4-02)", () => {
+    for (const method of ["update", "updateMany", "updateManyAndReturn"]) {
+      expect(
+        notificationsForModelMutation("sessionPlanningRequest", method, [
+          {
+            where: { id: "req-1" },
+            data: { updatedAt: new Date("2026-10-29T04:00:01Z") },
+          },
+        ]),
+      ).toEqual([]);
+
+      expect(
+        notificationsForModelMutation("sessionPlanningRequest", method, [
+          {
+            where: { id: "req-1" },
+            data: {
+              updatedAt: new Date("2026-10-29T04:00:01Z"),
+              status: undefined,
+            },
+          },
+        ]),
+      ).toEqual([]);
+
+      for (const realData of [
+        { status: "EXPIRED", version: { increment: 1 } },
+        { status: "ACCEPTED", updatedAt: new Date("2026-10-29T04:00:01Z") },
+        { currentOfferId: "offer-2", version: { increment: 1 } },
+        { version: { increment: 1 } },
+        {},
+      ]) {
+        expect(
+          notificationsForModelMutation("sessionPlanningRequest", method, [
+            { where: { id: "req-1" }, data: realData },
+          ]),
+        ).toEqual([
+          { channel: "shbs_schedule", payload: "sessionPlanningRequest" },
+          { channel: "shbs_workers", payload: "session_planning" },
+        ]);
+      }
+    }
+
+    for (const method of ["create", "upsert", "delete", "deleteMany"]) {
+      expect(
+        notificationsForModelMutation("sessionPlanningRequest", method, [
+          { data: { updatedAt: new Date("2026-10-29T04:00:01Z") } },
+        ]),
+      ).toEqual([
+        { channel: "shbs_schedule", payload: "sessionPlanningRequest" },
+        { channel: "shbs_workers", payload: "session_planning" },
+      ]);
+    }
+
+    // Empty args still preserve #1071 dirty-source parity.
+    expect(
+      notificationsForModelMutation("sessionPlanningRequest", "update", []),
+    ).toEqual([
+      { channel: "shbs_schedule", payload: "sessionPlanningRequest" },
+      { channel: "shbs_workers", payload: "session_planning" },
+    ]);
+  });
+});

@@ -1,6 +1,12 @@
 import { z } from "zod";
+import {
+  applyAccountProfileLockPlan,
+  planAccountProfileLocks,
+} from "~/server/account-profile-lock";
 import { lockAttendanceSchedule } from "~/server/attendance-schedule";
 import { lockUsernameNamespace } from "~/server/auth/username";
+import { lockCorrectionAssignments } from "~/server/corrections/lock-state";
+import { resolveTuteeLockPlan } from "~/server/corrections/tutee-lock-plan";
 import { lockPatrolCreditOwner } from "~/server/crew/patrol-credit";
 import { lockCatalogue } from "~/server/qualifications";
 import { lockSessionPlanning } from "~/server/session-planning";
@@ -40,6 +46,7 @@ export async function lockAttendanceApproval(
   userIds: string[],
   options?: {
     value?: unknown;
+    actorId?: string;
     deferDomainLocks?: boolean;
   },
 ) {
@@ -57,10 +64,68 @@ export async function lockAttendanceApproval(
   ) {
     await lockAttendanceApprovalPatrolOwner(tx, options.value);
   }
-  // FOR SHARE protects role/suspension checks too; KEY SHARE would permit those updates.
-  // Acquire User FOR SHARE BEFORE course-catalogue/session-planning to preserve canonical DAG.
-  for (const id of [...new Set(userIds)].sort())
-    await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${id} FOR SHARE`;
+  if (
+    operation === "corrections.correctAttendance" &&
+    options?.value !== undefined
+  ) {
+    const parsed = z
+      .object({
+        id: z.string(),
+        tutees: z
+          .array(z.object({ tuteeId: z.string() }))
+          .optional()
+          .default([]),
+      })
+      .safeParse(options.value);
+    let profileLockUserIds: string[] = [];
+    if (parsed.success) {
+      const preflightRawTuteeIds = new Set(
+        parsed.data.tutees.map((t) => t.tuteeId),
+      );
+      if (
+        typeof tx.session?.findUnique === "function" &&
+        typeof tx.session?.findMany === "function"
+      ) {
+        const preflightRequested = await tx.session.findUnique({
+          where: { id: parsed.data.id },
+          select: { id: true, mergeGroupId: true },
+        });
+        if (preflightRequested) {
+          const preflightPrimaryId =
+            preflightRequested.mergeGroupId ?? preflightRequested.id;
+          const preflightSessions = await tx.session.findMany({
+            where: {
+              OR: [
+                { id: preflightPrimaryId },
+                { mergeGroupId: preflightPrimaryId },
+              ],
+            },
+            select: { tutees: { select: { tuteeId: true } } },
+          });
+          for (const row of preflightSessions) {
+            for (const tt of row.tutees) preflightRawTuteeIds.add(tt.tuteeId);
+          }
+        }
+      }
+      const actorId = options.actorId ?? userIds[0] ?? "";
+      const plan = await resolveTuteeLockPlan(tx, actorId, [
+        ...preflightRawTuteeIds,
+      ]);
+      profileLockUserIds = plan.profileLockUserIds;
+    }
+    const shareUserIds = options.actorId
+      ? [...userIds, options.actorId]
+      : userIds;
+    await applyAccountProfileLockPlan(
+      tx,
+      planAccountProfileLocks(profileLockUserIds, shareUserIds),
+    );
+  } else {
+    // FOR SHARE protects role/suspension checks too; KEY SHARE would permit those updates.
+    // Acquire User FOR SHARE BEFORE course-catalogue/session-planning to preserve canonical DAG.
+    for (const id of [...new Set(userIds)].sort())
+      await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${id} FOR SHARE`;
+  }
   if (operation === "admin.updateTimeSlot" && !options?.deferDomainLocks) {
     await lockCatalogue(tx);
     await lockSessionPlanning(tx);
@@ -86,6 +151,9 @@ export async function lockAttendanceApprovalTarget(
     }
     await tx.$queryRaw`SELECT id FROM "TimeSlot" WHERE id = ${id} FOR UPDATE`;
   } else if (operation === "corrections.correctAttendance") {
+    if (options?.acquireDeferredDomainLocks) {
+      await lockCorrectionAssignments(tx);
+    }
     const session = await tx.session.findUnique({
       where: { id },
       select: { id: true, mergeGroupId: true },

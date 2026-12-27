@@ -38,8 +38,11 @@ import { approvalScope } from "~/server/db-scope";
  */
 
 import { db } from "~/server/db";
+import { LockDagViolationError } from "~/server/lock-dag";
+import { findDatabaseErrorCode } from "~/server/pg-errors";
 import {
   inTransaction,
+  isDatabaseContentionError,
   lockEntity,
   type DomainDb,
   type TransactionDb,
@@ -757,12 +760,30 @@ export async function executeUndoAudit(
       });
     } catch (error) {
       if (error instanceof TRPCError) throw error;
-      if (isUndoSerializationOrDeadlockError(error)) throw error;
-      throw new TRPCError({
-        code: "BAD_REQUEST",
-        message: "Undo failed — the item may have changed since.",
-        cause: error,
-      });
+      if (error instanceof LockDagViolationError) throw error;
+      if (
+        isUndoSerializationOrDeadlockError(error) ||
+        isDatabaseContentionError(error) ||
+        findDatabaseErrorCode(error, ["57014", "P2028"]) !== null
+      ) {
+        throw error;
+      }
+      if (
+        findDatabaseErrorCode(error, [
+          "P2025",
+          "P2002",
+          "P2003",
+          "23505",
+          "23503",
+        ]) !== null
+      ) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "Undo failed — the item may have changed since.",
+          cause: error,
+        });
+      }
+      throw error;
     }
     if (!ok) {
       throw new TRPCError({

@@ -267,6 +267,70 @@ function isSessionNoticeDeliveryLifecycleUpdate(
 }
 
 /**
+ * Suppress worker self-echoes on `EmailDelivery` delivery-lifecycle mutations
+ * (lease release, backoff deferral, admission, completion, failure backoff,
+ * uncertainty freeze, skip, cancel, block, or link-open timestamp).
+ * New inserts/upserts and explicit clean requeues (`status: "PENDING"` without
+ * `lastError`, either resetting `attempts: 0` or leaving `availableAt`
+ * untouched as in settings unblock) still wake `notifications`.
+ */
+function isEmailDeliveryLifecycleUpdate(
+  method: string,
+  args: unknown[],
+): boolean {
+  if (method === "delete" || method === "deleteMany") return true;
+  if (
+    method !== "update" &&
+    method !== "updateMany" &&
+    method !== "updateManyAndReturn"
+  ) {
+    return false;
+  }
+  const first = args[0];
+  if (!isPlainObject(first)) return false;
+  const data = first.data;
+  if (!isPlainObject(data)) return false;
+  if (
+    data.status === "PENDING" &&
+    (data.lastError === null || data.lastError === undefined) &&
+    (data.availableAt === undefined || data.attempts === 0)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Suppress worker self-echoes and SSE schedule broadcasts when
+ * `settleSweepCandidates` rotates only `updatedAt` on `SessionPlanningRequest`
+ * for sweep fairness. Real status/offer/version changes and empty/unknown
+ * payloads continue emitting `shbs_schedule` and waking `session_planning`.
+ */
+function isSessionPlanningRequestFairnessTouch(
+  method: string,
+  args: unknown[],
+): boolean {
+  if (
+    method !== "update" &&
+    method !== "updateMany" &&
+    method !== "updateManyAndReturn"
+  ) {
+    return false;
+  }
+  const first = args[0];
+  if (!isPlainObject(first)) return false;
+  const data = first.data;
+  if (!isPlainObject(data)) return false;
+  const definedKeys = Object.keys(data).filter(
+    (key) => data[key] !== undefined,
+  );
+  return (
+    definedKeys.length > 0 &&
+    definedKeys.every((key) => key === "updatedAt")
+  );
+}
+
+/**
  * Suppress worker self-echoes when `markSessionResponseDelivered` stamps only
  * `deliveredAt` and/or `deadline` on `SessionPlanningResponse` during delivery.
  * Participant decisions and empty/unknown payloads continue waking `session_planning`.
@@ -363,13 +427,24 @@ export function notificationsForModelMutation(
   if (!WRITE_METHODS.has(method)) return [];
   const entries: NotifyEntry[] = [];
 
-  if (SCHEDULE_MODELS.has(modelName)) {
+  const suppressFairnessTouch =
+    modelName === "sessionPlanningRequest" &&
+    isSessionPlanningRequestFairnessTouch(method, args);
+
+  if (SCHEDULE_MODELS.has(modelName) && !suppressFairnessTouch) {
     entries.push({ channel: "shbs_schedule", payload: modelName });
   }
 
   const workers = WORKER_ROUTES[modelName];
   if (workers) {
     for (const worker of workers) {
+      if (
+        worker === "notifications" &&
+        modelName === "emailDelivery" &&
+        isEmailDeliveryLifecycleUpdate(method, args)
+      ) {
+        continue;
+      }
       if (
         worker === "session_planning_delivery" &&
         modelName === "sessionNotice" &&
@@ -382,6 +457,9 @@ export function notificationsForModelMutation(
         modelName === "sessionPlanningResponse" &&
         isSessionPlanningResponseDeliveryStamp(method, args)
       ) {
+        continue;
+      }
+      if (worker === "session_planning" && suppressFairnessTouch) {
         continue;
       }
       entries.push({ channel: "shbs_workers", payload: worker });

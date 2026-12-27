@@ -31,9 +31,15 @@ export async function lockTranslationReviewDecision(
   input: z.output<typeof translationReviewDecisionInput>,
 ) {
   await lockEntity(tx, `translation:${input.id}`);
-  const draft = await tx.translationDraft.findUniqueOrThrow({
+  const draft = await tx.translationDraft.findUnique({
     where: { id: input.id },
   });
+  if (!draft) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: "Translation draft not found.",
+    });
+  }
   if (
     draft.state !== "PENDING" ||
     draft.updatedAt.getTime() !== input.expectedUpdatedAt.getTime()

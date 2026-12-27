@@ -42,6 +42,7 @@ import {
   supersededPairingIds,
 } from "~/server/participant-execution";
 import { requireParticipantSourceParticipation } from "~/server/participant-source-restrictions";
+import { findDatabaseErrorCode } from "~/server/pg-errors";
 import { getActivePeriod, getActivePeriodOrNull } from "~/server/period";
 import {
   configuredLegacyIntakeName,
@@ -82,6 +83,17 @@ import {
 } from "~/server/transactions";
 import { historicalOwners } from "~/server/tutee-history";
 import { assertPairingGroupsRemainEligible } from "~/server/tutor-scheduling";
+
+async function orNullOnNotFound<T>(query: Promise<T>): Promise<T | null> {
+  try {
+    return await query;
+  } catch (error) {
+    if (findDatabaseErrorCode(error, ["P2025"]) !== null) {
+      return null;
+    }
+    throw error;
+  }
+}
 
 /**
  * Per-tutee stats for the admin tutees view: block-deduplicated session attendance +
@@ -1079,6 +1091,33 @@ export function createTutee(
       };
     await assertPrimaryName(tx, input.englishName);
     await assertOfferedGrade(tx, normalizeGrade(input.gradeLevel).gradeLevel);
+    if (
+      input.firstChoiceId &&
+      input.firstChoiceId === input.secondChoiceId
+    ) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: "Choose two different subjects.",
+      });
+    }
+    const choiceIds = [
+      ...new Set(
+        [input.firstChoiceId, input.secondChoiceId].filter(
+          (choiceId): choiceId is string => Boolean(choiceId),
+        ),
+      ),
+    ];
+    if (choiceIds.length > 0) {
+      const foundSubjects = await tx.subject.count({
+        where: { id: { in: choiceIds } },
+      });
+      if (foundSubjects !== choiceIds.length) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "Selected subject not found.",
+        });
+      }
+    }
     const created = await tx.tutee.create({
       data: {
         personId: (await tx.person.create({ data: {} })).id,
@@ -1201,10 +1240,18 @@ export async function updateTutee(
           }
         }
         await lockEntity(tx, `tutee:${input.id}`);
-        const before = await tx.tutee.findUniqueOrThrow({
-          where: { id: input.id },
-          include: { availabilities: true },
-        });
+        const before = await orNullOnNotFound(
+          tx.tutee.findUniqueOrThrow({
+            where: { id: input.id },
+            include: { availabilities: true },
+          }),
+        );
+        if (!before) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Tutee not found.",
+          });
+        }
         if (
           input.firstName !== undefined ||
           input.lastName !== undefined ||
@@ -1324,14 +1371,40 @@ export async function updateTutee(
           });
         const { id, expectedUpdatedAt: _version, slotIds, ...fields } = input;
         void _version;
+        const effectiveFirstChoiceId =
+          fields.firstChoiceId === undefined
+            ? before.firstChoiceId
+            : fields.firstChoiceId;
+        const effectiveSecondChoiceId =
+          fields.secondChoiceId === undefined
+            ? before.secondChoiceId
+            : fields.secondChoiceId;
         if (
-          fields.firstChoiceId &&
-          fields.firstChoiceId === fields.secondChoiceId
+          effectiveFirstChoiceId &&
+          effectiveFirstChoiceId === effectiveSecondChoiceId
         )
           throw new TRPCError({
             code: "BAD_REQUEST",
             message: "Choose two different subjects.",
           });
+        const providedChoiceIds = [
+          ...new Set(
+            [fields.firstChoiceId, fields.secondChoiceId].filter(
+              (choiceId): choiceId is string => Boolean(choiceId),
+            ),
+          ),
+        ];
+        if (providedChoiceIds.length > 0) {
+          const foundSubjects = await tx.subject.count({
+            where: { id: { in: providedChoiceIds } },
+          });
+          if (foundSubjects !== providedChoiceIds.length) {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message: "Selected subject not found.",
+            });
+          }
+        }
         if (
           slotIds &&
           (await tx.timeSlot.count({
@@ -1499,6 +1572,22 @@ export async function assignTuteeToTutor(
       throw new TRPCError({
         code: "NOT_FOUND",
         message: "Tutee not found.",
+      });
+    }
+    const term = await tx.term.findUnique({
+      where: { id: input.termId },
+      select: { id: true, active: true },
+    });
+    if (!term) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: "Term not found.",
+      });
+    }
+    if (!term.active) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: "Cannot assign pairings in an inactive term.",
       });
     }
     const subject = input.subject ?? initialTutee.firstChoice?.name;
@@ -1790,10 +1879,18 @@ export async function setTuteeStatus(
           await assertStudentRequestAssignable(tx, input.id, undefined, {
             prelocked: true,
           });
-        const prev = await tx.tutee.findUniqueOrThrow({
-          where: { id: input.id },
-          select: { status: true, englishName: true },
-        });
+        const prev = await orNullOnNotFound(
+          tx.tutee.findUniqueOrThrow({
+            where: { id: input.id },
+            select: { status: true, englishName: true },
+          }),
+        );
+        if (!prev) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Tutee not found.",
+          });
+        }
         if (input.status !== "INACTIVE" && prev.status !== input.status)
           await preserveHistoricalAcademics(tx, "TUTEE", input.id);
         const updated = await tx.tutee.updateMany({
@@ -1890,6 +1987,16 @@ export function deleteTutee(
       "admin.deleteTutee",
       input,
     );
+    const existing = await tx.tutee.findUnique({
+      where: { id: input.id },
+      select: { id: true },
+    });
+    if (!existing) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: "Tutee not found.",
+      });
+    }
     if (
       await tx.legacySignupDecline.findUnique({
         where: { tuteeId: input.id },
@@ -2001,7 +2108,20 @@ export function deleteTutee(
       });
       await releaseDisbandedPairingReservations(tx, affectedPairingIds);
     }
-    const deleted = await tx.tutee.delete({ where: { id: input.id } });
+    const deleted = await (async () => {
+      try {
+        return await tx.tutee.delete({ where: { id: input.id } });
+      } catch (error) {
+        if (findDatabaseErrorCode(error, ["P2025"]) !== null) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Tutee not found.",
+            cause: error,
+          });
+        }
+        throw error;
+      }
+    })();
     await recordAudit(
       {
         userId: session.user.id,
@@ -2139,21 +2259,37 @@ export async function cancelTuteeOptOut(
     await lockEntity(tx, "program:period");
     await lockUsernameNamespace(tx);
     await activeManagementActor(tx, session.user.id);
-    const initial = await tx.tuteeRemovalRequest.findUniqueOrThrow({
-      where: { id: input.requestId },
-      select: { id: true, tuteeId: true },
-    });
+    const initial = await orNullOnNotFound(
+      tx.tuteeRemovalRequest.findUniqueOrThrow({
+        where: { id: input.requestId },
+        select: { id: true, tuteeId: true },
+      }),
+    );
+    if (!initial) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: "Removal request not found.",
+      });
+    }
     await lockEntity(tx, `tutee:${initial.tuteeId}`);
-    const req = await tx.tuteeRemovalRequest.findUniqueOrThrow({
-      where: { id: input.requestId },
-      select: {
-        id: true,
-        state: true,
-        kind: true,
-        requestedByTutorId: true,
-        tutee: { select: { englishName: true } },
-      },
-    });
+    const req = await orNullOnNotFound(
+      tx.tuteeRemovalRequest.findUniqueOrThrow({
+        where: { id: input.requestId },
+        select: {
+          id: true,
+          state: true,
+          kind: true,
+          requestedByTutorId: true,
+          tutee: { select: { englishName: true } },
+        },
+      }),
+    );
+    if (!req) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: "Removal request not found.",
+      });
+    }
     if (req.state !== "PENDING" || req.kind !== "VOLUNTARY") {
       throw new TRPCError({
         code: "BAD_REQUEST",
@@ -2234,10 +2370,18 @@ export async function reinstateTutee(
     await lockEntity(tx, "program:period");
     await lockUsernameNamespace(tx);
     await activeManagementActor(tx, session.user.id);
-    const initial = await tx.tuteeRemovalRequest.findUniqueOrThrow({
-      where: { id: input.requestId },
-      select: { id: true, tuteeId: true },
-    });
+    const initial = await orNullOnNotFound(
+      tx.tuteeRemovalRequest.findUniqueOrThrow({
+        where: { id: input.requestId },
+        select: { id: true, tuteeId: true },
+      }),
+    );
+    if (!initial) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: "Removal request not found.",
+      });
+    }
     const survey = await tx.studentSurvey.findUnique({
       where: { tuteeId: initial.tuteeId },
       select: { id: true, email: true },
@@ -2245,15 +2389,23 @@ export async function reinstateTutee(
     if (survey) await lockStudentRequestReview(tx, survey);
     else await lockLegacySignupReview(tx, initial.tuteeId);
     await lockEntity(tx, `tutee:${initial.tuteeId}`);
-    const req = await tx.tuteeRemovalRequest.findUniqueOrThrow({
-      where: { id: input.requestId },
-      select: {
-        id: true,
-        state: true,
-        tuteeId: true,
-        tutee: { select: { englishName: true, status: true } },
-      },
-    });
+    const req = await orNullOnNotFound(
+      tx.tuteeRemovalRequest.findUniqueOrThrow({
+        where: { id: input.requestId },
+        select: {
+          id: true,
+          state: true,
+          tuteeId: true,
+          tutee: { select: { englishName: true, status: true } },
+        },
+      }),
+    );
+    if (!req) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: "Removal request not found.",
+      });
+    }
     if (req.state !== "APPROVED") {
       throw new TRPCError({
         code: "BAD_REQUEST",

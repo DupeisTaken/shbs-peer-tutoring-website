@@ -234,6 +234,18 @@ export function setPatrolOrder(
             "Room catalog changed. Reload the current rooms before saving patrol order.",
         });
       }
+    } else {
+      const uniqueIds = [...new Set(input.roomIds)];
+      const existing = await tx.room.findMany({
+        where: { id: { in: uniqueIds } },
+        select: { id: true },
+      });
+      if (existing.length !== uniqueIds.length) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "One or more rooms were not found.",
+        });
+      }
     }
     for (let i = 0; i < input.roomIds.length; i++) {
       await tx.room.update({

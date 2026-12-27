@@ -605,7 +605,9 @@ export async function editStudentSignupAnswers(
     const dropped = await droppedSignupSubjects(
       tx,
       row.id,
-      [previous.firstChoiceId, previous.secondChoiceId],
+      management?.recoveryActionId
+        ? [input.answers.firstChoiceId, input.answers.secondChoiceId]
+        : [previous.firstChoiceId, previous.secondChoiceId],
       now,
     );
     const retainedSubjectIds = [

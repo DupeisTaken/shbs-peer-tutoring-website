@@ -2,6 +2,7 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { lockUsernameNamespace } from "~/server/auth/username-namespace";
 import { staleConflict } from "~/server/concurrency";
+import { approvalScope } from "~/server/db-scope";
 import { lockEntity } from "~/server/transactions";
 import { slotAttendance } from "../authority";
 import { assertExpectedOrderIds, type TargetCaptureContext } from "./shared";
@@ -43,21 +44,10 @@ export async function guardCatalogueRoomsTarget(
 
   if (
     operation === "admin.updateSubjectLevel" &&
-    typeof fields.id === "string" &&
-    fields.expectedLevel &&
-    typeof fields.expectedLevel === "object"
+    typeof fields.id === "string"
   ) {
     const { lockCatalogue } = await import("~/server/qualifications");
     await lockCatalogue(client);
-    const expectedLevel = z
-      .object({
-        name: z.string(),
-        prefix: z.string(),
-        rank: z.number().int(),
-        apScored: z.boolean(),
-        active: z.boolean(),
-      })
-      .parse(fields.expectedLevel);
     const current = await client.subjectLevel.findUnique({
       where: { id: fields.id },
       select: {
@@ -68,49 +58,107 @@ export async function guardCatalogueRoomsTarget(
         active: true,
       },
     });
-    if (!current) {
-      staleConflict();
+    if (fields.expectedLevel && typeof fields.expectedLevel === "object") {
+      const expectedLevel = z
+        .object({
+          name: z.string(),
+          prefix: z.string(),
+          rank: z.number().int(),
+          apScored: z.boolean(),
+          active: z.boolean(),
+        })
+        .parse(fields.expectedLevel);
+      if (!current) {
+        staleConflict();
+      }
+      if (
+        current.name !== expectedLevel.name ||
+        current.prefix !== expectedLevel.prefix ||
+        current.rank !== expectedLevel.rank ||
+        current.apScored !== expectedLevel.apScored ||
+        current.active !== expectedLevel.active
+      ) {
+        staleConflict();
+      }
+    } else if (!current && !approvalScope.getStore()) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: "Subject level not found.",
+      });
     }
-    if (
-      current.name !== expectedLevel.name ||
-      current.prefix !== expectedLevel.prefix ||
-      current.rank !== expectedLevel.rank ||
-      current.apScored !== expectedLevel.apScored ||
-      current.active !== expectedLevel.active
-    ) {
-      staleConflict();
+    return;
+  }
+
+  if (operation === "admin.updateSubject" && typeof fields.id === "string") {
+    const { lockCatalogue } = await import("~/server/qualifications");
+    await lockCatalogue(client);
+    const current = await client.subject.findUnique({
+      where: { id: fields.id },
+      select: { name: true, levelId: true, active: true },
+    });
+    if (fields.expectedSubject && typeof fields.expectedSubject === "object") {
+      const expectedSubject = z
+        .object({
+          name: z.string(),
+          levelId: z.string().nullable(),
+          active: z.boolean(),
+        })
+        .parse(fields.expectedSubject);
+      if (!current) {
+        staleConflict();
+      }
+      if (
+        current.name !== expectedSubject.name ||
+        current.levelId !== expectedSubject.levelId ||
+        current.active !== expectedSubject.active
+      ) {
+        staleConflict();
+      }
+    } else if (!current && !approvalScope.getStore()) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: "Subject not found.",
+      });
     }
     return;
   }
 
   if (
-    operation === "admin.updateSubject" &&
+    operation === "admin.deleteSubject" &&
     typeof fields.id === "string" &&
-    fields.expectedSubject &&
-    typeof fields.expectedSubject === "object"
+    !approvalScope.getStore()
   ) {
     const { lockCatalogue } = await import("~/server/qualifications");
     await lockCatalogue(client);
-    const expectedSubject = z
-      .object({
-        name: z.string(),
-        levelId: z.string().nullable(),
-        active: z.boolean(),
-      })
-      .parse(fields.expectedSubject);
     const current = await client.subject.findUnique({
       where: { id: fields.id },
-      select: { name: true, levelId: true, active: true },
+      select: { id: true },
     });
     if (!current) {
-      staleConflict();
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: "Subject not found.",
+      });
     }
-    if (
-      current.name !== expectedSubject.name ||
-      current.levelId !== expectedSubject.levelId ||
-      current.active !== expectedSubject.active
-    ) {
-      staleConflict();
+    return;
+  }
+
+  if (
+    operation === "admin.deleteSubjectLevel" &&
+    typeof fields.id === "string" &&
+    !approvalScope.getStore()
+  ) {
+    const { lockCatalogue } = await import("~/server/qualifications");
+    await lockCatalogue(client);
+    const current = await client.subjectLevel.findUnique({
+      where: { id: fields.id },
+      select: { id: true },
+    });
+    if (!current) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: "Subject level not found.",
+      });
     }
     return;
   }
@@ -274,11 +322,11 @@ export async function guardCatalogueRoomsTarget(
     await lockCatalogue(client);
     const { lockPlannedRoomSchedule } = await import("~/server/room-bookings");
     await lockPlannedRoomSchedule(client);
+    const pairing = await client.pairing.findUnique({
+      where: { id: fields.id },
+      select: { id: true, roomVersion: true },
+    });
     if (typeof fields.expectedRoomVersion === "number") {
-      const pairing = await client.pairing.findUnique({
-        where: { id: fields.id },
-        select: { roomVersion: true },
-      });
       if (pairing?.roomVersion !== fields.expectedRoomVersion) {
         throw new TRPCError({
           code: "CONFLICT",
@@ -286,6 +334,11 @@ export async function guardCatalogueRoomsTarget(
             "This pairing changed. Reload it before saving your schedule or room choice.",
         });
       }
+    } else if (!pairing && !approvalScope.getStore()) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: "Pairing not found.",
+      });
     }
     return;
   }

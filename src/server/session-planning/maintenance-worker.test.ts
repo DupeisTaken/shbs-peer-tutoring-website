@@ -51,9 +51,14 @@ it("invokes the blocking sweep immediately and every 30s even when publication c
     skipLocksWhenClean: true,
   });
   expect(calls.sweep).toHaveBeenCalledTimes(1);
-  expect(calls.sweep).toHaveBeenLastCalledWith(expect.anything(), undefined, {
-    onlyDueOrDirty: true,
-  });
+  expect(calls.sweep).toHaveBeenLastCalledWith(
+    expect.anything(),
+    undefined,
+    expect.objectContaining({
+      onlyDueOrDirty: true,
+      shouldStop: expect.any(Function) as unknown,
+    }),
+  );
   expect(calls.notices).toHaveBeenCalledTimes(1);
   await vi.advanceTimersByTimeAsync(29_999);
   expect(calls.sweep).toHaveBeenCalledTimes(1);

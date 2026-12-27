@@ -35,7 +35,7 @@ import { assertHistoryAccessGeneration } from "~/server/history-access-generatio
 import { projectManagementRead } from "~/server/management-read-models";
 import { getFeatures } from "~/server/program/features";
 import {
-  isSerializationOrSnapshotConflict,
+  isDatabaseContentionError,
   safeErrorMeta,
   serializationConflictError,
 } from "~/server/transactions";
@@ -278,13 +278,13 @@ const protectedAuditAttemptMiddleware = t.middleware(
       if (
         error instanceof TRPCError &&
         error.code === "INTERNAL_SERVER_ERROR" &&
-        isSerializationOrSnapshotConflict(error.cause)
+        isDatabaseContentionError(error.cause)
       ) {
         return serializationConflictError(error.cause);
       }
       if (
         !(error instanceof TRPCError) &&
-        isSerializationOrSnapshotConflict(error)
+        isDatabaseContentionError(error)
       ) {
         return serializationConflictError(error);
       }

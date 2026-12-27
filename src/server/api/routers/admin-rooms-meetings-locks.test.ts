@@ -280,6 +280,9 @@ function makeDb() {
       findUnique: vi.fn(async ({ where }: { where: { id?: string } }) =>
         where.id === TUTOR_ID ? { id: TUTOR_ID } : null,
       ),
+      count: vi.fn(async ({ where }: { where?: { id?: { in?: string[] } } }) =>
+        (where?.id?.in ?? []).filter((id) => id === TUTOR_ID).length,
+      ),
     },
     auditLog: {
       create: vi.fn(async () => ({ id: "audit-1" })),

@@ -12,8 +12,14 @@ import { nextPeriod, periodLabel } from "~/lib/period";
 import { getProgramTimeZone } from "~/server/program/time-zone-reader";
 import { isSerializationFailure } from "~/server/auth/username-snapshot";
 import { lockUsernameNamespace } from "~/server/auth/username-namespace";
-import { databaseScope } from "~/server/db-scope";
-import { inTransaction, lockEntity, type DomainDb, type TransactionDb } from "~/server/transactions";
+import { databaseScope, isPrismaTransactionClient } from "~/server/db-scope";
+import {
+  hasActiveTransactionScope,
+  inTransaction,
+  lockEntity,
+  type DomainDb,
+  type TransactionDb,
+} from "~/server/transactions";
 import { DEFAULT_FEATURES, type FeatureKey } from "./features";
 
 /** Run a consistent lock-free read-only snapshot in RepeatableRead.
@@ -23,7 +29,11 @@ export async function inReadOnlySnapshot<T>(
   db: DomainDb,
   work: (tx: TransactionDb) => Promise<T>,
 ): Promise<T> {
-  const ownsTransaction = "$transaction" in db && !databaseScope.getStore();
+  const ownsTransaction =
+    "$transaction" in db &&
+    !databaseScope.getStore() &&
+    !hasActiveTransactionScope() &&
+    !isPrismaTransactionClient(db);
   return inTransaction(
     db,
     async (tx) => {

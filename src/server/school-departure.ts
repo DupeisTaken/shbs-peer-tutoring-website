@@ -4,6 +4,7 @@ import type { Prisma } from "../../generated/prisma";
 import type { departureChange } from "~/lib/school-departure";
 import { assertCanMutateTargetUser } from "./target-protection";
 import { lockUsernameNamespace } from "./auth/username-namespace";
+import { findDatabaseErrorCode } from "./pg-errors";
 import { inTransaction, lockEntity, type DomainDb } from "./transactions";
 import { ownedStudentIds } from "./student-ownership";
 import { recordAudit } from "./audit/record";
@@ -29,6 +30,17 @@ export {
   requireSchoolParticipation,
   requireStudentSchoolParticipation,
 } from "./school-departure-guards";
+
+async function orNullOnNotFound<T>(query: Promise<T>): Promise<T | null> {
+  try {
+    return await query;
+  } catch (error) {
+    if (findDatabaseErrorCode(error, ["P2025"]) !== null) {
+      return null;
+    }
+    throw error;
+  }
+}
 
 /** One transaction changes access, live enrollment, evidence and notifications.
  * Historical pairings/attendance are never deleted. Other account capabilities are independent. */
@@ -63,24 +75,6 @@ export async function changeSchoolDeparture(
         }
       }
     }
-    const user = await tx.user.findUniqueOrThrow({
-      where: { id: input.userId },
-      include: {
-        schoolDeparture: true,
-        tutor: true,
-        emails: {
-          where: { verifiedAt: { not: null } },
-          select: { email: true },
-        },
-      },
-    });
-    if (user.recoveryVoidedAt) {
-      throw new TRPCError({
-        code: "CONFLICT",
-        message:
-          "Cannot update school departure for a recovery-voided account.",
-      });
-    }
     const actor = actorId
       ? await tx.user.findUnique({
           where: { id: actorId },
@@ -95,7 +89,6 @@ export async function changeSchoolDeparture(
           },
         })
       : null;
-    const previous = user.schoolDeparture;
     if (
       actorId &&
       (!actor ||
@@ -106,11 +99,36 @@ export async function changeSchoolDeparture(
     ) {
       throw new TRPCError({
         code: "FORBIDDEN",
-        message: user.mergedIntoId
-          ? "Admin or Head must review the original retired source's factual return."
-          : "Only an active Admin or Head may update school departure.",
+        message: "Only an active Admin or Head may update school departure.",
       });
     }
+    const user = await orNullOnNotFound(
+      tx.user.findUniqueOrThrow({
+        where: { id: input.userId },
+        include: {
+          schoolDeparture: true,
+          tutor: true,
+          emails: {
+            where: { verifiedAt: { not: null } },
+            select: { email: true },
+          },
+        },
+      }),
+    );
+    if (!user) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: "User not found.",
+      });
+    }
+    if (user.recoveryVoidedAt) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message:
+          "Cannot update school departure for a recovery-voided account.",
+      });
+    }
+    const previous = user.schoolDeparture;
     if (actor) {
       assertCanMutateTargetUser({
         actorRole: actor.role,

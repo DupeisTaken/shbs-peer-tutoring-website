@@ -191,6 +191,7 @@ export async function createIsolatedRollbackPlan(
     const originalUrl = new URL(input.rollbackMaintenanceUrl);
     originalUrl.pathname = `/${source.database}`;
     const control = await dependencies.connect(input.rollbackMaintenanceUrl);
+    let opened = false;
     try {
       operatorAssert(
         (
@@ -203,12 +204,18 @@ export async function createIsolatedRollbackPlan(
       await control.query(
         `ALTER DATABASE ${quote(source.database)} ALLOW_CONNECTIONS true`,
       );
+      opened = true;
       original = await dependencies.connect(originalUrl.toString());
     } finally {
-      await control.query(
-        `ALTER DATABASE ${quote(source.database)} ALLOW_CONNECTIONS false`,
-      );
-      await control.close();
+      try {
+        if (opened) {
+          await control.query(
+            `ALTER DATABASE ${quote(source.database)} ALLOW_CONNECTIONS false`,
+          );
+        }
+      } finally {
+        await control.close().catch(() => undefined);
+      }
     }
     const newest = await snapshot(currentDb),
       old = await snapshot(original);
@@ -241,8 +248,8 @@ export async function createIsolatedRollbackPlan(
       ...keys,
     });
   } finally {
-    await currentDb.close();
-    await original?.close();
+    await currentDb.close().catch(() => undefined);
+    await original?.close().catch(() => undefined);
   }
 }
 
@@ -422,11 +429,6 @@ export async function applyIsolatedRollback(
         ].every((key) => role.rows[0]?.[key] === false),
       "ROLLBACK_SOURCE_ROLE_NOT_EXCLUSIVELY_OWNED",
     );
-    // Acquire operator connections before fencing; no application connection
-    // survives the quiescence check. Both sites remain fenced on any failure.
-    // A resumed operation may already have fenced either side. Only the
-    // superuser/operator session is acquired during this brief opening.
-    fenced = true;
     for (const admin of [stageAdmin, originalAdmin])
       operatorAssert(
         (
@@ -460,8 +462,13 @@ export async function applyIsolatedRollback(
         "STALE_ROLLBACK_CONNECTION_LIMIT",
       );
     }
+    // Acquire operator connections before fencing; no application connection
+    // survives the quiescence check. Both sites remain fenced on any failure.
+    // A resumed operation may already have fenced either side. Only the
+    // superuser/operator session is acquired during this brief opening.
     // Connection limit0 excludes every normal application role while allowing
     // only the dedicated superuser's snapshot-bound pg_dump connection.
+    fenced = true;
     await stageAdmin.query(
       `ALTER DATABASE ${quote(reconcile.stagePlan.targetName)} CONNECTION LIMIT 0`,
     );
@@ -521,6 +528,7 @@ export async function applyIsolatedRollback(
         "STALE_ROLLBACK_TARGET",
       );
     if (!resumed) await rollback.query("BEGIN ISOLATION LEVEL SERIALIZABLE");
+    let rollbackCommitted = resumed;
     try {
       if (!resumed) {
         const old = await readReconciliationSnapshot(rollback);
@@ -563,11 +571,13 @@ export async function applyIsolatedRollback(
           sourceEvidenceSha256: newestEvidence.sha256,
         });
         await rollback.query("COMMIT");
+        rollbackCommitted = true;
       }
-      await latest.query("COMMIT");
+      await latest.query("COMMIT").catch(() => undefined);
     } catch (error) {
-      if (!resumed) await rollback.query("ROLLBACK");
-      await latest.query("ROLLBACK");
+      if (!rollbackCommitted)
+        await rollback.query("ROLLBACK").catch(() => undefined);
+      await latest.query("ROLLBACK").catch(() => undefined);
       throw error;
     }
     const final = await snapshot(rollback);

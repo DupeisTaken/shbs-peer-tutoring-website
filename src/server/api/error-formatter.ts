@@ -4,7 +4,7 @@ import { ApprovalQueued } from "~/server/approvals";
 import { EmailDeliveryError } from "~/server/email/sender";
 import { SignupRetry } from "~/server/signup-admission";
 import {
-  isSerializationOrSnapshotConflict,
+  isDatabaseContentionError,
   SERIALIZATION_CONFLICT_MESSAGE,
 } from "~/server/transactions";
 
@@ -144,7 +144,7 @@ export function formatTRPCErrorShape<
   const zodError = error.cause instanceof ZodError ? error.cause : null;
   const serializationConflict =
     error.code === "INTERNAL_SERVER_ERROR" &&
-    isSerializationOrSnapshotConflict(error.cause);
+    isDatabaseContentionError(error.cause);
   const redactInternal =
     !serializationConflict &&
     error.code === "INTERNAL_SERVER_ERROR" &&

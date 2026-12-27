@@ -609,7 +609,8 @@ it("releases the lease and retries safely when the public origin is invalid", as
     expect(row).toMatchObject({
       status: "PENDING",
       leaseUntil: null,
-      attempts: 1,
+      attempts: 0,
+      attemptStartedAt: null,
     });
 });
 

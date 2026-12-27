@@ -302,6 +302,12 @@ function makeAdminTx(overrides: Partial<MockState> = {}) {
       })),
     },
     accountAppeal: {
+      findUnique: vi.fn(async () => ({
+        id: "appeal-1",
+        state: "PENDING",
+        userId: state.target.id as string,
+        createdAt: new Date("2026-04-02T00:00:00Z"),
+      })),
       findUniqueOrThrow: vi.fn(async () => ({
         id: "appeal-1",
         state: "PENDING",

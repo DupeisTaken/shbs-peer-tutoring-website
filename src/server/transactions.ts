@@ -18,7 +18,12 @@ import {
   withLockLedgerSavepoint,
   withTrackedAdvisoryLock,
 } from "./lock-dag";
-import { isSerializationError, walkErrorChain } from "./pg-errors";
+import {
+  isDeadlockError,
+  isLockNotAvailableError,
+  isSerializationError,
+  walkErrorChain,
+} from "./pg-errors";
 export type TransactionDb = Omit<
   AppPrismaClient,
   "$connect" | "$disconnect" | "$on" | "$use" | "$extends"
@@ -39,6 +44,20 @@ function hasUsernameSnapshotConflict(error: unknown): boolean {
  * snapshot conflicts, including when nested inside error causes or Prisma adapter wrappers. */
 export function isSerializationOrSnapshotConflict(error: unknown): boolean {
   return isSerializationError(error) || hasUsernameSnapshotConflict(error);
+}
+
+/** Detect PostgreSQL concurrency contention errors (SSI/serialization P2034/40001,
+ * username-namespace snapshot conflicts, deadlocks 40P01, and lock-not-available/lock_timeout 55P03)
+ * for HTTP 409 CONFLICT normalization at outer tRPC boundaries.
+ *
+ * Kept distinct from `isSerializationOrSnapshotConflict` so `inTransaction`'s automatic
+ * `retrySerialization` loop never blindly retries long lock timeouts or deadlocks. */
+export function isDatabaseContentionError(error: unknown): boolean {
+  return (
+    isSerializationOrSnapshotConflict(error) ||
+    isDeadlockError(error) ||
+    isLockNotAvailableError(error)
+  );
 }
 
 /** Convert a serialization or snapshot conflict into an HTTP 409 tRPC CONFLICT error. */
@@ -169,7 +188,11 @@ export async function inTransaction<T>(
         : null);
 
   const { retrySerialization, ...prismaOptions } = options ?? {};
-  const txOptions = { timeout: 20000, ...prismaOptions };
+  const txOptions = {
+    ...prismaOptions,
+    maxWait: prismaOptions.maxWait ?? 10_000,
+    timeout: prismaOptions.timeout ?? 20_000,
+  };
 
   if (nestedParentToken) {
     // Nested Prisma 7 interactive `$transaction` savepoint shares the enclosing

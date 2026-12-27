@@ -549,10 +549,22 @@ async function runSessionPlanningWindow(
 }
 
 
+export type SessionPlanningSweepResult = {
+  settled?: number;
+  failed: number;
+  lastError?: unknown;
+};
+
+export type SessionPlanningSweepOptions = {
+  onlyDueOrDirty?: boolean;
+  shouldStop?: () => boolean;
+  result?: SessionPlanningSweepResult;
+};
+
 export async function sweepSessionPlanning(
   db: DomainDb,
   now = new Date(),
-  options: { onlyDueOrDirty?: boolean } = {},
+  options: SessionPlanningSweepOptions = {},
 ) {
   return runSessionPlanningSweep(db, now, options);
 }
@@ -563,8 +575,11 @@ async function settleSweepCandidates(
   candidates: readonly { id: string }[],
   now: Date,
   maintainRequestMetadata: boolean,
+  options: Pick<SessionPlanningSweepOptions, "shouldStop" | "result"> = {},
 ) {
+  let settled = 0;
   for (const candidate of candidates) {
+    if (options.shouldStop?.()) break;
     try {
       await inSchedulingMaintenanceTransaction(db, async (tx) => {
         await lockPlanningEntry(tx);
@@ -586,10 +601,16 @@ async function settleSweepCandidates(
         if (maintainRequestMetadata)
           await completeSchedulingInvalidation(tx, candidate.id);
       });
-    } catch {
+      settled++;
+    } catch (error) {
+      if (options.result) {
+        options.result.failed += 1;
+        options.result.lastError = error;
+      }
       console.error(
         "[session-planning] One request could not settle; remaining deadlines continue.",
       );
+      if (options.shouldStop?.()) break;
       await inSchedulingMaintenanceTransaction(db, async (tx) => {
         await lockPlanningEntry(tx);
         const current = await tx.sessionPlanningRequest.findUnique({
@@ -615,14 +636,18 @@ async function settleSweepCandidates(
       });
     }
   }
+  if (options.result?.settled !== undefined) {
+    options.result.settled += settled;
+  }
 }
 
 
 async function runSessionPlanningSweep(
   db: DomainDb,
   now: Date,
-  options: { onlyDueOrDirty?: boolean } = {},
+  options: SessionPlanningSweepOptions = {},
 ) {
+  if (options.shouldStop?.()) return 0;
   if (options.onlyDueOrDirty) {
     const [probe] = await db.$queryRaw<{
       metadataClean: boolean;
@@ -632,7 +657,7 @@ async function runSessionPlanningSweep(
         (${sqlSchedulingMetadataClean()}) AS "metadataClean",
         ${sqlPendingSweepExists(now)} AS "hasDueRequest"`);
     if (probe?.metadataClean) {
-      if (!probe.hasDueRequest) return 0;
+      if (!probe.hasDueRequest || options.shouldStop?.()) return 0;
       const dueCandidates = await db.$queryRaw<{ id: string }[]>(Prisma.sql`
         SELECT r.id FROM "SessionPlanningRequest" r
         LEFT JOIN "SessionPlanningOffer" o ON o.id=r."currentOfferId"
@@ -641,14 +666,16 @@ async function runSessionPlanningSweep(
         WHERE r.status IN ('PENDING','SPLIT_REQUESTED')
           AND (${sqlDueRequestPredicate(now)})
         ORDER BY r."updatedAt",r.id LIMIT 200`);
-      await settleSweepCandidates(db, dueCandidates, now, false);
+      await settleSweepCandidates(db, dueCandidates, now, false, options);
       return dueCandidates.length;
     }
   }
+  if (options.shouldStop?.()) return 0;
   const maintainRequestMetadata = await inSchedulingMaintenanceTransaction(db, async (tx) => {
     await lockPlanningEntry(tx);
     return prepareSchedulingInvalidationBatch(tx);
   });
+  if (options.shouldStop?.()) return 0;
   // Due work wins over undelivered future offers. Each request has its own atomic
   // decision so one broken lifecycle row cannot roll back the whole deadline sweep.
   const candidates = await db.$queryRaw<{ id: string }[]>(Prisma.sql`
@@ -659,8 +686,8 @@ async function runSessionPlanningSweep(
     WHERE r.status IN ('PENDING','SPLIT_REQUESTED')
     ORDER BY CASE WHEN (${sqlDueRequestPredicate(now)}) THEN 0 ELSE 1 END,
       r."updatedAt",r.id LIMIT 200`);
-  await settleSweepCandidates(db, candidates, now, maintainRequestMetadata);
-  if (candidates.length && maintainRequestMetadata)
+  await settleSweepCandidates(db, candidates, now, maintainRequestMetadata, options);
+  if (candidates.length && maintainRequestMetadata && !options.shouldStop?.())
     await inSchedulingMaintenanceTransaction(db, async (tx) => {
       await lockPlanningEntry(tx);
       await finishSchedulingInvalidationBatch(tx);

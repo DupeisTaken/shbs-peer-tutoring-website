@@ -145,7 +145,7 @@ describe("queueProposal single-pending-request & VIEWER guards for departure.set
   });
 
   it("rejects live VIEWER accounts under lock with FORBIDDEN", async () => {
-    mocks.findUniqueOrThrowUser.mockResolvedValueOnce({
+    mocks.findUniqueUser.mockResolvedValueOnce({
       name: "Viewer One",
       username: "viewer1",
       role: "VIEWER",

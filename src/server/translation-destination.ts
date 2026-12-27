@@ -268,7 +268,72 @@ async function assertPageTitleTranslationTarget(
     });
 }
 
-/** Coordinator requests stop before the draft resolver. Check this narrow case
+/** Reject drafts whose parent NewsPost or LandingSection no longer exists so review
+ * fails cleanly with CONFLICT instead of crashing with P2003 during publication. */
+async function assertParentRecordTranslationTarget(
+  db: TransactionDb,
+  operation: string,
+  payload: unknown,
+) {
+  if (
+    operation !== "home.setNewsTranslation" &&
+    operation !== "home.setSectionTranslation"
+  ) {
+    return;
+  }
+  const fields = z.record(z.string(), z.unknown()).safeParse(payload);
+  if (!fields.success) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message:
+        "This stored translation is invalid. Reject it and submit a corrected draft.",
+      cause: fields.error,
+    });
+  }
+  if (operation === "home.setNewsTranslation") {
+    const postId = fields.data.postId;
+    if (typeof postId !== "string") {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message:
+          "This stored translation is invalid. Reject it and submit a corrected draft.",
+      });
+    }
+    const post = await db.newsPost.findUnique({
+      where: { id: postId },
+      select: { id: true },
+    });
+    if (!post) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message:
+          "The news post no longer exists. Reject this translation draft.",
+      });
+    }
+    return;
+  }
+  const sectionId = fields.data.sectionId;
+  if (typeof sectionId !== "string") {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message:
+        "This stored translation is invalid. Reject it and submit a corrected draft.",
+    });
+  }
+  const section = await db.landingSection.findUnique({
+    where: { id: sectionId },
+    select: { id: true },
+  });
+  if (!section) {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message:
+        "The landing section no longer exists. Reject this translation draft.",
+    });
+  }
+}
+
+/** Coordinator requests stop before the draft resolver. Check missing targets
  * at admission and before replay fingerprints, under the publication/deletion lock.
  * Rejections and other destinations retain their existing queue semantics. */
 export async function assertTranslationReviewTarget(
@@ -290,6 +355,11 @@ export async function assertTranslationReviewTarget(
     const draft = await tx.translationDraft.findUnique({ where: { id } });
     if (draft?.state === "PENDING") {
       await assertPageTitleTranslationTarget(tx, draft.operation, draft.payload);
+      await assertParentRecordTranslationTarget(
+        tx,
+        draft.operation,
+        draft.payload,
+      );
       await assertTranslationDraftLocaleAndContent(
         tx,
         draft.operation,
@@ -315,13 +385,34 @@ export async function assertTranslationCurrent(
         "This older draft has no saved destination version. Reject it, reload the current text, and submit a new draft.",
     });
   // Missing languages are stale destinations during review, rather than new-input errors.
-  const current = fingerprint(await destination(db, operation, payload));
+  const currentDestination = await destination(db, operation, payload);
+  const current = fingerprint(currentDestination);
   if (current !== baseline.data.fingerprint)
     throw new TRPCError({
       code: "CONFLICT",
       message:
         "The destination text changed after this draft was submitted. Reject this draft, reload the current text, and submit a new draft.",
     });
+  if (
+    operation === "home.setNewsTranslation" &&
+    !("parent" in currentDestination && currentDestination.parent)
+  ) {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message:
+        "The news post no longer exists. Reject this translation draft.",
+    });
+  }
+  if (
+    operation === "home.setSectionTranslation" &&
+    !("parent" in currentDestination && currentDestination.parent)
+  ) {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message:
+        "The landing section no longer exists. Reject this translation draft.",
+    });
+  }
 }
 
 /** Fingerprints are internal concurrency evidence, not content displayed in the review UI. */

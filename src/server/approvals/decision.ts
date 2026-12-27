@@ -41,6 +41,10 @@ import {
 import { db } from "~/server/db";
 import { approvalScope, databaseScope } from "~/server/db-scope";
 import { invalidateHomeCache } from "~/server/home/cache";
+import {
+  isDeadlockError,
+  isLockNotAvailableError,
+} from "~/server/pg-errors";
 import { lockNextRecruitment } from "~/server/program/next-recruitment";
 import {
   isSerializationOrSnapshotConflict,
@@ -228,6 +232,24 @@ export async function decideApprovalRequest(
                 initial.operation === "corrections.correctPatrol"
                   ? extractPayloadString(initial.payload, "id")
                   : null;
+              const attendanceDecodedValue = (() => {
+                if (
+                  !attendanceApproval ||
+                  !input.approve ||
+                  initial.operation !== "corrections.correctAttendance"
+                ) {
+                  return undefined;
+                }
+                try {
+                  return superjson.deserialize(
+                    initial.payload as unknown as Parameters<
+                      typeof superjson.deserialize
+                    >[0],
+                  );
+                } catch {
+                  return undefined;
+                }
+              })();
               if (nextRecruitmentApproval) {
                 await lockNextRecruitment(tx);
                 try {
@@ -272,9 +294,13 @@ export async function decideApprovalRequest(
                   initial.operation,
                   [ctx.session.user.id, initial.requesterId],
                   {
-                    value: attendancePatrolId
-                      ? { id: attendancePatrolId }
-                      : undefined,
+                    value:
+                      initial.operation === "corrections.correctAttendance"
+                        ? attendanceDecodedValue
+                        : attendancePatrolId
+                          ? { id: attendancePatrolId }
+                          : undefined,
+                    actorId: ctx.session.user.id,
                     deferDomainLocks: true,
                   },
                 );
@@ -425,7 +451,14 @@ export async function decideApprovalRequest(
                     { prelockedNamespace: true },
                   );
                 } catch (error) {
-                  if (input.approve) throw error;
+                  if (
+                    input.approve ||
+                    isSerializationOrSnapshotConflict(error) ||
+                    isDeadlockError(error) ||
+                    isLockNotAvailableError(error) ||
+                    !(error instanceof TRPCError || error instanceof z.ZodError)
+                  )
+                    throw error;
                   if (request.operation === "recovery.restoreCheckpoint") {
                     // Never downgrade a pending checkpoint restore to stored ADMIN
                     // authority if live adapter authority resolution throws.

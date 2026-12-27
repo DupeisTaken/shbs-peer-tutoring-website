@@ -190,6 +190,16 @@ export function deleteHomeNews(
     db,
     async (tx) => {
       await lockEntity(tx, `home:news:${id}`);
+      const existing = await tx.newsPost.findUnique({
+        where: { id },
+        select: { id: true },
+      });
+      if (!existing) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "News post not found.",
+        });
+      }
       await tx.newsPost.delete({ where: { id } });
       return { ok: true };
     },
