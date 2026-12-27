@@ -9,6 +9,7 @@ import {
 } from "~/lib/notification-categories";
 import { db } from "~/server/db";
 import { deferUntilCommit, isLivePrismaClient } from "~/server/db-scope";
+import { EMAIL_NOTIFICATIONS_SETTING_LOCK } from "~/server/lock-keys";
 import { monthlyHoursCategory } from "~/server/monthly-hours";
 import { admitMonthlyHoursDelivery } from "~/server/monthly-hours-delivery";
 import {
@@ -16,8 +17,13 @@ import {
   finishSchoolHoursDelivery,
   schoolHoursCategory,
   schoolHoursDeliveryCopy,
+  type SchoolHoursAdmissionOutcome,
 } from "~/server/school-hours-delivery";
-import { safeErrorMeta } from "~/server/transactions";
+import {
+  inTransaction,
+  lockEntity,
+  safeErrorMeta,
+} from "~/server/transactions";
 import { schoolCalendarEmailEligible } from "../school-calendar-notifications";
 import { accountRequirementsEmailCopy } from "./account-requirements-copy";
 import { ACCOUNT_REQUIREMENTS_CATEGORY } from "./account-requirements-reminder";
@@ -51,6 +57,7 @@ import {
   admitRequestDelivery,
   finishRequestDelivery,
   requestServiceCategory,
+  type RequestDeliveryAdmissionOutcome,
 } from "./request-notice";
 import { requestNoticeEmailCopy } from "./request-notice-copy";
 import { emailSender, isEmailDeliveryAvailable } from "./sender";
@@ -156,13 +163,20 @@ async function processSpecializedCategory(
   const { id, leaseUntil, attemptId } = claim;
 
   if (row.category === schoolHoursCategory) {
+    const schoolHoursOutcome: SchoolHoursAdmissionOutcome = {};
     const admitted = await admitSchoolHoursDelivery(
       db,
       id,
       leaseUntil,
       attemptId,
+      schoolHoursOutcome,
     );
-    if (!admitted?.row.attemptId) return { handled: true, processed: false };
+    if (!admitted?.row.attemptId) {
+      return {
+        handled: true,
+        processed: Boolean(schoolHoursOutcome.terminal),
+      };
+    }
     const admittedAttemptId = admitted.row.attemptId;
     await executeAdmittedSend({
       label: "school-hours",
@@ -194,8 +208,20 @@ async function processSpecializedCategory(
   if (row.category === requestServiceCategory) {
     // Preserve the lease/fence from the UPDATE itself. A paused older candidate
     // must not borrow a newer worker's lease from this later row read.
-    const admitted = await admitRequestDelivery(db, id, leaseUntil, attemptId);
-    if (!admitted?.row.attemptId) return { handled: true, processed: false };
+    const requestOutcome: RequestDeliveryAdmissionOutcome = {};
+    const admitted = await admitRequestDelivery(
+      db,
+      id,
+      leaseUntil,
+      attemptId,
+      requestOutcome,
+    );
+    if (!admitted?.row.attemptId) {
+      return {
+        handled: true,
+        processed: Boolean(requestOutcome.terminal),
+      };
+    }
     const admittedAttemptId = admitted.row.attemptId;
     await executeAdmittedSend({
       label: "request-service",
@@ -323,181 +349,158 @@ async function processGenericCategory(
   current: ProgramSettingsSnapshot,
 ): Promise<boolean> {
   const { id, leaseUntil, attemptId } = claim;
-  let transportAttempt: string | null = null;
-  try {
-    // Security notices are essential, including legacy emailSecurity=false. An
-    // ordinary row with no account fails closed rather than taking a request path.
-    const essential = row.category === "security";
-    const user = row.user;
-    const review = row.category === "review";
-    const reminder = row.category === "reminder";
-    const topic = isNotificationCategory(row.preferenceTopic)
-      ? row.preferenceTopic
-      : (legacyNotificationTopic(row.category) ??
-        notificationCategory(row.event, undefined, row.destination));
-    const preference = essential
-      ? true
-      : user && isNotificationCategory(row.preferenceTopic)
-        ? effectiveNotificationPreference(
-            user,
-            topic,
-            user.notificationPreferences,
-            current?.notificationLocks,
-          ).emailEnabled
-        : notificationLockFor(current?.notificationLocks, topic).emailLocked ||
-          (review
-            ? user?.emailReviewRequests
-            : reminder
-              ? user?.emailEventReminders
-              : row.category === "messages"
-                ? user?.emailMessages
-                : user?.emailInfo);
-    const owned = user?.emails.some(
-      (address) =>
-        address.email === row.recipient &&
-        address.verifiedAt &&
-        (address.email === user.email || user.emailSecondaryRecipients),
-    );
-    // Reminder source/occurrence eligibility is validated once inside
-    // `admitReminderNotice` under authoritative source locks (no duplicate pre-scan).
-    if (
-      !user ||
-      user.mergedIntoId ||
-      user.recoveryVoidedAt ||
-      (!essential && !current?.emailNotificationsEnabled) ||
-      !preference ||
-      (review && !eligibleReviewRecipient(user, row.event)) ||
-      (isTutorInterviewEvent(row.event) &&
-        !canReceiveTutorInterviewNotice(user)) ||
-      (isAnnouncementEvent(row.event) &&
-        !canReceiveAnnouncementNotice(user, row.destination)) ||
-      // Generic historical mail retains its safe home-link fallback. Newly
-      // detailed staff facts must not follow an account after staff access ends.
-      (!essential &&
-        !isAnnouncementEvent(row.event) &&
-        notificationEmailDetail(row.event, row.context) &&
-        row.destination?.startsWith("/admin") &&
-        (user.suspendedAt ||
-          !["HEAD", "ADMIN", "COORDINATOR"].includes(user.role))) ||
-      (!owned && !row.previousPrimary) ||
-      !(await schoolCalendarEmailEligible(db, row))
-    ) {
-      await db.emailDelivery.updateMany({
-        where: {
-          id,
-          leaseUntil,
-          attemptId,
-          status: { in: ["PENDING", "SENDING"] },
-        },
-        data: {
-          status: "SKIPPED",
-          completedAt: new Date(),
-          leaseUntil: null,
-        },
-      });
-      return true;
-    }
-    // Build inside the retry boundary: bad origin configuration releases the lease.
-    const link = emailUrl(
-      notificationDestination(row.category, row.event, row.destination, user.role),
-    );
-    const timeZone = current?.timeZone ?? "Asia/Shanghai";
-    const requiredEmail =
-      !essential &&
-      notificationLockFor(current?.notificationLocks, topic).emailLocked;
-    const locale = normalizeEmailLocale(user.emailLocale);
-    // Only account notification classes receive this scoped preference capability;
-    // the unsubscribe handler retains the administrator's category requirements.
-    const unsubscribeUrl = [
-      "messages",
-      "info",
-      "information",
-      "review",
-      "reminder",
-    ].includes(row.category)
-      ? notificationUnsubscribeUrl(id)
-      : undefined;
-    const content = notificationEmailContent({
-      event: row.event,
-      context: row.context,
-      createdAt: row.createdAt,
-      timeZone,
-      category: row.category,
-      link,
-      unsubscribeUrl,
-      locale,
-      requiredByProgram: requiredEmail,
-    });
-    if (!essential) {
-      const reminderOutcome: ReminderAdmissionOutcome = {};
-      transportAttempt = reminder
-        ? await admitReminderNotice(
-            db,
-            id,
-            leaseUntil,
-            attemptId,
-            row,
-            reminderOutcome,
-          )
-        : await admitIdentityNotice(db, id, leaseUntil, attemptId);
-      if (!transportAttempt) {
-        // Terminal reminder skips (expired/invalid) made forward progress so
-        // drainNotificationQueue can continue through a backlog; contention
-        // deferrals leave processed unchanged to prevent hot-looping.
-        return Boolean(
-          reminder && reminderOutcome.terminal && !reminderOutcome.deferred,
-        );
-      }
-    }
-    const send = () =>
-      emailSender.send({
-        category,
-        to: row.recipient,
-        messageId: `<account-notice-${id}@shbs-notifications>`,
-        ...content,
-      });
-    if (transportAttempt) {
-      const attempt = transportAttempt;
-      await executeAdmittedSend({
-        label: "optional",
-        propagateCompletionError: true,
-        send,
-        finish: (accepted) => finishIdentityNotice(db, id, attempt, accepted),
-      });
-      return true;
-    }
-    await send();
-    // Opt-out can cancel a leased row while SMTP is in flight. Do not resurrect
-    // that cancellation when this attempt eventually completes or fails.
+  // Security notices are essential, including legacy emailSecurity=false. An
+  // ordinary row with no account fails closed rather than taking a request path.
+  const essential = row.category === "security";
+  const user = row.user;
+  const review = row.category === "review";
+  const reminder = row.category === "reminder";
+  const topic = isNotificationCategory(row.preferenceTopic)
+    ? row.preferenceTopic
+    : (legacyNotificationTopic(row.category) ??
+      notificationCategory(row.event, undefined, row.destination));
+  const preference = essential
+    ? true
+    : user && isNotificationCategory(row.preferenceTopic)
+      ? effectiveNotificationPreference(
+          user,
+          topic,
+          user.notificationPreferences,
+          current?.notificationLocks,
+        ).emailEnabled
+      : notificationLockFor(current?.notificationLocks, topic).emailLocked ||
+        (review
+          ? user?.emailReviewRequests
+          : reminder
+            ? user?.emailEventReminders
+            : row.category === "messages"
+              ? user?.emailMessages
+              : user?.emailInfo);
+  const owned = user?.emails.some(
+    (address) =>
+      address.email === row.recipient &&
+      address.verifiedAt &&
+      (address.email === user.email || user.emailSecondaryRecipients),
+  );
+  // Reminder source/occurrence eligibility is validated once inside
+  // `admitReminderNotice` under authoritative source locks (no duplicate pre-scan).
+  if (
+    !user ||
+    user.mergedIntoId ||
+    user.recoveryVoidedAt ||
+    (!essential && !current?.emailNotificationsEnabled) ||
+    !preference ||
+    (review && !eligibleReviewRecipient(user, row.event)) ||
+    (isTutorInterviewEvent(row.event) &&
+      !canReceiveTutorInterviewNotice(user)) ||
+    (isAnnouncementEvent(row.event) &&
+      !canReceiveAnnouncementNotice(user, row.destination)) ||
+    // Generic historical mail retains its safe home-link fallback. Newly
+    // detailed staff facts must not follow an account after staff access ends.
+    (!essential &&
+      !isAnnouncementEvent(row.event) &&
+      notificationEmailDetail(row.event, row.context) &&
+      row.destination?.startsWith("/admin") &&
+      (user.suspendedAt ||
+        !["HEAD", "ADMIN", "COORDINATOR"].includes(user.role))) ||
+    (!owned && !row.previousPrimary) ||
+    !(await schoolCalendarEmailEligible(db, row))
+  ) {
     await db.emailDelivery.updateMany({
-      where: { id, leaseUntil, attemptId, status: "PENDING" },
+      where: {
+        id,
+        leaseUntil,
+        attemptId,
+        status: { in: ["PENDING", "SENDING"] },
+      },
       data: {
-        status: "SENT",
+        status: "SKIPPED",
         completedAt: new Date(),
         leaseUntil: null,
-        attempts: { increment: 1 },
-        lastError: null,
       },
     });
     return true;
-  } catch (error) {
-    // Completion may fail after provider acceptance. Never finish that exact
-    // admitted attempt again as a transport failure or put it back in PENDING.
-    if (transportAttempt) {
-      if (
-        error instanceof Error &&
-        error.message.startsWith("Email completion failed")
-      ) {
-        throw error;
-      }
-      console.error(
-        "[email-notifications] completion failed after SMTP admission",
-        safeErrorMeta(error),
-      );
-      throw new Error(
-        "Email completion failed; retained admitted delivery evidence.",
-      );
+  }
+  // Build before admission: bad origin/token/setup errors propagate to
+  // processClaimedRow to release the lease cleanly without spending attempts.
+  const link = emailUrl(
+    notificationDestination(row.category, row.event, row.destination, user.role),
+  );
+  const timeZone = current?.timeZone ?? "Asia/Shanghai";
+  const requiredEmail =
+    !essential &&
+    notificationLockFor(current?.notificationLocks, topic).emailLocked;
+  const locale = normalizeEmailLocale(user.emailLocale);
+  // Only account notification classes receive this scoped preference capability;
+  // the unsubscribe handler retains the administrator's category requirements.
+  const unsubscribeUrl = [
+    "messages",
+    "info",
+    "information",
+    "review",
+    "reminder",
+  ].includes(row.category)
+    ? notificationUnsubscribeUrl(id)
+    : undefined;
+  const content = notificationEmailContent({
+    event: row.event,
+    context: row.context,
+    createdAt: row.createdAt,
+    timeZone,
+    category: row.category,
+    link,
+    unsubscribeUrl,
+    locale,
+    requiredByProgram: requiredEmail,
+  });
+  let transportAttempt: string | null = null;
+  if (!essential) {
+    const admissionOutcome: ReminderAdmissionOutcome = {};
+    transportAttempt = reminder
+      ? await admitReminderNotice(
+          db,
+          id,
+          leaseUntil,
+          attemptId,
+          row,
+          admissionOutcome,
+        )
+      : await admitIdentityNotice(
+          db,
+          id,
+          leaseUntil,
+          attemptId,
+          admissionOutcome,
+        );
+    if (!transportAttempt) {
+      // Terminal skips/cancellations/failures made forward progress so
+      // drainNotificationQueue can continue through a backlog; contention
+      // deferrals leave processed unchanged to prevent hot-looping.
+      return Boolean(admissionOutcome.terminal && !admissionOutcome.deferred);
     }
+  }
+  const send = () =>
+    emailSender.send({
+      category,
+      to: row.recipient,
+      messageId: `<account-notice-${id}@shbs-notifications>`,
+      ...content,
+    });
+  if (transportAttempt) {
+    const attempt = transportAttempt;
+    await executeAdmittedSend({
+      label: "optional",
+      propagateCompletionError: true,
+      send,
+      finish: (accepted) => finishIdentityNotice(db, id, attempt, accepted),
+    });
+    return true;
+  }
+  // Essential (category === "security") path: only an actual SMTP send failure
+  // consumes the retry budget; pre-send setup errors already propagated out.
+  try {
+    await send();
+  } catch (error) {
     console.error(
       "[email-notifications] security delivery attempt failed",
       safeErrorMeta(error),
@@ -516,6 +519,19 @@ async function processGenericCategory(
     });
     return false;
   }
+  // Opt-out can cancel a leased row while SMTP is in flight. Do not resurrect
+  // that cancellation when this attempt eventually completes or fails.
+  await db.emailDelivery.updateMany({
+    where: { id, leaseUntil, attemptId, status: "PENDING" },
+    data: {
+      status: "SENT",
+      completedAt: new Date(),
+      leaseUntil: null,
+      attempts: { increment: 1 },
+      lastError: null,
+    },
+  });
+  return true;
 }
 
 /** SKIP LOCKED gives concurrent workers disjoint leases. Generic transport has
@@ -531,105 +547,169 @@ export async function deliverNotifications(limit = 10, deadline?: number) {
   ) {
     return 0;
   }
-  // Cheap read-only idle guard: only treat immediately claimable or abandoned
-  // admitted rows as actionable so future-scheduled or retrying backoff rows
-  // do not defeat adaptive idle backoff in polling fallback mode.
+  const securityAvailable = isEmailDeliveryAvailable("SECURITY");
+  const programAvailable = isEmailDeliveryAvailable("PROGRAM");
+  const now = new Date();
+  const abandonedWhere: Prisma.EmailDeliveryWhereInput = {
+    category: {
+      notIn: [
+        "security",
+        requestServiceCategory,
+        monthlyHoursCategory,
+        schoolHoursCategory,
+      ],
+    },
+    attemptStartedAt: { not: null },
+    OR: [
+      { status: "PENDING" },
+      {
+        status: "SENDING",
+        OR: [{ leaseUntil: null }, { leaseUntil: { lte: now } }],
+      },
+    ],
+  };
+  let shouldFreezeAbandoned = true;
+  let hasClaimable = securityAvailable || programAvailable;
+  // Cheap read-only idle guard: only treat immediately claimable (on an available
+  // transport channel, excluding recovery-cancelled rows) or abandoned admitted
+  // rows as actionable so unavailable-channel, cancelled, or retrying backoff rows
+  // do not defeat adaptive idle backoff or trigger spurious updateMany self-echoes.
   if (typeof db.emailDelivery.findFirst === "function") {
-    const now = new Date();
     // On a full Prisma client (`$transaction` + `$queryRaw` present), probe
     // each active status separately via scalar LIMIT 1 subqueries so PostgreSQL
     // uses the partial active index (`EmailDelivery_active_availableAt_idx`)
-    // instead of a Seq Scan over historical SENT/SKIPPED rows. Unit-test mock
-    // doubles that stub only `findFirst` (without `$transaction`) keep the
-    // Prisma `findFirst` fallback intact.
+    // instead of a Seq Scan over historical SENT/SKIPPED rows, while also
+    // gating on transport availability, excluding recovery-cancelled rows, and
+    // detecting abandoned admitted rows in one single round-trip.
     if (isLivePrismaClient(db)) {
-      const [probe] = await db.$queryRaw<Array<{ actionable: boolean }>>`
-        SELECT (
+      const [check] = await db.$queryRaw<
+        Array<{ hasClaimable?: boolean; hasAbandoned?: boolean }>
+      >`
+        SELECT
           (
-            SELECT 1 FROM "EmailDelivery" d
-            WHERE d.status = 'PENDING'
-              AND d."availableAt" <= ${now}
-              AND (d."leaseUntil" IS NULL OR d."leaseUntil" <= ${now})
-            ORDER BY d."availableAt" ASC
-            LIMIT 1
-          ) IS NOT NULL
-          OR (
-            SELECT 1 FROM "EmailDelivery" d
-            WHERE d.status = 'SENDING'
-              AND d.category IN ('request_service', 'monthly_hours', 'school_hours')
-              AND d."availableAt" <= ${now}
-              AND (d."leaseUntil" IS NULL OR d."leaseUntil" <= ${now})
-            ORDER BY d."availableAt" ASC
-            LIMIT 1
-          ) IS NOT NULL
-          OR (
-            SELECT 1 FROM "EmailDelivery" d
-            WHERE d.status = 'PENDING'
-              AND d."attemptStartedAt" IS NOT NULL
-              AND d.category NOT IN ('security', 'request_service', 'monthly_hours', 'school_hours')
-            LIMIT 1
-          ) IS NOT NULL
-          OR (
-            SELECT 1 FROM "EmailDelivery" d
-            WHERE d.status = 'SENDING'
-              AND d."attemptStartedAt" IS NOT NULL
-              AND d.category NOT IN ('security', 'request_service', 'monthly_hours', 'school_hours')
-              AND (d."leaseUntil" IS NULL OR d."leaseUntil" <= ${now})
-            LIMIT 1
-          ) IS NOT NULL
-        ) AS actionable
+            (
+              SELECT 1 FROM "EmailDelivery" d
+              WHERE d.status = 'PENDING'
+                AND d."availableAt" <= ${now}
+                AND ((d.category = 'security' AND ${securityAvailable})
+                  OR (d.category <> 'security' AND ${programAvailable}))
+                AND (d."leaseUntil" IS NULL OR d."leaseUntil" <= ${now})
+                AND NOT EXISTS (
+                  SELECT 1 FROM "RecoveryDeliveryEffect" e
+                  JOIN "RecoveryDeliveryCancellation" c ON c."effectId" = e.id
+                  WHERE e."deliveryId" = d.id
+                )
+              ORDER BY d."availableAt" ASC
+              LIMIT 1
+            ) IS NOT NULL
+            OR (
+              SELECT 1 FROM "EmailDelivery" d
+              WHERE d.status = 'SENDING'
+                AND d.category IN ('request_service', 'monthly_hours', 'school_hours')
+                AND ${programAvailable}
+                AND d."availableAt" <= ${now}
+                AND (d."leaseUntil" IS NULL OR d."leaseUntil" <= ${now})
+                AND NOT EXISTS (
+                  SELECT 1 FROM "RecoveryDeliveryEffect" e
+                  JOIN "RecoveryDeliveryCancellation" c ON c."effectId" = e.id
+                  WHERE e."deliveryId" = d.id
+                )
+              ORDER BY d."availableAt" ASC
+              LIMIT 1
+            ) IS NOT NULL
+          ) AS "hasClaimable",
+          (
+            (
+              SELECT 1 FROM "EmailDelivery" d
+              WHERE d.status = 'PENDING'
+                AND d."attemptStartedAt" IS NOT NULL
+                AND d.category NOT IN ('security', 'request_service', 'monthly_hours', 'school_hours')
+              LIMIT 1
+            ) IS NOT NULL
+            OR (
+              SELECT 1 FROM "EmailDelivery" d
+              WHERE d.status = 'SENDING'
+                AND d."attemptStartedAt" IS NOT NULL
+                AND d.category NOT IN ('security', 'request_service', 'monthly_hours', 'school_hours')
+                AND (d."leaseUntil" IS NULL OR d."leaseUntil" <= ${now})
+              LIMIT 1
+            ) IS NOT NULL
+          ) AS "hasAbandoned"
       `;
-      if (!probe?.actionable) {
-        notificationWorkerState.notificationLastDrainIdle = true;
-        return 0;
+      if (
+        check &&
+        typeof check.hasClaimable === "boolean" &&
+        typeof check.hasAbandoned === "boolean"
+      ) {
+        hasClaimable = check.hasClaimable;
+        shouldFreezeAbandoned = check.hasAbandoned;
+        if (!hasClaimable && !shouldFreezeAbandoned) {
+          notificationWorkerState.notificationLastDrainIdle = true;
+          return 0;
+        }
       }
     } else {
-      const hasActionable = await db.emailDelivery.findFirst({
-        where: {
-          OR: [
+      const actionableBranches: Prisma.EmailDeliveryWhereInput[] = [];
+      if (securityAvailable && programAvailable) {
+        actionableBranches.push({
+          availableAt: { lte: now },
+          AND: [
             {
-              availableAt: { lte: now },
-              AND: [
-                {
-                  OR: [
-                    { status: "PENDING" },
-                    {
-                      status: "SENDING",
-                      category: {
-                        in: [
-                          requestServiceCategory,
-                          monthlyHoursCategory,
-                          schoolHoursCategory,
-                        ],
-                      },
-                    },
-                  ],
-                },
-                {
-                  OR: [{ leaseUntil: null }, { leaseUntil: { lte: now } }],
-                },
-              ],
-            },
-            {
-              category: {
-                notIn: [
-                  "security",
-                  requestServiceCategory,
-                  monthlyHoursCategory,
-                  schoolHoursCategory,
-                ],
-              },
-              attemptStartedAt: { not: null },
               OR: [
                 { status: "PENDING" },
                 {
                   status: "SENDING",
-                  OR: [{ leaseUntil: null }, { leaseUntil: { lte: now } }],
+                  category: {
+                    in: [
+                      requestServiceCategory,
+                      monthlyHoursCategory,
+                      schoolHoursCategory,
+                    ],
+                  },
                 },
               ],
             },
+            {
+              OR: [{ leaseUntil: null }, { leaseUntil: { lte: now } }],
+            },
           ],
-        },
+        });
+      } else if (securityAvailable) {
+        actionableBranches.push({
+          category: "security",
+          status: "PENDING",
+          availableAt: { lte: now },
+          OR: [{ leaseUntil: null }, { leaseUntil: { lte: now } }],
+        });
+      } else if (programAvailable) {
+        actionableBranches.push({
+          category: { not: "security" },
+          availableAt: { lte: now },
+          AND: [
+            {
+              OR: [
+                { status: "PENDING" },
+                {
+                  status: "SENDING",
+                  category: {
+                    in: [
+                      requestServiceCategory,
+                      monthlyHoursCategory,
+                      schoolHoursCategory,
+                    ],
+                  },
+                },
+              ],
+            },
+            {
+              OR: [{ leaseUntil: null }, { leaseUntil: { lte: now } }],
+            },
+          ],
+        });
+      }
+      actionableBranches.push(abandonedWhere);
+      const hasActionable = await db.emailDelivery.findFirst({
+        where: { OR: actionableBranches },
         select: { id: true },
       });
       if (!hasActionable) {
@@ -641,49 +721,74 @@ export async function deliverNotifications(limit = 10, deadline?: number) {
   notificationWorkerState.notificationLastDrainIdle = false;
   // An admitted optional send is never fresh SMTP work, even when an older
   // worker returned it to PENDING after transport or abandoned its lease.
-  await db.emailDelivery.updateMany({
-    where: {
-      category: {
-        notIn: [
-          "security",
-          requestServiceCategory,
-          monthlyHoursCategory,
-          schoolHoursCategory,
+  if (shouldFreezeAbandoned) {
+    await db.emailDelivery.updateMany({
+      where: {
+        category: {
+          notIn: [
+            "security",
+            requestServiceCategory,
+            monthlyHoursCategory,
+            schoolHoursCategory,
+          ],
+        },
+        attemptStartedAt: { not: null },
+        OR: [
+          { status: "PENDING" },
+          {
+            status: "SENDING",
+            OR: [{ leaseUntil: null }, { leaseUntil: { lte: new Date() } }],
+          },
         ],
       },
-      attemptStartedAt: { not: null },
-      OR: [
-        { status: "PENDING" },
-        {
-          status: "SENDING",
-          OR: [{ leaseUntil: null }, { leaseUntil: { lte: new Date() } }],
-        },
-      ],
-    },
-    data: {
-      status: "UNCERTAIN",
-      leaseUntil: null,
-      lastError:
-        "Transport admission ended without a recorded delivery outcome.",
-    },
-  });
-  const settings = await db.programSettings.findUnique({
+      data: {
+        status: "UNCERTAIN",
+        leaseUntil: null,
+        lastError:
+          "Transport admission ended without a recorded delivery outcome.",
+      },
+    });
+  }
+  if (!hasClaimable || (!securityAvailable && !programAvailable)) return 0;
+  let settings = await db.programSettings.findUnique({
     where: { id: "program" },
   });
   if (!settings?.emailNotificationsEnabled) {
-    await db.emailDelivery.updateMany({
-      where: {
-        status: "PENDING",
-        category: {
-          notIn: ["security", requestServiceCategory, schoolHoursCategory],
+    if (typeof (db as { $transaction?: unknown }).$transaction === "function") {
+      settings = await inTransaction(db, async (tx) => {
+        await lockEntity(tx, EMAIL_NOTIFICATIONS_SETTING_LOCK);
+        const current = await tx.programSettings.findUnique({
+          where: { id: "program" },
+        });
+        if (!current?.emailNotificationsEnabled) {
+          await tx.emailDelivery.updateMany({
+            where: {
+              status: "PENDING",
+              category: {
+                notIn: ["security", requestServiceCategory, schoolHoursCategory],
+              },
+            },
+            data: {
+              status: "SKIPPED",
+              completedAt: new Date(),
+              leaseUntil: null,
+            },
+          });
+        }
+        return current;
+      });
+    } else {
+      await db.emailDelivery.updateMany({
+        where: {
+          status: "PENDING",
+          category: {
+            notIn: ["security", requestServiceCategory, schoolHoursCategory],
+          },
         },
-      },
-      data: { status: "SKIPPED", completedAt: new Date(), leaseUntil: null },
-    });
+        data: { status: "SKIPPED", completedAt: new Date(), leaseUntil: null },
+      });
+    }
   }
-  const securityAvailable = isEmailDeliveryAvailable("SECURITY");
-  const programAvailable = isEmailDeliveryAvailable("PROGRAM");
-  if (!securityAvailable && !programAvailable) return 0;
   // Freeze the candidate set before updating leases so eligibility changes do
   // not expand a bounded sweep; row locks still give concurrent workers disjoint rows.
   // Priority ordering prevents bulk info/calendar blasts from starving security

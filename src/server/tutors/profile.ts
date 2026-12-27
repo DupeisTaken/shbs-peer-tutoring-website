@@ -526,7 +526,7 @@ export async function activateAccount(
 ) {
   // Match rollover's period lock, then take the account lock before its tutor mirror.
   // Validation and transition see one academic report and one active school year.
-  const { tutor, status } = await inTransaction(db, async (tx) => {
+  const status = await inTransaction(db, async (tx) => {
     await lockEntity(tx, "program:period");
     await lockAccountProfile(tx, userId);
     const account = await tx.user.findUnique({
@@ -571,27 +571,31 @@ export async function activateAccount(
       await requirePolicy(tx, userId, "tutor-policy");
       await requireAcademicConfirmation(tx, userId);
     }
-    const status = input.available
+    const nextStatus = input.available
       ? ("ACTIVE" as const)
       : ("OPTED_OUT" as const);
     await tx.tutor.update({
       where: { id: tutorId },
-      data: { status },
+      data: { status: nextStatus },
     });
-    return { tutor, status };
-  });
-  await notifyAdmins({
-    title: input.available ? "Tutor reactivated" : "Tutor opted out",
-    ...notificationInAppEvent(
-      input.available ? "tutor_reactivated" : "tutor_opted_out",
-      undefined,
+    await notifyAdmins(
       {
-        en: `${tutor.englishName} ${input.available ? "is active" : "opted out"} for this term.`,
-        zh: `${tutor.englishName} 已${input.available ? "确认本周期参与" : "退出本周期"}。`,
+        title: input.available ? "Tutor reactivated" : "Tutor opted out",
+        ...notificationInAppEvent(
+          input.available ? "tutor_reactivated" : "tutor_opted_out",
+          undefined,
+          {
+            en: `${tutor.englishName} ${input.available ? "is active" : "opted out"} for this term.`,
+            zh: `${tutor.englishName} 已${input.available ? "确认本周期参与" : "退出本周期"}。`,
+          },
+        ),
+        body: `${tutor.englishName} ${input.available ? "is available" : "opted out"} this term.`,
+        link: "/admin/tutors",
       },
-    ),
-    body: `${tutor.englishName} ${input.available ? "is available" : "opted out"} this term.`,
-    link: "/admin/tutors",
+      undefined,
+      tx,
+    );
+    return nextStatus;
   });
   return { ok: true, status };
 }

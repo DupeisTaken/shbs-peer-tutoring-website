@@ -81,13 +81,26 @@ export const adminMeetingsAdjustmentsProcedures = {
         await lockUsernameNamespace(tx);
         await activeManagementActor(tx, ctx.session.user.id);
         await assertFeatureEnabled(tx, "MEETINGS");
-        const resolvedTermId =
-          input.termId ??
-          (await resolveMeetingTermId(
+        let resolvedTermId: string | null;
+        if (input.termId !== undefined) {
+          const term = await tx.term.findUnique({
+            where: { id: input.termId },
+            select: { id: true },
+          });
+          if (!term) {
+            throw new TRPCError({
+              code: "NOT_FOUND",
+              message: "Term not found.",
+            });
+          }
+          resolvedTermId = term.id;
+        } else {
+          resolvedTermId = await resolveMeetingTermId(
             tx,
             input.date,
             await getProgramTimeZone(tx),
-          ));
+          );
+        }
         return tx.tutorMeeting.create({
           data: {
             title: input.title,
@@ -117,6 +130,16 @@ export const adminMeetingsAdjustmentsProcedures = {
         await activeManagementActor(tx, ctx.session.user.id);
         await assertFeatureEnabled(tx, "MEETINGS");
         await lockEntity(tx, `meeting-record:${input.id}`);
+        const meeting = await tx.tutorMeeting.findUnique({
+          where: { id: input.id },
+          select: { id: true },
+        });
+        if (!meeting) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Meeting not found.",
+          });
+        }
         const participants = await tx.meetingAttendance.findMany({
           where: { meetingId: input.id },
           select: { id: true, tutorId: true },
@@ -187,6 +210,17 @@ export const adminMeetingsAdjustmentsProcedures = {
             code: "NOT_FOUND",
             message: "Meeting not found.",
           });
+        if (tutorIds.length > 0) {
+          const existingTutors = await tx.tutor.count({
+            where: { id: { in: tutorIds } },
+          });
+          if (existingTutors !== tutorIds.length) {
+            throw new TRPCError({
+              code: "NOT_FOUND",
+              message: "One or more tutors were not found.",
+            });
+          }
+        }
         const recorded = await tx.meetingAttendance.findMany({
           where: {
             meetingId: input.meetingId,

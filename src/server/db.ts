@@ -165,6 +165,10 @@ const createPrismaClient = (connectionString: string | undefined) => {
   const client: AppPrismaClient = new generatedPrisma.PrismaClient({
     adapter,
     omit: PRISMA_GLOBAL_OMIT,
+    transactionOptions: {
+      maxWait: 10_000,
+      timeout: 20_000,
+    },
     log:
       env.NODE_ENV === "development"
         ? ["query", "warn", { emit: "event", level: "error" }]

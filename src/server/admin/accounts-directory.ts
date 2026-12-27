@@ -270,26 +270,30 @@ export async function issueAdminRegistrationCode(
     );
     return { ...result, email };
   });
-  // Send SMTP invitation email best-effort after commit so mail I/O never holds DB locks.
-  const emailed = issued.email
-    ? await deliverRegistrationCodeEmail(
-        {
-          email: issued.email,
-          code: issued.code,
-          kind,
-          expiresAt: issued.expiresAt,
-        },
-        db,
-      )
-    : false;
-  return {
+  // Retain this exact response object so deferred post-commit SMTP settles
+  // `response.emailed` before tRPC serializes the result.
+  const response = {
     id: issued.id,
     code: issued.code,
     expiresAt: issued.expiresAt,
     serverNow: new Date(),
     kind,
-    emailed,
+    emailed: false,
   };
+  // Send SMTP invitation email best-effort after commit so mail I/O never holds DB locks.
+  if (issued.email) {
+    await deliverRegistrationCodeEmail(
+      {
+        email: issued.email,
+        code: issued.code,
+        kind,
+        expiresAt: issued.expiresAt,
+        deliveryReceipt: response,
+      },
+      db,
+    );
+  }
+  return response;
 }
 
 /** Revoke an unused registration code (deletes it). Used codes stay for the record. */
@@ -304,9 +308,15 @@ export async function revokeAdminRegistrationCode(
     await lockUsernameNamespace(tx);
     const actor = await activeManagementActor(tx, actorSession.id);
     await tx.$queryRaw`SELECT id FROM "RegistrationCode" WHERE id = ${input.id} FOR UPDATE`;
-    const code = await tx.registrationCode.findUniqueOrThrow({
+    const code = await tx.registrationCode.findUnique({
       where: { id: input.id },
     });
+    if (!code) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: "Registration code not found.",
+      });
+    }
     if (code.usedAt)
       throw new TRPCError({
         code: "BAD_REQUEST",
@@ -391,13 +401,17 @@ export async function updateAdminAccountAcademics(
       where: { id: input.userId },
       select: { role: true },
     });
-    if (target) {
-      assertCanMutateTargetUser({
-        actorRole: actor.role,
-        targetRole: target.role,
-        action: "edit academics for",
+    if (!target) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: "User not found.",
       });
     }
+    assertCanMutateTargetUser({
+      actorRole: actor.role,
+      targetRole: target.role,
+      action: "edit academics for",
+    });
     return confirmCurrentAccountAcademics(tx, input.userId, input, {
       actorId,
       source: "STAFF",
@@ -430,13 +444,17 @@ export async function updateAdminAccountProfile(
       where: { id: input.userId },
       select: { role: true },
     });
-    if (target) {
-      assertCanMutateTargetUser({
-        actorRole: actor.role,
-        targetRole: target.role,
-        action: "edit the profile of",
+    if (!target) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: "User not found.",
       });
     }
+    assertCanMutateTargetUser({
+      actorRole: actor.role,
+      targetRole: target.role,
+      action: "edit the profile of",
+    });
     const { reason, ...profileInput } = input;
     const updated = await updateAccountProfile(tx, input.userId, profileInput, {
       management: true,
@@ -872,11 +890,15 @@ export async function listAccountsDirectory<TRole extends string>(
           })
         : Promise.resolve([]),
       missingUsername.length > 0
-        ? Promise.all(
-            missingUsername.map((u) =>
-              ensureUserUsername(u.id, db, { preserveProfileVersion: true }),
-            ),
-          ).then(async () => {
+        ? (async () => {
+            const sortedMissing = [...missingUsername].sort((a, b) =>
+              a.id < b.id ? -1 : a.id > b.id ? 1 : 0,
+            );
+            for (const u of sortedMissing) {
+              await ensureUserUsername(u.id, db, {
+                preserveProfileVersion: true,
+              });
+            }
             const filled = await db.user.findMany({
               where: { id: { in: missingUsername.map((u) => u.id) } },
               select: { id: true, username: true, profileVersion: true },
@@ -893,7 +915,7 @@ export async function listAccountsDirectory<TRole extends string>(
                 }
               }
             }
-          })
+          })()
         : Promise.resolve(),
     ]);
     for (const extra of extraAccounts) {
@@ -1071,11 +1093,12 @@ export async function listAccountsDirectory<TRole extends string>(
         (u.tutorId !== null || !["STUDENT", "VIEWER"].includes(u.role)),
     );
     if (missingUsername.length > 0) {
-      await Promise.all(
-        missingUsername.map((u) =>
-          ensureUserUsername(u.id, db, { preserveProfileVersion: true }),
-        ),
+      const sortedMissing = [...missingUsername].sort((a, b) =>
+        a.id < b.id ? -1 : a.id > b.id ? 1 : 0,
       );
+      for (const u of sortedMissing) {
+        await ensureUserUsername(u.id, db, { preserveProfileVersion: true });
+      }
       const filled = await db.user.findMany({
         where: { id: { in: missingUsername.map((u) => u.id) } },
         select: { id: true, username: true, profileVersion: true },

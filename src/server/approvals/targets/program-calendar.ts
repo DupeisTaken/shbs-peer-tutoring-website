@@ -6,6 +6,10 @@ import {
   prepareNextRecruitmentSchema,
 } from "~/lib/next-recruitment";
 import {
+  notificationCategories,
+  notificationLockCategories,
+} from "~/lib/notification-categories";
+import {
   PERIOD_END_DATE_BEFORE_START_MESSAGE,
   PERIOD_END_DATE_CONFLICT_MESSAGE,
   termDateKey,
@@ -287,6 +291,15 @@ export async function guardProgramCalendarTarget(
   }
 
   if (
+    operation === "program.setNotificationLocks" &&
+    !evidence.prelockedScope
+  ) {
+    await lockUsernameNamespace(client);
+    await lockEntity(client, "email-notifications-setting");
+    return;
+  }
+
+  if (
     operation === "program.setSecondaryEmailBinding" &&
     !evidence.prelockedScope
   ) {
@@ -416,6 +429,35 @@ export async function captureProgramCalendarTargets(
         code: "CONFLICT",
         message: "The setting changed. Reload and try again.",
       });
+    }
+    if (
+      operation === "program.setNotificationLocks" &&
+      fields.expectedCategories !== undefined
+    ) {
+      const { notificationLocksInput } =
+        await import("~/server/program/notification-locks");
+      const parsed = notificationLocksInput.parse(fields);
+      const before = notificationLockCategories(settings?.notificationLocks);
+      const lockRecord = (rows: typeof before) =>
+        Object.fromEntries(
+          notificationCategories.map((category) => {
+            const row = rows.find((entry) => entry.category === category)!;
+            return [
+              category,
+              { badgeLocked: row.badgeLocked, emailLocked: row.emailLocked },
+            ];
+          }),
+        );
+      if (
+        JSON.stringify(lockRecord(before)) !==
+        JSON.stringify(lockRecord(parsed.expectedCategories))
+      ) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message:
+            "Notification requirements changed. Reload settings and try again.",
+        });
+      }
     }
     if (
       operation === "program.setSecondaryEmailBinding" &&

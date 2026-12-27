@@ -332,7 +332,9 @@ export async function applyIsolatedCutover(
   let sourceControl: OperatorSql | undefined;
   let published = false,
     sourceFenced = false,
-    sourceTransaction = false;
+    sourceTransaction = false,
+    targetGranted = false,
+    targetOpened = false;
   try {
     maintenance = await dependencies.connect(maintenanceUrl);
     sourceControl = await connectSourceMaintenance(sourceUrl, dependencies);
@@ -425,9 +427,11 @@ export async function applyIsolatedCutover(
     await maintenance.query(
       `GRANT CONNECT ON DATABASE ${quote(acceptance.application.database)} TO ${quote(acceptance.application.user)}`,
     );
+    targetGranted = true;
     await maintenance.query(
       `ALTER DATABASE ${quote(acceptance.application.database)} ALLOW_CONNECTIONS true`,
     );
+    targetOpened = true;
     const app = await dependencies.connect(input.applicationUrl);
     try {
       const identity = await app.query(
@@ -460,29 +464,55 @@ export async function applyIsolatedCutover(
     await writeReceiptOnce(join(evidence, "receipt.json"), receipt);
     return receipt;
   } finally {
+    let fenceFailed = false;
     try {
       if (sourceTransaction)
         await source.query("ROLLBACK").catch(() => undefined);
-      if (!published && maintenance)
-        await maintenance.query(
-          `ALTER DATABASE ${quote(acceptance.application.database)} ALLOW_CONNECTIONS false`,
-        );
-      if (!published && sourceFenced && sourceControl) {
-        await sourceControl.query(
-          `ALTER DATABASE ${quote(reconcile.stagePlan.source.database)} CONNECTION LIMIT ${plan.sourceConnectionLimit}`,
-        );
-        await sourceControl.query(
-          `ALTER DATABASE ${quote(reconcile.stagePlan.source.database)} ALLOW_CONNECTIONS true`,
-        );
+      if (!published && maintenance) {
+        if (targetOpened) {
+          try {
+            await maintenance.query(
+              `ALTER DATABASE ${quote(acceptance.application.database)} ALLOW_CONNECTIONS false`,
+            );
+          } catch {
+            fenceFailed = true;
+          }
+        }
+        if (targetGranted) {
+          try {
+            await maintenance.query(
+              `REVOKE CONNECT ON DATABASE ${quote(acceptance.application.database)} FROM ${quote(acceptance.application.user)}`,
+            );
+          } catch {
+            fenceFailed = true;
+          }
+        }
       }
-    } catch {
-      throw new OperatorError(
-        "STAGE_FAILED_FENCE_REQUIRES_MANUAL_INTERVENTION",
-      );
+      if (!published && sourceFenced && sourceControl) {
+        try {
+          await sourceControl.query(
+            `ALTER DATABASE ${quote(reconcile.stagePlan.source.database)} CONNECTION LIMIT ${plan.sourceConnectionLimit}`,
+          );
+        } catch {
+          fenceFailed = true;
+        }
+        try {
+          await sourceControl.query(
+            `ALTER DATABASE ${quote(reconcile.stagePlan.source.database)} ALLOW_CONNECTIONS true`,
+          );
+        } catch {
+          fenceFailed = true;
+        }
+      }
     } finally {
       await maintenance?.close().catch(() => undefined);
       await sourceControl?.close().catch(() => undefined);
-      await source.close();
+      await source.close().catch(() => undefined);
+    }
+    if (fenceFailed) {
+      throw new OperatorError(
+        "STAGE_FAILED_FENCE_REQUIRES_MANUAL_INTERVENTION",
+      );
     }
   }
 }

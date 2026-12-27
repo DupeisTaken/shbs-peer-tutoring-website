@@ -229,6 +229,7 @@ function makeAppealHarness(options: {
       ),
     },
     disciplinaryCard: {
+      findUnique: vi.fn(async () => ({ ...cardRow })),
       findUniqueOrThrow: vi.fn(async () => ({ ...cardRow })),
       findMany: vi.fn(
         async ({ where }: { where: Record<string, unknown> }) => {

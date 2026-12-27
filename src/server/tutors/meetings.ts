@@ -206,7 +206,7 @@ export async function excuseMeeting(
   input: z.infer<typeof excuseMeetingInput>,
 ) {
   const reason = input.reason?.trim() ? input.reason.trim() : null;
-  const meeting = await inTransaction(db, async (tx) => {
+  await inTransaction(db, async (tx) => {
     const currentMeeting = await meetingForTutorExcuse(tx, {
       userId,
       tutorId,
@@ -259,20 +259,26 @@ export async function excuseMeeting(
       });
     }
     await reconcileMeetingHours(tx, tutorId);
-    return currentMeeting;
-  });
-  const tutor = await db.tutor.findUnique({
-    where: { id: tutorId },
-    select: { englishName: true },
-  });
-  await notifyAdmins({
-    ...notificationInAppEvent("meeting_absence_excused", undefined, {
-      en: `${tutor?.englishName ?? "A tutor"} will be absent from the meeting “${meeting.title}” on ${notificationInstant(meeting.date, await getProgramTimeZone(db), "en")}.`,
-      zh: `${tutor?.englishName ?? "辅导伙伴"} 将缺席 ${notificationInstant(meeting.date, await getProgramTimeZone(db), "zh")} 的会议“${meeting.title}”。`,
-    }),
-    title: "Meeting absence excused",
-    body: `${tutor?.englishName ?? "A tutor"} will miss "${meeting.title}".`,
-    link: "/admin/meetings",
+    const [tutor, timeZone] = await Promise.all([
+      tx.tutor.findUnique({
+        where: { id: tutorId },
+        select: { englishName: true },
+      }),
+      getProgramTimeZone(tx),
+    ]);
+    await notifyAdmins(
+      {
+        ...notificationInAppEvent("meeting_absence_excused", undefined, {
+          en: `${tutor?.englishName ?? "A tutor"} will be absent from the meeting “${currentMeeting.title}” on ${notificationInstant(currentMeeting.date, timeZone, "en")}.`,
+          zh: `${tutor?.englishName ?? "辅导伙伴"} 将缺席 ${notificationInstant(currentMeeting.date, timeZone, "zh")} 的会议“${currentMeeting.title}”。`,
+        }),
+        title: "Meeting absence excused",
+        body: `${tutor?.englishName ?? "A tutor"} will miss "${currentMeeting.title}".`,
+        link: "/admin/meetings",
+      },
+      undefined,
+      tx,
+    );
   });
   return { ok: true };
 }

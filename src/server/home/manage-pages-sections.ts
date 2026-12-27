@@ -184,6 +184,7 @@ export function reorderLandingSections(
     await lockUsernameNamespace(tx);
     await lockActiveHomeAdmin(tx, actorUserId);
     await lockEntity(tx, "home:sections");
+    const uniqueIds = [...new Set(input.ids)];
     if (input.expectedIds !== undefined) {
       const rows = await tx.landingSection.findMany({
         orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
@@ -193,12 +194,23 @@ export function reorderLandingSections(
       if (
         JSON.stringify(currentIds) !== JSON.stringify(input.expectedIds) ||
         input.ids.length !== currentIds.length ||
-        new Set(input.ids).size !== currentIds.length ||
+        uniqueIds.length !== currentIds.length ||
         currentIds.some((id) => !input.ids.includes(id))
       ) {
         throw new TRPCError({
           code: "CONFLICT",
           message: "Landing sections changed. Reload before reordering.",
+        });
+      }
+    } else {
+      const existing = await tx.landingSection.findMany({
+        where: { id: { in: uniqueIds } },
+        select: { id: true },
+      });
+      if (Array.isArray(existing) && existing.length !== uniqueIds.length) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "One or more landing sections were not found.",
         });
       }
     }
@@ -244,6 +256,16 @@ export function deleteLandingSection(
     db,
     async (tx) => {
       await lockEntity(tx, "home:sections");
+      const existing = await tx.landingSection.findUnique({
+        where: { id },
+        select: { id: true },
+      });
+      if (!existing) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "Landing section not found.",
+        });
+      }
       await tx.landingSection.delete({ where: { id } });
       return { ok: true };
     },
@@ -495,6 +517,7 @@ export function reorderCustomPages(
     await lockUsernameNamespace(tx);
     await lockActiveHomeAdmin(tx, actorUserId);
     await lockEntity(tx, "home:page-slugs");
+    const uniqueIds = [...new Set(input.ids)];
     if (input.expectedIds !== undefined) {
       const rows = await tx.customPage.findMany({
         orderBy: [{ navOrder: "asc" }, { createdAt: "asc" }],
@@ -504,12 +527,23 @@ export function reorderCustomPages(
       if (
         JSON.stringify(currentIds) !== JSON.stringify(input.expectedIds) ||
         input.ids.length !== currentIds.length ||
-        new Set(input.ids).size !== currentIds.length ||
+        uniqueIds.length !== currentIds.length ||
         currentIds.some((id) => !input.ids.includes(id))
       ) {
         throw new TRPCError({
           code: "CONFLICT",
           message: "Custom pages changed. Reload before reordering.",
+        });
+      }
+    } else {
+      const existing = await tx.customPage.findMany({
+        where: { id: { in: uniqueIds } },
+        select: { id: true },
+      });
+      if (Array.isArray(existing) && existing.length !== uniqueIds.length) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "One or more custom pages were not found.",
         });
       }
     }
@@ -644,11 +678,17 @@ export function deleteCustomPage(
         where: { id },
         select: { slug: true },
       });
+      if (!page) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "Custom page not found.",
+        });
+      }
       await tx.pageLayout.deleteMany({
         where: { ownerKey: pageOwnerKey(id) },
       });
       await tx.customPage.delete({ where: { id } });
-      if (page?.slug === ABOUT_PAGE_SLUG) {
+      if (page.slug === ABOUT_PAGE_SLUG) {
         await tx.homeContent.deleteMany({
           where: { key: ABOUT_CUSTOM_MODE_KEY, locale: GLOBAL_LOCALE },
         });

@@ -25,6 +25,11 @@ import {
 } from "~/server/record-transfer-boundary";
 import { lockImportedSessionSources } from "~/server/record-transfer-session-lock";
 import { LockDagViolationError } from "~/server/lock-dag";
+import {
+  findDatabaseErrorCode,
+  isDeadlockError,
+  isLockNotAvailableError,
+} from "~/server/pg-errors";
 import { lockApplicationReview } from "~/server/request-review";
 import {
   isSerializationOrSnapshotConflict,
@@ -838,6 +843,13 @@ function errorCodeChain(error: unknown): string[] {
 function isNonDataTransferError(error: unknown): boolean {
   if (error instanceof LockDagViolationError) return true;
   if (isSerializationOrSnapshotConflict(error)) return true;
+  if (
+    isDeadlockError(error) ||
+    isLockNotAvailableError(error) ||
+    findDatabaseErrorCode(error, ["57014", "P2028"]) !== null
+  ) {
+    return true;
+  }
   const codes = errorCodeChain(error);
   return codes.some((c) => c === "40P01" || c === "55P03" || c === "57014");
 }

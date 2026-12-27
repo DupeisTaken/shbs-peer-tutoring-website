@@ -662,6 +662,8 @@ export async function reconcileDeferredCohortExcusesOnHoldRelease(
       });
       for (const excuse of pendingExcuses) {
         settledPendingTuteeIds.add(excuse.tuteeId);
+        const pinnedId = pinnedTuteeBySource.get(excuse.tuteeId);
+        if (pinnedId) settledPendingTuteeIds.add(pinnedId);
         const execId =
           execTuteeBySource.get(excuse.tuteeId) ??
           (await executionParticipantId(tx, "TUTEE", excuse.tuteeId));

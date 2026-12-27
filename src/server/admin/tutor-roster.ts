@@ -37,6 +37,10 @@ import { isLivePrismaClient } from "~/server/db-scope";
 import { preserveHistoricalAcademics } from "~/server/historical-academics";
 import { notifyAdmins } from "~/server/notifications/create";
 import { requireParticipantSourceParticipation } from "~/server/participant-source-restrictions";
+import {
+  findDatabaseErrorCode,
+  isUniqueConstraintError,
+} from "~/server/pg-errors";
 import { getActivePeriodOrNull } from "~/server/period";
 import {
   configuredNewNames,
@@ -58,6 +62,17 @@ import {
   lockEntity,
   type DomainDb,
 } from "~/server/transactions";
+
+async function orNullOnNotFound<T>(query: Promise<T>): Promise<T | null> {
+  try {
+    return await query;
+  } catch (error) {
+    if (findDatabaseErrorCode(error, ["P2025"]) !== null) {
+      return null;
+    }
+    throw error;
+  }
+}
 
 export type AdminSession = {
   role: string;
@@ -370,30 +385,58 @@ export async function createTutor(
     await assertPrimaryName(tx, `${input.firstName} ${input.lastName}`);
 
     await assertOfferedGrade(tx, input.gradeLevel);
+    const normalizedEmail = input.email?.trim()
+      ? input.email.trim().toLowerCase()
+      : null;
+    if (normalizedEmail) {
+      const existingTutor = await tx.tutor.findFirst({
+        where: { email: { equals: normalizedEmail, mode: "insensitive" } },
+        select: { id: true },
+      });
+      if (existingTutor) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: "A tutor with that email already exists.",
+        });
+      }
+    }
     const username = await ensureUniqueUsername(
       defaultUsername(input.firstName, input.lastName),
       {},
       tx,
     );
-    const created = await tx.tutor.create({
-      data: {
-        // Standalone roster identity has no login or ownership grant.
-        personId: (await tx.person.create({ data: {} })).id,
-        preferredName: input.preferredName,
-        nameFieldsConfirmed: true,
-        firstName: input.firstName,
-        lastName: input.lastName,
-        englishName: `${input.firstName} ${input.lastName}`,
-        alternativeNames: input.alternativeNames?.trim()
-          ? input.alternativeNames.trim()
-          : null,
-        username,
-        status: input.status,
-        gradeLevel: input.gradeLevel ?? null,
-        academicallyGraduated: input.academicallyGraduated ?? false,
-        email: input.email?.trim() ? input.email.trim().toLowerCase() : null,
-      },
-    });
+    const created = await (async () => {
+      try {
+        return await tx.tutor.create({
+          data: {
+            // Standalone roster identity has no login or ownership grant.
+            personId: (await tx.person.create({ data: {} })).id,
+            preferredName: input.preferredName,
+            nameFieldsConfirmed: true,
+            firstName: input.firstName,
+            lastName: input.lastName,
+            englishName: `${input.firstName} ${input.lastName}`,
+            alternativeNames: input.alternativeNames?.trim()
+              ? input.alternativeNames.trim()
+              : null,
+            username,
+            status: input.status,
+            gradeLevel: input.gradeLevel ?? null,
+            academicallyGraduated: input.academicallyGraduated ?? false,
+            email: normalizedEmail,
+          },
+        });
+      } catch (error) {
+        if (isUniqueConstraintError(error)) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: "A tutor with that email already exists.",
+            cause: error,
+          });
+        }
+        throw error;
+      }
+    })();
     await recordAudit(
       {
         userId: session.user.id,
@@ -408,21 +451,22 @@ export async function createTutor(
       },
       tx,
     );
+    // Manually-added tutors have no login yet — remind the team to send a setup link.
+    await notifyAdmins(
+      {
+        ...notificationInAppEvent("tutor_setup_needed", undefined, {
+          en: `Tutor ${created.englishName} was added and needs an account setup link.`,
+          zh: `已添加辅导伙伴 ${created.englishName}，请发送账号设置链接。`,
+        }),
+        title: "New tutor needs an account",
+        body: `${created.englishName} was added — send them a setup link.`,
+        link: "/admin/users",
+      },
+      { exclude: session.user.id },
+      tx,
+    );
     return created;
   });
-  // Manually-added tutors have no login yet — remind the team to send a setup link.
-  await notifyAdmins(
-    {
-      ...notificationInAppEvent("tutor_setup_needed", undefined, {
-        en: `Tutor ${tutor.englishName} was added and needs an account setup link.`,
-        zh: `已添加辅导伙伴 ${tutor.englishName}，请发送账号设置链接。`,
-      }),
-      title: "New tutor needs an account",
-      body: `${tutor.englishName} was added — send them a setup link.`,
-      link: "/admin/users",
-    },
-    { exclude: session.user.id },
-  );
   return tutor;
 }
 
@@ -452,6 +496,29 @@ export async function updateTutor(
       code: "BAD_REQUEST",
       message: "Graduated cannot have a current grade.",
     });
+  // Verify live actor authority before any target preflight read so revoked/demoted
+  // callers never observe a target existence oracle.
+  const preActor = await db.user.findUnique({
+    where: { id: session.user.id },
+    select: {
+      role: true,
+      suspendedAt: true,
+      mergedIntoId: true,
+      recoveryVoidedAt: true,
+    },
+  });
+  if (
+    !preActor ||
+    preActor.suspendedAt ||
+    preActor.mergedIntoId ||
+    preActor.recoveryVoidedAt ||
+    !["ADMIN", "HEAD"].includes(preActor.role)
+  ) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "Administrator access required.",
+    });
+  }
   // Compatibility preflight for legacy roster drafts: reject intentional
   // grade changes on linked accounts before checkpoint capture while letting
   // concurrent canonical academic confirmations preserve their mirror under lock.
@@ -459,10 +526,18 @@ export async function updateTutor(
     where: { tutorId: input.id },
     select: { id: true },
   });
-  const roster = await db.tutor.findUniqueOrThrow({
-    where: { id: input.id },
-    select: { gradeLevel: true, academicallyGraduated: true },
-  });
+  const roster = await orNullOnNotFound(
+    db.tutor.findUniqueOrThrow({
+      where: { id: input.id },
+      select: { gradeLevel: true, academicallyGraduated: true },
+    }),
+  );
+  if (!roster) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: "Tutor not found.",
+    });
+  }
   if (
     preAccount &&
     input.gradeLevel !== undefined &&
@@ -518,9 +593,17 @@ export async function updateTutor(
         await lockCatalogue(tx);
         await lockSessionPlanning(tx);
         await lockEntity(tx, `tutor:${input.id}`);
-        const before = await tx.tutor.findUniqueOrThrow({
-          where: { id: input.id },
-        });
+        const before = await orNullOnNotFound(
+          tx.tutor.findUniqueOrThrow({
+            where: { id: input.id },
+          }),
+        );
+        if (!before) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Tutor not found.",
+          });
+        }
         if (
           account &&
           input.email !== undefined &&
@@ -829,27 +912,21 @@ export async function sendTutorSetup(
   session: AdminSession,
   input: SendTutorSetupInput,
 ) {
-  const result = await issueTutorSetupLink(input.tutorId, session.user.id);
+  const result = await issueTutorSetupLink(
+    input.tutorId,
+    session.user.id,
+    db,
+    { recordSetupAudit: true },
+  );
   if (!result.ok) {
     throw new TRPCError({
-      code: "BAD_REQUEST",
+      code: result.error === "no-tutor" ? "NOT_FOUND" : "BAD_REQUEST",
       message:
         result.error === "no-email"
           ? "Add an email for this tutor before sending a setup link."
           : "Tutor not found.",
     });
   }
-  const tutor = await db.tutor.findUnique({
-    where: { id: input.tutorId },
-    select: { englishName: true },
-  });
-  await recordAudit({
-    userId: session.user.id,
-    userName: session.user.name,
-    action: `Requested account setup email for ${tutor?.englishName ?? "tutor"}`,
-    entity: "Tutor",
-    entityId: input.tutorId,
-  });
   // Preserve the helper's mutable receipt until the audit owner settles SMTP.
   return result.delivery;
 }

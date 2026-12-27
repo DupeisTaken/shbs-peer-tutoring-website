@@ -16,6 +16,10 @@ import {
 } from "~/server/course-catalogue";
 import { courseChoices } from "~/server/course-choices";
 import { importCourseGroups } from "~/server/course-import";
+import {
+  findDatabaseErrorCode,
+  isUniqueConstraintError,
+} from "~/server/pg-errors";
 import { lockCatalogue } from "~/server/qualifications";
 import { inTransaction } from "~/server/transactions";
 
@@ -100,14 +104,25 @@ export const adminCatalogueProcedures = {
         await lockUsernameNamespace(tx);
         await activeManagementActor(tx, ctx.session.user.id);
         await lockCatalogue(tx);
-        return tx.subjectLevel.create({
-          data: {
-            ...input,
-            prefix:
-              input.prefix ??
-              (input.name.toLowerCase() === "standard" ? "" : input.name),
-          },
-        });
+        try {
+          return await tx.subjectLevel.create({
+            data: {
+              ...input,
+              prefix:
+                input.prefix ??
+                (input.name.toLowerCase() === "standard" ? "" : input.name),
+            },
+          });
+        } catch (error) {
+          if (isUniqueConstraintError(error)) {
+            throw new TRPCError({
+              code: "CONFLICT",
+              message: "A subject level with that name already exists.",
+              cause: error,
+            });
+          }
+          throw error;
+        }
       }),
     ),
 
@@ -143,31 +158,56 @@ export const adminCatalogueProcedures = {
         });
         await lockCatalogue(tx);
         const { id, expectedLevel, ...data } = input;
-        if (expectedLevel) {
-          const current = await tx.subjectLevel.findUnique({
-            where: { id },
-            select: {
-              name: true,
-              prefix: true,
-              rank: true,
-              apScored: true,
-              active: true,
-            },
-          });
-          if (!current) {
+        const current = await tx.subjectLevel.findUnique({
+          where: { id },
+          select: {
+            name: true,
+            prefix: true,
+            rank: true,
+            apScored: true,
+            active: true,
+          },
+        });
+        if (!current) {
+          if (expectedLevel) {
             staleConflict();
           }
-          if (
-            current.name !== expectedLevel.name ||
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Subject level not found.",
+          });
+        }
+        if (
+          expectedLevel &&
+          (current.name !== expectedLevel.name ||
             current.prefix !== expectedLevel.prefix ||
             current.rank !== expectedLevel.rank ||
             current.apScored !== expectedLevel.apScored ||
-            current.active !== expectedLevel.active
-          ) {
-            staleConflict();
-          }
+            current.active !== expectedLevel.active)
+        ) {
+          staleConflict();
         }
-        const level = await tx.subjectLevel.update({ where: { id }, data });
+        const level = await (async () => {
+          try {
+            return await tx.subjectLevel.update({ where: { id }, data });
+          } catch (error) {
+            if (isUniqueConstraintError(error)) {
+              throw new TRPCError({
+                code: "CONFLICT",
+                message: "A subject level with that name already exists.",
+                cause: error,
+              });
+            }
+            if (findDatabaseErrorCode(error, ["P2025"]) !== null) {
+              throw new TRPCError({
+                code: "NOT_FOUND",
+                message: "Subject level not found.",
+                cause: error,
+              });
+            }
+            throw error;
+          }
+        })();
         if (input.prefix !== undefined) {
           const variants = await tx.subject.findMany({
             where: { levelId: id },
@@ -191,6 +231,16 @@ export const adminCatalogueProcedures = {
         await lockUsernameNamespace(tx);
         await activeManagementActor(tx, ctx.session.user.id);
         await lockCatalogue(tx);
+        const existing = await tx.subjectLevel.findUnique({
+          where: { id: input.id },
+          select: { id: true },
+        });
+        if (!existing) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Subject level not found.",
+          });
+        }
         if (await tx.subject.count({ where: { levelId: input.id } }))
           throw new TRPCError({
             code: "BAD_REQUEST",
@@ -248,26 +298,31 @@ export const adminCatalogueProcedures = {
           prelocked: ctx.catalogueActorPrelocked,
         });
         await lockCatalogue(tx);
-        const before = input.expectedSubject
-          ? await tx.subject.findUnique({ where: { id: input.id } })
-          : await tx.subject.findUniqueOrThrow({ where: { id: input.id } });
-        if (input.expectedSubject) {
-          if (!before) {
+        const before = await tx.subject.findUnique({
+          where: { id: input.id },
+        });
+        if (!before) {
+          if (input.expectedSubject) {
             staleConflict();
           }
-          if (
-            before.name !== input.expectedSubject.name ||
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Subject not found.",
+          });
+        }
+        if (
+          input.expectedSubject &&
+          (before.name !== input.expectedSubject.name ||
             before.levelId !== input.expectedSubject.levelId ||
-            before.active !== input.expectedSubject.active
-          ) {
-            staleConflict();
-          }
+            before.active !== input.expectedSubject.active)
+        ) {
+          staleConflict();
         }
         return writeVariant(tx, {
           id: input.id,
           baseName: input.name,
           levelId:
-            input.levelId === undefined ? before!.levelId : input.levelId,
+            input.levelId === undefined ? before.levelId : input.levelId,
           active: input.active,
         });
       }),
@@ -281,6 +336,16 @@ export const adminCatalogueProcedures = {
         await lockUsernameNamespace(tx);
         await activeManagementActor(tx, ctx.session.user.id);
         await lockCatalogue(tx);
+        const existing = await tx.subject.findUnique({
+          where: { id: input.id },
+          select: { id: true },
+        });
+        if (!existing) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Subject not found.",
+          });
+        }
         return tx.subject.update({
           where: { id: input.id },
           data: { active: false },

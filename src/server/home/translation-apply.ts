@@ -9,6 +9,7 @@ import {
   type TranslationIntentEnvelope,
   type translationBusinessInputs,
 } from "~/lib/translation-intent";
+import { translationPublicationScope } from "~/server/db-scope";
 import { isSafeImageId } from "~/server/home/blocks";
 import { HOME_FIELDS, isHomeFieldKey, storageLocale } from "~/server/home/content";
 import { landingDefault } from "~/server/home/defaults";
@@ -133,6 +134,20 @@ export function applyHomeNewsTranslation(options: {
     business: input,
     work: async (tx, actorSession) => {
       const locale = await requireTranslationLocale(tx, input.locale);
+      const post = await tx.newsPost.findUnique({
+        where: { id: input.postId },
+        select: { id: true },
+      });
+      if (!post) {
+        throw new TRPCError({
+          code: translationPublicationScope.getStore()
+            ? "CONFLICT"
+            : "NOT_FOUND",
+          message: translationPublicationScope.getStore()
+            ? "The news post no longer exists. Reject this translation draft."
+            : "News post not found.",
+        });
+      }
       const draftId = await proposeTranslation(
         tx,
         actorSession,
@@ -173,6 +188,20 @@ export function applyHomeSectionTranslation(options: {
     business: input,
     work: async (tx, actorSession) => {
       const locale = await requireTranslationLocale(tx, input.locale);
+      const section = await tx.landingSection.findUnique({
+        where: { id: input.sectionId },
+        select: { id: true },
+      });
+      if (!section) {
+        throw new TRPCError({
+          code: translationPublicationScope.getStore()
+            ? "CONFLICT"
+            : "NOT_FOUND",
+          message: translationPublicationScope.getStore()
+            ? "The landing section no longer exists. Reject this translation draft."
+            : "Landing section not found.",
+        });
+      }
       const draftId = await proposeTranslation(
         tx,
         actorSession,

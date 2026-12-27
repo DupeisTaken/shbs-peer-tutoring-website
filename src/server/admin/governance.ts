@@ -31,12 +31,13 @@ import {
   splitDisplayName,
 } from "~/server/auth/username";
 import { staleConflict } from "~/server/concurrency";
-import { databaseScope } from "~/server/db-scope";
+import { databaseScope, deferUntilCommit } from "~/server/db-scope";
 import { preserveHistoricalAcademics } from "~/server/historical-academics";
 import { invalidateHomeCache } from "~/server/home/cache";
 import { notifyUsers } from "~/server/notifications/create";
 import { reconcileManagementReviewNotifications } from "~/server/notifications/management-reconcile";
 import { requireParticipantSourceParticipation } from "~/server/participant-source-restrictions";
+import { findDatabaseErrorCode } from "~/server/pg-errors";
 import { assertFeatureEnabled } from "~/server/program/features";
 import { ensureNameFallbackForRole } from "~/server/program/name-fields";
 import { getProgramTimeZone } from "~/server/program/time-zone";
@@ -47,6 +48,17 @@ import {
   lockEntity,
   type DomainDb,
 } from "~/server/transactions";
+
+async function orNullOnNotFound<T>(query: Promise<T>): Promise<T | null> {
+  try {
+    return await query;
+  } catch (error) {
+    if (findDatabaseErrorCode(error, ["P2025"]) !== null) {
+      return null;
+    }
+    throw error;
+  }
+}
 
 /** Admin and Head apply non-Head role changes directly.
  * Leadership transfer stays separate and credentials never enter saved proposals. */
@@ -70,21 +82,26 @@ export async function setUserRole(
       includePasswordHash: true,
     });
     await requireManagementPassword(actor, input.confirmPassword);
-    const target = await tx.user.findUniqueOrThrow({
-      where: { id: input.userId },
-      select: {
-        id: true,
-        role: true,
-        mergedIntoId: true,
-        recoveryVoidedAt: true,
-        suspendedAt: true,
-        tutorId: true,
-        tutorAccessRevoked: true,
-        tuteeMember: true,
-        canTranslate: true,
-        crewStatus: true,
-      },
-    });
+    const target = await orNullOnNotFound(
+      tx.user.findUniqueOrThrow({
+        where: { id: input.userId },
+        select: {
+          id: true,
+          role: true,
+          mergedIntoId: true,
+          recoveryVoidedAt: true,
+          suspendedAt: true,
+          tutorId: true,
+          tutorAccessRevoked: true,
+          tuteeMember: true,
+          canTranslate: true,
+          crewStatus: true,
+        },
+      }),
+    );
+    if (!target) {
+      throw new TRPCError({ code: "NOT_FOUND", message: "User not found." });
+    }
     if (target.role === "HEAD")
       throw new TRPCError({
         code: "FORBIDDEN",
@@ -174,13 +191,15 @@ export async function setMemberships<
               where: { id: input.userId },
               include: { tutor: true },
             })
-          : await tx.user.findUniqueOrThrow({
-              where: { id: input.userId },
-              include: { tutor: true },
-            });
+          : await orNullOnNotFound(
+              tx.user.findUniqueOrThrow({
+                where: { id: input.userId },
+                include: { tutor: true },
+              }),
+            );
       if (!target) {
         if (input.expectedProfileVersion !== undefined) staleConflict();
-        throw new TRPCError({ code: "NOT_FOUND" });
+        throw new TRPCError({ code: "NOT_FOUND", message: "User not found." });
       }
       assertCanMutateTargetUser({
         actorRole: actor.role,
@@ -308,48 +327,50 @@ export async function transferHead(
   actorSession: { id: string; name?: string | null },
   input: { userId: string; confirmPassword: string },
 ) {
-  if (input.userId === actorSession.id) {
-    throw new TRPCError({
-      code: "BAD_REQUEST",
-      message: "You are already the head.",
-    });
-  }
-  const target = await db.user.findUniqueOrThrow({
-    where: { id: input.userId },
-    select: { id: true, role: true, name: true, email: true },
-  });
-  if (target.role !== "ADMIN" && target.role !== "COORDINATOR") {
-    throw new TRPCError({
-      code: "BAD_REQUEST",
-      message: "Leadership can only pass to an admin or coordinator.",
-    });
-  }
   await inTransaction(db, async (tx) => {
     await lockUsernameNamespace(tx);
     await lockEntity(tx, "program:leadership");
-    await lockAccountProfilesWithActors(tx, [actorSession.id, target.id]);
+    await lockAccountProfilesWithActors(tx, [actorSession.id, input.userId]);
     const actor = await activeManagementActor(tx, actorSession.id, true, {
       prelocked: true,
       includePasswordHash: true,
     });
     await requireManagementPassword(actor, input.confirmPassword);
-    const liveTarget = await tx.user.findUniqueOrThrow({
-      where: { id: target.id },
+    if (input.userId === actorSession.id) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: "You are already the head.",
+      });
+    }
+    const liveTarget = await tx.user.findUnique({
+      where: { id: input.userId },
     });
+    if (!liveTarget) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: "User not found.",
+      });
+    }
     if (
-      !["ADMIN", "COORDINATOR"].includes(liveTarget.role) ||
       liveTarget.suspendedAt ||
       liveTarget.mergedIntoId ||
       liveTarget.recoveryVoidedAt
-    )
+    ) {
       throw new TRPCError({
         code: "CONFLICT",
         message: "Leadership target changed. Review the current profile.",
       });
+    }
+    if (!["ADMIN", "COORDINATOR"].includes(liveTarget.role)) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: "Leadership can only pass to an admin or coordinator.",
+      });
+    }
     await ensureNameFallbackForRole(tx, actorSession.id, "ADMIN", {
       skipLock: true,
     });
-    await ensureNameFallbackForRole(tx, target.id, "HEAD", {
+    await ensureNameFallbackForRole(tx, liveTarget.id, "HEAD", {
       skipLock: true,
     });
     const demoted = await tx.user.updateMany({
@@ -358,19 +379,30 @@ export async function transferHead(
     });
     if (demoted.count !== 1) staleConflict();
     await tx.user.update({
-      where: { id: target.id },
+      where: { id: liveTarget.id },
       data: { role: "HEAD" },
     });
     await reconcileManagementReviewNotifications(tx);
+    await recordAudit(
+      {
+        userId: actor.id,
+        userName: actor.name ?? actor.username ?? actorSession.name,
+        role: actor.role,
+        operation: "admin.transferHead",
+        action: `Transferred head leadership to ${liveTarget.name ?? liveTarget.email}`,
+        entity: "User",
+        entityId: liveTarget.id,
+      },
+      tx,
+    );
   });
-  invalidateHomeCache();
-  await recordAudit({
-    userId: actorSession.id,
-    userName: actorSession.name,
-    action: `Transferred head leadership to ${target.name ?? target.email}`,
-    entity: "User",
-    entityId: target.id,
-  });
+  if (
+    !deferUntilCommit(async () => {
+      invalidateHomeCache();
+    })
+  ) {
+    invalidateHomeCache();
+  }
   return { ok: true };
 }
 
@@ -407,18 +439,20 @@ export async function setUserCanTranslate(
               suspendedAt: true,
             },
           })
-        : await tx.user.findUniqueOrThrow({
-            where: { id: input.userId },
-            select: {
-              id: true,
-              role: true,
-              canTranslate: true,
-              profileVersion: true,
-              mergedIntoId: true,
-              recoveryVoidedAt: true,
-              suspendedAt: true,
-            },
-          });
+        : await orNullOnNotFound(
+            tx.user.findUniqueOrThrow({
+              where: { id: input.userId },
+              select: {
+                id: true,
+                role: true,
+                canTranslate: true,
+                profileVersion: true,
+                mergedIntoId: true,
+                recoveryVoidedAt: true,
+                suspendedAt: true,
+              },
+            }),
+          );
     if (
       input.expectedProfileVersion !== undefined &&
       target?.profileVersion !== input.expectedProfileVersion
@@ -426,7 +460,7 @@ export async function setUserCanTranslate(
       staleConflict();
     }
     if (!target) {
-      throw new TRPCError({ code: "NOT_FOUND" });
+      throw new TRPCError({ code: "NOT_FOUND", message: "User not found." });
     }
     assertCanMutateTargetUser({
       actorRole: actor.role,
@@ -493,17 +527,19 @@ export function suspendUser(
               recoveryVoidedAt: true,
             },
           })
-        : await tx.user.findUniqueOrThrow({
-            where: { id: input.userId },
-            select: {
-              id: true,
-              role: true,
-              name: true,
-              profileVersion: true,
-              mergedIntoId: true,
-              recoveryVoidedAt: true,
-            },
-          });
+        : await orNullOnNotFound(
+            tx.user.findUniqueOrThrow({
+              where: { id: input.userId },
+              select: {
+                id: true,
+                role: true,
+                name: true,
+                profileVersion: true,
+                mergedIntoId: true,
+                recoveryVoidedAt: true,
+              },
+            }),
+          );
     if (target?.mergedIntoId || target?.recoveryVoidedAt) {
       throw new TRPCError({
         code: "CONFLICT",
@@ -517,7 +553,7 @@ export function suspendUser(
       staleConflict();
     }
     if (!target) {
-      throw new TRPCError({ code: "NOT_FOUND" });
+      throw new TRPCError({ code: "NOT_FOUND", message: "User not found." });
     }
     if (target.role !== "VIEWER") {
       throw new TRPCError({
@@ -592,15 +628,17 @@ export function reinstateUser(
               recoveryVoidedAt: true,
             },
           })
-        : await tx.user.findUniqueOrThrow({
-            where: { id: input.userId },
-            select: {
-              id: true,
-              profileVersion: true,
-              mergedIntoId: true,
-              recoveryVoidedAt: true,
-            },
-          });
+        : await orNullOnNotFound(
+            tx.user.findUniqueOrThrow({
+              where: { id: input.userId },
+              select: {
+                id: true,
+                profileVersion: true,
+                mergedIntoId: true,
+                recoveryVoidedAt: true,
+              },
+            }),
+          );
     if (target?.mergedIntoId || target?.recoveryVoidedAt) {
       throw new TRPCError({
         code: "CONFLICT",
@@ -614,7 +652,7 @@ export function reinstateUser(
       staleConflict();
     }
     if (!target) {
-      throw new TRPCError({ code: "NOT_FOUND" });
+      throw new TRPCError({ code: "NOT_FOUND", message: "User not found." });
     }
     await tx.user.update({
       where: { id: input.userId },
@@ -816,24 +854,26 @@ export async function setUserCanTutor(
               suspendedAt: true,
             },
           })
-        : await tx.user.findUniqueOrThrow({
-            where: { id: input.userId },
-            select: {
-              id: true,
-              name: true,
-              firstName: true,
-              lastName: true,
-              legacyName: true,
-              email: true,
-              tutorId: true,
-              role: true,
-              username: true,
-              profileVersion: true,
-              mergedIntoId: true,
-              recoveryVoidedAt: true,
-              suspendedAt: true,
-            },
-          });
+        : await orNullOnNotFound(
+            tx.user.findUniqueOrThrow({
+              where: { id: input.userId },
+              select: {
+                id: true,
+                name: true,
+                firstName: true,
+                lastName: true,
+                legacyName: true,
+                email: true,
+                tutorId: true,
+                role: true,
+                username: true,
+                profileVersion: true,
+                mergedIntoId: true,
+                recoveryVoidedAt: true,
+                suspendedAt: true,
+              },
+            }),
+          );
     if (
       input.expectedProfileVersion !== undefined &&
       user?.profileVersion !== input.expectedProfileVersion
@@ -841,7 +881,7 @@ export async function setUserCanTutor(
       staleConflict();
     }
     if (!user) {
-      throw new TRPCError({ code: "NOT_FOUND" });
+      throw new TRPCError({ code: "NOT_FOUND", message: "User not found." });
     }
     assertCanMutateTargetUser({
       actorRole: actor.role,

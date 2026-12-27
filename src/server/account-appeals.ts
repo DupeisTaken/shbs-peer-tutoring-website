@@ -1,6 +1,7 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { lockUsernameNamespace } from "./auth/username-namespace";
+import { approvalScope } from "./db-scope";
 import { lockEntity, type TransactionDb } from "./transactions";
 
 export const accountAppealDecisionInput = z.object({
@@ -39,13 +40,25 @@ export async function lockAccountAppealDecisionReview(
   actorId?: string,
   options?: { prelockedProfiles?: boolean },
 ) {
+  const missingAppealError = () =>
+    approvalScope.getStore()
+      ? new TRPCError({
+          code: "CONFLICT",
+          message:
+            "This appeal is no longer available. Reload before reviewing.",
+        })
+      : new TRPCError({
+          code: "NOT_FOUND",
+          message: "Appeal not found.",
+        });
   if (!options?.prelockedProfiles) {
     await lockUsernameNamespace(tx);
     await lockEntity(tx, "program:leadership");
-    const target = await tx.accountAppeal.findUniqueOrThrow({
+    const target = await tx.accountAppeal.findUnique({
       where: { id: input.appealId },
       select: { userId: true },
     });
+    if (!target) throw missingAppealError();
     await lockEntity(tx, `account-profile:${target.userId}`);
     const rowIds = [
       ...new Set([target.userId, ...(actorId ? [actorId] : [])]),
@@ -59,16 +72,17 @@ export async function lockAccountAppealDecisionReview(
     }
   }
   await tx.$queryRaw`SELECT id FROM "AccountAppeal" WHERE id = ${input.appealId} FOR UPDATE`;
-  const appeal = await tx.accountAppeal.findUniqueOrThrow({
+  const appeal = await tx.accountAppeal.findUnique({
     where: { id: input.appealId },
     select: { id: true, state: true, userId: true, createdAt: true },
   });
+  if (!appeal) throw missingAppealError();
   if (appeal.state !== "PENDING")
     throw new TRPCError({
       code: "BAD_REQUEST",
       message: "This appeal is already decided.",
     });
-  const account = await tx.user.findUniqueOrThrow({
+  const account = await tx.user.findUnique({
     where: { id: appeal.userId },
     select: {
       suspendedAt: true,
@@ -77,6 +91,7 @@ export async function lockAccountAppealDecisionReview(
       recoveryVoidedAt: true,
     },
   });
+  if (!account) throw missingAppealError();
   if (account.mergedIntoId || account.recoveryVoidedAt)
     throw new TRPCError({
       code: "CONFLICT",

@@ -791,7 +791,7 @@ export async function createSiteReconciliationPlan(
       },
     );
   } finally {
-    await source.close();
+    await source.close().catch(() => undefined);
   }
 }
 
@@ -992,6 +992,7 @@ export async function applySiteReconciliation(
           ...sourceEvidence,
         });
         await target.query("BEGIN ISOLATION LEVEL SERIALIZABLE");
+        let targetCommitted = false;
         try {
           const restored = await readReconciliationSnapshot(target);
           operatorAssert(
@@ -1047,11 +1048,14 @@ export async function applySiteReconciliation(
             `COMMENT ON DATABASE "${plan.stagePlan.targetName}" IS '${JSON.stringify(receipt).replaceAll("'", "''")}'`,
           );
           await target.query("COMMIT");
-          await source.query("COMMIT");
+          targetCommitted = true;
+          await source.query("COMMIT").catch(() => undefined);
           return receipt;
         } catch (error) {
-          await target.query("ROLLBACK");
-          await source.query("ROLLBACK");
+          if (!targetCommitted) {
+            await target.query("ROLLBACK").catch(() => undefined);
+          }
+          await source.query("ROLLBACK").catch(() => undefined);
           throw error;
         }
       },
@@ -1081,7 +1085,7 @@ export async function applySiteReconciliation(
     }).catch(() => undefined);
     throw error instanceof OperatorError ? error : new OperatorError(code);
   } finally {
-    await source.close();
+    await source.close().catch(() => undefined);
   }
 }
 

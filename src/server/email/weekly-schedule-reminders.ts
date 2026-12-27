@@ -68,7 +68,9 @@ export function weeklyScheduleReminderKey(
 export async function queueWeeklyScheduleReminders(
   client: DomainDb = db,
   now = new Date(),
+  options?: { shouldStop?: () => boolean },
 ): Promise<number> {
+  if (options?.shouldStop?.()) return 0;
   const settings = await client.programSettings.findUnique({
     where: { id: "program" },
   });
@@ -78,6 +80,7 @@ export async function queueWeeklyScheduleReminders(
   if (!window) return 0;
 
   if (typeof client.user?.findMany !== "function") return 0;
+  if (options?.shouldStop?.()) return 0;
 
   const shared = await loadSharedWeekContext(
     client,
@@ -90,6 +93,7 @@ export async function queueWeeklyScheduleReminders(
   let queued = 0;
 
   do {
+    if (options?.shouldStop?.()) break;
     const users = await client.user.findMany({
       where: {
         AND: [
@@ -123,6 +127,7 @@ export async function queueWeeklyScheduleReminders(
     }> = [];
 
     for (const user of users) {
+      if (options?.shouldStop?.()) break;
       const evaluated = await evaluateUserWeeklySchedule(client, user, shared);
       if (!evaluated) continue;
 
@@ -160,6 +165,7 @@ export async function queueWeeklyScheduleReminders(
       }
     }
 
+    if (options?.shouldStop?.()) break;
     if (pageDeliveries.length > 0) {
       const { created } = await upsertReminderDeliveries(client, {
         policy: "weeklySchedule",
@@ -344,6 +350,7 @@ export async function admitWeeklyScheduleDelivery(
             return true;
           },
         },
+        outcome,
       );
 
       if (

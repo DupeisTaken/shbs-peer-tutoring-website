@@ -19,8 +19,12 @@ import {
 } from "~/server/transactions";
 import { env } from "~/env";
 import { db } from "~/server/db";
-import { approvalScope, deferUntilCommit } from "~/server/db-scope";
-import { emailSender, isEmailDeliveryAvailable } from "~/server/email/sender";
+import { approvalScope } from "~/server/db-scope";
+import {
+  sendEmailWithReceipt,
+  type DirectEmailReceipt,
+} from "~/server/email/direct-delivery";
+import { isEmailDeliveryAvailable } from "~/server/email/sender";
 import { invitationEmailCopy } from "~/server/email/direct-email-copy";
 import { invitationPurpose } from "~/server/email/required-notice-details";
 import { emailOrigin } from "~/server/email/urls";
@@ -380,49 +384,44 @@ export async function deliverRegistrationCodeEmail(
     kind: RegistrationKind;
     expiresAt: Date;
     locale?: EmailLocale;
+    deliveryReceipt?: DirectEmailReceipt;
   },
   client: DomainDb = db,
 ): Promise<boolean> {
+  const receipt: DirectEmailReceipt = input.deliveryReceipt ?? {
+    emailed: false,
+  };
+  receipt.emailed = false;
   const email = input.email.trim().toLowerCase();
   if (!email || !isEmailDeliveryAvailable("SECURITY")) return false;
-  let message: {
-    category: "SECURITY";
-    to: string;
-  } & ReturnType<typeof invitationEmailCopy>;
+  let origin: string;
   try {
-    const timeZone = await getProgramTimeZone(client);
-    const locale = input.locale
-      ? normalizeEmailLocale(input.locale)
-      : await verifiedRecipientEmailLocale(client, email);
-    message = {
-      category: "SECURITY" as const,
-      to: email,
-      ...invitationEmailCopy({
-        locale,
-        code: input.code,
-        purpose: invitationPurpose(input.kind),
-        deadline: { at: input.expiresAt, timeZone },
-        url: `${emailOrigin()}/register?code=${encodeURIComponent(input.code)}`,
-      }),
-    };
+    origin = emailOrigin();
   } catch {
     return false;
   }
-  const send = async () => {
-    try {
-      await emailSender.send(message);
-      return true;
-    } catch {
-      return false;
-    }
+  const timeZone = await getProgramTimeZone(client);
+  const locale = input.locale
+    ? normalizeEmailLocale(input.locale)
+    : await verifiedRecipientEmailLocale(client, email);
+  const message = {
+    category: "SECURITY" as const,
+    to: email,
+    ...invitationEmailCopy({
+      locale,
+      code: input.code,
+      purpose: invitationPurpose(input.kind),
+      deadline: { at: input.expiresAt, timeZone },
+      url: `${origin}/register?code=${encodeURIComponent(input.code)}`,
+    }),
   };
-  if (
-    deferUntilCommit(async () => {
-      await send();
-    })
-  )
-    return true;
-  return send();
+  try {
+    await sendEmailWithReceipt(message, receipt);
+  } catch {
+    receipt.emailed = false;
+    return false;
+  }
+  return receipt.emailed;
 }
 
 /** Public-application grants remain bound to their live approval and module.

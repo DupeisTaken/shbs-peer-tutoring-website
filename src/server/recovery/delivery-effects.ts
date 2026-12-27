@@ -401,6 +401,10 @@ export async function cancelRecoveryDeliveryEffects(
   return { version: 1 as const, effects: projection(current, evaluatedAt) };
 }
 
+export type RecoveryGenericAdmissionOutcome = {
+  terminal?: boolean;
+};
+
 /** Generic causal mail alone uses this fence. Existing request/report delivery
  * keeps its own stronger source/consent admission implementation. */
 export async function admitRecoveryGenericDelivery(
@@ -409,6 +413,7 @@ export async function admitRecoveryGenericDelivery(
   leaseUntil: Date | null,
   expectedAttemptId: string | null,
   guard?: RecoveryGenericDeliveryGuard,
+  outcome?: RecoveryGenericAdmissionOutcome,
 ) {
   return inTransaction(db, async (tx) => {
     await guard?.lock(tx);
@@ -438,7 +443,7 @@ export async function admitRecoveryGenericDelivery(
     )
       return null;
     if (guard && (await guard.withheld(tx, row))) {
-      await tx.emailDelivery.updateMany({
+      const updated = await tx.emailDelivery.updateMany({
         where: {
           id: deliveryId,
           status: "PENDING",
@@ -452,6 +457,7 @@ export async function admitRecoveryGenericDelivery(
           leaseUntil: null,
         },
       });
+      if (updated.count > 0 && outcome) outcome.terminal = true;
       return null;
     }
     if (guard?.eligible && !(await guard.eligible(tx, row))) {
@@ -459,6 +465,7 @@ export async function admitRecoveryGenericDelivery(
         where: { id: deliveryId },
         data: { status: "SKIPPED", completedAt: new Date(), leaseUntil: null },
       });
+      if (outcome) outcome.terminal = true;
       return null;
     }
     if (row.attempts >= 5) {
@@ -466,6 +473,7 @@ export async function admitRecoveryGenericDelivery(
         where: { id: deliveryId },
         data: { status: "FAILED", leaseUntil: null, completedAt: new Date() },
       });
+      if (outcome) outcome.terminal = true;
       return null;
     }
     const attemptId = randomUUID();

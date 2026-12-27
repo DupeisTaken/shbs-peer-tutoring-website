@@ -439,9 +439,8 @@ it("fails optional delivery safely if a signing secret is unavailable", async ()
   expect(mocks.updateMany).toHaveBeenCalledWith(
     expect.objectContaining({
       data: expect.objectContaining({
-        status: "PENDING",
-        attempts: 1,
         leaseUntil: null,
+        availableAt: expect.any(Date) as unknown,
       }) as unknown,
     }),
   );

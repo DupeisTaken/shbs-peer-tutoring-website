@@ -8,6 +8,7 @@ import { lockUsernameNamespace } from "~/server/auth/username-namespace";
 import { syncPunishmentRemoval } from "~/server/discipline/removal";
 import { notifyAdmins, notifyUsers } from "~/server/notifications/create";
 import { executionParticipantId } from "~/server/participant-execution";
+import { findDatabaseErrorCode } from "~/server/pg-errors";
 import { lockPolicy, requirePolicy } from "~/server/policy-acceptance";
 import { assertFeatureEnabled } from "~/server/program/features";
 import { getProgramTimeZone } from "~/server/program/time-zone";
@@ -212,12 +213,21 @@ export function decideCardAppeal(
     // syncPunishmentRemoval -> captureCheckpoint cannot invert lock order or
     // upgrade the acting reviewer from FOR SHARE to FOR UPDATE.
     await lockUsernameNamespace(tx);
-    const appeal = await tx.studentAppeal.findUniqueOrThrow({
-      where: { id: input.id },
-    });
+    const findAppeal = async (id: string) => {
+      if (typeof tx.studentAppeal?.findUnique === "function") {
+        return tx.studentAppeal.findUnique({ where: { id } });
+      }
+      try {
+        return await tx.studentAppeal.findUniqueOrThrow({ where: { id } });
+      } catch (error) {
+        if (findDatabaseErrorCode(error, ["P2025"]) !== null) return null;
+        throw error;
+      }
+    };
+    const appeal = await findAppeal(input.id);
     let overturnTuteeIds: string[] = [];
     let targetOwnerIds: string[] = [];
-    if (input.overturn) {
+    if (input.overturn && appeal) {
       const executionId = await executionParticipantId(
         tx,
         "TUTEE",
@@ -264,6 +274,12 @@ export function decideCardAppeal(
     )
       throw new TRPCError({ code: "FORBIDDEN" });
     await assertFeatureEnabled(tx, "DISCIPLINE");
+    if (!appeal) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: "Appeal not found.",
+      });
+    }
     if (input.overturn) {
       await lockCorrectionAssignments(tx);
       const coTuteeIds = await resolveActivePairingCoTuteeIds(
@@ -274,9 +290,13 @@ export function decideCardAppeal(
     } else {
       await lockEntity(tx, `tutee:${appeal.studentId}`);
     }
-    const liveAppeal = await tx.studentAppeal.findUniqueOrThrow({
-      where: { id: input.id },
-    });
+    const liveAppeal = await findAppeal(input.id);
+    if (!liveAppeal) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: "Appeal not found.",
+      });
+    }
     if (
       liveAppeal.state !== "PENDING" ||
       liveAppeal.updatedAt.getTime() !== input.expectedUpdatedAt.getTime()
@@ -286,9 +306,15 @@ export function decideCardAppeal(
         message: "This appeal was already reviewed. Refresh the page.",
       });
     }
-    const before = await tx.disciplinaryCard.findUniqueOrThrow({
-      where: { id: appeal.cardId },
+    const before = await tx.disciplinaryCard.findUnique({
+      where: { id: liveAppeal.cardId },
     });
+    if (!before) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: "Disciplinary card not found.",
+      });
+    }
     const plan = planCardAppealDecision(
       before.reviewStatus,
       input.overturn,

@@ -52,7 +52,9 @@ async function enqueueOccurrence(
   now: Date,
   locks?: unknown,
   refreshSchedules?: ReadonlyMap<string, SessionRefreshSchedule>,
+  shouldStop?: () => boolean,
 ) {
+  if (shouldStop?.()) return 0;
   const due = REMINDER_LEADS.filter((lead) =>
     reminderIsDue(startsAt, lead, now),
   );
@@ -72,6 +74,7 @@ async function enqueueOccurrence(
   let cursor: string | undefined;
   let queued = 0;
   do {
+    if (shouldStop?.()) break;
     const users = await client.user.findMany({
       where: { AND: [reminderAccountWhere(locks), current.userWhere] },
       include: eventReminderAccountInclude,
@@ -91,6 +94,7 @@ async function enqueueOccurrence(
       availableAt: Date;
     }> = [];
     for (const user of users) {
+      if (shouldStop?.()) break;
       const recipients = eligibleReminderAddresses(user, locks);
       if (!recipients.length) continue;
       const resolved = await current.resolveRecipient(client, user);
@@ -121,6 +125,7 @@ async function enqueueOccurrence(
         }
       }
     }
+    if (shouldStop?.()) break;
     const { created, refreshed } = await upsertReminderDeliveries(client, {
       policy: "event",
       deliveries: pageDeliveries,
@@ -137,7 +142,10 @@ async function enqueueOccurrence(
 export async function queueEventReminders(
   client: DomainDb = db,
   now = new Date(),
+  options?: { shouldStop?: () => boolean },
 ) {
+  const shouldStop = options?.shouldStop;
+  if (shouldStop?.()) return 0;
   const windows = REMINDER_LEADS.map((lead) => ({
     gte: new Date(now.getTime() + lead * 60_000 - REMINDER_LATE_MS),
     lte: new Date(now.getTime() + lead * 60_000),
@@ -247,6 +255,7 @@ export async function queueEventReminders(
       return 0;
     }
   }
+  if (shouldStop?.()) return 0;
   const settings = await client.programSettings.findUnique({
     where: { id: "program" },
   });
@@ -254,8 +263,10 @@ export async function queueEventReminders(
   const timeZone = settings.timeZone;
   let queued = 0;
   for (const kind of ["interview", "meeting"] as const) {
+    if (shouldStop?.()) break;
     let cursor: string | undefined;
     do {
+      if (shouldStop?.()) break;
       const paging = {
         orderBy: { id: "asc" as const },
         take: PAGE_SIZE,
@@ -281,6 +292,7 @@ export async function queueEventReminders(
               select: { id: true, date: true },
             });
       for (const row of rows) {
+        if (shouldStop?.()) break;
         queued += await enqueueOccurrence(
           client,
           kind,
@@ -289,6 +301,8 @@ export async function queueEventReminders(
           timeZone,
           now,
           settings.notificationLocks,
+          undefined,
+          shouldStop,
         );
       }
       cursor = rows.length === PAGE_SIZE ? rows.at(-1)!.id : undefined;
@@ -296,6 +310,7 @@ export async function queueEventReminders(
   }
   let cohortCursor: string | undefined;
   do {
+    if (shouldStop?.()) break;
     const cohorts = await client.sessionPlanCohort.findMany({
       where: {
         status: "SCHEDULED",
@@ -312,6 +327,7 @@ export async function queueEventReminders(
       ...(cohortCursor ? { cursor: { id: cohortCursor }, skip: 1 } : {}),
     });
     for (const cohort of cohorts) {
+      if (shouldStop?.()) break;
       queued += await enqueueOccurrence(
         client,
         "tutoring_cohort",
@@ -320,11 +336,14 @@ export async function queueEventReminders(
         cohort.plan.timeZone,
         now,
         settings.notificationLocks,
+        undefined,
+        shouldStop,
       );
     }
     cohortCursor =
       cohorts.length === PAGE_SIZE ? cohorts.at(-1)!.id : undefined;
   } while (cohortCursor);
+  if (shouldStop?.()) return queued;
   // Enumerate only local dates touching either due window, including midnight/DST.
   const wallMinute = (instant: Date) => {
     const wall = programDateTimeInput(instant, timeZone);
@@ -358,6 +377,7 @@ export async function queueEventReminders(
   let supersededIds: string[] | undefined;
   let refreshSchedules: ReadonlyMap<string, SessionRefreshSchedule> | undefined;
   for (const date of dates) {
+    if (shouldStop?.()) break;
     const weekday = (await resolveSchoolDay(client, date))
       .effectiveTimetableWeekday;
     if (weekday === null) continue;
@@ -367,6 +387,7 @@ export async function queueEventReminders(
     refreshSchedules ??= await loadRefreshSchedules(client);
     let cursor: string | undefined;
     do {
+      if (shouldStop?.()) break;
       const rows = await client.pairing.findMany({
         where: {
           id: { notIn: supersededIds },
@@ -389,6 +410,7 @@ export async function queueEventReminders(
         ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
       });
       for (const row of rows) {
+        if (shouldStop?.()) break;
         const key = `${date}:${row.groupId ?? row.id}`;
         if (seen.has(key)) continue;
         seen.add(key);
@@ -417,6 +439,7 @@ export async function queueEventReminders(
           now,
           settings.notificationLocks,
           refreshSchedules,
+          shouldStop,
         );
       }
       cursor = rows.length === PAGE_SIZE ? rows.at(-1)!.id : undefined;

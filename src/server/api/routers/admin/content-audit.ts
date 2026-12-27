@@ -452,25 +452,27 @@ export const adminContentAuditProcedures = {
         await activeManagementActor(tx, ctx.session.user.id);
         await lockEntity(tx, "announcements");
         const { id, expectedAnnouncement, ...rest } = input;
-        if (expectedAnnouncement) {
-          const existing = await tx.announcement.findUnique({
-            where: { id },
-            select: { title: true, body: true, pinned: true, active: true },
+        const existing = await tx.announcement.findUnique({
+          where: { id },
+          select: { title: true, body: true, pinned: true, active: true },
+        });
+        if (!existing) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Announcement not found.",
           });
-          if (!existing) {
-            throw new TRPCError({ code: "NOT_FOUND" });
-          }
-          if (
-            existing.title !== expectedAnnouncement.title ||
+        }
+        if (
+          expectedAnnouncement &&
+          (existing.title !== expectedAnnouncement.title ||
             existing.body !== expectedAnnouncement.body ||
             existing.pinned !== expectedAnnouncement.pinned ||
-            existing.active !== expectedAnnouncement.active
-          ) {
-            throw new TRPCError({
-              code: "CONFLICT",
-              message: "This announcement changed. Reload before saving.",
-            });
-          }
+            existing.active !== expectedAnnouncement.active)
+        ) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: "This announcement changed. Reload before saving.",
+          });
         }
         return tx.announcement.update({ where: { id }, data: rest });
       }),
@@ -483,7 +485,7 @@ export const adminContentAuditProcedures = {
         await lockUsernameNamespace(tx);
         const actor = await activeManagementActor(tx, ctx.session.user.id);
         await lockEntity(tx, "announcements");
-        const a = await tx.announcement.findUniqueOrThrow({
+        const a = await tx.announcement.findUnique({
           where: { id: input.id },
           select: {
             id: true,
@@ -498,6 +500,12 @@ export const adminContentAuditProcedures = {
             recipientTutorIds: true,
           },
         });
+        if (!a) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Announcement not found.",
+          });
+        }
         const deleted = await tx.announcement.delete({
           where: { id: input.id },
         });

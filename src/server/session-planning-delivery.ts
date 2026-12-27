@@ -1042,13 +1042,42 @@ export function startSessionPlanningWorker(options?: {
           }
           // Deadline/cutoff catch-up precedes admission, so expired offers never solicit consent.
           if (runSweep) {
+            const sweepResult: {
+              settled: number;
+              failed: number;
+              lastError?: unknown;
+            } = { settled: 0, failed: 0 };
             try {
-              await sweepSessionPlanning(db, undefined, { onlyDueOrDirty: true });
+              await sweepSessionPlanning(db, undefined, {
+                onlyDueOrDirty: true,
+                shouldStop: () => !isCurrentWorker(),
+                result: sweepResult,
+              });
+              if (sweepResult.failed > 0) {
+                tickFailed = true;
+                idleStep = 0;
+                if (isCurrentWorker()) {
+                  state.sessionPlanningNextIdleProbeAt = Date.now() + 30_000;
+                  recordWorkerNextWake(
+                    "session-planning",
+                    state.sessionPlanningNextIdleProbeAt,
+                  );
+                }
+                markFailed(
+                  sweepResult.lastError ??
+                    new Error("Session planning request settlement failed."),
+                );
+              }
             } catch (error) {
               tickFailed = true;
               idleStep = 0;
-              state.sessionPlanningNextIdleProbeAt = 0;
-              recordWorkerNextWake("session-planning", null);
+              if (isCurrentWorker()) {
+                state.sessionPlanningNextIdleProbeAt = Date.now() + 30_000;
+                recordWorkerNextWake(
+                  "session-planning",
+                  state.sessionPlanningNextIdleProbeAt,
+                );
+              }
               markFailed(error);
               console.error(
                 "[session-planning] Deadline sweep failed; inspect database and request state.",
@@ -1063,8 +1092,10 @@ export function startSessionPlanningWorker(options?: {
             } catch (error) {
               tickFailed = true;
               idleStep = 0;
-              state.sessionPlanningNextIdleProbeAt = 0;
-              recordWorkerNextWake("session-planning", null);
+              if ((state.sessionPlanningNextIdleProbeAt ?? 0) <= Date.now()) {
+                state.sessionPlanningNextIdleProbeAt = 0;
+                recordWorkerNextWake("session-planning", null);
+              }
               markFailed(error);
               console.error(
                 "[session-planning] Delivery sweep failed; inspect session delivery and database status.",

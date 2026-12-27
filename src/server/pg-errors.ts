@@ -15,6 +15,8 @@ const UNIQUE_CONSTRAINT_CODES = new Set(["P2002", "23505"]);
 const SERIALIZATION_ERROR_CODES = new Set(["P2034", "40001"]);
 const DEADLOCK_ERROR_CODES = new Set(["40P01"]);
 const LOCK_NOT_AVAILABLE_CODES = new Set(["55P03"]);
+const STATEMENT_TIMEOUT_CODES = new Set(["57014"]);
+const TRANSACTION_TIMEOUT_CODES = new Set(["P2028"]);
 
 /**
  * Walk a bounded, cycle-safe Prisma / PostgreSQL / driver-adapter error chain
@@ -125,4 +127,14 @@ export function isDeadlockError(error: unknown): boolean {
 /** Detect PostgreSQL `NOWAIT` / lock-not-available errors (`55P03`). */
 export function isLockNotAvailableError(error: unknown): boolean {
   return findDatabaseErrorCode(error, LOCK_NOT_AVAILABLE_CODES) !== null;
+}
+
+/** Detect PostgreSQL statement-timeout / query-cancelled aborts (`57014`). */
+export function isStatementTimeoutError(error: unknown): boolean {
+  return findDatabaseErrorCode(error, STATEMENT_TIMEOUT_CODES) !== null;
+}
+
+/** Detect Prisma interactive-transaction timeout / unable-to-start errors (`P2028`). */
+export function isTransactionTimeoutError(error: unknown): boolean {
+  return findDatabaseErrorCode(error, TRANSACTION_TIMEOUT_CODES) !== null;
 }

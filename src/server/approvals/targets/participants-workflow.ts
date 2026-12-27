@@ -3,6 +3,7 @@ import { z } from "zod";
 import { accountMembership } from "~/lib/account-membership";
 import { lockUsernameNamespace } from "~/server/auth/username-namespace";
 import { staleConflict } from "~/server/concurrency";
+import { approvalScope } from "~/server/db-scope";
 import {
   interviewCompletionInput,
   reviewInterviewCompletion,
@@ -1015,6 +1016,43 @@ export async function guardParticipantsWorkflowTarget(
         staleConflict();
       }
     }
+    return;
+  }
+
+  if (
+    (operation === "admin.cancelTuteeOptOut" ||
+      operation === "admin.reinstateTutee") &&
+    typeof fields.requestId === "string" &&
+    !approvalScope.getStore()
+  ) {
+    const removalRequest = await client.tuteeRemovalRequest.findUnique({
+      where: { id: fields.requestId },
+      select: { id: true },
+    });
+    if (!removalRequest) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: "Tutee removal request not found.",
+      });
+    }
+    return;
+  }
+
+  if (
+    operation === "admin.deleteTutee" &&
+    typeof fields.id === "string" &&
+    !approvalScope.getStore()
+  ) {
+    const tutee = await client.tutee.findUnique({
+      where: { id: fields.id },
+      select: { id: true },
+    });
+    if (!tutee) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: "Tutee not found.",
+      });
+    }
   }
 }
 
@@ -1029,10 +1067,17 @@ export async function expandParticipantsWorkflowIds(
     operation === "interviewManagement.complete"
   ) {
     const applicationId = z.string().parse(fields.applicationId);
-    const application = await client.tutorApplication.findUniqueOrThrow({
+    const application = await client.tutorApplication.findUnique({
       where: { id: applicationId },
       include: { interviewers: true },
     });
+    if (!application) {
+      if (approvalScope.getStore()) return;
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: "Application not found.",
+      });
+    }
     const { interviewServiceContext } =
       await import("~/server/interview-hours");
     const service = await interviewServiceContext(

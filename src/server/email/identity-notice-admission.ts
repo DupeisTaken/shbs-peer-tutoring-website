@@ -77,6 +77,7 @@ export async function admitIdentityNotice(
   id: string,
   leaseUntil: Date,
   priorAttemptId: string | null,
+  outcome?: ReminderAdmissionOutcome,
 ) {
   const admitted = await admitRecoveryGenericDelivery(
     db,
@@ -84,6 +85,7 @@ export async function admitIdentityNotice(
     leaseUntil,
     priorAttemptId,
     identityGuard,
+    outcome,
   );
   return admitted && !admitted.independent ? admitted.attemptId : null;
 }
@@ -181,6 +183,7 @@ export async function admitReminderNotice(
             return ok;
           },
         },
+        outcome,
       );
       return admitted && !admitted.independent ? admitted.attemptId : null;
     },

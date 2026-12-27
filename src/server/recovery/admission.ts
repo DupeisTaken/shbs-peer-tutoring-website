@@ -11,6 +11,7 @@ import type {
   AdmissionRecoveryResult,
 } from "~/lib/recovery";
 import {
+  hasActiveTransactionScope,
   inTransaction,
   isSerializationOrSnapshotConflict,
   lockEntity,
@@ -20,7 +21,7 @@ import {
 } from "~/server/transactions";
 import { lockUsernameNamespace } from "~/server/auth/username-namespace";
 import { retryUsernameSnapshot } from "~/server/auth/username-snapshot";
-import { databaseScope } from "~/server/db-scope";
+import { databaseScope, isPrismaTransactionClient } from "~/server/db-scope";
 import { recoveryAccountSelect, recoveryHash, recoveryJson } from "./capture";
 import { preservedRecoveryEvent } from "./independent-changes";
 import { validateAdmissionRootChanges } from "./admission-root-policy";
@@ -696,7 +697,11 @@ export function inspectAdmissionRecovery(
   db: DomainDb,
   input: { actionId: string },
 ): Promise<AdmissionRecoveryPlan> {
-  const ownsTransaction = "$transaction" in db && !databaseScope.getStore();
+  const ownsTransaction =
+    "$transaction" in db &&
+    !databaseScope.getStore() &&
+    !hasActiveTransactionScope() &&
+    !isPrismaTransactionClient(db);
   return inTransaction(
     db,
     async (tx) => {

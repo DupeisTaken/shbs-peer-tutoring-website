@@ -119,7 +119,7 @@ export async function getInterviewCompletionEvidence(
 ) {
   return inTransaction(db, async (tx) => {
     await lockApplicationReview(tx, applicationId);
-    const app = await tx.tutorApplication.findUniqueOrThrow({
+    const app = await tx.tutorApplication.findUnique({
       where: { id: applicationId },
       include: {
         interviewers: {
@@ -127,6 +127,12 @@ export async function getInterviewCompletionEvidence(
         },
       },
     });
+    if (!app) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: "Application not found.",
+      });
+    }
     const service = await interviewServiceContext(tx, app.id, app);
     const participants = await tx.tutor.findMany({
       where: { id: { in: service.eligibleTutorIds } },
@@ -453,8 +459,26 @@ export async function setTutorQualification(
       });
     }
     await lockCatalogue(tx);
-    await tx.tutor.findUniqueOrThrow({ where: { id: input.tutorId } });
-    await tx.subject.findUniqueOrThrow({ where: { id: input.subjectId } });
+    const tutor = await tx.tutor.findUnique({
+      where: { id: input.tutorId },
+      select: { id: true },
+    });
+    if (!tutor) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: "Tutor not found.",
+      });
+    }
+    const subject = await tx.subject.findUnique({
+      where: { id: input.subjectId },
+      select: { id: true },
+    });
+    if (!subject) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: "Subject not found.",
+      });
+    }
     if (input.qualified)
       await approveQualification(tx, input.tutorId, input.subjectId, actor.id);
     else
@@ -529,10 +553,16 @@ export async function completeInterviewService(
         code: "BAD_REQUEST",
         message: "Record completion only after the interview.",
       });
-    const before = await tx.tutorApplication.findUniqueOrThrow({
+    const before = await tx.tutorApplication.findUnique({
       where: { id: input.applicationId },
       include: { interviewers: true },
     });
+    if (!before) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: "Application not found.",
+      });
+    }
     assertRequestProcessable(before);
     if (before.status === "RECALLED")
       throw new TRPCError({

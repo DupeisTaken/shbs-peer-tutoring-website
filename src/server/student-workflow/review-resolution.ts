@@ -175,9 +175,15 @@ export async function resolveStudentReview(
       actor.recoveryVoidedAt
     )
       throw new TRPCError({ code: "FORBIDDEN" });
-    const initial = await tx.studentRequestReview.findUniqueOrThrow({
+    const initial = await tx.studentRequestReview.findUnique({
       where: { id },
     });
+    if (!initial) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: "Student request review not found.",
+      });
+    }
     if (approve && initial.kind === "STUDENT_ABORT") {
       // Prelock the complete aggregate before recovery creates its tracking
       // fences. Capture and mutation share this exact authoritative scope.
@@ -227,9 +233,15 @@ export async function resolveStudentReview(
           // precedes legacy-student:<tuteeId> before detaching membership and rooms.
           await lockSessionPlanning(tx);
           await lockEntity(tx, `legacy-student:${initial.legacyTuteeId!}`);
-          const review = await tx.studentRequestReview.findUniqueOrThrow({
+          const review = await tx.studentRequestReview.findUnique({
             where: { id },
           });
+          if (!review) {
+            throw new TRPCError({
+              code: "NOT_FOUND",
+              message: "Student request review not found.",
+            });
+          }
           if (review.state !== "PENDING")
             fail("This application has already been processed.");
           if (review.kind === "SUBJECT_DROP")
@@ -340,9 +352,15 @@ export async function resolveStudentReview(
         // studentWorkflowCheckpointAdapter.lock already acquires session-planning
         // before student-survey:<email> and signup-fields in canonical order.
         const row = await lockedRequest(tx, initial.surveyId);
-        const review = await tx.studentRequestReview.findUniqueOrThrow({
+        const review = await tx.studentRequestReview.findUnique({
           where: { id },
         });
+        if (!review) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Student request review not found.",
+          });
+        }
         if (review.state !== "PENDING")
           fail("This application has already been processed.");
         await consumeStudentAction(

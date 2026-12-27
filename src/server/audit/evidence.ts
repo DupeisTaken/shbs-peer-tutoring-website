@@ -18,7 +18,7 @@ import {
 } from "~/server/db-scope";
 import {
   inTransaction,
-  isSerializationOrSnapshotConflict,
+  isDatabaseContentionError,
   safeErrorMeta,
   serializationConflictError,
   type DomainDb,
@@ -694,6 +694,7 @@ const credentialOperations = new Set([
   "account.requestEmailChange",
   "account.confirmEmailChange",
   "account.requestPasswordChangeCode",
+  "account.requestSecurityStepUpCode",
   // The tutor Settings page uses these aliases of the same credential helpers.
   "tutor.requestPasswordChangeCode",
   "tutor.changePassword",
@@ -1131,22 +1132,22 @@ export async function runAuditedMutation<T extends { ok: boolean }>(
         );
       });
   } catch (error) {
-    // Normalize outer-boundary PostgreSQL SSI (P2034/40001) and username-snapshot
-    // conflicts to HTTP 409 CONFLICT so they never leak as HTTP 500. Inside a nested
+    // Normalize outer-boundary PostgreSQL contention errors (SSI P2034/40001,
+    // username-snapshot conflicts, deadlocks 40P01, and lock timeouts 55P03)
+    // to HTTP 409 CONFLICT so they never leak as HTTP 500. Inside a nested
     // approval replay (`currentTransaction` set), preserve the raw error for the outer owner.
     let normalizedError: unknown = error;
     let normalizedResolverResult: T | null = null;
     if (!currentTransaction) {
       if (error instanceof ResolverFailed) {
         const inner = (error.result as { error?: unknown }).error;
-        const isUnmappedInternalSerialization =
+        const isUnmappedInternalContention =
           inner instanceof TRPCError &&
           inner.code === "INTERNAL_SERVER_ERROR" &&
-          isSerializationOrSnapshotConflict(inner.cause);
+          isDatabaseContentionError(inner.cause);
         if (
-          isUnmappedInternalSerialization ||
-          (!(inner instanceof TRPCError) &&
-            isSerializationOrSnapshotConflict(inner))
+          isUnmappedInternalContention ||
+          (!(inner instanceof TRPCError) && isDatabaseContentionError(inner))
         ) {
           const conflict = serializationConflictError(
             inner instanceof TRPCError ? inner.cause : inner,
@@ -1160,7 +1161,7 @@ export async function runAuditedMutation<T extends { ok: boolean }>(
         }
       } else if (
         !(error instanceof TRPCError) &&
-        isSerializationOrSnapshotConflict(error)
+        isDatabaseContentionError(error)
       ) {
         normalizedError = serializationConflictError(
           error,

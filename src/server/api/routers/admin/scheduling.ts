@@ -42,6 +42,7 @@ import {
   supersededPairingIds,
 } from "~/server/participant-execution";
 import { getActivePeriod } from "~/server/period";
+import { findDatabaseErrorCode } from "~/server/pg-errors";
 import { getProgramTimeZone } from "~/server/program/time-zone";
 import { lockCatalogue } from "~/server/qualifications";
 import {
@@ -83,6 +84,17 @@ import {
   assertPairingGroupsRemainEligible,
   reconcilePairingGroupAfterMemberRemoval,
 } from "~/server/tutor-scheduling";
+
+async function orNullOnNotFound<T>(query: Promise<T>): Promise<T | null> {
+  try {
+    return await query;
+  } catch (error) {
+    if (findDatabaseErrorCode(error, ["P2025"]) !== null) {
+      return null;
+    }
+    throw error;
+  }
+}
 
 export const adminSchedulingProcedures = {
   rooms: viewerProcedure.query(({ ctx }) =>
@@ -213,7 +225,8 @@ export const adminSchedulingProcedures = {
       }),
     )
     .mutation(async ({ ctx, input }) => {
-      const { tuteeIds, tutorId, roomId, timeSlotId, subject } = input;
+      const { tutorId, roomId, timeSlotId, subject } = input;
+      const uniqueTuteeIds = [...new Set(input.tuteeIds)].sort();
       // Confirmation evidence and catalogue identity are never spread into Pairing columns.
       const data = { tutorId, roomId, timeSlotId, subject };
       return inTransaction(ctx.db, async (tx) => {
@@ -247,7 +260,7 @@ export const adminSchedulingProcedures = {
           {
             termId: period.termId,
             tutorId,
-            tuteeIds,
+            tuteeIds: uniqueTuteeIds,
             timeSlotId: input.timeSlotId,
             scheduleConfirmed: true,
             dayOfWeek: slot.dayOfWeek,
@@ -259,9 +272,8 @@ export const adminSchedulingProcedures = {
         // Generic roster tools share the same request lock and first-assignment clock.
         // Pre-lock all tutees in canonical two-phase order (sorted student-survey:* -> sorted tutee:*)
         // before per-tutee assignability checks so mixed legacy+survey or email-vs-ID orders never invert.
-        const uniqueSortedTuteeIds = [...new Set(tuteeIds)].sort();
-        await lockStudentRequestsInCanonicalOrder(tx, uniqueSortedTuteeIds);
-        for (const tuteeId of uniqueSortedTuteeIds)
+        await lockStudentRequestsInCanonicalOrder(tx, uniqueTuteeIds);
+        for (const tuteeId of uniqueTuteeIds)
           await assertStudentRequestAssignable(
             tx,
             tuteeId,
@@ -280,10 +292,10 @@ export const adminSchedulingProcedures = {
             dayOfWeek: slot.dayOfWeek,
             startMin: slot.startMin,
             endMin: slot.endMin,
-            tutees: { create: tuteeIds.map((tuteeId) => ({ tuteeId })) },
+            tutees: { create: uniqueTuteeIds.map((tuteeId) => ({ tuteeId })) },
           },
         });
-        for (const tuteeId of uniqueSortedTuteeIds)
+        for (const tuteeId of uniqueTuteeIds)
           await stampStudentAssignment(tx, tuteeId);
         await notifyRoomShortage(tx, pairing.id, allocation);
         if (receipt)
@@ -337,7 +349,8 @@ export const adminSchedulingProcedures = {
       }),
     )
     .mutation(async ({ ctx, input }) => {
-      const { id, tuteeIds, tutorId, timeSlotId, subject } = input;
+      const { id, tutorId, timeSlotId, subject } = input;
+      const uniqueTuteeIds = [...new Set(input.tuteeIds)].sort();
       const data = { tutorId, timeSlotId, subject };
       // Replace roster atomically; day/start/end follow the chosen slot.
       return inTransaction(ctx.db, async (tx) => {
@@ -362,10 +375,18 @@ export const adminSchedulingProcedures = {
         // (which calls allocateAndPersistRoomUnit -> allocateRoom -> lockSessionPlanning
         // after roster updates) never acquires session-planning after student-survey:* / tutee:*.
         await lockSessionPlanning(tx);
-        const current = await tx.pairing.findUniqueOrThrow({
-          where: { id },
-          include: roomUnitInclude,
-        });
+        const current = await orNullOnNotFound(
+          tx.pairing.findUniqueOrThrow({
+            where: { id },
+            include: roomUnitInclude,
+          }),
+        );
+        if (!current) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Pairing not found.",
+          });
+        }
         const slot = await resolveSlot(tx, input.timeSlotId, {
           allowRetiredSlotId: current.timeSlotId,
         });
@@ -389,15 +410,19 @@ export const adminSchedulingProcedures = {
             input.roomId === undefined ||
             input.roomId === current.roomId);
         await assertPairingGroupsRemainEligible(tx, {
-          replacement: { id, subject, tuteeIds, detach: !retainGroup },
+          replacement: {
+            id,
+            subject,
+            tuteeIds: uniqueTuteeIds,
+            detach: !retainGroup,
+          },
         });
         const existingTuteeIds = [...current.tutees]
           .map((row) => row.tuteeId)
           .sort();
-        const nextTuteeIds = [...tuteeIds].sort();
         const rosterChanged =
-          existingTuteeIds.length !== nextTuteeIds.length ||
-          existingTuteeIds.some((value, idx) => value !== nextTuteeIds[idx]);
+          existingTuteeIds.length !== uniqueTuteeIds.length ||
+          existingTuteeIds.some((value, idx) => value !== uniqueTuteeIds[idx]);
         const identityChanged =
           tutorId !== current.tutorId ||
           subject !== current.subject ||
@@ -437,7 +462,7 @@ export const adminSchedulingProcedures = {
               {
                 id,
                 tutorId,
-                tuteeIds,
+                tuteeIds: uniqueTuteeIds,
                 timeSlotId,
                 scheduleConfirmed: true,
                 effectiveFrom: scheduleEffectiveFrom,
@@ -453,12 +478,11 @@ export const adminSchedulingProcedures = {
         // order (sorted student-survey:* -> sorted tutee:*) before assignability checks and
         // roster writes. Only check assignability on next tutees so removed tutees that were
         // closed or withdrawn can still be cleanly detached.
-        const uniqueNextTuteeIds = [...new Set(tuteeIds)].sort();
         await lockStudentRequestsInCanonicalOrder(tx, [
           ...existingTuteeIds,
-          ...uniqueNextTuteeIds,
+          ...uniqueTuteeIds,
         ]);
-        for (const tuteeId of uniqueNextTuteeIds)
+        for (const tuteeId of uniqueTuteeIds)
           await assertStudentRequestAssignable(
             tx,
             tuteeId,
@@ -481,13 +505,13 @@ export const adminSchedulingProcedures = {
             dayOfWeek: slot.dayOfWeek,
             startMin: slot.startMin,
             endMin: slot.endMin,
-            tutees: { create: tuteeIds.map((tuteeId) => ({ tuteeId })) },
+            tutees: { create: uniqueTuteeIds.map((tuteeId) => ({ tuteeId })) },
           },
         });
         if (current.groupId && pairing.groupId !== current.groupId) {
           await reconcilePairingGroupAfterMemberRemoval(tx, current.groupId);
         }
-        for (const tuteeId of uniqueNextTuteeIds)
+        for (const tuteeId of uniqueTuteeIds)
           await stampStudentAssignment(tx, tuteeId);
         await recordAudit(
           {
@@ -630,6 +654,16 @@ export const adminSchedulingProcedures = {
           input,
         );
         await lockSessionPlanning(tx);
+        const existing = await tx.pairing.findUnique({
+          where: { id: input.id },
+          select: { id: true },
+        });
+        if (!existing) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Pairing not found.",
+          });
+        }
         await assertPairingGroupsRemainEligible(tx, {
           pairingIds: [input.id],
           removePairingIds: [input.id],
@@ -659,7 +693,20 @@ export const adminSchedulingProcedures = {
           });
         }
         await tx.pairingTutee.deleteMany({ where: { pairingId: input.id } });
-        const deleted = await tx.pairing.delete({ where: { id: input.id } });
+        const deleted = await (async () => {
+          try {
+            return await tx.pairing.delete({ where: { id: input.id } });
+          } catch (error) {
+            if (findDatabaseErrorCode(error, ["P2025"]) !== null) {
+              throw new TRPCError({
+                code: "NOT_FOUND",
+                message: "Pairing not found.",
+                cause: error,
+              });
+            }
+            throw error;
+          }
+        })();
         if (deleted.groupId) {
           await reconcilePairingGroupAfterMemberRemoval(tx, deleted.groupId);
         }
@@ -779,18 +826,23 @@ export const adminSchedulingProcedures = {
                 active: true,
               },
             })
-          : await tx.timeSlot.findUniqueOrThrow({
-              where: { id },
-              select: {
-                label: true,
-                dayOfWeek: true,
-                startMin: true,
-                endMin: true,
-                active: true,
-              },
-            });
+          : await orNullOnNotFound(
+              tx.timeSlot.findUniqueOrThrow({
+                where: { id },
+                select: {
+                  label: true,
+                  dayOfWeek: true,
+                  startMin: true,
+                  endMin: true,
+                  active: true,
+                },
+              }),
+            );
         if (!current) {
-          throw new TRPCError({ code: "NOT_FOUND" });
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Time slot not found.",
+          });
         }
         if (
           expectedSlot &&
@@ -961,6 +1013,16 @@ export const adminSchedulingProcedures = {
         await activeManagementActor(tx, ctx.session.user.id);
         await lockCatalogue(tx);
         await lockSessionPlanning(tx);
+        const slot = await tx.timeSlot.findUnique({
+          where: { id: input.id },
+          select: { id: true },
+        });
+        if (!slot) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Time slot not found.",
+          });
+        }
         const used = await tx.pairing.count({
           where: { timeSlotId: input.id },
         });
@@ -971,12 +1033,113 @@ export const adminSchedulingProcedures = {
               "Slot is referenced by a pairing. Mark it inactive instead.",
           });
         }
+        // Pre-check restricted rooms referencing this slot before deleting so
+        // the PG BEFORE DELETE trigger on RoomAllowedSlot never aborts the
+        // enclosing audited transaction into 25P02.
+        const restrictedRoomLinks = await tx.roomAllowedSlot.findMany({
+          where: {
+            slotId: input.id,
+            room: { restrictToAllowedSlots: true },
+          },
+          select: { roomId: true },
+        });
+        if (restrictedRoomLinks.length > 0) {
+          const roomIds = [
+            ...new Set(restrictedRoomLinks.map((row) => row.roomId)),
+          ];
+          const superseded = await supersededPairingIds(tx);
+          const activePairings = await tx.pairing.findMany({
+            where: {
+              roomId: { in: roomIds },
+              scheduleConfirmed: true,
+              term: { active: true },
+              ...(superseded.length ? { id: { notIn: superseded } } : {}),
+            },
+            select: {
+              id: true,
+              roomId: true,
+              timeSlotId: true,
+              dayOfWeek: true,
+              startMin: true,
+              endMin: true,
+            },
+          });
+          if (activePairings.length > 0) {
+            const remainingAllowed = await tx.roomAllowedSlot.findMany({
+              where: {
+                roomId: { in: roomIds },
+                slotId: { not: input.id },
+              },
+              select: {
+                roomId: true,
+                slotId: true,
+                slot: {
+                  select: {
+                    active: true,
+                    dayOfWeek: true,
+                    startMin: true,
+                    endMin: true,
+                  },
+                },
+              },
+            });
+            const remainingByRoom = new Map<
+              string,
+              typeof remainingAllowed
+            >();
+            for (const row of remainingAllowed) {
+              const list = remainingByRoom.get(row.roomId) ?? [];
+              list.push(row);
+              remainingByRoom.set(row.roomId, list);
+            }
+            const uncovered = activePairings.some((p) => {
+              if (!p.roomId) return false;
+              const alternatives = remainingByRoom.get(p.roomId) ?? [];
+              return !alternatives.some(
+                (a) =>
+                  (p.timeSlotId !== null && a.slotId === p.timeSlotId) ||
+                  (a.slot.active &&
+                    a.slot.dayOfWeek === p.dayOfWeek &&
+                    a.slot.startMin <= p.startMin &&
+                    a.slot.endMin >= p.endMin),
+              );
+            });
+            if (uncovered) {
+              throw new TRPCError({
+                code: "CONFLICT",
+                message:
+                  "This time slot authorizes a room that is currently allocated to an active pairing. Mark it inactive instead.",
+              });
+            }
+          }
+        }
         // Tutor/tutee availability rows cascade-delete with the slot.
         const tutors = await tx.tutorAvailability.findMany({
           where: { slotId: input.id },
           select: { tutorId: true },
         });
-        const deleted = await tx.timeSlot.delete({ where: { id: input.id } });
+        const deleted = await (async () => {
+          try {
+            return await tx.timeSlot.delete({ where: { id: input.id } });
+          } catch (error) {
+            if (findDatabaseErrorCode(error, ["P0001"]) !== null) {
+              throw new TRPCError({
+                code: "CONFLICT",
+                message:
+                  "This time slot authorizes a room that is currently allocated to an active pairing. Mark it inactive instead.",
+                cause: error,
+              });
+            }
+            if (findDatabaseErrorCode(error, ["P2025"]) !== null) {
+              throw new TRPCError({
+                code: "NOT_FOUND",
+                message: "Time slot not found.",
+                cause: error,
+              });
+            }
+            throw error;
+          }
+        })();
         for (const tutor of tutors)
           await reconcileTutorContinuations(tx, tutor.tutorId);
         return deleted;

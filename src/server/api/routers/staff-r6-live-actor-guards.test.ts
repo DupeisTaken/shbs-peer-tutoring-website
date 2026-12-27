@@ -256,6 +256,7 @@ function makeDb() {
       update: state.writes.applicationUpdate,
     },
     studentSurvey: {
+      findUnique: state.reads.surveyFindUniqueOrThrow,
       findUniqueOrThrow: state.reads.surveyFindUniqueOrThrow,
     },
     term: {

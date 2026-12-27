@@ -225,14 +225,19 @@ export function setHomeImageAlt(
     await lockUsernameNamespace(tx);
     await lockActiveHomeAdmin(tx, actorUserId);
     await lockEntity(tx, "home:images");
+    const current = await tx.homeImage.findUnique({
+      where: { id: input.id },
+      select: { alt: true },
+    });
     if (input.expectedAlt !== undefined) {
-      const current = await tx.homeImage.findUnique({
-        where: { id: input.id },
-        select: { alt: true },
-      });
       if (!current || (current.alt ?? null) !== input.expectedAlt) {
         staleConflict();
       }
+    } else if (!current) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: "Image not found.",
+      });
     }
     await tx.homeImage.update({
       where: { id: input.id },

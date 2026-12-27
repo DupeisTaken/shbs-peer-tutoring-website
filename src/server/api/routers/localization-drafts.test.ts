@@ -313,8 +313,8 @@ describe("post-commit cache invalidation in translationReview.decide and direct 
         findUnique: vi.fn().mockResolvedValue(actor),
         findMany: vi.fn().mockResolvedValue([]),
       },
-      translationDraft: {
-        findUniqueOrThrow: vi.fn().mockImplementation(async () => {
+      translationDraft: (() => {
+        const resolveDraft = async () => {
           const operation = opts.draft?.operation ?? "localization.setString";
           const payload = opts.draft?.payload ?? {};
           const baseline = await translationBaseline(
@@ -330,16 +330,22 @@ describe("post-commit cache invalidation in translationReview.decide and direct 
             payload: { ...payload, [TRANSLATION_BASELINE]: baseline },
             updatedAt,
           };
-        }),
-        create: vi.fn().mockResolvedValue({ id: "new-draft-1" }),
-        update: vi.fn().mockImplementation(async () => {
-          recordStage("translationDraft.update");
-          if (opts.failAt === "translationDraft.update") {
-            throw new Error("Simulated translationDraft.update failure");
-          }
-          return { id: opts.draft?.id ?? "draft-1" };
-        }),
-      },
+        };
+        return {
+          findUnique: vi.fn().mockImplementation(async () =>
+            opts.draft ? resolveDraft() : null,
+          ),
+          findUniqueOrThrow: vi.fn().mockImplementation(resolveDraft),
+          create: vi.fn().mockResolvedValue({ id: "new-draft-1" }),
+          update: vi.fn().mockImplementation(async () => {
+            recordStage("translationDraft.update");
+            if (opts.failAt === "translationDraft.update") {
+              throw new Error("Simulated translationDraft.update failure");
+            }
+            return { id: opts.draft?.id ?? "draft-1" };
+          }),
+        };
+      })(),
       messageOverride: {
         findUnique: vi.fn().mockResolvedValue(null),
         upsert: vi.fn().mockImplementation(async () => {
