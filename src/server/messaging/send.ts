@@ -2,11 +2,9 @@ import { createHash } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import type { Prisma } from "../../../generated/prisma";
 import { notificationInAppEvent } from "~/lib/notification-details";
-import {
-  accountHistoryIds,
-  accountHistoryReaderIdsBatch,
-} from "~/server/account-history";
+import { accountHistoryIds } from "~/server/account-history";
 import { lockUsernameNamespace } from "~/server/auth/username-namespace";
+import { isLivePrismaClient } from "~/server/db-scope";
 import { withHistoryReadMutation } from "~/server/history-access-generation";
 import {
   eligibleMessageRecipients,
@@ -157,43 +155,126 @@ export async function fetchInboxPage(
     db,
     async (tx) => {
       const ownIds = await accountHistoryIds(tx, userId);
-      let messageWhere: Prisma.DirectMessageWhereInput = input.unreadOnly
-        ? { recipientId: { in: ownIds }, readAt: null }
-        : {
-            OR: [
-              { senderId: { in: ownIds } },
-              { recipientId: { in: ownIds } },
-            ],
-          };
-      if (input.sessionCohortId) {
-        const peerIds = await historicalSessionMessagePeerIds(
-          tx,
-          userId,
-          input.sessionCohortId,
-          ownIds,
-        );
-        if (!peerIds.length) {
-          return { rows: [], more: false };
-        }
-        messageWhere = input.unreadOnly
-          ? {
-              senderId: { in: peerIds },
-              recipientId: { in: ownIds },
-              readAt: null,
-            }
+      if (!ownIds.length) {
+        return { rows: [], more: false };
+      }
+      const offset = input.page * 30;
+      let rawRows: Array<{
+        id: string;
+        senderId: string;
+        recipientId: string;
+        body: string;
+        createdAt: Date;
+        readAt: Date | null;
+        supervisable: boolean;
+        hiddenAt: Date | null;
+      }>;
+      if (
+        !input.unreadOnly &&
+        !input.sessionCohortId &&
+        ownIds.length === 1 &&
+        isLivePrismaClient(tx)
+      ) {
+        // Two bounded DESC index scans over senderId and recipientId (disjoint
+        // via senderId <> onlyId) avoid BitmapOr + full-history sort.
+        const onlyId = ownIds[0]!;
+        const branchLimit = offset + 31;
+        rawRows = await tx.$queryRaw<typeof rawRows>`
+          SELECT
+            u.id,
+            u."senderId",
+            u."recipientId",
+            u.body,
+            u."createdAt",
+            u."readAt",
+            u.supervisable,
+            u."hiddenAt"
+          FROM (
+            (
+              SELECT
+                m.id,
+                m."senderId",
+                m."recipientId",
+                m.body,
+                m."createdAt",
+                m."readAt",
+                m.supervisable,
+                m."hiddenAt"
+              FROM "DirectMessage" m
+              WHERE m."senderId" = ${onlyId}
+              ORDER BY m."createdAt" DESC, m.id DESC
+              LIMIT ${branchLimit}
+            )
+            UNION ALL
+            (
+              SELECT
+                m.id,
+                m."senderId",
+                m."recipientId",
+                m.body,
+                m."createdAt",
+                m."readAt",
+                m.supervisable,
+                m."hiddenAt"
+              FROM "DirectMessage" m
+              WHERE m."recipientId" = ${onlyId}
+                AND m."senderId" <> ${onlyId}
+              ORDER BY m."createdAt" DESC, m.id DESC
+              LIMIT ${branchLimit}
+            )
+          ) u
+          ORDER BY u."createdAt" DESC, u.id DESC
+          LIMIT 31 OFFSET ${offset}
+        `;
+      } else {
+        let messageWhere: Prisma.DirectMessageWhereInput = input.unreadOnly
+          ? { recipientId: { in: ownIds }, readAt: null }
           : {
               OR: [
-                { senderId: { in: ownIds }, recipientId: { in: peerIds } },
-                { senderId: { in: peerIds }, recipientId: { in: ownIds } },
+                { senderId: { in: ownIds } },
+                { recipientId: { in: ownIds } },
               ],
             };
+        if (input.sessionCohortId) {
+          const peerIds = await historicalSessionMessagePeerIds(
+            tx,
+            userId,
+            input.sessionCohortId,
+            ownIds,
+          );
+          if (!peerIds.length) {
+            return { rows: [], more: false };
+          }
+          messageWhere = input.unreadOnly
+            ? {
+                senderId: { in: peerIds },
+                recipientId: { in: ownIds },
+                readAt: null,
+              }
+            : {
+                OR: [
+                  { senderId: { in: ownIds }, recipientId: { in: peerIds } },
+                  { senderId: { in: peerIds }, recipientId: { in: ownIds } },
+                ],
+              };
+        }
+        rawRows = await tx.directMessage.findMany({
+          where: messageWhere,
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+          take: 31,
+          skip: offset,
+          select: {
+            id: true,
+            senderId: true,
+            recipientId: true,
+            body: true,
+            createdAt: true,
+            readAt: true,
+            supervisable: true,
+            hiddenAt: true,
+          },
+        });
       }
-      const rawRows = await tx.directMessage.findMany({
-        where: messageWhere,
-        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-        take: 31,
-        skip: input.page * 30,
-      });
       const more = rawRows.length > 30;
       const rows = rawRows.slice(0, 30);
       if (rows.length === 0) {
@@ -201,15 +282,64 @@ export async function fetchInboxPage(
       }
       const ids = [...new Set(rows.flatMap((r) => [r.senderId, r.recipientId]))];
       const senderIds = [...new Set(rows.map((r) => r.senderId))];
-      const [people, replyDestinations] = await Promise.all([
-        ids.length
-          ? tx.user.findMany({
-              where: { id: { in: ids } },
-              select: peopleSelect,
-            })
-          : Promise.resolve([]),
-        accountHistoryReaderIdsBatch(tx, senderIds),
-      ]);
+      const people = ids.length
+        ? await tx.user.findMany({
+            where: { id: { in: ids } },
+            select: { ...peopleSelect, recoveryVoidedAt: true },
+          })
+        : [];
+      const names = new Map(people.map((p) => [p.id, p]));
+      // Derive reply destinations directly from loaded `people`, querying
+      // `RetiredHistoryOwnership` + reader accounts only for merged senders.
+      const replyDestinations = new Map<string, string | null>();
+      const mergedSenderIds: string[] = [];
+      for (const sid of senderIds) {
+        const sender = names.get(sid);
+        if (!sender || sender.recoveryVoidedAt) {
+          replyDestinations.set(sid, null);
+        } else if (!sender.mergedIntoId) {
+          replyDestinations.set(sid, sid);
+        } else {
+          replyDestinations.set(sid, null);
+          mergedSenderIds.push(sid);
+        }
+      }
+      if (mergedSenderIds.length > 0) {
+        const ownerships = await tx.retiredHistoryOwnership.findMany({
+          where: {
+            sourceUserId: { in: mergedSenderIds },
+            state: "ASSIGNED",
+            readerUserId: { not: null },
+          },
+          select: { sourceUserId: true, readerUserId: true },
+        });
+        const candidateReaderIds = [
+          ...new Set(
+            ownerships
+              .map((row) => row.readerUserId)
+              .filter((id): id is string => id !== null),
+          ),
+        ];
+        if (candidateReaderIds.length > 0) {
+          const validReaders = new Set(
+            (
+              await tx.user.findMany({
+                where: {
+                  id: { in: candidateReaderIds },
+                  mergedIntoId: null,
+                  recoveryVoidedAt: null,
+                },
+                select: { id: true },
+              })
+            ).map((row) => row.id),
+          );
+          for (const row of ownerships) {
+            if (row.readerUserId && validReaders.has(row.readerUserId)) {
+              replyDestinations.set(row.sourceUserId, row.readerUserId);
+            }
+          }
+        }
+      }
       // Derive candidate reply recipients strictly from resolved sender identities
       // excluding the caller's own accounts, avoiding eligibleMessageRecipients when
       // no external sender exists on this page.
@@ -230,9 +360,12 @@ export async function fetchInboxPage(
                       tx,
                       userId,
                       input.sessionCohortId,
-                      { readOnly: true },
+                      { readOnly: true, candidateIds: replyIds, ownIds },
                     )
-                  : await eligibleMessageRecipients(tx, userId),
+                  : await eligibleMessageRecipients(tx, userId, {
+                      candidateIds: replyIds,
+                      ownIds,
+                    }),
                 { id: { in: replyIds } },
               ],
             },
@@ -243,7 +376,6 @@ export async function fetchInboxPage(
       const replyPeople = new Map(
         replyable.map((person) => [person.id, person]),
       );
-      const names = new Map(people.map((p) => [p.id, p]));
       const accountIdentity = (id: string) => {
         if (!names.has(id)) {
           return { label: null, status: "deleted" as const };
@@ -388,7 +520,7 @@ export async function sendDirectMessage(
         tx,
         senderId,
         input.sessionCohortId,
-        { prelockedUsers: true },
+        { prelockedUsers: true, candidateIds: recipients },
       );
     } else {
       // Match canonical lock order (username-namespace -> dm:<senderId> -> sorted
@@ -406,7 +538,9 @@ export async function sendDirectMessage(
       );
       if (replay) return replay;
       await lockMessageSendParticipants(tx, senderId, recipients);
-      allowed = await eligibleMessageRecipients(tx, senderId);
+      allowed = await eligibleMessageRecipients(tx, senderId, {
+        candidateIds: recipients,
+      });
     }
     const people = await tx.user.findMany({
       where: { AND: [allowed, { id: { in: recipients } }] },

@@ -1,4 +1,5 @@
 import { TRPCError } from "@trpc/server";
+import { isLivePrismaClient } from "./db-scope";
 import { quarterBlockAccountWhere } from "./history-row-ownership";
 import {
   inTransaction,
@@ -15,6 +16,67 @@ export async function findStudentQuarterBlock(
   account: { id: string; email: string } | null,
   submittedEmail?: string,
 ) {
+  if (!account && !submittedEmail) return null;
+  if (account && isLivePrismaClient(tx)) {
+    const emails =
+      submittedEmail && submittedEmail !== account.email
+        ? [account.email, submittedEmail]
+        : [account.email];
+    const rows = await tx.$queryRaw<{ id: string }[]>`
+      WITH live_reader AS (
+        SELECT u.id
+        FROM "User" u
+        WHERE u.id = ${account.id}
+          AND u."mergedIntoId" IS NULL
+          AND u."recoveryVoidedAt" IS NULL
+      ),
+      family AS (
+        SELECT lr.id AS "userId"
+        FROM live_reader lr
+        UNION
+        SELECT o.id AS "userId"
+        FROM live_reader lr
+        JOIN "RetiredHistoryOwnership" r
+          ON r."readerUserId" = lr.id
+         AND r.state = 'ASSIGNED'
+        JOIN "User" o
+          ON o.id = r."sourceUserId"
+         AND o."mergedIntoId" IS NOT NULL
+         AND o."recoveryVoidedAt" IS NULL
+      )
+      SELECT id
+      FROM (
+        SELECT sqb.id
+        FROM "StudentQuarterBlock" sqb
+        WHERE sqb."intakeTermId" = ${intakeTermId}
+          AND sqb.email = ANY(${emails}::text[])
+        UNION ALL
+        SELECT sqb.id
+        FROM "StudentQuarterBlock" sqb
+        JOIN family f ON f."userId" = sqb."userId"
+        WHERE sqb."intakeTermId" = ${intakeTermId}
+          AND NOT EXISTS (
+            SELECT 1
+            FROM "HistoryRowOwnership" h
+            WHERE h.entity = 'StudentQuarterBlock'
+              AND h."recordId" = sqb.id
+              AND h."readerUserId" IS NOT NULL
+          )
+        UNION ALL
+        SELECT sqb.id
+        FROM "HistoryRowOwnership" h
+        JOIN "StudentQuarterBlock" sqb ON sqb.id = h."recordId"
+        WHERE h.entity = 'StudentQuarterBlock'
+          AND (
+            h."readerUserId" = ${account.id}
+            OR ${account.id} = ANY(h."quarantineUserIds")
+          )
+          AND sqb."intakeTermId" = ${intakeTermId}
+      ) matched
+      LIMIT 1
+    `;
+    return rows[0] ?? null;
+  }
   return tx.studentQuarterBlock.findFirst({
     where: {
       intakeTermId,

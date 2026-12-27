@@ -1,3 +1,10 @@
+import {
+  evaluateScheduleEventsSession,
+  resolveScheduleEventsSessionsBatch,
+  type ScheduleEventsAccessToken,
+} from "~/server/auth/session-version";
+import { db } from "~/server/db";
+import { isLivePrismaClient } from "~/server/db-scope";
 import { registerSseStream } from "~/server/shutdown";
 import {
   recordSseRejection,
@@ -14,6 +21,7 @@ export const SSE_HEARTBEAT_INTERVAL_MS = 50_000;
 export const SSE_SAFETY_AUTH_RECHECK_MS = 30 * 60_000;
 const CHANGE_COALESCE_MS = 150;
 const AUTH_RECHECK_CONCURRENCY = 8;
+const AUTH_RECHECK_BATCH_SIZE = 200;
 
 const sharedEncoder = new TextEncoder();
 
@@ -143,11 +151,105 @@ function flushCoalescedChanges(): void {
   broadcastAll(sharedEncoder.encode(`event: change\ndata: ${payload}\n\n`));
 }
 
+interface ParsedScheduleEventsRecheck {
+  token: ScheduleEventsAccessToken;
+  options: {
+    requireSessionVersion: boolean;
+    requireAuthTime: boolean;
+  };
+}
+
+/**
+ * Parse the standard 6-part `recheckKey` emitted by `/api/schedule-events`:
+ * `${uid}:${ver ?? ""}:${histRev ?? ""}:${issuedAt ?? ""}:${requireVer ? 1 : 0}:${requireAuthTime ? 1 : 0}`.
+ * Returns `null` for custom/test keys so those handles fall back to `recheckAuth()`.
+ */
+function parseScheduleEventsRecheckKey(
+  userId: string,
+  recheckKey: string | undefined,
+): ParsedScheduleEventsRecheck | null {
+  if (!recheckKey) return null;
+  const prefix = `${userId}:`;
+  if (!recheckKey.startsWith(prefix)) return null;
+  const parts = recheckKey.slice(prefix.length).split(":");
+  if (parts.length !== 5) return null;
+  const [verStr, histRevStr, issuedAtStr, requireVerStr, requireAuthTimeStr] =
+    parts;
+  if (
+    (requireVerStr !== "0" && requireVerStr !== "1") ||
+    (requireAuthTimeStr !== "0" && requireAuthTimeStr !== "1")
+  ) {
+    return null;
+  }
+  let sessionVersion: number | undefined;
+  if (verStr) {
+    if (!/^-?\d+$/.test(verStr)) return null;
+    const parsed = Number(verStr);
+    if (!Number.isSafeInteger(parsed)) return null;
+    sessionVersion = parsed;
+  }
+  let historyAccessRevision: number | undefined;
+  if (histRevStr) {
+    if (!/^-?\d+$/.test(histRevStr)) return null;
+    const parsed = Number(histRevStr);
+    if (!Number.isSafeInteger(parsed)) return null;
+    historyAccessRevision = parsed;
+  }
+  let authTime: number | undefined;
+  if (issuedAtStr) {
+    if (!/^-?\d+(?:\.\d+)?$/.test(issuedAtStr)) return null;
+    const parsed = Number(issuedAtStr);
+    if (!Number.isFinite(parsed)) return null;
+    authTime = parsed;
+  }
+  return {
+    token: {
+      sub: userId,
+      sessionVersion,
+      historyAccessRevision,
+      authTime,
+    },
+    options: {
+      requireSessionVersion: requireVerStr === "1",
+      requireAuthTime: requireAuthTimeStr === "1",
+    },
+  };
+}
+
+function applyRecheckResult(
+  handles: readonly SseClientHandle[],
+  result: SseAuthRecheckResult,
+): void {
+  if (!result.ok) {
+    for (const handle of handles) {
+      try {
+        handle.send(SSE_AUTH_REVOKED_FRAME);
+      } catch {
+        // Ignore broken stream errors so remaining handles still get revoked.
+      } finally {
+        try {
+          handle.close();
+        } catch {
+          // Already closed.
+        }
+      }
+    }
+  } else if (typeof result.isStaff === "boolean") {
+    for (const handle of handles) {
+      try {
+        handle.onEntitlementChange?.(result.isStaff);
+      } catch {
+        // Isolate per-handle callback failures inside the shared batch tick.
+      }
+    }
+  }
+}
+
 /**
  * Shared periodic safety auth recheck across all active SSE streams.
- * Deduplicates by `recheckKey` (so multi-tab users run 1 SQL query) and bounds
- * DB concurrency to `AUTH_RECHECK_CONCURRENCY` so 1,000 streams cannot stampede
- * the PostgreSQL connection pool.
+ * Deduplicates by `recheckKey` (so multi-tab users share one evaluation), batches
+ * standard `/api/schedule-events` auth checks in chunks of 200 users via 1 SQL
+ * query per chunk, and retains a bounded-concurrency fallback for custom handles.
  */
 async function runSharedAuthRecheck(): Promise<void> {
   const s = getHubState();
@@ -157,6 +259,8 @@ async function runSharedAuthRecheck(): Promise<void> {
     const groups = new Map<
       string,
       {
+        userId: string;
+        recheckKey: string | undefined;
         recheckAuth: () => Promise<SseAuthRecheckResult>;
         handles: SseClientHandle[];
       }
@@ -172,48 +276,112 @@ async function runSharedAuthRecheck(): Promise<void> {
           existing.handles.push(handle);
         } else {
           groups.set(key, {
+            userId: handle.userId,
+            recheckKey: handle.recheckKey,
             recheckAuth: handle.recheckAuth,
             handles: [handle],
           });
         }
       }
     }
-    const queue = [...groups.values()];
-    if (queue.length === 0) return;
+    if (groups.size === 0) return;
 
-    let cursor = 0;
-    const worker = async () => {
-      while (cursor < queue.length) {
-        const entry = queue[cursor++];
-        if (!entry) break;
-        let result: SseAuthRecheckResult = { ok: true };
+    const canBatchSql = isLivePrismaClient(db);
+    const standardGroups: Array<{
+      userId: string;
+      parsed: ParsedScheduleEventsRecheck;
+      handles: SseClientHandle[];
+    }> = [];
+    const customQueue: Array<{
+      recheckAuth: () => Promise<SseAuthRecheckResult>;
+      handles: SseClientHandle[];
+    }> = [];
+
+    for (const entry of groups.values()) {
+      const parsed = canBatchSql
+        ? parseScheduleEventsRecheckKey(entry.userId, entry.recheckKey)
+        : null;
+      if (parsed) {
+        standardGroups.push({
+          userId: entry.userId,
+          parsed,
+          handles: entry.handles,
+        });
+      } else {
+        customQueue.push({
+          recheckAuth: entry.recheckAuth,
+          handles: entry.handles,
+        });
+      }
+    }
+
+    if (standardGroups.length > 0) {
+      const byUserId = new Map<string, typeof standardGroups>();
+      for (const group of standardGroups) {
+        const bucket = byUserId.get(group.userId);
+        if (bucket) {
+          bucket.push(group);
+        } else {
+          byUserId.set(group.userId, [group]);
+        }
+      }
+      const uniqueUserIds = [...byUserId.keys()];
+      for (let i = 0; i < uniqueUserIds.length; i += AUTH_RECHECK_BATCH_SIZE) {
+        const chunkIds = uniqueUserIds.slice(i, i + AUTH_RECHECK_BATCH_SIZE);
+        let accounts: Awaited<
+          ReturnType<typeof resolveScheduleEventsSessionsBatch>
+        >;
         try {
-          result = await entry.recheckAuth();
+          accounts = await resolveScheduleEventsSessionsBatch(db, chunkIds);
         } catch {
           // Transient DB error; next tick or client reconnect rechecks.
           continue;
         }
-        if (!result.ok) {
-          for (const handle of entry.handles) {
-            try {
-              handle.send(SSE_AUTH_REVOKED_FRAME);
-            } finally {
-              handle.close();
-            }
-          }
-        } else if (typeof result.isStaff === "boolean") {
-          for (const handle of entry.handles) {
-            handle.onEntitlementChange?.(result.isStaff);
+        const now = Date.now();
+        for (const uid of chunkIds) {
+          const account = accounts.get(uid) ?? null;
+          const userGroups = byUserId.get(uid);
+          if (!userGroups) continue;
+          for (const group of userGroups) {
+            const checked = evaluateScheduleEventsSession(
+              account,
+              group.parsed.token,
+              { ...group.parsed.options, now },
+            );
+            applyRecheckResult(
+              group.handles,
+              checked.status === "ok"
+                ? { ok: true, isStaff: checked.isStaff }
+                : { ok: false },
+            );
           }
         }
       }
-    };
+    }
 
-    const workers = Array.from(
-      { length: Math.min(AUTH_RECHECK_CONCURRENCY, queue.length) },
-      () => worker(),
-    );
-    await Promise.all(workers);
+    if (customQueue.length > 0) {
+      let cursor = 0;
+      const worker = async () => {
+        while (cursor < customQueue.length) {
+          const entry = customQueue[cursor++];
+          if (!entry) break;
+          let result: SseAuthRecheckResult = { ok: true };
+          try {
+            result = await entry.recheckAuth();
+          } catch {
+            // Transient DB error; next tick or client reconnect rechecks.
+            continue;
+          }
+          applyRecheckResult(entry.handles, result);
+        }
+      };
+
+      const workers = Array.from(
+        { length: Math.min(AUTH_RECHECK_CONCURRENCY, customQueue.length) },
+        () => worker(),
+      );
+      await Promise.all(workers);
+    }
   } finally {
     s.shbsSseAuthRecheckRunning = false;
   }

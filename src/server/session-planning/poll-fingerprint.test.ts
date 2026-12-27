@@ -317,12 +317,17 @@ describe("sessionPlanning.pollFingerprint live-poll rate-limit gating", () => {
   });
 
   it("references only valid Prisma schema tables and columns and preserves policy_owners guards", async () => {
-    let capturedSql = "";
+    const capturedQueries: string[] = [];
     const fakeDb = {
-      $queryRaw: vi.fn(async (strings: TemplateStringsArray) => {
-        capturedSql = strings.join("?");
-        return [baseRow()];
-      }),
+      $queryRaw: vi.fn(
+        async (query: TemplateStringsArray | { strings: readonly string[] }) => {
+          const sql = Array.isArray(query)
+            ? query.join("?")
+            : (query as { strings: readonly string[] }).strings.join("?");
+          capturedQueries.push(sql);
+          return [baseRow()];
+        },
+      ),
     };
 
     await readSchedulePollFingerprint(
@@ -337,22 +342,35 @@ describe("sessionPlanning.pollFingerprint live-poll rate-limit gating", () => {
       new Date("2026-10-26T08:00:00.000Z"),
     );
 
-    expect(capturedSql).toContain('r."sourceUserId"');
-    expect(capturedSql).toContain('r."readerUserId"');
-    expect(capturedSql).toContain("r.state = 'ASSIGNED'");
-    expect(capturedSql).toContain(
+    await readSchedulePollFingerprint(
+      fakeDb as never,
+      { id: "user-1", tutorId: "tutor-1" },
+      { role: "tutee" },
+      new Date("2026-10-26T08:00:00.000Z"),
+    );
+
+    const tutorSql = capturedQueries[0] ?? "";
+    const tuteeSql = capturedQueries[1] ?? "";
+    const capturedSql = `${tutorSql}\n${tuteeSql}`;
+
+    // Tutor path skips unused tutee retirement/policy CTEs while tutee path preserves them.
+    expect(tutorSql).not.toContain("retirement_family");
+    expect(tuteeSql).toContain('r."sourceUserId"');
+    expect(tuteeSql).toContain('r."readerUserId"');
+    expect(tuteeSql).toContain("r.state = 'ASSIGNED'");
+    expect(tuteeSql).toContain(
       'JOIN retirement_family f ON f.id = r."sourceUserId"',
     );
-    expect(capturedSql).toContain('src."mergedIntoId" IS NOT NULL');
-    expect(capturedSql).toContain('src."recoveryVoidedAt" IS NULL');
+    expect(tuteeSql).toContain('src."mergedIntoId" IS NOT NULL');
+    expect(tuteeSql).toContain('src."recoveryVoidedAt" IS NULL');
     expect(capturedSql).not.toContain("retiredUserId");
     expect(capturedSql).not.toContain("ownerUserId");
 
     // #1374: cohortPastTuteeExcuseCutoffCount must compare timestamptz against a single
-    // resolved cutoff instant (`AT TIME ZONE sp."timeZone"`), never projecting `${now}`
+    // resolved cutoff instant (`AT TIME ZONE c."timeZone"`), never projecting `${now}`
     // into a naive local wall-clock timestamp that jumps backwards on DST fall-back.
     expect(capturedSql).not.toMatch(
-      /::timestamptz\s+AT\s+TIME\s+ZONE\s+sp\."timeZone"/i,
+      /::timestamptz\s+AT\s+TIME\s+ZONE\s+(?:sp|c)\."timeZone"/i,
     );
     expect(capturedSql).toContain(
       '>= ((c.date::date - tc."tuteeSessionExcuseCutoffDays" + 1)::timestamp',
@@ -360,7 +378,7 @@ describe("sessionPlanning.pollFingerprint live-poll rate-limit gating", () => {
     expect(capturedSql).toContain(
       '+ make_interval(mins => tc."tuteeSessionExcuseCutoffMinutes"))',
     );
-    expect(capturedSql).toContain('AT TIME ZONE sp."timeZone"');
+    expect(capturedSql).toContain('AT TIME ZONE c."timeZone"');
 
     // Parse every Prisma model and its fields from prisma/schema.prisma.
     const schema = readFileSync(

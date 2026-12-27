@@ -1,3 +1,4 @@
+import { isLivePrismaClient } from "~/server/db-scope";
 import { inTransaction, type DomainDb } from "~/server/transactions";
 import { TRPCError } from "@trpc/server";
 import { isSessionAbsoluteExpired, type Role } from "./config";
@@ -122,9 +123,65 @@ export function evaluateScheduleEventsAccess(
   return "ok";
 }
 
+type ScheduleEventsUserSqlRow = {
+  id: string;
+  sessionVersion: number;
+  historyAccessRevision: number;
+  mergedIntoId: string | null;
+  recoveryVoidedAt: Date | null;
+  suspendedAt: Date | null;
+  mustChangePassword: boolean;
+  emailVerifiedAt: Date | null;
+  role: string;
+  tutorId: string | null;
+  tutorAccessRevoked: boolean;
+  tutorStatus: string | null;
+  tuteeMember: boolean;
+  departureUserId: string | null;
+  departureReason: string | null;
+};
+
+function mapScheduleEventsAccount(
+  row: ScheduleEventsUserSqlRow,
+): ScheduleEventsAccessAccount {
+  return {
+    sessionVersion: row.sessionVersion,
+    historyAccessRevision: row.historyAccessRevision,
+    mergedIntoId: row.mergedIntoId,
+    recoveryVoidedAt: row.recoveryVoidedAt,
+    suspendedAt: row.suspendedAt,
+    mustChangePassword: row.mustChangePassword,
+    emailVerifiedAt: row.emailVerifiedAt,
+    role: row.role,
+    tutorId: row.tutorId,
+    tutorAccessRevoked: row.tutorAccessRevoked,
+    tutor: row.tutorStatus !== null ? { status: row.tutorStatus } : null,
+    tuteeMember: row.tuteeMember,
+    schoolDeparture:
+      row.departureUserId !== null ? { reason: row.departureReason } : null,
+  };
+}
+
+/** Pure session status + staff entitlement evaluation for `/api/schedule-events`. */
+export function evaluateScheduleEventsSession(
+  user: ScheduleEventsAccessAccount | null,
+  token: ScheduleEventsAccessToken,
+  options?: {
+    requireSessionVersion?: boolean;
+    requireAuthTime?: boolean;
+    now?: number;
+  },
+): ScheduleEventsSessionResult {
+  const status = evaluateScheduleEventsAccess(user, token, options);
+  return {
+    status,
+    isStaff: status === "ok" && Boolean(user && STAFF_ROLES.has(user.role)),
+  };
+}
+
 /** Never cache this check; SSE connect and periodic revalidation read live DB state. */
 export async function resolveScheduleEventsSession(
-  db: Pick<DomainDb, "user">,
+  db: Pick<DomainDb, "user"> & Partial<Pick<DomainDb, "$queryRaw">>,
   token: ScheduleEventsAccessToken,
   options?: {
     requireSessionVersion?: boolean;
@@ -152,9 +209,99 @@ export async function resolveScheduleEventsSession(
   ) {
     return { status: "unauthorized", isStaff: false };
   }
-  const user = await db.user.findUnique({
-    where: { id: token.sub },
+  let user: ScheduleEventsAccessAccount | null;
+  if (isLivePrismaClient(db) && typeof db.$queryRaw === "function") {
+    const rows = await db.$queryRaw<ScheduleEventsUserSqlRow[]>`
+      SELECT
+        u.id,
+        u."sessionVersion",
+        u."historyAccessRevision",
+        u."mergedIntoId",
+        u."recoveryVoidedAt",
+        u."suspendedAt",
+        u."mustChangePassword",
+        u."emailVerifiedAt",
+        u.role,
+        u."tutorId",
+        u."tutorAccessRevoked",
+        t.status AS "tutorStatus",
+        u."tuteeMember",
+        sd."userId" AS "departureUserId",
+        sd.reason AS "departureReason"
+      FROM "User" u
+      LEFT JOIN "Tutor" t ON t.id = u."tutorId"
+      LEFT JOIN "SchoolDeparture" sd ON sd."userId" = u.id
+      WHERE u.id = ${token.sub}
+      LIMIT 1
+    `;
+    user = rows[0] ? mapScheduleEventsAccount(rows[0]) : null;
+  } else {
+    user = await db.user.findUnique({
+      where: { id: token.sub },
+      select: {
+        sessionVersion: true,
+        historyAccessRevision: true,
+        mergedIntoId: true,
+        recoveryVoidedAt: true,
+        suspendedAt: true,
+        mustChangePassword: true,
+        emailVerifiedAt: true,
+        role: true,
+        tutorId: true,
+        tutorAccessRevoked: true,
+        tutor: { select: { status: true } },
+        tuteeMember: true,
+        schoolDeparture: { select: { reason: true } },
+      },
+    });
+  }
+  return evaluateScheduleEventsSession(user, token, options);
+}
+
+/**
+ * Batch-load live `ScheduleEventsAccessAccount` snapshots for multiple user IDs
+ * in a single `LEFT JOIN` query (with Prisma `findMany` fallback when `$queryRaw`
+ * is absent). Never cache; used by SSE hub's periodic safety auth recheck.
+ */
+export async function resolveScheduleEventsSessionsBatch(
+  db: Pick<DomainDb, "user"> & Partial<Pick<DomainDb, "$queryRaw">>,
+  userIds: readonly string[],
+): Promise<Map<string, ScheduleEventsAccessAccount>> {
+  const uniqueIds = [...new Set(userIds.filter(Boolean))];
+  const result = new Map<string, ScheduleEventsAccessAccount>();
+  if (uniqueIds.length === 0) return result;
+  if (isLivePrismaClient(db) && typeof db.$queryRaw === "function") {
+    const rows = await db.$queryRaw<ScheduleEventsUserSqlRow[]>`
+      SELECT
+        u.id,
+        u."sessionVersion",
+        u."historyAccessRevision",
+        u."mergedIntoId",
+        u."recoveryVoidedAt",
+        u."suspendedAt",
+        u."mustChangePassword",
+        u."emailVerifiedAt",
+        u.role,
+        u."tutorId",
+        u."tutorAccessRevoked",
+        t.status AS "tutorStatus",
+        u."tuteeMember",
+        sd."userId" AS "departureUserId",
+        sd.reason AS "departureReason"
+      FROM "User" u
+      LEFT JOIN "Tutor" t ON t.id = u."tutorId"
+      LEFT JOIN "SchoolDeparture" sd ON sd."userId" = u.id
+      WHERE u.id = ANY(${uniqueIds}::text[])
+    `;
+    for (const row of rows) {
+      result.set(row.id, mapScheduleEventsAccount(row));
+    }
+    return result;
+  }
+  const users = await db.user.findMany({
+    where: { id: { in: uniqueIds } },
     select: {
+      id: true,
       sessionVersion: true,
       historyAccessRevision: true,
       mergedIntoId: true,
@@ -170,16 +317,15 @@ export async function resolveScheduleEventsSession(
       schoolDeparture: { select: { reason: true } },
     },
   });
-  const status = evaluateScheduleEventsAccess(user, token, options);
-  return {
-    status,
-    isStaff: status === "ok" && Boolean(user && STAFF_ROLES.has(user.role)),
-  };
+  for (const user of users) {
+    result.set(user.id, user);
+  }
+  return result;
 }
 
 /** Never cache this check; SSE connect and periodic revalidation read live DB state. */
 export async function checkScheduleEventsSession(
-  db: Pick<DomainDb, "user">,
+  db: Pick<DomainDb, "user"> & Partial<Pick<DomainDb, "$queryRaw">>,
   token: ScheduleEventsAccessToken,
   options?: {
     requireSessionVersion?: boolean;

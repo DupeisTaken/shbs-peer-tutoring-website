@@ -1,6 +1,7 @@
 import { TRPCError } from "@trpc/server";
 import { consolidateSessionBlocks } from "~/lib/session-blocks";
 import { accountHistoryIds } from "./account-history";
+import { isLivePrismaClient } from "./db-scope";
 import type { DomainDb } from "./transactions";
 
 /** A revoked tutor capability does not erase an explicit identity link. Read only personal
@@ -20,25 +21,58 @@ export async function ownedTutorHistory(db: DomainDb, userId: string) {
   if (!records.length) return [];
   const tutorIds = records.map((record) => record.id);
   const where = { tutorId: { in: tutorIds } };
-  // Aggregate stored evidence once for the owned set, counting combined mergeGroupId
-  // blocks once. Keep Date/sum columns on Prisma's native aggregate so TIMESTAMP(3)
-  // values always deserialize via Prisma's UTC parser.
-  const [sessions, blockCounts, meetings, amendments, periods] =
-    await Promise.all([
-      db.session.groupBy({
-        by: ["tutorId"],
-        where,
-        _sum: { shCount: true },
-        _min: { date: true },
-        _max: { date: true },
-      }),
-      db.$queryRaw<{ tutorId: string; sessionCount: number }[]>`
+  type TutorSessionSummaryRow = {
+    tutorId: string;
+    sessionCount: number;
+    storedSessionHours: number;
+    firstSessionDate: Date | null;
+    lastSessionDate: Date | null;
+    periods: string[];
+  };
+  let summaryByTutor: Map<string, TutorSessionSummaryRow>;
+  let meetings: { tutorId: string; _count: { _all: number } }[];
+  let amendments: { tutorId: string; _count: { _all: number } }[];
+
+  if (isLivePrismaClient(db)) {
+    // Collapse the 3 Session scans (totals/dates, distinct merge blocks, distinct
+    // periods) into 1 CTE scan; `AT TIME ZONE 'UTC'` guarantees UTC Date parsing
+    // for TIMESTAMP(3) without time zone regardless of host TZ.
+    const [sessionRows, meetingRows, amendmentRows] = await Promise.all([
+      db.$queryRaw<TutorSessionSummaryRow[]>`
+        WITH scoped AS (
+          SELECT "tutorId", id, "mergeGroupId", "shCount", "date", "schoolYear", quarter
+          FROM "Session"
+          WHERE "tutorId" = ANY(${tutorIds}::TEXT[])
+        ),
+        stats AS (
+          SELECT
+            "tutorId",
+            COUNT(DISTINCT COALESCE("mergeGroupId", id))::INTEGER AS "sessionCount",
+            COALESCE(SUM("shCount"), 0)::DOUBLE PRECISION AS "storedSessionHours",
+            (MIN("date") AT TIME ZONE 'UTC') AS "firstSessionDate",
+            (MAX("date") AT TIME ZONE 'UTC') AS "lastSessionDate"
+          FROM scoped
+          GROUP BY "tutorId"
+        ),
+        period_list AS (
+          SELECT
+            "tutorId",
+            ARRAY_AGG("schoolYear" || ' ' || quarter::text ORDER BY "schoolYear" DESC, quarter DESC) AS periods
+          FROM (
+            SELECT DISTINCT "tutorId", "schoolYear", quarter
+            FROM scoped
+          ) p
+          GROUP BY "tutorId"
+        )
         SELECT
-          "tutorId",
-          COUNT(DISTINCT COALESCE("mergeGroupId", id))::INTEGER AS "sessionCount"
-        FROM "Session"
-        WHERE "tutorId" = ANY(${tutorIds}::TEXT[])
-        GROUP BY "tutorId"
+          st."tutorId",
+          st."sessionCount",
+          st."storedSessionHours",
+          st."firstSessionDate",
+          st."lastSessionDate",
+          COALESCE(pl.periods, ARRAY[]::TEXT[]) AS periods
+        FROM stats st
+        LEFT JOIN period_list pl ON pl."tutorId" = st."tutorId"
       `,
       db.meetingAttendance.groupBy({
         by: ["tutorId"],
@@ -50,16 +84,91 @@ export async function ownedTutorHistory(db: DomainDb, userId: string) {
         where,
         _count: { _all: true },
       }),
-      db.session.groupBy({
-        by: ["tutorId", "schoolYear", "quarter"],
-        where,
-        orderBy: [{ schoolYear: "desc" }, { quarter: "desc" }],
-      }),
     ]);
-  const sessionsById = new Map(sessions.map((row) => [row.tutorId, row]));
-  const sessionCountsById = new Map(
-    blockCounts.map((row) => [row.tutorId, row.sessionCount]),
-  );
+    summaryByTutor = new Map(
+      sessionRows.map((row) => [
+        row.tutorId,
+        {
+          tutorId: row.tutorId,
+          sessionCount: Number(row.sessionCount),
+          storedSessionHours: Number(row.storedSessionHours),
+          firstSessionDate: row.firstSessionDate
+            ? new Date(row.firstSessionDate)
+            : null,
+          lastSessionDate: row.lastSessionDate
+            ? new Date(row.lastSessionDate)
+            : null,
+          periods: Array.isArray(row.periods) ? row.periods : [],
+        },
+      ]),
+    );
+    meetings = meetingRows;
+    amendments = amendmentRows;
+  } else {
+    const [sessions, rawSessions, meetingRows, amendmentRows, periods] =
+      await Promise.all([
+        db.session.groupBy({
+          by: ["tutorId"],
+          where,
+          _sum: { shCount: true },
+          _min: { date: true },
+          _max: { date: true },
+        }),
+        db.session.findMany({
+          where,
+          select: { id: true, tutorId: true, mergeGroupId: true },
+        }),
+        db.meetingAttendance.groupBy({
+          by: ["tutorId"],
+          where,
+          _count: { _all: true },
+        }),
+        db.serviceHourAdjustment.groupBy({
+          by: ["tutorId"],
+          where,
+          _count: { _all: true },
+        }),
+        db.session.groupBy({
+          by: ["tutorId", "schoolYear", "quarter"],
+          where,
+          orderBy: [{ schoolYear: "desc" }, { quarter: "desc" }],
+        }),
+      ]);
+    const blocksByTutor = new Map<string, Set<string>>();
+    for (const row of rawSessions) {
+      let blocks = blocksByTutor.get(row.tutorId);
+      if (!blocks) {
+        blocks = new Set<string>();
+        blocksByTutor.set(row.tutorId, blocks);
+      }
+      blocks.add(row.mergeGroupId ?? row.id);
+    }
+    const periodsByTutor = new Map<string, string[]>();
+    for (const row of periods) {
+      let list = periodsByTutor.get(row.tutorId);
+      if (!list) {
+        list = [];
+        periodsByTutor.set(row.tutorId, list);
+      }
+      list.push(`${row.schoolYear} ${row.quarter}`);
+    }
+    summaryByTutor = new Map(
+      sessions.map((row) => [
+        row.tutorId,
+        {
+          tutorId: row.tutorId,
+          sessionCount: blocksByTutor.get(row.tutorId)?.size ?? 0,
+          storedSessionHours: row._sum.shCount ?? 0,
+          firstSessionDate: row._min.date ?? null,
+          lastSessionDate: row._max.date ?? null,
+          periods: periodsByTutor.get(row.tutorId) ?? [],
+        },
+      ]),
+    );
+    meetings = meetingRows;
+    amendments = amendmentRows;
+  }
+
   const meetingsById = new Map(
     meetings.map((row) => [row.tutorId, row._count._all]),
   );
@@ -67,18 +176,16 @@ export async function ownedTutorHistory(db: DomainDb, userId: string) {
     amendments.map((row) => [row.tutorId, row._count._all]),
   );
   return records.map((record) => {
-    const summary = sessionsById.get(record.id);
+    const summary = summaryByTutor.get(record.id);
     return {
       ...record,
-      sessionCount: sessionCountsById.get(record.id) ?? 0,
+      sessionCount: summary?.sessionCount ?? 0,
       meetingCount: meetingsById.get(record.id) ?? 0,
       amendmentCount: amendmentsById.get(record.id) ?? 0,
-      firstSessionDate: summary?._min.date ?? null,
-      lastSessionDate: summary?._max.date ?? null,
-      storedSessionHours: summary?._sum.shCount ?? 0,
-      periods: periods
-        .filter((row) => row.tutorId === record.id)
-        .map((row) => `${row.schoolYear} ${row.quarter}`),
+      firstSessionDate: summary?.firstSessionDate ?? null,
+      lastSessionDate: summary?.lastSessionDate ?? null,
+      storedSessionHours: summary?.storedSessionHours ?? 0,
+      periods: summary?.periods ?? [],
     };
   });
 }

@@ -5,7 +5,8 @@ import {
   policyActionTarget,
   type PolicySlug,
 } from "~/lib/policy-evidence";
-import { missingPhoneForStoredContact } from "~/lib/signup-contact-config";
+import { isPlainRecord } from "~/lib/is-plain-record";
+import { createMissingPhoneChecker } from "~/lib/signup-contact-config";
 import {
   isActiveSubjectDrop,
   requiresQuarterWithdrawal,
@@ -674,6 +675,75 @@ export async function studentScheduleRequestSources(
   return { sources, legacy: !maps.length && !direct };
 }
 
+type NormalizedSurveyBoardAnswers = {
+  englishName: string;
+  gradeLevel: string | undefined;
+  phone: string | undefined;
+  preferredContact: string;
+  firstChoiceId: string;
+  secondChoiceId: string | undefined;
+  slotIds: readonly string[];
+};
+
+function readNormalizedSurveyBoardAnswers(row: {
+  payload: unknown;
+  currentPayload?: unknown;
+}): NormalizedSurveyBoardAnswers {
+  const src =
+    row.currentPayload != null
+      ? isPlainRecord(row.currentPayload)
+        ? row.currentPayload
+        : null
+      : isPlainRecord(row.payload)
+        ? row.payload
+        : null;
+  if (src) {
+    const englishName = src.englishName;
+    const firstChoiceId = src.firstChoiceId;
+    const gradeLevel = src.gradeLevel;
+    const phone = src.phone;
+    const preferredContact = src.preferredContact;
+    const secondChoiceId = src.secondChoiceId;
+    const rawSlotIds = src.slotIds;
+    if (
+      typeof englishName === "string" &&
+      typeof firstChoiceId === "string" &&
+      firstChoiceId.length > 0 &&
+      (gradeLevel === undefined || typeof gradeLevel === "string") &&
+      (phone === undefined || typeof phone === "string") &&
+      (preferredContact === undefined ||
+        typeof preferredContact === "string") &&
+      (secondChoiceId === undefined || typeof secondChoiceId === "string") &&
+      (rawSlotIds === undefined ||
+        (Array.isArray(rawSlotIds) &&
+          rawSlotIds.every(
+            (id): id is string => typeof id === "string" && id.length > 0,
+          )))
+    ) {
+      const rawSecond = secondChoiceId?.trim();
+      return {
+        englishName: englishName.trim(),
+        gradeLevel: gradeLevel?.trim(),
+        phone: phone?.trim(),
+        preferredContact: preferredContact?.trim() ?? "",
+        firstChoiceId,
+        secondChoiceId: rawSecond?.length ? rawSecond : undefined,
+        slotIds: rawSlotIds ?? [],
+      };
+    }
+  }
+  const parsed = surveyInput.parse(currentStudentSignupPayload(row));
+  return {
+    englishName: parsed.englishName,
+    gradeLevel: parsed.gradeLevel,
+    phone: parsed.phone,
+    preferredContact: parsed.preferredContact,
+    firstChoiceId: parsed.firstChoiceId,
+    secondChoiceId: parsed.secondChoiceId,
+    slotIds: parsed.slotIds,
+  };
+}
+
 /** Whitelist workflow data; token hashes and policy snapshots never enter management/client lists. */
 export async function studentRequestRows(
   db: DomainDb,
@@ -687,31 +757,200 @@ export async function studentRequestRows(
       const term = await tx.term.findFirst({
         where: { active: true },
         orderBy: { createdAt: "desc" },
+        select: { id: true },
       });
       if (!term) return [];
       const owned = userId ? await ownedStudentIds(tx, userId) : null;
-      const [rows, subjects, profiles, slots, signupSettingsBundle] =
-        await Promise.all([
+      if (owned?.length === 0) return [];
+
+      const scoped = owned !== null || Boolean(email);
+      const surveyWhere = {
+        intakeTermId: term.id,
+        ...(owned ? { tuteeId: { in: owned } } : email ? { email } : {}),
+      };
+      const tuteeWhere = {
+        intakeTermId: term.id,
+        ...(owned ? { id: { in: owned } } : email ? { email } : {}),
+      };
+      const surveyScalarSelect = {
+        id: true,
+        email: true,
+        intakeTermId: true,
+        tuteeId: true,
+        state: true,
+        submittedAt: true,
+        priorityAt: true,
+        confirmedAt: true,
+        editedAt: true,
+        currentVersion: true,
+        firstAssignedAt: true,
+        verificationDueAt: true,
+        lastLinkSentAt: true,
+        payload: true,
+        currentPayload: true,
+        invalidReason: true,
+        invalidatedAt: true,
+        invalidatedById: true,
+        invalidatedByName: true,
+        invalidityVersion: true,
+      } as const;
+      const reviewSelect = {
+        id: true,
+        kind: true,
+        reason: true,
+        state: true,
+        createdAt: true,
+        resolvedAt: true,
+        pairingId: true,
+        subjectId: true,
+        reopenEligibleAt: true,
+        reopenedAt: true,
+      } as const;
+      const appealSelect = {
+        id: true,
+        invalidityVersion: true,
+        reason: true,
+        state: true,
+        createdAt: true,
+      } as const;
+
+      const canLoadFlatChildren =
+        !scoped &&
+        typeof tx.studentRequestReview?.findMany === "function" &&
+        typeof tx.studentSignupAppeal?.findMany === "function";
+
+      type ReviewRow = {
+        id: string;
+        kind: "STUDENT_ABORT" | "SCHEDULE_CONFLICT" | "SUBJECT_DROP";
+        reason: string;
+        state: "PENDING" | "APPROVED" | "DENIED" | "RECALLED" | "REINSTATED";
+        createdAt: Date;
+        resolvedAt: Date | null;
+        pairingId: string | null;
+        subjectId: string | null;
+        reopenEligibleAt: Date | null;
+        reopenedAt: Date | null;
+      };
+      type AppealRow = {
+        id: string;
+        invalidityVersion: number;
+        reason: string;
+        state: "PENDING" | "ACCEPTED" | "REJECTED";
+        createdAt: Date;
+      };
+      type SurveyBoardRow = {
+        id: string;
+        email: string;
+        intakeTermId: string;
+        tuteeId: string | null;
+        state:
+          | "OPEN"
+          | "RECALLED"
+          | "DISQUALIFIED"
+          | "ABORTED"
+          | "INVALID_REJECTED";
+        submittedAt: Date;
+        priorityAt: Date | null;
+        confirmedAt: Date | null;
+        editedAt: Date | null;
+        currentVersion: number;
+        firstAssignedAt: Date | null;
+        verificationDueAt: Date | null;
+        lastLinkSentAt: Date | null;
+        payload: unknown;
+        currentPayload: unknown;
+        invalidReason: string | null;
+        invalidatedAt: Date | null;
+        invalidatedById: string | null;
+        invalidatedByName: string | null;
+        invalidityVersion: number;
+        reviews: ReviewRow[];
+        signupAppeals: AppealRow[];
+      };
+
+      let rows: SurveyBoardRow[];
+      let subjects: { id: string; name: string }[];
+      let profiles: {
+        id: string;
+        user: { username: string | null } | null;
+        availabilities: { slotId?: string; slot?: unknown }[];
+      }[];
+      let slots: Awaited<ReturnType<typeof tx.timeSlot.findMany>>;
+      let signupSettingsBundle: Awaited<
+        ReturnType<typeof getSignupSettingsBundle>
+      >;
+      let executionBySurveyId: Awaited<
+        ReturnType<typeof studentRequestExecutionAssignmentsBatch>
+      >;
+
+      if (scoped) {
+        // Scoped student/email reads short-circuit before loading catalog/settings
+        // when the caller has no active-term survey (saves 7 SQL queries).
+        rows = await tx.studentSurvey.findMany({
+          where: surveyWhere,
+          orderBy: [{ submittedAt: "asc" }, { id: "asc" }],
+          select: {
+            ...surveyScalarSelect,
+            reviews: { orderBy: { createdAt: "desc" }, select: reviewSelect },
+            signupAppeals: {
+              orderBy: { createdAt: "desc" },
+              select: appealSelect,
+            },
+          },
+        });
+        if (rows.length === 0) return [];
+        const openRows = rows.filter((row) => row.state === "OPEN");
+        [subjects, profiles, slots, signupSettingsBundle, executionBySurveyId] =
+          await Promise.all([
+            tx.subject.findMany({ select: { id: true, name: true } }),
+            tx.tutee.findMany({
+              where: tuteeWhere,
+              select: {
+                id: true,
+                user: { select: { username: true } },
+                availabilities: { select: { slotId: true } },
+              },
+            }),
+            tx.timeSlot.findMany({
+              orderBy: [{ dayOfWeek: "asc" }, { startMin: "asc" }],
+            }),
+            getSignupSettingsBundle(tx),
+            studentRequestExecutionAssignmentsBatch(tx, openRows),
+          ]);
+      } else if (canLoadFlatChildren) {
+        // Unscoped admin reads load reviews and appeals by intakeTermId in
+        // parallel instead of nested 1,200-param IN includes on StudentSurvey.
+        const [
+          rawSurveys,
+          allReviews,
+          allAppeals,
+          subjectRows,
+          profileRows,
+          slotRows,
+          bundle,
+        ] = await Promise.all([
           tx.studentSurvey.findMany({
-            where: {
-              intakeTermId: term.id,
-              ...(owned ? { tuteeId: { in: owned } } : email ? { email } : {}),
-            },
+            where: surveyWhere,
             orderBy: [{ submittedAt: "asc" }, { id: "asc" }],
-            include: {
-              reviews: { orderBy: { createdAt: "desc" } },
-              signupAppeals: { orderBy: { createdAt: "desc" } },
-            },
+            select: surveyScalarSelect,
+          }),
+          tx.studentRequestReview.findMany({
+            where: { survey: { intakeTermId: term.id } },
+            orderBy: { createdAt: "desc" },
+            select: { ...reviewSelect, surveyId: true },
+          }),
+          tx.studentSignupAppeal.findMany({
+            where: { survey: { intakeTermId: term.id } },
+            orderBy: { createdAt: "desc" },
+            select: { ...appealSelect, surveyId: true },
           }),
           tx.subject.findMany({ select: { id: true, name: true } }),
           tx.tutee.findMany({
-            where: {
-              intakeTermId: term.id,
-              ...(owned ? { id: { in: owned } } : email ? { email } : {}),
-            },
-            include: {
+            where: tuteeWhere,
+            select: {
+              id: true,
               user: { select: { username: true } },
-              availabilities: { include: { slot: true } },
+              availabilities: { select: { slotId: true } },
             },
           }),
           tx.timeSlot.findMany({
@@ -719,40 +958,97 @@ export async function studentRequestRows(
           }),
           getSignupSettingsBundle(tx),
         ]);
+        const reviewsBySurvey = new Map<string, ReviewRow[]>();
+        for (const review of allReviews) {
+          if (!review.surveyId) continue;
+          const { surveyId, ...rest } = review;
+          const bucket = reviewsBySurvey.get(surveyId);
+          if (bucket) bucket.push(rest);
+          else reviewsBySurvey.set(surveyId, [rest]);
+        }
+        const appealsBySurvey = new Map<string, AppealRow[]>();
+        for (const appeal of allAppeals) {
+          const { surveyId, ...rest } = appeal;
+          const bucket = appealsBySurvey.get(surveyId);
+          if (bucket) bucket.push(rest);
+          else appealsBySurvey.set(surveyId, [rest]);
+        }
+        rows = rawSurveys.map((row) => ({
+          ...row,
+          reviews: reviewsBySurvey.get(row.id) ?? [],
+          signupAppeals: appealsBySurvey.get(row.id) ?? [],
+        }));
+        subjects = subjectRows;
+        profiles = profileRows;
+        slots = slotRows;
+        signupSettingsBundle = bundle;
+        const openRows = rows.filter((row) => row.state === "OPEN");
+        executionBySurveyId = await studentRequestExecutionAssignmentsBatch(
+          tx,
+          openRows,
+        );
+      } else {
+        const [surveyRows, subjectRows, profileRows, slotRows, bundle] =
+          await Promise.all([
+            tx.studentSurvey.findMany({
+              where: surveyWhere,
+              orderBy: [{ submittedAt: "asc" }, { id: "asc" }],
+              select: {
+                ...surveyScalarSelect,
+                reviews: {
+                  orderBy: { createdAt: "desc" },
+                  select: reviewSelect,
+                },
+                signupAppeals: {
+                  orderBy: { createdAt: "desc" },
+                  select: appealSelect,
+                },
+              },
+            }),
+            tx.subject.findMany({ select: { id: true, name: true } }),
+            tx.tutee.findMany({
+              where: tuteeWhere,
+              select: {
+                id: true,
+                user: { select: { username: true } },
+                availabilities: { select: { slotId: true } },
+              },
+            }),
+            tx.timeSlot.findMany({
+              orderBy: [{ dayOfWeek: "asc" }, { startMin: "asc" }],
+            }),
+            getSignupSettingsBundle(tx),
+          ]);
+        rows = surveyRows;
+        subjects = subjectRows;
+        profiles = profileRows;
+        slots = slotRows;
+        signupSettingsBundle = bundle;
+        const openRows = rows.filter((row) => row.state === "OPEN");
+        executionBySurveyId = await studentRequestExecutionAssignmentsBatch(
+          tx,
+          openRows,
+        );
+      }
+
       const timingMeta: { subjectDropCooldownDays?: number } = {
         subjectDropCooldownDays: signupSettingsBundle.subjectDropCooldownDays,
       };
-      const reviewPairingIds = [
-        ...new Set(
-          rows.flatMap((row) =>
-            row.reviews.flatMap((r) => (r.pairingId ? [r.pairingId] : [])),
-          ),
-        ),
-      ];
-      const openRows = rows.filter((row) => row.state === "OPEN");
-      const [reviewPairings, executionBySurveyId] = await Promise.all([
-        reviewPairingIds.length
-          ? tx.pairing.findMany({
-              where: { id: { in: reviewPairingIds } },
-              select: {
-                id: true,
-                subject: true,
-                tutor: { select: { englishName: true } },
-              },
-            })
-          : Promise.resolve([]),
-        studentRequestExecutionAssignmentsBatch(tx, openRows),
-      ]);
-      const currentPairingIds = [
-        ...new Set(
-          [...executionBySurveyId.values()].flatMap((assignments) =>
-            assignments.map((assignment) => assignment.pairingId),
-          ),
-        ),
-      ];
-      const currentPairings = currentPairingIds.length
+      const allPairingIdSet = new Set<string>();
+      for (const row of rows) {
+        for (const r of row.reviews) {
+          if (r.pairingId) allPairingIdSet.add(r.pairingId);
+        }
+      }
+      for (const assignments of executionBySurveyId.values()) {
+        for (const assignment of assignments) {
+          allPairingIdSet.add(assignment.pairingId);
+        }
+      }
+      const allPairingIds = [...allPairingIdSet];
+      const allPairings = allPairingIds.length
         ? await tx.pairing.findMany({
-            where: { id: { in: currentPairingIds } },
+            where: { id: { in: allPairingIds } },
             include: {
               tutor: {
                 select: {
@@ -765,12 +1061,15 @@ export async function studentRequestRows(
         : [];
       const profileById = new Map(profiles.map((p) => [p.id, p]));
       const subjectById = new Map(subjects.map((s) => [s.id, s]));
-      const reviewPairingById = new Map(reviewPairings.map((p) => [p.id, p]));
-      const currentPairingById = new Map(currentPairings.map((p) => [p.id, p]));
+      const slotById = new Map(slots.map((s) => [s.id, s]));
+      const pairingById = new Map(allPairings.map((p) => [p.id, p]));
+      const checkMissingPhone = createMissingPhoneChecker(
+        signupSettingsBundle.contactConfig,
+      );
 
       const now = new Date();
       return rows.map((row) => {
-        const input = surveyInput.parse(currentStudentSignupPayload(row));
+        const input = readNormalizedSurveyBoardAnswers(row);
         const profile = row.tuteeId ? profileById.get(row.tuteeId) : undefined;
         const assignments = executionBySurveyId.get(row.id) ?? [];
         const assignedPairingIds = new Set(
@@ -813,10 +1112,9 @@ export async function studentRequestRows(
           gradeLevel: input.gradeLevel?.trim() ? input.gradeLevel.trim() : null,
           phone: input.phone?.trim() ? input.phone.trim() : null,
           contact: input.preferredContact,
-          contactMissingPhone: missingPhoneForStoredContact(
+          contactMissingPhone: checkMissingPhone(
             input.preferredContact,
             input.phone,
-            signupSettingsBundle.contactConfig,
           ),
           tuteeId: row.tuteeId,
           submittedAt: row.submittedAt,
@@ -860,7 +1158,7 @@ export async function studentRequestRows(
               seen.add(r.subjectId);
               const matched = subjectById.get(r.subjectId);
               const pairing = r.pairingId
-                ? reviewPairingById.get(r.pairingId)
+                ? pairingById.get(r.pairingId)
                 : undefined;
               list.push({
                 reviewId: r.id,
@@ -874,17 +1172,30 @@ export async function studentRequestRows(
             return list;
           })(),
           slots: profile
-            ? profile.availabilities.map((a) => a.slot)
+            ? profile.availabilities.flatMap((a) => {
+                const slot =
+                  typeof a.slotId === "string"
+                    ? slotById.get(a.slotId)
+                    : (a.slot as (typeof slots)[number] | undefined);
+                return slot ? [slot] : [];
+              })
             : slots.filter((s) => slotIdSet!.has(s.id)),
           pairings: [...assignedPairingIds]
-            .map((pairingId) => currentPairingById.get(pairingId))
+            .map((pairingId) => pairingById.get(pairingId))
             .filter(
-              (p): p is (typeof currentPairings)[number] => p !== undefined,
+              (p): p is (typeof allPairings)[number] => p !== undefined,
             ),
           ...timingMeta,
           reviews: row.reviews.map((r) => {
-            const assignment = r.pairingId
-              ? (reviewPairingById.get(r.pairingId) ?? null)
+            const rawAssignment = r.pairingId
+              ? pairingById.get(r.pairingId)
+              : undefined;
+            const assignment = rawAssignment
+              ? {
+                  id: rawAssignment.id,
+                  subject: rawAssignment.subject,
+                  tutor: { englishName: rawAssignment.tutor.englishName },
+                }
               : null;
             const subject = r.subjectId
               ? (subjectById.get(r.subjectId) ?? null)

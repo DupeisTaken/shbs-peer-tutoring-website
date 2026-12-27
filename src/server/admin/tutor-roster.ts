@@ -1,5 +1,10 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
+import type {
+  AcademicStatus,
+  Role,
+  TutorStatus,
+} from "../../../generated/prisma";
 import { academicSummary } from "~/lib/academics";
 import {
   isHistoricalTutor,
@@ -28,6 +33,7 @@ import {
   lockUsernameNamespace,
 } from "~/server/auth/username";
 import { expectedUpdatedAt, staleConflict } from "~/server/concurrency";
+import { isLivePrismaClient } from "~/server/db-scope";
 import { preserveHistoricalAcademics } from "~/server/historical-academics";
 import { notifyAdmins } from "~/server/notifications/create";
 import { requireParticipantSourceParticipation } from "~/server/participant-source-restrictions";
@@ -61,7 +67,195 @@ export type AdminSession = {
   };
 };
 
+type RawTutorListRow = {
+  id: string;
+  historyIdentityRevision: number;
+  personId: string | null;
+  firstName: string | null;
+  lastName: string | null;
+  englishName: string;
+  preferredName: string | null;
+  legacyName: string | null;
+  nameFieldsConfirmed: boolean;
+  alternativeNames: string | null;
+  username: string | null;
+  email: string | null;
+  status: TutorStatus;
+  preferredAssignedBlocks: number | null;
+  workloadPreferenceVersion: number;
+  gradeLevel: number | null;
+  academicallyGraduated: boolean;
+  gradeSchoolYear: string | null;
+  gradeConfirmedAt: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
+  userId: string | null;
+  userRole: Role | null;
+  tutorAccessRevoked: boolean | null;
+  suspendedAt: Date | null;
+  mergedIntoId: string | null;
+  recoveryVoidedAt: Date | null;
+  userName: string | null;
+  userAlternativeNames: string | null;
+  userProfileVersion: number | null;
+  userUsername: string | null;
+  userEmail: string | null;
+  userEmailVerifiedAt: Date | null;
+  userMustChangePassword: boolean | null;
+  userCreatedAt: Date | null;
+  sdUserId: string | null;
+  sdReason: string | null;
+  apUserId: string | null;
+  apStatus: AcademicStatus | null;
+  apGradeLevel: number | null;
+  apRawGrade: string | null;
+  apSchoolYear: string | null;
+  apConfirmedAt: Date | null;
+  apReconfirmRequired: boolean | null;
+  hasPreservedAcademic: boolean;
+};
+
 export async function listTutors(db: DomainDb) {
+  if (isLivePrismaClient(db)) {
+    const [term, rows] = await Promise.all([
+      db.term.findFirst({
+        where: { active: true },
+        select: { schoolYear: true },
+      }),
+      db.$queryRaw<RawTutorListRow[]>`
+        SELECT
+          tu.id,
+          tu."historyIdentityRevision",
+          tu."personId",
+          tu."firstName",
+          tu."lastName",
+          tu."englishName",
+          tu."preferredName",
+          tu."legacyName",
+          tu."nameFieldsConfirmed",
+          tu."alternativeNames",
+          tu.username,
+          tu.email,
+          tu.status::text AS status,
+          tu."preferredAssignedBlocks",
+          tu."workloadPreferenceVersion",
+          tu."gradeLevel",
+          tu."academicallyGraduated",
+          tu."gradeSchoolYear",
+          tu."gradeConfirmedAt",
+          tu."createdAt",
+          tu."updatedAt",
+          u.id AS "userId",
+          u.role::text AS "userRole",
+          u."tutorAccessRevoked",
+          u."suspendedAt",
+          u."mergedIntoId",
+          u."recoveryVoidedAt",
+          u.name AS "userName",
+          u."alternativeNames" AS "userAlternativeNames",
+          u."profileVersion" AS "userProfileVersion",
+          u.username AS "userUsername",
+          u.email AS "userEmail",
+          u."emailVerifiedAt" AS "userEmailVerifiedAt",
+          u."mustChangePassword" AS "userMustChangePassword",
+          u."createdAt" AS "userCreatedAt",
+          sd."userId" AS "sdUserId",
+          sd.reason AS "sdReason",
+          ap."userId" AS "apUserId",
+          ap.status::text AS "apStatus",
+          ap."gradeLevel" AS "apGradeLevel",
+          ap."rawGrade" AS "apRawGrade",
+          ap."schoolYear" AS "apSchoolYear",
+          ap."confirmedAt" AS "apConfirmedAt",
+          ap."reconfirmRequired" AS "apReconfirmRequired",
+          COALESCE(har."tutorId" = tu.id, FALSE) AS "hasPreservedAcademic"
+        FROM "Tutor" tu
+        LEFT JOIN "User" u ON u."tutorId" = tu.id
+        LEFT JOIN "SchoolDeparture" sd ON sd."userId" = u.id
+        LEFT JOIN "AcademicProfile" ap ON ap."userId" = u.id
+        LEFT JOIN "HistoricalAcademicRecord" har ON har.id = 'legacy-tutor:' || tu.id
+        ORDER BY tu."englishName" ASC
+      `,
+    ]);
+
+    return rows.map((r) => {
+      const academicProfile =
+        r.apUserId !== null
+          ? {
+              userId: r.apUserId,
+              status: r.apStatus!,
+              gradeLevel: r.apGradeLevel,
+              rawGrade: r.apRawGrade,
+              schoolYear: r.apSchoolYear,
+              confirmedAt: r.apConfirmedAt,
+              reconfirmRequired: r.apReconfirmRequired ?? true,
+            }
+          : null;
+      const user =
+        r.userId !== null
+          ? {
+              id: r.userId,
+              role: r.userRole!,
+              tutorAccessRevoked: r.tutorAccessRevoked ?? false,
+              suspendedAt: r.suspendedAt,
+              mergedIntoId: r.mergedIntoId,
+              recoveryVoidedAt: r.recoveryVoidedAt,
+              schoolDeparture:
+                r.sdUserId !== null ? { reason: r.sdReason } : null,
+              name: r.userName,
+              alternativeNames: r.userAlternativeNames,
+              profileVersion: r.userProfileVersion ?? 0,
+              academicProfile,
+              username: r.userUsername,
+              email: r.userEmail!,
+              emailVerifiedAt: r.userEmailVerifiedAt,
+              mustChangePassword: r.userMustChangePassword ?? false,
+              createdAt: r.userCreatedAt!,
+            }
+          : null;
+      return {
+        id: r.id,
+        historyIdentityRevision: r.historyIdentityRevision,
+        personId: r.personId,
+        firstName: r.firstName,
+        lastName: r.lastName,
+        englishName: r.englishName,
+        preferredName: r.preferredName,
+        legacyName: r.legacyName,
+        nameFieldsConfirmed: r.nameFieldsConfirmed,
+        alternativeNames: r.alternativeNames,
+        username: r.username,
+        email: r.email,
+        status: r.status,
+        preferredAssignedBlocks: r.preferredAssignedBlocks,
+        workloadPreferenceVersion: r.workloadPreferenceVersion,
+        gradeLevel: r.gradeLevel,
+        academicallyGraduated: r.academicallyGraduated,
+        gradeSchoolYear: r.gradeSchoolYear,
+        gradeConfirmedAt: r.gradeConfirmedAt,
+        createdAt: r.createdAt,
+        updatedAt: r.updatedAt,
+        user,
+        historicalGrade:
+          isHistoricalTutor({ status: r.status }) || r.hasPreservedAcademic,
+        academic: academicSummary(
+          academicProfile ??
+            (!r.academicallyGraduated && r.gradeSchoolYear && r.gradeConfirmedAt
+              ? {
+                  status: "REPORTED",
+                  gradeLevel: r.gradeLevel,
+                  rawGrade: null,
+                  schoolYear: r.gradeSchoolYear,
+                  confirmedAt: r.gradeConfirmedAt,
+                  reconfirmRequired: false,
+                }
+              : legacyAcademic(r.gradeLevel, r.academicallyGraduated)),
+          term?.schoolYear,
+        ),
+      };
+    });
+  }
+
   const [term, tutors] = await Promise.all([
     db.term.findFirst({
       where: { active: true },

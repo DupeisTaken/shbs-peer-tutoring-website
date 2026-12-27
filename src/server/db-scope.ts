@@ -621,6 +621,30 @@ export function isPrismaTransactionClient(client: unknown): boolean {
 }
 
 /**
+ * Return true when `client` is a real Prisma 7 `PrismaClient` or interactive
+ * `TransactionClient` (including `scopedDatabase`-wrapped proxies), rather than
+ * a bare unit-test mock double (or catch-all Proxy) that only stubs `$queryRaw`
+ * for advisory locks.
+ */
+export function isLivePrismaClient(client: unknown): boolean {
+  if (!client || typeof client !== "object") return false;
+  if (typeof (client as { $queryRaw?: unknown }).$queryRaw !== "function") {
+    return false;
+  }
+  const scoped = databaseScope.getStore();
+  const unwrappedScoped = scoped ? unwrapDatabaseClient(scoped) : null;
+  const raw =
+    databaseBases.has(client) && unwrappedScoped
+      ? unwrappedScoped
+      : unwrapDatabaseClient(client);
+  if (!raw) return false;
+  if (typeof (raw as { _clientVersion?: unknown })._clientVersion === "string") {
+    return true;
+  }
+  return getPrismaSavepointContext(raw) !== null;
+}
+
+/**
  * Resolve the lock-ledger identity for a possibly `scopedDatabase`-wrapped
  * or `databaseScope`-redirected Prisma transaction handle.
  *

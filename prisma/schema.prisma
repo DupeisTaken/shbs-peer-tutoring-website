@@ -311,6 +311,7 @@ model AuditLog {
   @@index([entity, operation, createdAt])
   @@index([operation, createdAt, id])
   @@index([entity, entityId, createdAt])
+  @@index([entity, createdAt, id])
 }
 
 enum ApprovalStatus {
@@ -882,6 +883,7 @@ model Tutee {
   removalRequests TuteeRemovalRequest[]
 
   @@index([status])
+  @@index([status, createdAt])
   @@index([personId])
   @@index([intakeTermId])
   @@index([createdAt])
@@ -924,6 +926,7 @@ model TuteeRemovalRequest {
 
   @@index([tuteeId])
   @@index([kind, state, eligibleAt])
+  @@index([kind, state, removedPeriodKey])
   @@index([requestedByTutorId, kind, state])
   @@index([state, resolvedAt])
   @@index([createdAt])
@@ -1094,6 +1097,7 @@ model Pairing {
   @@index([timeSlotId])
   @@index([termId, tutorId])
   @@index([termId, scheduleConfirmed])
+  @@index([termId, scheduleConfirmed, dayOfWeek, startMin])
 }
 
 /// Tutor-owned current-period groups. Schedule/room values are copied atomically to every member.
@@ -1120,6 +1124,7 @@ model PairingTutee {
 
   @@id([pairingId, tuteeId])
   @@index([tuteeId])
+  @@index([tuteeId, pairingId])
 }
 
 /// One attendance submission for a pairing meeting.
@@ -1198,6 +1203,7 @@ model Session {
   @@index([mergeGroupId])
   @@index([month, date, createdAt])
   @@index([tutorId, date])
+  @@index([tutorId, id, shCount])
   @@index([actualRoomId, date])
   @@unique([planningCohortId, pairingId])
 }
@@ -2550,8 +2556,10 @@ model DirectMessage {
   hiddenAt DateTime?
   @@unique([senderId, clientKey])
   @@index([recipientId, createdAt])
+  @@index([recipientId, createdAt(sort: Desc), id(sort: Desc)])
   @@index([senderId, recipientId, createdAt])
   @@index([senderId, createdAt])
+  @@index([senderId, createdAt(sort: Desc), id(sort: Desc)])
   @@index([supervisable, createdAt])
 }
 
@@ -2629,6 +2637,7 @@ model TranslationDraft {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   @@index([state, createdAt])
+  @@index([authorId, state, operation, createdAt, id])
 }
 
 /// Staff-confirmed subject expertise; separate from availability and active pairings.
@@ -2700,6 +2709,7 @@ model ProgramCalendarPolicyRevision {
   effectiveAt DateTime @default(now())
 
   @@index([date, effectiveAt, id])
+  @@index([date, id(sort: Desc)])
 }
 
 /// Singleton configuration; changing the zone never rewrites stored instants or weekly slot times.
@@ -3147,6 +3157,7 @@ model RecoveryTrackedEntity {
   recordId String
   @@id([actionId, entity, recordId])
   @@index([recordId])
+  @@index([entity, recordId, actionId])
 }
 
 /// Mutable tuple fence rejects stale Serializable snapshots after advisory-lock waits.
@@ -3209,6 +3220,7 @@ model SessionPlan {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   @@index([tutorId, originalDate])
+  @@index([originalDate, kind])
   @@index([termId])
 }
 
@@ -3477,6 +3489,7 @@ model SessionNotice {
   // Exact-offer consent checks must not scan unrelated notice history.
   @@index([offerId])
   @@index([recipientUserId])
+  @@index([recipientUserId, createdAt(sort: Desc)])
   @@index([responseId])
   @@index([requestId])
 }

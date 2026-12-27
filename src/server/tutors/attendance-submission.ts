@@ -816,73 +816,122 @@ export async function submitAttendance(
         // Reject pairing-fallback attendance whenever a live dated session plan or
         // cohort already covers this pairing on dateKey (scheduled, cancelled,
         // already recorded, or rescheduled away from originalDate).
+        // Resolve pairing/execution-first under the held locks to avoid scanning
+        // all school-wide SessionPlan rows for dateKey.
         if (typeof tx.sessionPlan?.findMany === "function") {
-          const datePlans = await tx.sessionPlan.findMany({
-            where: {
-              generationKey: {
-                not: { startsWith: EXTRA_SOURCE_GENERATION_PREFIX },
+          const coveringPlanSelect = {
+            id: true,
+            originalDate: true,
+            sourceScheduleFingerprint: true,
+            cohorts: {
+              select: {
+                id: true,
+                date: true,
+                status: true,
+                refreshSuppressed: true,
+                sourceInvalidated: true,
               },
-              OR: [
-                { originalDate: dateKey },
-                { cohorts: { some: { date: dateKey } } },
-              ],
             },
-            select: { id: true },
-          });
-          const datePlanIds = datePlans.map((row) => row.id);
-          const matchingExecPlans =
-            datePlanIds.length > 0 &&
-            typeof tx.sessionPlanExecution?.findMany === "function"
-              ? await tx.sessionPlanExecution.findMany({
-                  where: {
-                    tutorId,
-                    planId: { in: datePlanIds },
-                  },
-                  select: { planId: true, assignments: true },
-                })
-              : [];
-          const executedMatchingPlanIds = matchingExecPlans
-            .filter((row) =>
-              executionAssignments
-                .parse(row.assignments)
-                .some((assignment) =>
-                  allPairingIds.includes(assignment.targetPairingId),
-                ),
-            )
-            .map((row) => row.planId);
-
-          const coveringPlans =
-            datePlanIds.length === 0
-              ? []
-              : await tx.sessionPlan.findMany({
-                  where: {
-                    id: { in: datePlanIds },
-                    OR: [
-                      {
-                        assignments: {
-                          some: { pairingId: { in: allPairingIds } },
-                        },
+          } as const;
+          let coveringPlans;
+          if (typeof tx.sessionPlanAssignment?.findMany === "function") {
+            const [assignedPlans, matchingExecPlans] = await Promise.all([
+              tx.sessionPlanAssignment.findMany({
+                where: { pairingId: { in: allPairingIds } },
+                select: { planId: true },
+              }),
+              typeof tx.sessionPlanExecution?.findMany === "function"
+                ? tx.sessionPlanExecution.findMany({
+                    where: { tutorId },
+                    select: { planId: true, assignments: true },
+                  })
+                : Promise.resolve([]),
+            ]);
+            const executedMatchingPlanIds = matchingExecPlans
+              .filter((row) =>
+                executionAssignments
+                  .parse(row.assignments)
+                  .some((assignment) =>
+                    allPairingIds.includes(assignment.targetPairingId),
+                  ),
+              )
+              .map((row) => row.planId);
+            const candidatePlanIds = [
+              ...new Set([
+                ...assignedPlans.map((row) => row.planId),
+                ...executedMatchingPlanIds,
+              ]),
+            ];
+            coveringPlans =
+              candidatePlanIds.length === 0
+                ? []
+                : await tx.sessionPlan.findMany({
+                    where: {
+                      id: { in: candidatePlanIds },
+                      generationKey: {
+                        not: { startsWith: EXTRA_SOURCE_GENERATION_PREFIX },
                       },
-                      ...(executedMatchingPlanIds.length > 0
-                        ? [{ id: { in: executedMatchingPlanIds } }]
-                        : []),
-                    ],
-                  },
-                  select: {
-                    id: true,
-                    originalDate: true,
-                    sourceScheduleFingerprint: true,
-                    cohorts: {
-                      select: {
-                        id: true,
-                        date: true,
-                        status: true,
-                        refreshSuppressed: true,
-                        sourceInvalidated: true,
-                      },
+                      OR: [
+                        { originalDate: dateKey },
+                        { cohorts: { some: { date: dateKey } } },
+                      ],
                     },
-                  },
-                });
+                    select: coveringPlanSelect,
+                  });
+          } else {
+            const datePlans = await tx.sessionPlan.findMany({
+              where: {
+                generationKey: {
+                  not: { startsWith: EXTRA_SOURCE_GENERATION_PREFIX },
+                },
+                OR: [
+                  { originalDate: dateKey },
+                  { cohorts: { some: { date: dateKey } } },
+                ],
+              },
+              select: { id: true },
+            });
+            const datePlanIds = datePlans.map((row) => row.id);
+            const matchingExecPlans =
+              datePlanIds.length > 0 &&
+              typeof tx.sessionPlanExecution?.findMany === "function"
+                ? await tx.sessionPlanExecution.findMany({
+                    where: {
+                      tutorId,
+                      planId: { in: datePlanIds },
+                    },
+                    select: { planId: true, assignments: true },
+                  })
+                : [];
+            const executedMatchingPlanIds = matchingExecPlans
+              .filter((row) =>
+                executionAssignments
+                  .parse(row.assignments)
+                  .some((assignment) =>
+                    allPairingIds.includes(assignment.targetPairingId),
+                  ),
+              )
+              .map((row) => row.planId);
+            coveringPlans =
+              datePlanIds.length === 0
+                ? []
+                : await tx.sessionPlan.findMany({
+                    where: {
+                      id: { in: datePlanIds },
+                      OR: [
+                        {
+                          assignments: {
+                            some: { pairingId: { in: allPairingIds } },
+                          },
+                        },
+                        ...(executedMatchingPlanIds.length > 0
+                          ? [{ id: { in: executedMatchingPlanIds } }]
+                          : []),
+                      ],
+                    },
+                    select: coveringPlanSelect,
+                  });
+          }
 
           type FallbackBlockReason =
             | "SCHEDULED"

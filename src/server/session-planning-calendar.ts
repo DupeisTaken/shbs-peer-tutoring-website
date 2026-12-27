@@ -336,136 +336,182 @@ export async function sessionCalendarFeed(
       if (!capability || capability.revokedAt) return null;
       const audience = await calendarAudience(tx, capability.userId);
       if (!audience) return null;
-      const refreshSchedules = await readSessionRefreshSchedules(tx);
       // Keep recent cancellations long enough for slow subscription refresh. Do not
       // truncate a large feed silently: dropping events can erase cached commitments.
       const since = new Date(now.getTime() - 120 * 86_400_000);
-      const executedPlans = audience.tutorId
-        ? await tx.sessionPlanExecution.findMany({
-            where: { tutorId: audience.tutorId },
-            select: { planId: true },
-          })
-        : [];
-      const executedParticipants = audience.tuteeIds.length
-        ? await tx.sessionParticipantExecution.findMany({
-            where: { tuteeId: { in: audience.tuteeIds } },
-            select: { participantId: true },
-          })
-        : [];
-      const cohorts = audience.tutorId
-        ? await tx.sessionPlanCohort.findMany({
-            where: {
-              plan: {
-                generationKey: {
-                  not: { startsWith: EXTRA_SOURCE_GENERATION_PREFIX },
+      const [refreshSchedules, executedPlans, executedParticipants] =
+        await Promise.all([
+          readSessionRefreshSchedules(tx),
+          audience.tutorId
+            ? tx.sessionPlanExecution.findMany({
+                where: { tutorId: audience.tutorId },
+                select: { planId: true },
+              })
+            : Promise.resolve([]),
+          audience.tuteeIds.length
+            ? tx.sessionParticipantExecution.findMany({
+                where: { tuteeId: { in: audience.tuteeIds } },
+                select: { participantId: true },
+              })
+            : Promise.resolve([]),
+        ]);
+      const executedPlanIds = executedPlans.map((row) => row.planId);
+      const executedParticipantIds = executedParticipants.map(
+        (row) => row.participantId,
+      );
+      const cohortInclude = {
+        plan: { select: { termId: true } },
+        sessions: {
+          select: {
+            id: true,
+            mergeGroupId: true,
+            tutorStatus: true,
+            updatedAt: true,
+            tutees: {
+              select: {
+                tuteeId: true,
+                status: true,
+              },
+            },
+          },
+        },
+        participants: {
+          where: { status: "SCHEDULED" },
+          select: { id: true, tuteeId: true, status: true },
+        },
+      } satisfies Prisma.SessionPlanCohortInclude;
+      const cohortWindowWhere = {
+        status: { in: ["SCHEDULED", "RECORDED", "CANCELLED"] },
+        OR: [
+          { startsAt: { gte: since } },
+          { status: "CANCELLED", updatedAt: { gte: since } },
+        ],
+      } satisfies Prisma.SessionPlanCohortWhereInput;
+      const participantInclude = {
+        cohort: {
+          include: {
+            plan: { select: { termId: true } },
+            sessions: {
+              select: {
+                id: true,
+                mergeGroupId: true,
+                tutorStatus: true,
+                updatedAt: true,
+                tutees: {
+                  select: {
+                    tuteeId: true,
+                    status: true,
+                  },
                 },
+              },
+            },
+          },
+        },
+      } satisfies Prisma.SessionPlanParticipantInclude;
+      const participantCommonWhere = {
+        plan: {
+          generationKey: {
+            not: { startsWith: EXTRA_SOURCE_GENERATION_PREFIX },
+          },
+        },
+        status: { in: ["SCHEDULED", "CANCELLED"] },
+        cohort: {
+          is: {
+            status: { in: ["SCHEDULED", "RECORDED", "CANCELLED"] },
+          },
+        },
+        // Retain individual cancellation tombstones within the 120-day window
+        // even when the parent cohort stayed SCHEDULED/RECORDED before `since`.
+        OR: [
+          {
+            cohort: {
+              is: {
                 OR: [
-                  { tutorId: audience.tutorId },
-                  { id: { in: executedPlans.map((row) => row.planId) } },
+                  { startsAt: { gte: since } },
+                  { status: "CANCELLED", updatedAt: { gte: since } },
                 ],
               },
-              status: { in: ["SCHEDULED", "RECORDED", "CANCELLED"] },
-              OR: [
-                { startsAt: { gte: since } },
-                { status: "CANCELLED", updatedAt: { gte: since } },
-              ],
             },
-            orderBy: [{ startsAt: "asc" }, { id: "asc" }],
-            include: {
-              plan: { select: { termId: true } },
-              sessions: {
-                select: {
-                  id: true,
-                  mergeGroupId: true,
-                  tutorStatus: true,
-                  updatedAt: true,
-                  tutees: {
-                    select: {
-                      tuteeId: true,
-                      status: true,
-                    },
-                  },
-                },
-              },
-              participants: {
-                where: { status: "SCHEDULED" },
-                select: { id: true, tuteeId: true, status: true },
-              },
-            },
-            take: 5001,
-          })
-        : [];
-      const participants = audience.tuteeIds.length
-        ? await tx.sessionPlanParticipant.findMany({
+          },
+          { status: "CANCELLED", updatedAt: { gte: since } },
+        ],
+      } satisfies Prisma.SessionPlanParticipantWhereInput;
+      const [cohorts, participants] = await Promise.all([
+        (async () => {
+          if (!audience.tutorId) return [];
+          const nativeQuery = tx.sessionPlanCohort.findMany({
             where: {
               plan: {
                 generationKey: {
                   not: { startsWith: EXTRA_SOURCE_GENERATION_PREFIX },
                 },
+                tutorId: audience.tutorId,
               },
-              status: { in: ["SCHEDULED", "CANCELLED"] },
-              cohort: {
-                is: {
-                  status: { in: ["SCHEDULED", "RECORDED", "CANCELLED"] },
-                },
-              },
-              AND: [
-                {
-                  OR: [
-                    { tuteeId: { in: audience.tuteeIds } },
-                    {
-                      id: {
-                        in: executedParticipants.map(
-                          (row) => row.participantId,
-                        ),
-                      },
-                    },
-                  ],
-                },
-                {
-                  // Retain individual cancellation tombstones within the 120-day window
-                  // even when the parent cohort stayed SCHEDULED/RECORDED before `since`.
-                  OR: [
-                    {
-                      cohort: {
-                        is: {
-                          OR: [
-                            { startsAt: { gte: since } },
-                            { status: "CANCELLED", updatedAt: { gte: since } },
-                          ],
-                        },
-                      },
-                    },
-                    { status: "CANCELLED", updatedAt: { gte: since } },
-                  ],
-                },
-              ],
+              ...cohortWindowWhere,
             },
-            include: {
-              cohort: {
-                include: {
-                  plan: { select: { termId: true } },
-                  sessions: {
-                    select: {
-                      id: true,
-                      mergeGroupId: true,
-                      tutorStatus: true,
-                      updatedAt: true,
-                      tutees: {
-                        select: {
-                          tuteeId: true,
-                          status: true,
-                        },
-                      },
-                    },
+            orderBy: [{ startsAt: "asc" }, { id: "asc" }],
+            include: cohortInclude,
+            take: 5001,
+          });
+          if (!executedPlanIds.length) return nativeQuery;
+          const [nativeRows, executedRows] = await Promise.all([
+            nativeQuery,
+            tx.sessionPlanCohort.findMany({
+              where: {
+                planId: { in: executedPlanIds },
+                plan: {
+                  generationKey: {
+                    not: { startsWith: EXTRA_SOURCE_GENERATION_PREFIX },
                   },
                 },
+                ...cohortWindowWhere,
               },
+              orderBy: [{ startsAt: "asc" }, { id: "asc" }],
+              include: cohortInclude,
+              take: 5001,
+            }),
+          ]);
+          const byId = new Map<string, (typeof nativeRows)[number]>();
+          for (const row of nativeRows) byId.set(row.id, row);
+          for (const row of executedRows) byId.set(row.id, row);
+          return [...byId.values()].sort(
+            (a, b) =>
+              a.startsAt.getTime() - b.startsAt.getTime() ||
+              (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+          );
+        })(),
+        (async () => {
+          if (!audience.tuteeIds.length) return [];
+          const nativeQuery = tx.sessionPlanParticipant.findMany({
+            where: {
+              tuteeId: { in: audience.tuteeIds },
+              ...participantCommonWhere,
             },
+            include: participantInclude,
             orderBy: { id: "asc" },
             take: 5001,
-          })
-        : [];
+          });
+          if (!executedParticipantIds.length) return nativeQuery;
+          const [nativeRows, executedRows] = await Promise.all([
+            nativeQuery,
+            tx.sessionPlanParticipant.findMany({
+              where: {
+                id: { in: executedParticipantIds },
+                ...participantCommonWhere,
+              },
+              include: participantInclude,
+              orderBy: { id: "asc" },
+              take: 5001,
+            }),
+          ]);
+          const byId = new Map<string, (typeof nativeRows)[number]>();
+          for (const row of nativeRows) byId.set(row.id, row);
+          for (const row of executedRows) byId.set(row.id, row);
+          return [...byId.values()].sort((a, b) =>
+            a.id < b.id ? -1 : a.id > b.id ? 1 : 0,
+          );
+        })(),
+      ]);
       if (cohorts.length > 5000 || participants.length > 5000)
         throw new Error("Calendar feed exceeds the bounded publication limit.");
       // An exact execution row overrides original-profile ownership. A restored

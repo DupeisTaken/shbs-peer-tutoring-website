@@ -9,7 +9,7 @@ import {
 } from "~/lib/workspace-navigation";
 import { DepartureBanner } from "~/app/_components/school-departure";
 import { TRPCError } from "@trpc/server";
-import { currentPolicy, findAccountPolicy } from "~/server/policy-acceptance";
+import * as policyAcceptance from "~/server/policy-acceptance";
 import { WorkspaceHeader } from "~/app/_components/workspace-header";
 import { headers } from "next/headers";
 import Link from "next/link";
@@ -49,21 +49,19 @@ export default async function TuteeLayout({
   if (me.role === "VIEWER") redirect("/my-account");
   // Visiting offers onboarding, never silently grants participation. The root policy gate
   // records an exact revision and refreshes this server boundary after acceptance.
-  // Run policy lookup and (for tutors) any-revision acceptance lookup in parallel instead
-  // of 3 sequential DB round-trips, and skip acceptance queries for non-tutors/departed.
+  // Check access first via narrow `hasAccountPolicy` (omitting multi-10KB JSON snapshots),
+  // and only load the published policy document when the inline consent gate must render.
   const access = portalAccess(me);
   const needsPolicyCheck =
     !access.departed && me.tuteeMember && Boolean(me.tutor);
-  const [policy, pastAcceptance] = await Promise.all([
-    currentPolicy(db, "tutee-policy").catch((error: unknown) => {
-      if (error instanceof TRPCError && error.code === "PRECONDITION_FAILED")
-        return null;
-      throw error;
-    }),
-    needsPolicyCheck
-      ? findAccountPolicy(db, session.user.id, "tutee-policy")
-      : Promise.resolve(null),
-  ]);
+  const checkAccountPolicy =
+    "hasAccountPolicy" in policyAcceptance &&
+    typeof policyAcceptance.hasAccountPolicy === "function"
+      ? policyAcceptance.hasAccountPolicy
+      : policyAcceptance.findAccountPolicy;
+  const pastAcceptance = needsPolicyCheck
+    ? await checkAccountPolicy(db, session.user.id, "tutee-policy")
+    : null;
   const hasAccess =
     access.departed || (me.tuteeMember && (!me.tutor || !!pastAcceptance));
   const readNonce = async (): Promise<string | undefined> => {
@@ -73,7 +71,19 @@ export default async function TuteeLayout({
       return undefined;
     }
   };
-  const [accountReviewBundle, nonce, messages] = await Promise.all([
+  const [policy, accountReviewBundle, nonce, messages] = await Promise.all([
+    hasAccess
+      ? Promise.resolve(null)
+      : policyAcceptance
+          .currentPolicy(db, "tutee-policy")
+          .catch((error: unknown) => {
+            if (
+              error instanceof TRPCError &&
+              error.code === "PRECONDITION_FAILED"
+            )
+              return null;
+            throw error;
+          }),
     hasAccess
       ? Promise.resolve(null)
       : prepareAccountReviewClientI18nBundle(locale),

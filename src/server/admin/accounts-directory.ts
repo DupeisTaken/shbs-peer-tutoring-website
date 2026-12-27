@@ -1,5 +1,12 @@
 import { TRPCError } from "@trpc/server";
 import type { z } from "zod";
+import type {
+  AcademicStatus,
+  CrewStatus,
+  Role,
+  TuteeStatus,
+  TutorStatus,
+} from "../../../generated/prisma";
 import { academicSummary, type currentAcademicInput } from "~/lib/academics";
 import { hasReadyCredentials } from "~/lib/account-readiness";
 import {
@@ -14,6 +21,7 @@ import {
 } from "~/server/academics";
 import {
   groupDirectoryRows,
+  type PreloadedDirectoryAccount,
   type TutorDirectorySource,
 } from "~/server/account-directory";
 import {
@@ -24,6 +32,7 @@ import { updateAccountProfile } from "~/server/account-profile";
 import { lockAccountProfilesWithActors } from "~/server/account-profile-lock";
 import { activeManagementActor } from "~/server/admin/management-helpers";
 import { recordAudit } from "~/server/audit/log";
+import { isLivePrismaClient } from "~/server/db-scope";
 import {
   deliverRegistrationCodeEmail,
   issueRegistrationCode,
@@ -473,6 +482,115 @@ export async function getAccountProfile(db: DomainDb, userId: string) {
   return { ...row, userId: row.id, name: row.name ?? row.email };
 }
 
+type RawDirectoryUserRow = {
+  id: string;
+  name: string | null;
+  firstName: string | null;
+  lastName: string | null;
+  preferredName: string | null;
+  legacyName: string | null;
+  alternativeNames: string | null;
+  profileVersion: number;
+  personId: string | null;
+  email: string;
+  username: string | null;
+  role: Role;
+  canTranslate: boolean;
+  tuteeMember: boolean;
+  tutorAccessRevoked: boolean;
+  crewStatus: CrewStatus | null;
+  affiliation: string | null;
+  suspendedAt: Date | null;
+  emailVerifiedAt: Date | null;
+  hasPassword: boolean;
+  mustChangePassword: boolean;
+  mergedIntoId: string | null;
+  recoveryVoidedAt: Date | null;
+  tutorId: string | null;
+  apUserId: string | null;
+  apStatus: AcademicStatus | null;
+  apGradeLevel: number | null;
+  apRawGrade: string | null;
+  apSchoolYear: string | null;
+  apConfirmedAt: Date | null;
+  apReconfirmRequired: boolean | null;
+  studentStatus: TuteeStatus | null;
+  studentIntakeTermId: string | null;
+  tutorEnglishName: string | null;
+  tutorStatus: TutorStatus | null;
+  tutorUsername: string | null;
+  tutorGradeLevel: number | null;
+  tutorAcademicallyGraduated: boolean | null;
+  tutorEmail: string | null;
+};
+
+type DirectoryUserEntry = {
+  id: string;
+  name: string | null;
+  firstName: string | null;
+  lastName: string | null;
+  preferredName: string | null;
+  legacyName: string | null;
+  alternativeNames: string | null;
+  profileVersion: number;
+  academicProfile: {
+    userId: string;
+    status: AcademicStatus;
+    gradeLevel: number | null;
+    rawGrade: string | null;
+    schoolYear: string | null;
+    confirmedAt: Date | null;
+    reconfirmRequired: boolean;
+  } | null;
+  personId: string | null;
+  email: string;
+  username: string | null;
+  role: Role;
+  canTranslate: boolean;
+  tuteeMember: boolean;
+  tutorAccessRevoked: boolean;
+  crewStatus: CrewStatus | null;
+  affiliation: string | null;
+  suspendedAt: Date | null;
+  emailVerifiedAt: Date | null;
+  passwordHash: string | null;
+  mustChangePassword: boolean;
+  student: { status: TuteeStatus; intakeTermId: string | null } | null;
+  tutorId: string | null;
+  tutor: {
+    englishName: string;
+    status: TutorStatus;
+    username: string | null;
+    gradeLevel: number | null;
+    academicallyGraduated: boolean;
+    email: string | null;
+  } | null;
+};
+
+type DirectoryTutorSourceRow = {
+  id: string;
+  englishName: string;
+  status: TutorStatus;
+  username: string | null;
+  gradeLevel: number | null;
+  gradeSchoolYear: string | null;
+  academicallyGraduated: boolean;
+  email: string | null;
+  personId: string | null;
+  user: {
+    id: string;
+    email: string;
+    passwordHash: string | null;
+    emailVerifiedAt: Date | null;
+    mustChangePassword: boolean;
+    suspendedAt: Date | null;
+  } | null;
+  retainedOwner: {
+    userId: string;
+    user: { name: string | null; username: string | null };
+  } | null;
+};
+
 /**
  * Unified account list for the Users & Roles page: every login plus any admin-created tutor
  * that doesn't have a login yet (so they can be invited from here). Each row carries the
@@ -484,8 +602,363 @@ export async function listAccountsDirectory<TRole extends string>(
   caller: { id: string; role: TRole },
 ) {
   const now = new Date();
-  const [allTerms, users, tutorSources, openCodes, historyOwners, allAccountlessTutees] =
-    await Promise.all([
+  let allTerms: { id: string; schoolYear: string; active: boolean }[];
+  let users: DirectoryUserEntry[];
+  let tutorSources: DirectoryTutorSourceRow[];
+  let openCodes: { tutorId: string | null; email: string | null }[];
+  let historyOwners: { userId: string; tuteeId: string }[];
+  let allAccountlessTutees: {
+    id: string;
+    personId: string | null;
+    englishName: string;
+    email: string | null;
+    gradeLevel: string | null;
+    academicallyGraduated: boolean;
+    intakeTermId: string | null;
+    status: TuteeStatus;
+  }[];
+  let historyIdsByUser: Map<string, string[]>;
+  let tutorHistoryOwnerIds: Set<string>;
+  let preloadedHistoryMappings:
+    | readonly { sourceUserId: string; readerUserId: string | null }[]
+    | undefined;
+  let preloadedAccounts: Map<string, PreloadedDirectoryAccount> | undefined;
+
+  if (isLivePrismaClient(db)) {
+    const [
+      termsRows,
+      rawUsers,
+      rawTutors,
+      tutorOwnerships,
+      retiredMappings,
+      codeRows,
+      studentOwnerRows,
+      accountlessTuteeRows,
+    ] = await Promise.all([
+      db.term.findMany({
+        select: { id: true, schoolYear: true, active: true },
+      }),
+      // Project credential readiness as a boolean inside Postgres so scrypt
+      // passwordHash strings never cross the wire. Include any retired/voided
+      // user still holding a tutorId in the same scan so Tutor.user attachment
+      // needs zero extra User queries.
+      db.$queryRaw<RawDirectoryUserRow[]>`
+        SELECT
+          u.id,
+          u.name,
+          u."firstName",
+          u."lastName",
+          u."preferredName",
+          u."legacyName",
+          u."alternativeNames",
+          u."profileVersion",
+          u."personId",
+          u.email,
+          u.username,
+          u.role::text AS role,
+          u."canTranslate",
+          u."tuteeMember",
+          u."tutorAccessRevoked",
+          u."crewStatus"::text AS "crewStatus",
+          u.affiliation,
+          u."suspendedAt",
+          u."emailVerifiedAt",
+          (u."passwordHash" IS NOT NULL AND u."passwordHash" <> '') AS "hasPassword",
+          u."mustChangePassword",
+          u."mergedIntoId",
+          u."recoveryVoidedAt",
+          u."tutorId",
+          ap."userId" AS "apUserId",
+          ap.status::text AS "apStatus",
+          ap."gradeLevel" AS "apGradeLevel",
+          ap."rawGrade" AS "apRawGrade",
+          ap."schoolYear" AS "apSchoolYear",
+          ap."confirmedAt" AS "apConfirmedAt",
+          ap."reconfirmRequired" AS "apReconfirmRequired",
+          st.status::text AS "studentStatus",
+          st."intakeTermId" AS "studentIntakeTermId",
+          tu."englishName" AS "tutorEnglishName",
+          tu.status::text AS "tutorStatus",
+          tu.username AS "tutorUsername",
+          tu."gradeLevel" AS "tutorGradeLevel",
+          tu."academicallyGraduated" AS "tutorAcademicallyGraduated",
+          tu.email AS "tutorEmail"
+        FROM "User" u
+        LEFT JOIN "AcademicProfile" ap ON ap."userId" = u.id
+        LEFT JOIN "Tutee" st ON st.id = u."studentId"
+        LEFT JOIN "Tutor" tu ON tu.id = u."tutorId"
+        WHERE (u."mergedIntoId" IS NULL AND u."recoveryVoidedAt" IS NULL)
+           OR u."tutorId" IS NOT NULL
+        ORDER BY u.email ASC
+      `,
+      db.tutor.findMany({
+        // Read exact destinations alongside accountless rows. Retained and
+        // grouped sources must stay addressable without becoming login rows.
+        orderBy: { englishName: "asc" },
+        select: {
+          id: true,
+          englishName: true,
+          status: true,
+          username: true,
+          gradeLevel: true,
+          gradeSchoolYear: true,
+          academicallyGraduated: true,
+          email: true,
+          personId: true,
+        },
+      }),
+      db.tutorProfileOwnership.findMany({
+        select: { tutorId: true, userId: true },
+      }),
+      db.retiredHistoryOwnership.findMany({
+        where: { state: "ASSIGNED" },
+        select: { sourceUserId: true, readerUserId: true },
+      }),
+      // Outstanding (unused, unexpired) registration codes — used to flag "invited" accounts.
+      db.registrationCode.findMany({
+        where: { usedAt: null, expiresAt: { gt: now } },
+        select: { tutorId: true, email: true },
+      }),
+      db.studentProfileOwnership.findMany({
+        select: { userId: true, tuteeId: true },
+      }),
+      db.tutee.findMany({
+        where: { user: { is: null } },
+        orderBy: [{ englishName: "asc" }, { id: "asc" }],
+        select: {
+          id: true,
+          personId: true,
+          englishName: true,
+          email: true,
+          gradeLevel: true,
+          academicallyGraduated: true,
+          intakeTermId: true,
+          status: true,
+        },
+      }),
+    ]);
+
+    allTerms = termsRows;
+    openCodes = codeRows;
+    historyOwners = studentOwnerRows;
+    allAccountlessTutees = accountlessTuteeRows;
+    preloadedHistoryMappings = retiredMappings;
+
+    const accountsById = new Map<string, PreloadedDirectoryAccount>();
+    const userByTutorId = new Map<
+      string,
+      NonNullable<DirectoryTutorSourceRow["user"]>
+    >();
+    const liveUserEntries: DirectoryUserEntry[] = [];
+    const liveUserIds = new Set<string>();
+
+    for (const r of rawUsers) {
+      accountsById.set(r.id, {
+        id: r.id,
+        mergedIntoId: r.mergedIntoId,
+        recoveryVoidedAt: r.recoveryVoidedAt,
+        name: r.name,
+        email: r.email,
+        username: r.username,
+      });
+      const credentialSentinel = r.hasPassword ? "set" : null;
+      if (r.tutorId !== null) {
+        userByTutorId.set(r.tutorId, {
+          id: r.id,
+          email: r.email,
+          passwordHash: credentialSentinel,
+          emailVerifiedAt: r.emailVerifiedAt,
+          mustChangePassword: r.mustChangePassword,
+          suspendedAt: r.suspendedAt,
+        });
+      }
+      if (r.mergedIntoId === null && r.recoveryVoidedAt === null) {
+        liveUserIds.add(r.id);
+        liveUserEntries.push({
+          id: r.id,
+          name: r.name,
+          firstName: r.firstName,
+          lastName: r.lastName,
+          preferredName: r.preferredName,
+          legacyName: r.legacyName,
+          alternativeNames: r.alternativeNames,
+          profileVersion: r.profileVersion,
+          academicProfile:
+            r.apUserId !== null
+              ? {
+                  userId: r.apUserId,
+                  status: r.apStatus!,
+                  gradeLevel: r.apGradeLevel,
+                  rawGrade: r.apRawGrade,
+                  schoolYear: r.apSchoolYear,
+                  confirmedAt: r.apConfirmedAt,
+                  reconfirmRequired: r.apReconfirmRequired ?? true,
+                }
+              : null,
+          personId: r.personId,
+          email: r.email,
+          username: r.username,
+          role: r.role,
+          canTranslate: r.canTranslate,
+          tuteeMember: r.tuteeMember,
+          tutorAccessRevoked: r.tutorAccessRevoked,
+          crewStatus: r.crewStatus,
+          affiliation: r.affiliation,
+          suspendedAt: r.suspendedAt,
+          emailVerifiedAt: r.emailVerifiedAt,
+          passwordHash: credentialSentinel,
+          mustChangePassword: r.mustChangePassword,
+          student:
+            r.studentStatus !== null
+              ? {
+                  status: r.studentStatus,
+                  intakeTermId: r.studentIntakeTermId,
+                }
+              : null,
+          tutorId: r.tutorId,
+          tutor:
+            r.tutorId !== null && r.tutorEnglishName !== null
+              ? {
+                  englishName: r.tutorEnglishName,
+                  status: r.tutorStatus!,
+                  username: r.tutorUsername,
+                  gradeLevel: r.tutorGradeLevel,
+                  academicallyGraduated: r.tutorAcademicallyGraduated ?? false,
+                  email: r.tutorEmail,
+                }
+              : null,
+        });
+      }
+    }
+
+    users = liveUserEntries;
+
+    // Uphold the "every account has a username" invariant: backfill any login that predates the
+    // field (e.g. a bootstrap admin who never had a tutor record), then reflect the new handles.
+    const missingUsername = users.filter(
+      (u) =>
+        !u.username &&
+        (u.tutorId !== null || !["STUDENT", "VIEWER"].includes(u.role)),
+    );
+    const extraUserIdSet = new Set<string>();
+    for (const mapping of retiredMappings) {
+      if (
+        mapping.readerUserId !== null &&
+        liveUserIds.has(mapping.readerUserId) &&
+        !accountsById.has(mapping.sourceUserId)
+      ) {
+        extraUserIdSet.add(mapping.sourceUserId);
+      }
+    }
+    for (const ownership of tutorOwnerships) {
+      if (!accountsById.has(ownership.userId)) {
+        extraUserIdSet.add(ownership.userId);
+      }
+    }
+    const extraUserIds = [...extraUserIdSet];
+
+    const [extraAccounts] = await Promise.all([
+      extraUserIds.length
+        ? db.user.findMany({
+            where: { id: { in: extraUserIds } },
+            select: {
+              id: true,
+              mergedIntoId: true,
+              recoveryVoidedAt: true,
+              name: true,
+              email: true,
+              username: true,
+            },
+          })
+        : Promise.resolve([]),
+      missingUsername.length > 0
+        ? Promise.all(
+            missingUsername.map((u) =>
+              ensureUserUsername(u.id, db, { preserveProfileVersion: true }),
+            ),
+          ).then(async () => {
+            const filled = await db.user.findMany({
+              where: { id: { in: missingUsername.map((u) => u.id) } },
+              select: { id: true, username: true, profileVersion: true },
+            });
+            const byId = new Map(filled.map((f) => [f.id, f]));
+            for (const u of missingUsername) {
+              const current = byId.get(u.id);
+              if (current) {
+                u.username = current.username;
+                u.profileVersion = current.profileVersion;
+                const preloaded = accountsById.get(u.id);
+                if (preloaded) {
+                  preloaded.username = current.username;
+                }
+              }
+            }
+          })
+        : Promise.resolve(),
+    ]);
+    for (const extra of extraAccounts) {
+      accountsById.set(extra.id, extra);
+    }
+
+    preloadedAccounts = accountsById;
+
+    historyIdsByUser = new Map<string, string[]>();
+    for (const id of liveUserIds) {
+      historyIdsByUser.set(id, [id]);
+    }
+    for (const mapping of retiredMappings) {
+      if (!mapping.readerUserId) continue;
+      const bucket = historyIdsByUser.get(mapping.readerUserId);
+      if (!bucket) continue;
+      const original = accountsById.get(mapping.sourceUserId);
+      if (
+        original?.mergedIntoId &&
+        !original.recoveryVoidedAt &&
+        !bucket.includes(mapping.sourceUserId)
+      ) {
+        bucket.push(mapping.sourceUserId);
+      }
+    }
+    for (const [id, ids] of historyIdsByUser) {
+      if (ids.length > 2) {
+        const [selfId, ...originals] = ids;
+        originals.sort();
+        historyIdsByUser.set(id, [selfId!, ...originals]);
+      }
+    }
+
+    tutorHistoryOwnerIds = new Set(tutorOwnerships.map((o) => o.userId));
+    const retainedOwnerByTutorId = new Map<
+      string,
+      NonNullable<DirectoryTutorSourceRow["retainedOwner"]>
+    >();
+    for (const ownership of tutorOwnerships) {
+      const ownerAccount = accountsById.get(ownership.userId);
+      if (ownerAccount) {
+        retainedOwnerByTutorId.set(ownership.tutorId, {
+          userId: ownership.userId,
+          user: {
+            name: ownerAccount.name,
+            username: ownerAccount.username,
+          },
+        });
+      }
+    }
+
+    tutorSources = rawTutors.map((tu) => ({
+      ...tu,
+      user: userByTutorId.get(tu.id) ?? null,
+      retainedOwner: retainedOwnerByTutorId.get(tu.id) ?? null,
+    }));
+  } else {
+    const [
+      termsRows,
+      userRowsOrm,
+      tutorSourceRowsOrm,
+      codeRows,
+      studentOwnerRows,
+      accountlessTuteeRows,
+    ] = await Promise.all([
       db.term.findMany({
         select: { id: true, schoolYear: true, active: true },
       }),
@@ -584,34 +1057,58 @@ export async function listAccountsDirectory<TRole extends string>(
         },
       }),
     ]);
-  const term = allTerms.find((row) => row.active) ?? null;
 
-  // Uphold the "every account has a username" invariant: backfill any login that predates the
-  // field (e.g. a bootstrap admin who never had a tutor record), then reflect the new handles.
-  const missingUsername = users.filter(
-    (u) =>
-      !u.username &&
-      (u.tutorId !== null || !["STUDENT", "VIEWER"].includes(u.role)),
-  );
-  if (missingUsername.length > 0) {
-    await Promise.all(
-      missingUsername.map((u) =>
-        ensureUserUsername(u.id, db, { preserveProfileVersion: true }),
-      ),
+    allTerms = termsRows;
+    users = userRowsOrm;
+    tutorSources = tutorSourceRowsOrm;
+    openCodes = codeRows;
+    historyOwners = studentOwnerRows;
+    allAccountlessTutees = accountlessTuteeRows;
+
+    const missingUsername = users.filter(
+      (u) =>
+        !u.username &&
+        (u.tutorId !== null || !["STUDENT", "VIEWER"].includes(u.role)),
     );
-    const filled = await db.user.findMany({
-      where: { id: { in: missingUsername.map((u) => u.id) } },
-      select: { id: true, username: true, profileVersion: true },
-    });
-    const byId = new Map(filled.map((f) => [f.id, f]));
-    for (const u of missingUsername) {
-      const current = byId.get(u.id);
-      if (current) {
-        u.username = current.username;
-        u.profileVersion = current.profileVersion;
+    if (missingUsername.length > 0) {
+      await Promise.all(
+        missingUsername.map((u) =>
+          ensureUserUsername(u.id, db, { preserveProfileVersion: true }),
+        ),
+      );
+      const filled = await db.user.findMany({
+        where: { id: { in: missingUsername.map((u) => u.id) } },
+        select: { id: true, username: true, profileVersion: true },
+      });
+      const byId = new Map(filled.map((f) => [f.id, f]));
+      for (const u of missingUsername) {
+        const current = byId.get(u.id);
+        if (current) {
+          u.username = current.username;
+          u.profileVersion = current.profileVersion;
+        }
       }
     }
+
+    historyIdsByUser = await accountHistoryIdsBatch(
+      db,
+      users.map((u) => u.id),
+    );
+    const allResolvedOwnerIds = [
+      ...new Set([...historyIdsByUser.values()].flat()),
+    ];
+    const retainedTutorOwners = allResolvedOwnerIds.length
+      ? await db.tutorProfileOwnership.findMany({
+          where: { userId: { in: allResolvedOwnerIds } },
+          select: { userId: true },
+        })
+      : [];
+    tutorHistoryOwnerIds = new Set(
+      retainedTutorOwners.map((owner) => owner.userId),
+    );
   }
+
+  const term = allTerms.find((row) => row.active) ?? null;
 
   const codedTutorIds = new Set(
     openCodes.map((c) => c.tutorId).filter(Boolean) as string[],
@@ -626,27 +1123,12 @@ export async function listAccountsDirectory<TRole extends string>(
     (tutorId != null && codedTutorIds.has(tutorId)) ||
     (!!email && codedEmails.has(email.toLowerCase()));
 
-  const historyIdsByUser = await accountHistoryIdsBatch(
-    db,
-    users.map((u) => u.id),
-  );
-  const allResolvedOwnerIds = [
-    ...new Set([...historyIdsByUser.values()].flat()),
-  ];
-  const retainedTutorOwners = allResolvedOwnerIds.length
-    ? await db.tutorProfileOwnership.findMany({
-        where: { userId: { in: allResolvedOwnerIds } },
-        select: { userId: true },
-      })
-    : [];
-  const tutorHistoryOwnerIds = new Set(
-    retainedTutorOwners.map((owner) => owner.userId),
-  );
   const historicalOwnerIds = new Set(
     historyOwners.map((owner) => owner.userId),
   );
   const userRows = users.map((u) => {
     const ownerIds = historyIdsByUser.get(u.id) ?? [];
+    const academic = academicSummary(u.academicProfile, term?.schoolYear);
     return {
       userId: u.id,
       personId: u.personId,
@@ -666,9 +1148,8 @@ export async function listAccountsDirectory<TRole extends string>(
       tutorId: u.tutorId,
       tutor: u.tutor,
       tutorStatus: u.tutor?.status ?? null,
-      classOf: academicSummary(u.academicProfile, term?.schoolYear)
-        .expectedGraduationYear,
-      academic: academicSummary(u.academicProfile, term?.schoolYear),
+      classOf: academic.expectedGraduationYear,
+      academic,
       canTranslate: u.canTranslate,
       tuteeMember: u.tuteeMember,
       hasTuteeHistory:
@@ -827,7 +1308,12 @@ export async function listAccountsDirectory<TRole extends string>(
           },
         }),
       ),
-      { studentOwners: historyOwners },
+      {
+        studentOwners: historyOwners,
+        preloadedStudentOwners: historyOwners,
+        preloadedHistoryMappings,
+        preloadedAccounts,
+      },
     ),
   };
 }

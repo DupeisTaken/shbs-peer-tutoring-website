@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
+import { Prisma } from "../../../generated/prisma";
 import { programDateKey } from "~/lib/program-time";
 import { isSessionAbsoluteExpired, type Role } from "~/server/auth/config";
 import type { DomainDb } from "~/server/transactions";
@@ -164,8 +165,308 @@ export async function readSchedulePollFingerprint(
   const expectedHistoryRevision = actor.historyAccessRevision ?? 0;
   const expectedSessionVersion = checkSessionVersion ? actor.sessionVersion! : 0;
 
-  const [row] = await db.$queryRaw<FingerprintRow[]>`
-    WITH RECURSIVE actor AS MATERIALIZED (
+  const withKeyword = isTutorRole
+    ? Prisma.sql`WITH`
+    : Prisma.sql`WITH RECURSIVE`;
+
+  const roleCtes = isTutorRole
+    ? Prisma.sql`
+      visible_plans(id, "timeZone") AS MATERIALIZED (
+        SELECT p.id, p."timeZone"
+        FROM actor a
+        JOIN "SessionPlan" p ON p."tutorId" = a."tutorId"
+        WHERE NOT EXISTS (
+          SELECT 1 FROM "SessionPlanExecution" pe WHERE pe."planId" = p.id
+        )
+        UNION
+        SELECT p.id, p."timeZone"
+        FROM actor a
+        JOIN "SessionPlanExecution" pe ON pe."tutorId" = a."tutorId"
+        JOIN "SessionPlan" p ON p.id = pe."planId"
+      )`
+    : Prisma.sql`
+      retirement_family(id) AS (
+        SELECT id FROM actor
+        UNION
+        SELECT u.id
+        FROM "User" u
+        JOIN retirement_family f ON u."mergedIntoId" = f.id
+      ),
+      policy_owners(id) AS (
+        SELECT id FROM actor
+        UNION
+        SELECT r."sourceUserId"
+        FROM "RetiredHistoryOwnership" r
+        JOIN retirement_family f ON f.id = r."sourceUserId"
+        JOIN "User" src ON src.id = r."sourceUserId"
+        WHERE r."readerUserId" = ${actor.id}
+          AND r.state = 'ASSIGNED'
+          AND src."mergedIntoId" IS NOT NULL
+          AND src."recoveryVoidedAt" IS NULL
+      ),
+      owned_students(id) AS (
+        SELECT a."studentId" AS id FROM actor a WHERE a."studentId" IS NOT NULL
+        UNION
+        SELECT spo."tuteeId" AS id
+        FROM "StudentProfileOwnership" spo
+        WHERE spo."userId" = ${actor.id}
+      ),
+      current_students(id) AS MATERIALIZED (
+        SELECT t.id
+        FROM "Tutee" t
+        JOIN owned_students os ON os.id = t.id
+        WHERE t.status = 'ACTIVE'
+      ),
+      visible_plans(id, "timeZone") AS MATERIALIZED (
+        SELECT p.id, p."timeZone"
+        FROM (
+          SELECT spp."planId" AS id
+          FROM current_students cs
+          JOIN "SessionPlanParticipant" spp ON spp."tuteeId" = cs.id
+          WHERE NOT EXISTS (
+            SELECT 1 FROM "SessionParticipantExecution" spe WHERE spe."participantId" = spp.id
+          )
+          UNION
+          SELECT spp."planId" AS id
+          FROM current_students cs
+          JOIN "SessionParticipantExecution" spe ON spe."tuteeId" = cs.id
+          JOIN "SessionPlanParticipant" spp ON spp.id = spe."participantId"
+        ) vp_ids
+        JOIN "SessionPlan" p ON p.id = vp_ids.id
+      )`;
+
+  const optionalCtes: Prisma.Sql[] = [];
+
+  if (includeInterviews || includeMeetings) {
+    optionalCtes.push(Prisma.sql`
+      feature_flags AS MATERIALIZED (
+        SELECT
+          COALESCE(BOOL_OR(f.enabled) FILTER (WHERE f.key = 'INTERVIEWS'), true) AS "interviewFeatureEnabled",
+          COALESCE(BOOL_OR(f.enabled) FILTER (WHERE f.key = 'SERVICE_HOURS'), true) AS "serviceHoursFeatureEnabled",
+          COALESCE(BOOL_OR(f.enabled) FILTER (WHERE f.key = 'MEETINGS'), true) AS "meetingsFeatureEnabled"
+        FROM "ProgramFeature" f
+        WHERE f.key IN ('INTERVIEWS', 'SERVICE_HOURS', 'MEETINGS')
+      )`);
+  }
+
+  if (includeRecurring) {
+    optionalCtes.push(Prisma.sql`
+      pairing_agg AS MATERIALIZED (
+        SELECT
+          COUNT(*)::bigint AS "pairingCount",
+          COALESCE(SUM(p."roomVersion"), 0)::bigint AS "pairingRoomVersionSum",
+          COALESCE(SUM(hashtext(
+            p.id || ':' || p."dayOfWeek" || ':' || p."startMin" || ':' || p."endMin" || ':' ||
+            COALESCE(p."roomId", '') || ':' || COALESCE(p."scheduleEffectiveFrom", '') || ':' || p."scheduleConfirmed"::text || ':' ||
+            COALESCE(p."groupId", '') || ':' || COALESCE(pg."primaryPairingId", '') || ':' || p.subject || ':' || t.active::text || ':' ||
+            COALESCE(t."startDate"::text, '') || ':' || COALESCE(t."endDate"::text, '') || ':' ||
+            COALESCE((
+              SELECT string_agg(pt."tuteeId" || ':' || tu."englishName", ',' ORDER BY pt."tuteeId")
+              FROM "PairingTutee" pt
+              JOIN "Tutee" tu ON tu.id = pt."tuteeId" AND tu.status <> 'INACTIVE'
+              WHERE pt."pairingId" = p.id
+            ), '')
+          )::bigint), 0)::bigint AS "pairingHashSum"
+        FROM (
+          SELECT spa."pairingId" AS id
+          FROM visible_plans vp
+          JOIN "SessionPlanAssignment" spa ON spa."planId" = vp.id
+          UNION
+          SELECT p2.id
+          FROM actor a
+          JOIN "Pairing" p2 ON p2."tutorId" = a."tutorId"
+        ) pids
+        JOIN "Pairing" p ON p.id = pids.id
+        JOIN "Term" t ON t.id = p."termId"
+        LEFT JOIN "PairingGroup" pg ON pg.id = p."groupId"
+      )`);
+  }
+
+  if (includeInterviews) {
+    optionalCtes.push(Prisma.sql`
+      my_interview_assignments AS MATERIALIZED (
+        SELECT ia."applicationId", ia."isHead"
+        FROM actor a
+        JOIN "InterviewAssignment" ia ON ia."tutorId" = a."tutorId"
+        WHERE a."tutorStatus" = 'ACTIVE'
+      ),
+      interview_app_agg AS (
+        SELECT
+          COUNT(*)::bigint AS "interviewAssignmentCount",
+          COUNT(*) FILTER (WHERE ia."isHead")::bigint AS "interviewHeadCount",
+          MAX(app."updatedAt") AS "interviewAppMaxUpdatedAt",
+          MAX(app."interviewCompletedAt") AS "interviewCompletedMaxAt",
+          COUNT(*) FILTER (WHERE app."invalidatedAt" IS NULL)::bigint AS "interviewValidCount",
+          COUNT(*) FILTER (
+            WHERE app."invalidatedAt" IS NULL AND app.status IN ('PENDING', 'INTERVIEW') AND app."interviewAt" <= ${now}
+          )::bigint AS "interviewPastOpenCount",
+          COUNT(*) FILTER (
+            WHERE app."invalidatedAt" IS NULL AND app.status IN ('PENDING', 'INTERVIEW') AND app."interviewAt" IS NULL
+          )::bigint AS "interviewUnscheduledCount"
+        FROM my_interview_assignments ia
+        JOIN "TutorApplication" app ON app.id = ia."applicationId"
+      ),
+      interview_vote_agg AS (
+        SELECT
+          COUNT(*)::bigint AS "interviewVoteCount",
+          COALESCE(SUM(hashtext(iv."applicationId" || ':' || iv."tutorId" || ':' || iv.accept::text || ':' || COALESCE(iv.comment, ''))::bigint), 0)::bigint AS "interviewVoteHashSum"
+        FROM my_interview_assignments ia
+        JOIN "InterviewVote" iv ON iv."applicationId" = ia."applicationId"
+      ),
+      interview_approval_agg AS (
+        SELECT
+          COUNT(*)::bigint AS "interviewPendingApprovalCount",
+          MAX(ar."createdAt") AS "interviewPendingApprovalMaxAt"
+        FROM "ApprovalRequest" ar
+        WHERE ar.state = 'PENDING'
+          AND ar.operation IN ('tutor.decideInterview', 'interviewManagement.complete')
+      ),
+      interview_agg AS MATERIALIZED (
+        SELECT
+          ff."interviewFeatureEnabled",
+          ff."serviceHoursFeatureEnabled",
+          iaa."interviewAssignmentCount",
+          iaa."interviewHeadCount",
+          iaa."interviewAppMaxUpdatedAt",
+          iaa."interviewCompletedMaxAt",
+          iaa."interviewValidCount",
+          iaa."interviewPastOpenCount",
+          iaa."interviewUnscheduledCount",
+          iva."interviewVoteCount",
+          iva."interviewVoteHashSum",
+          iapa."interviewPendingApprovalCount",
+          iapa."interviewPendingApprovalMaxAt"
+        FROM feature_flags ff
+        CROSS JOIN interview_app_agg iaa
+        CROSS JOIN interview_vote_agg iva
+        CROSS JOIN interview_approval_agg iapa
+      )`);
+  }
+
+  if (includeMeetings) {
+    optionalCtes.push(Prisma.sql`
+      meeting_rows_agg AS (
+        SELECT
+          COUNT(*)::bigint AS "meetingCount",
+          MAX(m.date) AS "meetingMaxDate",
+          COUNT(*) FILTER (WHERE m.date >= ${now})::bigint AS "meetingUpcomingCount",
+          COUNT(*) FILTER (
+            WHERE m.date >= (${now}::timestamp + make_interval(mins => tc."meetingExcuseCutoffMinutes"))
+          )::bigint AS "meetingExcusableCount",
+          COALESCE(SUM(hashtext(m.id || ':' || m.title)::bigint), 0)::bigint AS "meetingHashSum"
+        FROM "TutorMeeting" m
+        CROSS JOIN timing_cfg tc
+      ),
+      meeting_att_agg AS (
+        SELECT
+          COUNT(*)::bigint AS "meetingAttendanceCount",
+          MAX(ma."excusedAt") AS "meetingAttendanceMaxExcusedAt",
+          COALESCE(SUM(hashtext(ma.id || ':' || ma.status::text || ':' || COALESCE(ma.reason, ''))::bigint), 0)::bigint AS "meetingAttendanceHashSum"
+        FROM actor a
+        JOIN "MeetingAttendance" ma ON ma."tutorId" = a."tutorId"
+        WHERE a."tutorStatus" = 'ACTIVE'
+      ),
+      meeting_agg AS MATERIALIZED (
+        SELECT
+          ff."meetingsFeatureEnabled",
+          mra."meetingCount",
+          mra."meetingMaxDate",
+          mra."meetingUpcomingCount",
+          mra."meetingExcusableCount",
+          mra."meetingHashSum",
+          maa."meetingAttendanceCount",
+          maa."meetingAttendanceMaxExcusedAt",
+          maa."meetingAttendanceHashSum"
+        FROM feature_flags ff
+        CROSS JOIN meeting_rows_agg mra
+        CROSS JOIN meeting_att_agg maa
+      )`);
+  }
+
+  const optionalCtesSql = optionalCtes.length
+    ? Prisma.sql`, ${Prisma.join(optionalCtes, ", ")}`
+    : Prisma.empty;
+
+  const hasTuteePolicySelect = isTutorRole
+    ? Prisma.sql`false AS "hasTuteePolicy"`
+    : Prisma.sql`EXISTS (
+        SELECT 1 FROM "PolicyAcceptance" pa
+        WHERE pa."userId" IN (SELECT id FROM policy_owners)
+          AND pa.slug = 'tutee-policy'
+      ) AS "hasTuteePolicy"`;
+
+  const pairingSelect = includeRecurring
+    ? Prisma.sql`
+      pra."pairingCount",
+      pra."pairingRoomVersionSum",
+      pra."pairingHashSum"`
+    : Prisma.sql`
+      0::bigint AS "pairingCount",
+      0::bigint AS "pairingRoomVersionSum",
+      0::bigint AS "pairingHashSum"`;
+
+  const interviewSelect = includeInterviews
+    ? Prisma.sql`
+      ia."interviewFeatureEnabled",
+      ia."serviceHoursFeatureEnabled",
+      ia."interviewAssignmentCount",
+      ia."interviewHeadCount",
+      ia."interviewAppMaxUpdatedAt",
+      ia."interviewCompletedMaxAt",
+      ia."interviewValidCount",
+      ia."interviewPastOpenCount",
+      ia."interviewUnscheduledCount",
+      ia."interviewVoteCount",
+      ia."interviewVoteHashSum",
+      ia."interviewPendingApprovalCount",
+      ia."interviewPendingApprovalMaxAt"`
+    : Prisma.sql`
+      true AS "interviewFeatureEnabled",
+      true AS "serviceHoursFeatureEnabled",
+      0::bigint AS "interviewAssignmentCount",
+      0::bigint AS "interviewHeadCount",
+      NULL::timestamp AS "interviewAppMaxUpdatedAt",
+      NULL::timestamp AS "interviewCompletedMaxAt",
+      0::bigint AS "interviewValidCount",
+      0::bigint AS "interviewPastOpenCount",
+      0::bigint AS "interviewUnscheduledCount",
+      0::bigint AS "interviewVoteCount",
+      0::bigint AS "interviewVoteHashSum",
+      0::bigint AS "interviewPendingApprovalCount",
+      NULL::timestamp AS "interviewPendingApprovalMaxAt"`;
+
+  const meetingSelect = includeMeetings
+    ? Prisma.sql`
+      ma."meetingsFeatureEnabled",
+      ma."meetingCount",
+      ma."meetingMaxDate",
+      ma."meetingUpcomingCount",
+      ma."meetingExcusableCount",
+      ma."meetingHashSum",
+      ma."meetingAttendanceCount",
+      ma."meetingAttendanceMaxExcusedAt",
+      ma."meetingAttendanceHashSum"`
+    : Prisma.sql`
+      true AS "meetingsFeatureEnabled",
+      0::bigint AS "meetingCount",
+      NULL::timestamp AS "meetingMaxDate",
+      0::bigint AS "meetingUpcomingCount",
+      0::bigint AS "meetingExcusableCount",
+      0::bigint AS "meetingHashSum",
+      0::bigint AS "meetingAttendanceCount",
+      NULL::timestamp AS "meetingAttendanceMaxExcusedAt",
+      0::bigint AS "meetingAttendanceHashSum"`;
+
+  const optionalJoins: Prisma.Sql[] = [];
+  if (includeRecurring) optionalJoins.push(Prisma.sql`CROSS JOIN pairing_agg pra`);
+  if (includeInterviews) optionalJoins.push(Prisma.sql`CROSS JOIN interview_agg ia`);
+  if (includeMeetings) optionalJoins.push(Prisma.sql`CROSS JOIN meeting_agg ma`);
+  const optionalJoinsSql = optionalJoins.length
+    ? Prisma.join(optionalJoins, "\n    ")
+    : Prisma.empty;
+
+  const query = Prisma.sql`
+    ${withKeyword} actor AS MATERIALIZED (
       SELECT
         u.id,
         u.role,
@@ -188,57 +489,47 @@ export async function readSchedulePollFingerprint(
       LEFT JOIN "Tutor" t ON t.id = u."tutorId"
       WHERE u.id = ${actor.id}
     ),
-    retirement_family(id) AS (
-      SELECT id FROM actor
-      UNION
-      SELECT u.id
-      FROM "User" u
-      JOIN retirement_family f ON u."mergedIntoId" = f.id
-    ),
-    policy_owners(id) AS (
-      SELECT id FROM actor
-      UNION
-      SELECT r."sourceUserId"
-      FROM "RetiredHistoryOwnership" r
-      JOIN retirement_family f ON f.id = r."sourceUserId"
-      JOIN "User" src ON src.id = r."sourceUserId"
-      WHERE r."readerUserId" = ${actor.id}
-        AND r.state = 'ASSIGNED'
-        AND src."mergedIntoId" IS NOT NULL
-        AND src."recoveryVoidedAt" IS NULL
-    ),
-    owned_students(id) AS (
-      SELECT a."studentId" AS id FROM actor a WHERE a."studentId" IS NOT NULL
-      UNION
-      SELECT spo."tuteeId" AS id
-      FROM "StudentProfileOwnership" spo
-      WHERE spo."userId" = ${actor.id}
-    ),
-    current_students(id) AS MATERIALIZED (
-      SELECT t.id
-      FROM "Tutee" t
-      JOIN owned_students os ON os.id = t.id
-      WHERE t.status = 'ACTIVE'
-    ),
-    visible_plans(id) AS MATERIALIZED (
-      SELECT p.id
-      FROM "SessionPlan" p
-      LEFT JOIN "SessionPlanExecution" pe ON pe."planId" = p.id
-      CROSS JOIN actor a
-      WHERE ${isTutorRole} AND COALESCE(pe."tutorId", p."tutorId") = a."tutorId"
-      UNION
-      SELECT DISTINCT spp."planId" AS id
-      FROM "SessionPlanParticipant" spp
-      LEFT JOIN "SessionParticipantExecution" spe ON spe."participantId" = spp.id
-      WHERE ${!isTutorRole}
-        AND COALESCE(spe."tuteeId", spp."tuteeId") IN (SELECT id FROM current_students)
-    ),
+    ${roleCtes},
     timing_cfg AS MATERIALIZED (
       SELECT
-        COALESCE((SELECT ps."meetingExcuseCutoffMinutes" FROM "ProgramSettings" ps WHERE ps.id = 'program'), 45) AS "meetingExcuseCutoffMinutes",
-        COALESCE((SELECT ps."tuteeSessionExcuseCutoffDays" FROM "ProgramSettings" ps WHERE ps.id = 'program'), 1) AS "tuteeSessionExcuseCutoffDays",
-        COALESCE((SELECT ps."tuteeSessionExcuseCutoffTimeEnabled" FROM "ProgramSettings" ps WHERE ps.id = 'program'), true) AS "tuteeSessionExcuseCutoffTimeEnabled",
-        COALESCE((SELECT ps."tuteeSessionExcuseCutoffMinutes" FROM "ProgramSettings" ps WHERE ps.id = 'program'), 1320) AS "tuteeSessionExcuseCutoffMinutes"
+        COALESCE(ps."timeZone", 'Asia/Shanghai') AS "timeZone",
+        COALESCE(ps."meetingExcuseCutoffMinutes", 45) AS "meetingExcuseCutoffMinutes",
+        COALESCE(ps."tuteeSessionExcuseCutoffDays", 1) AS "tuteeSessionExcuseCutoffDays",
+        COALESCE(ps."tuteeSessionExcuseCutoffTimeEnabled", true) AS "tuteeSessionExcuseCutoffTimeEnabled",
+        COALESCE(ps."tuteeSessionExcuseCutoffMinutes", 1320) AS "tuteeSessionExcuseCutoffMinutes"
+      FROM (SELECT 1) s
+      LEFT JOIN "ProgramSettings" ps ON ps.id = 'program'
+    ),
+    visible_cohorts AS MATERIALIZED (
+      SELECT
+        c.id,
+        c.date,
+        c.status,
+        c.version,
+        c."startsAt",
+        c."endsAt",
+        c."updatedAt",
+        c."refreshSuppressed",
+        vp."timeZone"
+      FROM visible_plans vp
+      JOIN "SessionPlanCohort" c ON c."planId" = vp.id
+    ),
+    visible_participants AS MATERIALIZED (
+      SELECT
+        p.id,
+        p."updatedAt",
+        p.version
+      FROM visible_plans vp
+      JOIN "SessionPlanParticipant" p ON p."planId" = vp.id
+    ),
+    visible_requests AS MATERIALIZED (
+      SELECT
+        r.id,
+        r.status,
+        r.version,
+        r."updatedAt"
+      FROM visible_plans vp
+      JOIN "SessionPlanningRequest" r ON r."planId" = vp.id
     ),
     cohort_agg AS (
       SELECT
@@ -260,7 +551,7 @@ export async function readSchedulePollFingerprint(
                 AND NOT tc."tuteeSessionExcuseCutoffTimeEnabled"
                 AND ${now}::timestamptz
                     >= ((c.date::date - tc."tuteeSessionExcuseCutoffDays" + 1)::timestamp
-                        AT TIME ZONE sp."timeZone")
+                        AT TIME ZONE c."timeZone")
               )
               OR (
                 tc."tuteeSessionExcuseCutoffDays" > 0
@@ -268,39 +559,79 @@ export async function readSchedulePollFingerprint(
                 AND ${now}::timestamptz
                     > (((c.date::date - tc."tuteeSessionExcuseCutoffDays")::timestamp
                         + make_interval(mins => tc."tuteeSessionExcuseCutoffMinutes"))
-                       AT TIME ZONE sp."timeZone")
+                       AT TIME ZONE c."timeZone")
               )
             )
         )::bigint AS "cohortPastTuteeExcuseCutoffCount"
-      FROM "SessionPlanCohort" c
-      JOIN "SessionPlan" sp ON sp.id = c."planId"
+      FROM visible_cohorts c
       CROSS JOIN timing_cfg tc
-      WHERE c."planId" IN (SELECT id FROM visible_plans)
     ),
     excuse_agg AS (
       SELECT
         COUNT(*)::bigint AS "excuseCount",
         MAX(e."updatedAt") AS "excuseMaxUpdatedAt",
         COALESCE(SUM(e.version), 0)::bigint AS "excuseVersionSum"
-      FROM "SessionTuteeExcuse" e
-      JOIN "SessionPlanCohort" c ON c.id = e."cohortId"
-      WHERE c."planId" IN (SELECT id FROM visible_plans)
+      FROM visible_cohorts vc
+      JOIN "SessionTuteeExcuse" e ON e."cohortId" = vc.id
     ),
     participant_agg AS (
       SELECT
         COUNT(*)::bigint AS "participantCount",
         MAX(p."updatedAt") AS "participantMaxUpdatedAt",
         COALESCE(SUM(p.version), 0)::bigint AS "participantVersionSum"
-      FROM "SessionPlanParticipant" p
-      WHERE p."planId" IN (SELECT id FROM visible_plans)
+      FROM visible_participants p
     ),
     session_agg AS (
       SELECT
         COUNT(*)::bigint AS "sessionCount",
         MAX(s."updatedAt") AS "sessionMaxUpdatedAt"
-      FROM "Session" s
-      JOIN "SessionPlanCohort" c ON c.id = s."planningCohortId"
-      WHERE c."planId" IN (SELECT id FROM visible_plans)
+      FROM visible_cohorts vc
+      JOIN "Session" s ON s."planningCohortId" = vc.id
+    ),
+    exec_agg AS (
+      SELECT
+        (pe.cnt + spe.cnt + sre.cnt)::bigint AS "executionCount",
+        (pe.rev + spe.rev + sre.rev)::bigint AS "executionRevisionSum"
+      FROM
+        (
+          SELECT COUNT(*)::bigint AS cnt, COALESCE(SUM(e.revision), 0)::bigint AS rev
+          FROM visible_plans vp
+          JOIN "SessionPlanExecution" e ON e."planId" = vp.id
+        ) pe,
+        (
+          SELECT COUNT(*)::bigint AS cnt, COALESCE(SUM(e.revision), 0)::bigint AS rev
+          FROM visible_participants vp
+          JOIN "SessionParticipantExecution" e ON e."participantId" = vp.id
+        ) spe,
+        (
+          SELECT COUNT(*)::bigint AS cnt, COALESCE(SUM(e.revision), 0)::bigint AS rev
+          FROM "SessionResponseExecution" e
+          WHERE e."userId" = ${actor.id}
+        ) sre
+    ),
+    agenda_plan_agg AS MATERIALIZED (
+      SELECT
+        ca."cohortCount",
+        ca."cohortMaxUpdatedAt",
+        ca."cohortVersionSum",
+        ca."cohortEndedScheduledCount",
+        ca."cohortStartedScheduledCount",
+        ca."cohortPastTuteeExcuseCutoffCount",
+        exa."excuseCount",
+        exa."excuseMaxUpdatedAt",
+        exa."excuseVersionSum",
+        pa."participantCount",
+        pa."participantMaxUpdatedAt",
+        pa."participantVersionSum",
+        sa."sessionCount",
+        sa."sessionMaxUpdatedAt",
+        ea."executionCount",
+        ea."executionRevisionSum"
+      FROM cohort_agg ca
+      CROSS JOIN excuse_agg exa
+      CROSS JOIN participant_agg pa
+      CROSS JOIN session_agg sa
+      CROSS JOIN exec_agg ea
     ),
     request_agg AS (
       SELECT
@@ -308,8 +639,7 @@ export async function readSchedulePollFingerprint(
         COUNT(*) FILTER (WHERE r.status IN ('PENDING', 'SPLIT_REQUESTED'))::bigint AS "requestOpenCount",
         MAX(r."updatedAt") AS "requestMaxUpdatedAt",
         COALESCE(SUM(r.version), 0)::bigint AS "requestVersionSum"
-      FROM "SessionPlanningRequest" r
-      WHERE r."planId" IN (SELECT id FROM visible_plans)
+      FROM visible_requests r
     ),
     response_agg AS (
       SELECT
@@ -318,11 +648,10 @@ export async function readSchedulePollFingerprint(
         MAX(resp."deliveredAt") AS "responseMaxDeliveredAt",
         MAX(resp."respondedAt") AS "responseMaxRespondedAt",
         MAX(resp.deadline) AS "responseMaxDeadline"
-      FROM "SessionPlanningResponse" resp
-      JOIN "SessionPlanningOffer" o ON o.id = resp."offerId"
-      JOIN "SessionPlanningRequest" r ON r.id = o."requestId"
-      WHERE r."planId" IN (SELECT id FROM visible_plans)
-        AND r.status IN ('PENDING', 'SPLIT_REQUESTED')
+      FROM visible_requests r
+      JOIN "SessionPlanningOffer" o ON o."requestId" = r.id
+      JOIN "SessionPlanningResponse" resp ON resp."offerId" = o.id
+      WHERE r.status IN ('PENDING', 'SPLIT_REQUESTED')
     ),
     suggestion_agg AS (
       SELECT
@@ -331,8 +660,8 @@ export async function readSchedulePollFingerprint(
         MAX(sg."createdAt") AS "suggestionMaxCreatedAt",
         MAX(sg."usedAt") AS "suggestionMaxUsedAt",
         COALESCE(SUM(sg.version), 0)::bigint AS "suggestionVersionSum"
-      FROM "SessionPlanningSuggestion" sg
-      WHERE sg."planId" IN (SELECT id FROM visible_plans)
+      FROM visible_plans vp
+      JOIN "SessionPlanningSuggestion" sg ON sg."planId" = vp.id
     ),
     notice_agg AS (
       SELECT
@@ -344,27 +673,29 @@ export async function readSchedulePollFingerprint(
       FROM "SessionNotice" n
       WHERE n."recipientUserId" = ${actor.id}
     ),
-    exec_agg AS (
+    agenda_flow_agg AS MATERIALIZED (
       SELECT
-        (pe.cnt + spe.cnt + sre.cnt)::bigint AS "executionCount",
-        (pe.rev + spe.rev + sre.rev)::bigint AS "executionRevisionSum"
-      FROM
-        (
-          SELECT COUNT(*)::bigint AS cnt, COALESCE(SUM(revision), 0)::bigint AS rev
-          FROM "SessionPlanExecution"
-          WHERE "planId" IN (SELECT id FROM visible_plans)
-        ) pe,
-        (
-          SELECT COUNT(*)::bigint AS cnt, COALESCE(SUM(e.revision), 0)::bigint AS rev
-          FROM "SessionParticipantExecution" e
-          JOIN "SessionPlanParticipant" spp ON spp.id = e."participantId"
-          WHERE spp."planId" IN (SELECT id FROM visible_plans)
-        ) spe,
-        (
-          SELECT COUNT(*)::bigint AS cnt, COALESCE(SUM(revision), 0)::bigint AS rev
-          FROM "SessionResponseExecution"
-          WHERE "userId" = ${actor.id}
-        ) sre
+        ra."requestCount",
+        ra."requestOpenCount",
+        ra."requestMaxUpdatedAt",
+        ra."requestVersionSum",
+        rpa."responseCount",
+        rpa."responsePendingCount",
+        rpa."responseMaxDeliveredAt",
+        rpa."responseMaxRespondedAt",
+        rpa."responseMaxDeadline",
+        sga."suggestionCount",
+        sga."suggestionUnusedCount",
+        sga."suggestionMaxCreatedAt",
+        sga."suggestionMaxUsedAt",
+        sga."suggestionVersionSum",
+        na."noticeCount",
+        na."noticeActionableCount",
+        na."noticeMaxUpdatedAt"
+      FROM request_agg ra
+      CROSS JOIN response_agg rpa
+      CROSS JOIN suggestion_agg sga
+      CROSS JOIN notice_agg na
     ),
     school_cal_agg AS (
       SELECT
@@ -404,142 +735,29 @@ export async function readSchedulePollFingerprint(
         COALESCE(SUM(hashtext(r.id || ':' || r.name || ':' || r."programOrder")::bigint), 0)::bigint AS "roomHashSum"
       FROM "Room" r
     ),
-    pairing_agg AS (
+    agenda_global_agg AS MATERIALIZED (
       SELECT
-        CASE WHEN ${includeRecurring} THEN COUNT(*)::bigint ELSE 0::bigint END AS "pairingCount",
-        CASE WHEN ${includeRecurring} THEN COALESCE(SUM(p."roomVersion"), 0)::bigint ELSE 0::bigint END AS "pairingRoomVersionSum",
-        CASE WHEN ${includeRecurring} THEN COALESCE(SUM(hashtext(
-          p.id || ':' || p."dayOfWeek" || ':' || p."startMin" || ':' || p."endMin" || ':' ||
-          COALESCE(p."roomId", '') || ':' || COALESCE(p."scheduleEffectiveFrom", '') || ':' || p."scheduleConfirmed"::text || ':' ||
-          COALESCE(p."groupId", '') || ':' || COALESCE(pg."primaryPairingId", '') || ':' || p.subject || ':' || t.active::text || ':' ||
-          COALESCE(t."startDate"::text, '') || ':' || COALESCE(t."endDate"::text, '') || ':' ||
-          COALESCE((
-            SELECT string_agg(pt."tuteeId" || ':' || tu."englishName", ',' ORDER BY pt."tuteeId")
-            FROM "PairingTutee" pt
-            JOIN "Tutee" tu ON tu.id = pt."tuteeId" AND tu.status <> 'INACTIVE'
-            WHERE pt."pairingId" = p.id
-          ), '')
-        )::bigint), 0)::bigint ELSE 0::bigint END AS "pairingHashSum"
-      FROM "Pairing" p
-      JOIN "Term" t ON t.id = p."termId"
-      LEFT JOIN "PairingGroup" pg ON pg.id = p."groupId"
-      WHERE ${includeRecurring}
-        AND p.id IN (
-          SELECT spa."pairingId"
-          FROM "SessionPlanAssignment" spa
-          WHERE spa."planId" IN (SELECT id FROM visible_plans)
-          UNION
-          SELECT p2.id
-          FROM "Pairing" p2
-          CROSS JOIN actor a
-          WHERE p2."tutorId" = a."tutorId"
-        )
-    ),
-    interview_agg AS (
-      SELECT
-        COALESCE((SELECT f.enabled FROM "ProgramFeature" f WHERE f.key = 'INTERVIEWS'), true) AS "interviewFeatureEnabled",
-        COALESCE((SELECT f.enabled FROM "ProgramFeature" f WHERE f.key = 'SERVICE_HOURS'), true) AS "serviceHoursFeatureEnabled",
-        CASE WHEN ${includeInterviews} THEN (
-          SELECT COUNT(*)::bigint FROM "InterviewAssignment" ia CROSS JOIN actor a
-          WHERE ia."tutorId" = a."tutorId" AND a."tutorStatus" = 'ACTIVE'
-        ) ELSE 0::bigint END AS "interviewAssignmentCount",
-        CASE WHEN ${includeInterviews} THEN (
-          SELECT COUNT(*) FILTER (WHERE ia."isHead")::bigint FROM "InterviewAssignment" ia CROSS JOIN actor a
-          WHERE ia."tutorId" = a."tutorId" AND a."tutorStatus" = 'ACTIVE'
-        ) ELSE 0::bigint END AS "interviewHeadCount",
-        CASE WHEN ${includeInterviews} THEN (
-          SELECT MAX(app."updatedAt") FROM "InterviewAssignment" ia
-          JOIN "TutorApplication" app ON app.id = ia."applicationId"
-          CROSS JOIN actor a
-          WHERE ia."tutorId" = a."tutorId" AND a."tutorStatus" = 'ACTIVE'
-        ) ELSE NULL::timestamp END AS "interviewAppMaxUpdatedAt",
-        CASE WHEN ${includeInterviews} THEN (
-          SELECT MAX(app."interviewCompletedAt") FROM "InterviewAssignment" ia
-          JOIN "TutorApplication" app ON app.id = ia."applicationId"
-          CROSS JOIN actor a
-          WHERE ia."tutorId" = a."tutorId" AND a."tutorStatus" = 'ACTIVE'
-        ) ELSE NULL::timestamp END AS "interviewCompletedMaxAt",
-        CASE WHEN ${includeInterviews} THEN (
-          SELECT COUNT(*) FILTER (WHERE app."invalidatedAt" IS NULL)::bigint
-          FROM "InterviewAssignment" ia
-          JOIN "TutorApplication" app ON app.id = ia."applicationId"
-          CROSS JOIN actor a
-          WHERE ia."tutorId" = a."tutorId" AND a."tutorStatus" = 'ACTIVE'
-        ) ELSE 0::bigint END AS "interviewValidCount",
-        CASE WHEN ${includeInterviews} THEN (
-          SELECT COUNT(*) FILTER (
-            WHERE app."invalidatedAt" IS NULL AND app.status IN ('PENDING', 'INTERVIEW') AND app."interviewAt" <= ${now}
-          )::bigint
-          FROM "InterviewAssignment" ia
-          JOIN "TutorApplication" app ON app.id = ia."applicationId"
-          CROSS JOIN actor a
-          WHERE ia."tutorId" = a."tutorId" AND a."tutorStatus" = 'ACTIVE'
-        ) ELSE 0::bigint END AS "interviewPastOpenCount",
-        CASE WHEN ${includeInterviews} THEN (
-          SELECT COUNT(*) FILTER (
-            WHERE app."invalidatedAt" IS NULL AND app.status IN ('PENDING', 'INTERVIEW') AND app."interviewAt" IS NULL
-          )::bigint
-          FROM "InterviewAssignment" ia
-          JOIN "TutorApplication" app ON app.id = ia."applicationId"
-          CROSS JOIN actor a
-          WHERE ia."tutorId" = a."tutorId" AND a."tutorStatus" = 'ACTIVE'
-        ) ELSE 0::bigint END AS "interviewUnscheduledCount",
-        CASE WHEN ${includeInterviews} THEN (
-          SELECT COUNT(*)::bigint FROM "InterviewVote" iv
-          JOIN "InterviewAssignment" ia ON ia."applicationId" = iv."applicationId"
-          CROSS JOIN actor a
-          WHERE ia."tutorId" = a."tutorId" AND a."tutorStatus" = 'ACTIVE'
-        ) ELSE 0::bigint END AS "interviewVoteCount",
-        CASE WHEN ${includeInterviews} THEN (
-          SELECT COALESCE(SUM(hashtext(iv."applicationId" || ':' || iv."tutorId" || ':' || iv.accept::text || ':' || COALESCE(iv.comment, ''))::bigint), 0)::bigint
-          FROM "InterviewVote" iv
-          JOIN "InterviewAssignment" ia ON ia."applicationId" = iv."applicationId"
-          CROSS JOIN actor a
-          WHERE ia."tutorId" = a."tutorId" AND a."tutorStatus" = 'ACTIVE'
-        ) ELSE 0::bigint END AS "interviewVoteHashSum",
-        CASE WHEN ${includeInterviews} THEN (
-          SELECT COUNT(*)::bigint FROM "ApprovalRequest" ar
-          WHERE ar.state = 'PENDING' AND ar.operation IN ('tutor.decideInterview', 'interviewManagement.complete')
-        ) ELSE 0::bigint END AS "interviewPendingApprovalCount",
-        CASE WHEN ${includeInterviews} THEN (
-          SELECT MAX(ar."createdAt") FROM "ApprovalRequest" ar
-          WHERE ar.state = 'PENDING' AND ar.operation IN ('tutor.decideInterview', 'interviewManagement.complete')
-        ) ELSE NULL::timestamp END AS "interviewPendingApprovalMaxAt"
-    ),
-    meeting_agg AS (
-      SELECT
-        COALESCE((SELECT f.enabled FROM "ProgramFeature" f WHERE f.key = 'MEETINGS'), true) AS "meetingsFeatureEnabled",
-        CASE WHEN ${includeMeetings} THEN (
-          SELECT COUNT(*)::bigint FROM "TutorMeeting" m
-        ) ELSE 0::bigint END AS "meetingCount",
-        CASE WHEN ${includeMeetings} THEN (
-          SELECT MAX(m.date) FROM "TutorMeeting" m
-        ) ELSE NULL::timestamp END AS "meetingMaxDate",
-        CASE WHEN ${includeMeetings} THEN (
-          SELECT COUNT(*) FILTER (WHERE m.date >= ${now})::bigint FROM "TutorMeeting" m
-        ) ELSE 0::bigint END AS "meetingUpcomingCount",
-        CASE WHEN ${includeMeetings} THEN (
-          SELECT COUNT(*) FILTER (
-            WHERE m.date >= (${now}::timestamp + make_interval(mins => (SELECT tc."meetingExcuseCutoffMinutes" FROM timing_cfg tc)))
-          )::bigint FROM "TutorMeeting" m
-        ) ELSE 0::bigint END AS "meetingExcusableCount",
-        CASE WHEN ${includeMeetings} THEN (
-          SELECT COALESCE(SUM(hashtext(m.id || ':' || m.title)::bigint), 0)::bigint FROM "TutorMeeting" m
-        ) ELSE 0::bigint END AS "meetingHashSum",
-        CASE WHEN ${includeMeetings} THEN (
-          SELECT COUNT(*)::bigint FROM "MeetingAttendance" ma CROSS JOIN actor a
-          WHERE ma."tutorId" = a."tutorId" AND a."tutorStatus" = 'ACTIVE'
-        ) ELSE 0::bigint END AS "meetingAttendanceCount",
-        CASE WHEN ${includeMeetings} THEN (
-          SELECT MAX(ma."excusedAt") FROM "MeetingAttendance" ma CROSS JOIN actor a
-          WHERE ma."tutorId" = a."tutorId" AND a."tutorStatus" = 'ACTIVE'
-        ) ELSE NULL::timestamp END AS "meetingAttendanceMaxExcusedAt",
-        CASE WHEN ${includeMeetings} THEN (
-          SELECT COALESCE(SUM(hashtext(ma.id || ':' || ma.status::text || ':' || COALESCE(ma.reason, ''))::bigint), 0)::bigint
-          FROM "MeetingAttendance" ma CROSS JOIN actor a
-          WHERE ma."tutorId" = a."tutorId" AND a."tutorStatus" = 'ACTIVE'
-        ) ELSE 0::bigint END AS "meetingAttendanceHashSum"
-    )
+        sca."schoolCalCount",
+        sca."schoolCalMaxUpdatedAt",
+        sca."schoolCalVersionSum",
+        sca."schoolCalRevSum",
+        pca."programCalCount",
+        pca."programCalMaxUpdatedAt",
+        pca."programCalVersionSum",
+        rfa."refreshCount",
+        rfa."refreshMaxUpdatedAt",
+        rfa."refreshVersionSum",
+        at."activeTermId",
+        at."activeTermStartDate",
+        at."activeTermEndDate",
+        rma."roomCount",
+        rma."roomHashSum"
+      FROM school_cal_agg sca
+      CROSS JOIN program_cal_agg pca
+      CROSS JOIN refresh_agg rfa
+      LEFT JOIN active_term at ON true
+      CROSS JOIN room_agg rma
+    )${optionalCtesSql}
     SELECT
       (
         a.id IS NOT NULL
@@ -566,110 +784,73 @@ export async function readSchedulePollFingerprint(
       a."tutorStatus",
       COALESCE(a."tuteeMember", false) AS "tuteeMember",
       (a."tutorId" IS NOT NULL) AS "hasTutorId",
-      EXISTS (
-        SELECT 1 FROM "PolicyAcceptance" pa
-        WHERE pa."userId" IN (SELECT id FROM policy_owners)
-          AND pa.slug = 'tutee-policy'
-      ) AS "hasTuteePolicy",
-      COALESCE((SELECT ps."timeZone" FROM "ProgramSettings" ps WHERE ps.id = 'program'), 'Asia/Shanghai') AS "timeZone",
+      ${hasTuteePolicySelect},
+      tc."timeZone",
       tc."meetingExcuseCutoffMinutes",
       tc."tuteeSessionExcuseCutoffDays",
       tc."tuteeSessionExcuseCutoffTimeEnabled",
       tc."tuteeSessionExcuseCutoffMinutes",
-      ca."cohortCount",
-      ca."cohortMaxUpdatedAt",
-      ca."cohortVersionSum",
-      ca."cohortEndedScheduledCount",
-      ca."cohortStartedScheduledCount",
-      ca."cohortPastTuteeExcuseCutoffCount",
-      exa."excuseCount",
-      exa."excuseMaxUpdatedAt",
-      exa."excuseVersionSum",
-      pa."participantCount",
-      pa."participantMaxUpdatedAt",
-      pa."participantVersionSum",
-      sa."sessionCount",
-      sa."sessionMaxUpdatedAt",
-      ra."requestCount",
-      ra."requestOpenCount",
-      ra."requestMaxUpdatedAt",
-      ra."requestVersionSum",
-      rpa."responseCount",
-      rpa."responsePendingCount",
-      rpa."responseMaxDeliveredAt",
-      rpa."responseMaxRespondedAt",
-      rpa."responseMaxDeadline",
-      sga."suggestionCount",
-      sga."suggestionUnusedCount",
-      sga."suggestionMaxCreatedAt",
-      sga."suggestionMaxUsedAt",
-      sga."suggestionVersionSum",
-      na."noticeCount",
-      na."noticeActionableCount",
-      na."noticeMaxUpdatedAt",
-      ea."executionCount",
-      ea."executionRevisionSum",
-      sca."schoolCalCount",
-      sca."schoolCalMaxUpdatedAt",
-      sca."schoolCalVersionSum",
-      sca."schoolCalRevSum",
-      pca."programCalCount",
-      pca."programCalMaxUpdatedAt",
-      pca."programCalVersionSum",
-      rfa."refreshCount",
-      rfa."refreshMaxUpdatedAt",
-      rfa."refreshVersionSum",
-      at."activeTermId",
-      at."activeTermStartDate",
-      at."activeTermEndDate",
-      rma."roomCount",
-      rma."roomHashSum",
-      pra."pairingCount",
-      pra."pairingRoomVersionSum",
-      pra."pairingHashSum",
-      ia."interviewFeatureEnabled",
-      ia."serviceHoursFeatureEnabled",
-      ia."interviewAssignmentCount",
-      ia."interviewHeadCount",
-      ia."interviewAppMaxUpdatedAt",
-      ia."interviewCompletedMaxAt",
-      ia."interviewValidCount",
-      ia."interviewPastOpenCount",
-      ia."interviewUnscheduledCount",
-      ia."interviewVoteCount",
-      ia."interviewVoteHashSum",
-      ia."interviewPendingApprovalCount",
-      ia."interviewPendingApprovalMaxAt",
-      ma."meetingsFeatureEnabled",
-      ma."meetingCount",
-      ma."meetingMaxDate",
-      ma."meetingUpcomingCount",
-      ma."meetingExcusableCount",
-      ma."meetingHashSum",
-      ma."meetingAttendanceCount",
-      ma."meetingAttendanceMaxExcusedAt",
-      ma."meetingAttendanceHashSum"
+      apa."cohortCount",
+      apa."cohortMaxUpdatedAt",
+      apa."cohortVersionSum",
+      apa."cohortEndedScheduledCount",
+      apa."cohortStartedScheduledCount",
+      apa."cohortPastTuteeExcuseCutoffCount",
+      apa."excuseCount",
+      apa."excuseMaxUpdatedAt",
+      apa."excuseVersionSum",
+      apa."participantCount",
+      apa."participantMaxUpdatedAt",
+      apa."participantVersionSum",
+      apa."sessionCount",
+      apa."sessionMaxUpdatedAt",
+      afa."requestCount",
+      afa."requestOpenCount",
+      afa."requestMaxUpdatedAt",
+      afa."requestVersionSum",
+      afa."responseCount",
+      afa."responsePendingCount",
+      afa."responseMaxDeliveredAt",
+      afa."responseMaxRespondedAt",
+      afa."responseMaxDeadline",
+      afa."suggestionCount",
+      afa."suggestionUnusedCount",
+      afa."suggestionMaxCreatedAt",
+      afa."suggestionMaxUsedAt",
+      afa."suggestionVersionSum",
+      afa."noticeCount",
+      afa."noticeActionableCount",
+      afa."noticeMaxUpdatedAt",
+      apa."executionCount",
+      apa."executionRevisionSum",
+      aga."schoolCalCount",
+      aga."schoolCalMaxUpdatedAt",
+      aga."schoolCalVersionSum",
+      aga."schoolCalRevSum",
+      aga."programCalCount",
+      aga."programCalMaxUpdatedAt",
+      aga."programCalVersionSum",
+      aga."refreshCount",
+      aga."refreshMaxUpdatedAt",
+      aga."refreshVersionSum",
+      aga."activeTermId",
+      aga."activeTermStartDate",
+      aga."activeTermEndDate",
+      aga."roomCount",
+      aga."roomHashSum",
+      ${pairingSelect},
+      ${interviewSelect},
+      ${meetingSelect}
     FROM (SELECT 1) seed
     LEFT JOIN actor a ON true
     CROSS JOIN timing_cfg tc
-    CROSS JOIN cohort_agg ca
-    CROSS JOIN excuse_agg exa
-    CROSS JOIN participant_agg pa
-    CROSS JOIN session_agg sa
-    CROSS JOIN request_agg ra
-    CROSS JOIN response_agg rpa
-    CROSS JOIN suggestion_agg sga
-    CROSS JOIN notice_agg na
-    CROSS JOIN exec_agg ea
-    CROSS JOIN school_cal_agg sca
-    CROSS JOIN program_cal_agg pca
-    CROSS JOIN refresh_agg rfa
-    LEFT JOIN active_term at ON true
-    CROSS JOIN room_agg rma
-    CROSS JOIN pairing_agg pra
-    CROSS JOIN interview_agg ia
-    CROSS JOIN meeting_agg ma
+    CROSS JOIN agenda_plan_agg apa
+    CROSS JOIN agenda_flow_agg afa
+    CROSS JOIN agenda_global_agg aga
+    ${optionalJoinsSql}
   `;
+
+  const [row] = await db.$queryRaw<FingerprintRow[]>(query);
 
   if (!row?.accountAlive) {
     throw new TRPCError({

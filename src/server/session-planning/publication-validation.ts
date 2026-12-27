@@ -155,8 +155,11 @@ export async function readPublicationValidationSnapshot(
         ) AS item(value) WHERE jsonb_typeof(value)='string'
       UNION SELECT unnest("participantIds") FROM potential_recurring
     ), direct_users AS (
-      SELECT id, "tutorId", "studentId" FROM "User"
-      WHERE "tutorId" IN (SELECT id FROM tutor_ids) OR "studentId" IN (SELECT id FROM tutee_ids)
+      SELECT u.id, u."tutorId", u."studentId" FROM "User" u
+      JOIN tutor_ids t ON t.id = u."tutorId"
+      UNION
+      SELECT u.id, u."tutorId", u."studentId" FROM "User" u
+      JOIN tutee_ids s ON s.id = u."studentId"
     ), mappings AS (
       SELECT 'tutor'::text AS role, "tutorId" AS "profileId", "userId", 0 AS priority
       FROM "TutorProfileOwnership" WHERE "tutorId" IN (SELECT id FROM tutor_ids)

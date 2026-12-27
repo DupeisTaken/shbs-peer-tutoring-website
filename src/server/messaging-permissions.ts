@@ -1,5 +1,5 @@
 import { TRPCError } from "@trpc/server";
-import type { Prisma } from "../../generated/prisma";
+import type { Prisma, Role, TutorStatus } from "../../generated/prisma";
 import {
   defaultMessageGroups,
   MESSAGE_GROUPS,
@@ -11,7 +11,12 @@ import {
   accountHistoryReaderIdsBatch,
 } from "./account-history";
 import { ownedStudentIds } from "./student-ownership";
-import { findAccountPolicy, publishedPolicy } from "./policy-acceptance";
+import {
+  findAccountPolicy,
+  hasAccountPolicy,
+  publishedPolicy,
+} from "./policy-acceptance";
+import { isLivePrismaClient } from "./db-scope";
 import type { DomainDb } from "./transactions";
 import { executionAssignments, supersededPairingIds } from "./participant-execution";
 import { readCurrentSessionReminderCohort } from "./session-planning";
@@ -66,28 +71,194 @@ export function availableMessageRecipientWhere(
     suspendedAt: null,
     role: { not: "VIEWER" },
     id: { not: senderId, notIn: [...restrictedUserIds] },
-    OR: [
-      { schoolDeparture: { is: null } },
-      { schoolDeparture: { is: { reason: null } } },
-    ],
+    NOT: { schoolDeparture: { is: { reason: { not: null } } } },
   };
 }
 
 async function hasCurrentTuteePolicyAcceptance(
   db: DomainDb,
   userId: string,
+  ownIds?: readonly string[],
 ): Promise<boolean> {
   const policy = await publishedPolicy(db, "tutee-policy");
   if (!policy) return false;
+  // Single-account or empty families (`ownIds.length <= 1`) match `accountPolicyIds`
+  // directly; merged families (`ownIds.length > 1`) must still run retirement-chain
+  // consent verification inside `accountPolicyIds`.
+  const policyUserIds =
+    ownIds !== undefined && ownIds.length <= 1 ? ownIds : undefined;
+  if (typeof hasAccountPolicy === "function") {
+    return Boolean(
+      policyUserIds !== undefined
+        ? await hasAccountPolicy(
+            db,
+            userId,
+            "tutee-policy",
+            policy.revision,
+            policyUserIds,
+          )
+        : await hasAccountPolicy(db, userId, "tutee-policy", policy.revision),
+    );
+  }
   return Boolean(
-    await findAccountPolicy(db, userId, "tutee-policy", policy.revision),
+    policyUserIds !== undefined
+      ? await findAccountPolicy(
+          db,
+          userId,
+          "tutee-policy",
+          policy.revision,
+          policyUserIds,
+        )
+      : await findAccountPolicy(db, userId, "tutee-policy", policy.revision),
   );
 }
 
-export async function effectiveMessagePermission(db: DomainDb, userId: string) {
+export interface EffectiveMessagePermissionUser {
+  id: string;
+  role: Role;
+  suspendedAt: Date | null;
+  mergedIntoId: string | null;
+  recoveryVoidedAt: Date | null;
+  tutorId: string | null;
+  studentId: string | null;
+  tutorAccessRevoked: boolean;
+  tuteeMember: boolean;
+  schoolDeparture: {
+    reason: string | null;
+    observerRevoked: boolean;
+    tutorDerived: boolean;
+  } | null;
+  tutor: { status: TutorStatus } | null;
+}
+
+export interface EffectiveMessagePermission {
+  user: EffectiveMessagePermissionUser;
+  groups: MessageGroup[];
+  source: "USER" | "ROLE" | "DEFAULT";
+  restricted: boolean;
+}
+
+export async function effectiveMessagePermission(
+  db: DomainDb,
+  userId: string,
+): Promise<EffectiveMessagePermission> {
+  if (isLivePrismaClient(db)) {
+    const rows = await db.$queryRaw<
+      Array<{
+        id: string;
+        role: Role;
+        suspendedAt: Date | null;
+        mergedIntoId: string | null;
+        recoveryVoidedAt: Date | null;
+        tutorId: string | null;
+        studentId: string | null;
+        tutorAccessRevoked: boolean;
+        tuteeMember: boolean;
+        departureUserId: string | null;
+        departureReason: string | null;
+        departureObserverRevoked: boolean | null;
+        departureTutorDerived: boolean | null;
+        tutorStatus: TutorStatus | null;
+        userOverrideScope: string | null;
+        userOverrideGroups: string[] | null;
+        roleOverrideScope: string | null;
+        roleOverrideGroups: string[] | null;
+        restricted: boolean | null;
+      }>
+    >`
+      SELECT
+        u.id,
+        u.role,
+        u."suspendedAt",
+        u."mergedIntoId",
+        u."recoveryVoidedAt",
+        u."tutorId",
+        u."studentId",
+        u."tutorAccessRevoked",
+        u."tuteeMember",
+        sd."userId" AS "departureUserId",
+        sd.reason AS "departureReason",
+        sd."observerRevoked" AS "departureObserverRevoked",
+        sd."tutorDerived" AS "departureTutorDerived",
+        t.status AS "tutorStatus",
+        mp_user.scope AS "userOverrideScope",
+        mp_user.groups AS "userOverrideGroups",
+        mp_role.scope AS "roleOverrideScope",
+        mp_role.groups AS "roleOverrideGroups",
+        mr.restricted AS "restricted"
+      FROM "User" u
+      LEFT JOIN "SchoolDeparture" sd ON sd."userId" = u.id
+      LEFT JOIN "Tutor" t ON t.id = u."tutorId"
+      LEFT JOIN "MessagePermission" mp_user ON mp_user.scope = ('USER:' || u.id)
+      LEFT JOIN "MessagePermission" mp_role ON mp_role.scope = ('ROLE:' || u.role::text)
+      LEFT JOIN "MessageRestriction" mr ON mr."userId" = u.id
+      WHERE u.id = ${userId}
+      LIMIT 1
+    `;
+    const row = rows[0];
+    if (!row) throw new TRPCError({ code: "NOT_FOUND" });
+    const hasUserOverride = row.userOverrideScope !== null;
+    const hasRoleOverride = row.roleOverrideScope !== null;
+    const raw = hasUserOverride
+      ? (row.userOverrideGroups ?? [])
+      : hasRoleOverride
+        ? (row.roleOverrideGroups ?? [])
+        : defaultMessageGroups(row.role);
+    // Unknown stored groups fail closed rather than accidentally widening a contact list.
+    const groups = raw.filter((g): g is MessageGroup =>
+      MESSAGE_GROUPS.includes(g as MessageGroup),
+    );
+    return {
+      user: {
+        id: row.id,
+        role: row.role,
+        suspendedAt: row.suspendedAt,
+        mergedIntoId: row.mergedIntoId,
+        recoveryVoidedAt: row.recoveryVoidedAt,
+        tutorId: row.tutorId,
+        studentId: row.studentId,
+        tutorAccessRevoked: row.tutorAccessRevoked,
+        tuteeMember: row.tuteeMember,
+        schoolDeparture:
+          row.departureUserId !== null
+            ? {
+                reason: row.departureReason,
+                observerRevoked: Boolean(row.departureObserverRevoked),
+                tutorDerived: Boolean(row.departureTutorDerived),
+              }
+            : null,
+        tutor: row.tutorStatus !== null ? { status: row.tutorStatus } : null,
+      },
+      groups,
+      source: hasUserOverride
+        ? ("USER" as const)
+        : hasRoleOverride
+          ? ("ROLE" as const)
+          : ("DEFAULT" as const),
+      restricted: row.restricted ?? false,
+    };
+  }
   const user = await db.user.findUnique({
     where: { id: userId },
-    include: { schoolDeparture: true },
+    select: {
+      id: true,
+      role: true,
+      suspendedAt: true,
+      mergedIntoId: true,
+      recoveryVoidedAt: true,
+      tutorId: true,
+      studentId: true,
+      tutorAccessRevoked: true,
+      tuteeMember: true,
+      schoolDeparture: {
+        select: {
+          reason: true,
+          observerRevoked: true,
+          tutorDerived: true,
+        },
+      },
+      tutor: { select: { status: true } },
+    },
   });
   if (!user) throw new TRPCError({ code: "NOT_FOUND" });
   const [override, role, restriction] = await Promise.all([
@@ -119,16 +290,17 @@ export async function eligibleSessionMessageRecipients(
   db: DomainDb,
   senderId: string,
   cohortId: string,
-  options?: { readOnly?: boolean; prelockedUsers?: boolean },
+  options?: {
+    readOnly?: boolean;
+    prelockedUsers?: boolean;
+    candidateIds?: readonly string[];
+    ownIds?: readonly string[];
+  },
 ): Promise<Prisma.UserWhereInput> {
   const denied = { id: { in: [] as string[] } };
   const permission = await effectiveMessagePermission(db, senderId);
-  const sender = await db.user.findUnique({
-    where: { id: senderId },
-    include: { schoolDeparture: true, tutor: true },
-  });
+  const sender = permission.user;
   if (
-    !sender ||
     sender.recoveryVoidedAt ||
     !portalAccess(sender).canParticipate ||
     permission.restricted
@@ -136,8 +308,15 @@ export async function eligibleSessionMessageRecipients(
     return denied;
   const cohort = await readCurrentSessionReminderCohort(db, cohortId, options);
   if (!cohort) return denied;
-  const execution = await db.sessionPlanExecution.findUnique({ where: { planId: cohort.planId } });
-  const pairingIds = execution ? executionAssignments.parse(execution.assignments).map((row) => row.targetPairingId) : cohort.plan.assignments.map((row) => row.pairingId);
+  const execution = await db.sessionPlanExecution.findUnique({
+    where: { planId: cohort.planId },
+    select: { assignments: true },
+  });
+  const pairingIds = execution
+    ? executionAssignments
+        .parse(execution.assignments)
+        .map((row) => row.targetPairingId)
+    : cohort.plan.assignments.map((row) => row.pairingId);
   const live = await db.pairing.findMany({
     where: {
       id: { in: pairingIds },
@@ -147,7 +326,12 @@ export async function eligibleSessionMessageRecipients(
     include: { tutees: true },
   });
   const students = cohort.plan.participants
-    .filter((row) => row.cohortId === cohortId && row.status === "SCHEDULED" && row.tutee.status === "ACTIVE")
+    .filter(
+      (row) =>
+        row.cohortId === cohortId &&
+        row.status === "SCHEDULED" &&
+        row.tutee.status === "ACTIVE",
+    )
     .map((p) => p.tuteeId)
     .filter((id) => live.some((p) => p.tutees.some((t) => t.tuteeId === id)));
   let edge: Prisma.UserWhereInput;
@@ -169,25 +353,40 @@ export async function eligibleSessionMessageRecipients(
   } else if (
     sender.tuteeMember &&
     (!sender.tutorId ||
-      (await hasCurrentTuteePolicyAcceptance(db, senderId))) &&
+      (await hasCurrentTuteePolicyAcceptance(db, senderId, options?.ownIds))) &&
     (await ownedStudentIds(db, senderId)).some((id) => students.includes(id))
   ) {
     edge = { tutorId: cohort.plan.tutorId, tutorAccessRevoked: false };
   } else return denied;
-  const restricted = await db.messageRestriction.findMany({
-    where: { restricted: true },
-    select: { userId: true },
-  });
+  const candidateIds =
+    options?.candidateIds !== undefined
+      ? [...new Set(options.candidateIds)]
+      : undefined;
+  const restrictedUserIds =
+    candidateIds?.length === 0
+      ? []
+      : (
+          await db.messageRestriction.findMany({
+            where:
+              candidateIds !== undefined
+                ? { restricted: true, userId: { in: candidateIds } }
+                : { restricted: true },
+            select: { userId: true },
+          })
+        ).map((r) => r.userId);
   return {
     AND: [
       edge,
-      availableMessageRecipientWhere(
-        senderId,
-        restricted.map((r) => r.userId),
-      ),
+      availableMessageRecipientWhere(senderId, restrictedUserIds),
       ...(permission.source === "DEFAULT"
         ? []
-        : [await eligibleMessageRecipients(db, senderId)]),
+        : [
+            await eligibleMessageRecipients(db, senderId, {
+              permission,
+              restrictedUserIds,
+              ownIds: options?.ownIds,
+            }),
+          ]),
     ],
   };
 }
@@ -353,8 +552,15 @@ export async function historicalSessionMessagePeerIds(
 export async function eligibleMessageRecipients(
   db: DomainDb,
   senderId: string,
+  options?: {
+    candidateIds?: readonly string[];
+    ownIds?: readonly string[];
+    permission?: EffectiveMessagePermission;
+    restrictedUserIds?: readonly string[];
+  },
 ): Promise<Prisma.UserWhereInput> {
-  const permission = await effectiveMessagePermission(db, senderId);
+  const permission =
+    options?.permission ?? (await effectiveMessagePermission(db, senderId));
   const departed = Boolean(permission.user.schoolDeparture?.reason);
   if (
     !canSendDirectMessage({
@@ -408,7 +614,7 @@ export async function eligibleMessageRecipients(
       permission.user.role !== "VIEWER" &&
       Boolean(permission.user.tutorId) &&
       permission.user.tuteeMember
-        ? await hasCurrentTuteePolicyAcceptance(db, senderId)
+        ? await hasCurrentTuteePolicyAcceptance(db, senderId, options?.ownIds)
         : false;
     const activeTuteeParticipationAllowed =
       !wantsActiveTuteeGroup ||
@@ -463,14 +669,27 @@ export async function eligibleMessageRecipients(
       });
     }
   }
-  const restricted = await db.messageRestriction.findMany({
-    where: { restricted: true },
-    select: { userId: true },
-  });
-  const available = availableMessageRecipientWhere(
-    senderId,
-    restricted.map((r) => r.userId),
-  );
+  const restrictedUserIds =
+    options?.restrictedUserIds ??
+    (options?.candidateIds !== undefined
+      ? options.candidateIds.length === 0
+        ? []
+        : (
+            await db.messageRestriction.findMany({
+              where: {
+                restricted: true,
+                userId: { in: [...new Set(options.candidateIds)] },
+              },
+              select: { userId: true },
+            })
+          ).map((r) => r.userId)
+      : (
+          await db.messageRestriction.findMany({
+            where: { restricted: true },
+            select: { userId: true },
+          })
+        ).map((r) => r.userId));
+  const available = availableMessageRecipientWhere(senderId, restrictedUserIds);
   // Do not represent ALL as OR:[{}]: empty logical filters can be normalized away by Prisma.
   // An empty override is a deliberate denial, not an omitted logical condition.
   if (!groups.has("ALL_USERS") && union.length === 0) return { id: { in: [] } };

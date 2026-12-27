@@ -10,9 +10,121 @@ import { lockUsernameNamespace } from "~/server/auth/username-namespace";
 import { notifyAdmins } from "~/server/notifications/create";
 import { lockPolicy, requirePolicy } from "~/server/policy-acceptance";
 import { ownedStudentIds } from "~/server/student-ownership";
+import { isLivePrismaClient } from "~/server/db-scope";
 import { inTransaction, lockEntity, type DomainDb } from "~/server/transactions";
 
 const staff = (role: string) => ["HEAD", "ADMIN", "COORDINATOR"].includes(role);
+
+type FeedbackJoinedRow = {
+  id: string;
+  studentId: string;
+  sessionId: string;
+  rating: number;
+  body: string;
+  updatedAt: Date;
+  studentName: string | null;
+  mergeGroupId: string | null;
+  pairingSubject: string | null;
+};
+
+async function loadMergedSubjectByPair(
+  client: Pick<DomainDb, "sessionTutee">,
+  rows: readonly { studentId: string }[],
+  mergedBlockKeys: readonly string[],
+) {
+  const mergedSubjectByPair = new Map<string, string>();
+  if (mergedBlockKeys.length === 0) return mergedSubjectByPair;
+  const studentIds = [...new Set(rows.map((r) => r.studentId))];
+  const blockRows = await client.sessionTutee.findMany({
+    where: {
+      tuteeId: { in: studentIds },
+      session: {
+        OR: [
+          { id: { in: [...mergedBlockKeys] } },
+          { mergeGroupId: { in: [...mergedBlockKeys] } },
+        ],
+      },
+    },
+    select: {
+      tuteeId: true,
+      session: {
+        select: {
+          id: true,
+          mergeGroupId: true,
+          pairing: { select: { subject: true } },
+        },
+      },
+    },
+  });
+  const grouped = new Map<
+    string,
+    { id: string; mergeGroupId: string | null; subject: string }[]
+  >();
+  for (const item of blockRows) {
+    const pairKey = `${sessionBlockKey(item.session)}\0${item.tuteeId}`;
+    const list = grouped.get(pairKey);
+    const entry = {
+      id: item.session.id,
+      mergeGroupId: item.session.mergeGroupId,
+      subject: item.session.pairing.subject,
+    };
+    if (list) list.push(entry);
+    else grouped.set(pairKey, [entry]);
+  }
+  for (const [pairKey, entries] of grouped) {
+    entries.sort(
+      (a, b) =>
+        Number(isPrimaryBlockSession(b)) - Number(isPrimaryBlockSession(a)) ||
+        (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+    );
+    const combined = combineSessionSubjects(entries.map((e) => e.subject));
+    if (combined) mergedSubjectByPair.set(pairKey, combined);
+  }
+  return mergedSubjectByPair;
+}
+
+async function formatSqlFeedbackPage(
+  client: Pick<DomainDb, "sessionTutee">,
+  rawRows: readonly FeedbackJoinedRow[],
+) {
+  const more = rawRows.length > 20;
+  const rows = rawRows.slice(0, 20);
+  const mergedBlockKeys = [
+    ...new Set(
+      rows
+        .filter((r) => r.mergeGroupId !== null)
+        .map((r) =>
+          sessionBlockKey({ id: r.sessionId, mergeGroupId: r.mergeGroupId }),
+        ),
+    ),
+  ];
+  const mergedSubjectByPair = await loadMergedSubjectByPair(
+    client,
+    rows,
+    mergedBlockKeys,
+  );
+  return {
+    more,
+    rows: rows.map((r) => {
+      const combinedSubject =
+        r.mergeGroupId !== null
+          ? mergedSubjectByPair.get(
+              `${sessionBlockKey({ id: r.sessionId, mergeGroupId: r.mergeGroupId })}\0${r.studentId}`,
+            )
+          : undefined;
+      return {
+        id: r.id,
+        studentId: r.studentId,
+        sessionId: r.sessionId,
+        rating: r.rating,
+        body: r.body,
+        updatedAt: r.updatedAt,
+        studentName: r.studentName ?? "Deleted tutee",
+        subject: combinedSubject ?? r.pairingSubject ?? "Archived session",
+      };
+    }),
+  };
+}
 
 export async function fetchFeedbackPage(
   db: DomainDb,
@@ -20,10 +132,12 @@ export async function fetchFeedbackPage(
   portalAccess: { canParticipate: boolean },
   page: number,
 ) {
+  const isStaff = staff(session.role);
+  const offset = page * 20;
+
   return inTransaction(
     db,
     async (tx) => {
-      const isStaff = staff(session.role);
       if (!isStaff) {
         if (!portalAccess.canParticipate || !session.tutorId) {
           throw new TRPCError({ code: "FORBIDDEN" });
@@ -40,29 +154,74 @@ export async function fetchFeedbackPage(
           throw new TRPCError({ code: "FORBIDDEN" });
         }
       }
-      const rawRows = !isStaff
-        ? await tx.$queryRaw<
-            {
-              id: string;
-              studentId: string;
-              sessionId: string;
-              rating: number;
-              body: string;
-              updatedAt: Date;
-            }[]
-          >`
-            SELECT f.id, f."studentId", f."sessionId", f.rating, f.body, f."updatedAt"
-            FROM "StudentFeedback" f
-            JOIN "Session" s ON s.id = f."sessionId"
-            WHERE s."tutorId" = ${session.tutorId!}
-            ORDER BY f."updatedAt" DESC, f.id DESC
-            LIMIT 21 OFFSET ${page * 20}
-          `
-        : await tx.studentFeedback.findMany({
-            orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
-            take: 21,
-            skip: page * 20,
-          });
+
+      if (isLivePrismaClient(tx)) {
+        // Tutor path filters via `ANY(ARRAY(SELECT id FROM "Session" WHERE "tutorId" = ...))`
+        // so PostgreSQL uses `Session_tutorId_id_shCount_idx` + `StudentFeedback_sessionId_idx`
+        // instead of sequentially scanning all StudentFeedback rows.
+        const rawRows = !isStaff
+          ? await tx.$queryRaw<FeedbackJoinedRow[]>`
+              SELECT
+                f.id,
+                f."studentId",
+                f."sessionId",
+                f.rating,
+                f.body,
+                f."updatedAt",
+                t."englishName" AS "studentName",
+                s."mergeGroupId" AS "mergeGroupId",
+                p.subject AS "pairingSubject"
+              FROM "StudentFeedback" f
+              LEFT JOIN "Tutee" t ON t.id = f."studentId"
+              LEFT JOIN "Session" s ON s.id = f."sessionId"
+              LEFT JOIN "Pairing" p ON p.id = s."pairingId"
+              WHERE f."sessionId" = ANY(ARRAY(
+                SELECT s2.id FROM "Session" s2 WHERE s2."tutorId" = ${session.tutorId!}
+              ))
+              ORDER BY f."updatedAt" DESC, f.id DESC
+              LIMIT 21 OFFSET ${offset}
+            `
+          : await tx.$queryRaw<FeedbackJoinedRow[]>`
+              SELECT
+                f.id,
+                f."studentId",
+                f."sessionId",
+                f.rating,
+                f.body,
+                f."updatedAt",
+                t."englishName" AS "studentName",
+                s."mergeGroupId" AS "mergeGroupId",
+                p.subject AS "pairingSubject"
+              FROM "StudentFeedback" f
+              LEFT JOIN "Tutee" t ON t.id = f."studentId"
+              LEFT JOIN "Session" s ON s.id = f."sessionId"
+              LEFT JOIN "Pairing" p ON p.id = s."pairingId"
+              ORDER BY f."updatedAt" DESC, f.id DESC
+              LIMIT 21 OFFSET ${offset}
+            `;
+        return formatSqlFeedbackPage(tx, rawRows);
+      }
+
+      // Prisma ORM fallback when $queryRaw is absent (e.g., unit-test doubles).
+      const tutorSessionIds = !isStaff
+        ? (
+            await tx.session.findMany({
+              where: { tutorId: session.tutorId! },
+              select: { id: true },
+            })
+          ).map((s) => s.id)
+        : null;
+      const rawRows =
+        tutorSessionIds?.length === 0
+          ? []
+          : await tx.studentFeedback.findMany({
+              ...(tutorSessionIds
+                ? { where: { sessionId: { in: tutorSessionIds } } }
+                : {}),
+              orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
+              take: 21,
+              skip: offset,
+            });
       const more = rawRows.length > 20;
       const rows = rawRows.slice(0, 20);
       const [students, lessons] = await Promise.all([
@@ -92,56 +251,11 @@ export async function fetchFeedbackPage(
             .map((l) => sessionBlockKey(l)),
         ),
       ];
-      const mergedSubjectByPair = new Map<string, string>();
-      if (mergedBlockKeys.length > 0) {
-        const studentIds = [...new Set(rows.map((r) => r.studentId))];
-        const blockRows = await tx.sessionTutee.findMany({
-          where: {
-            tuteeId: { in: studentIds },
-            session: {
-              OR: [
-                { id: { in: mergedBlockKeys } },
-                { mergeGroupId: { in: mergedBlockKeys } },
-              ],
-            },
-          },
-          select: {
-            tuteeId: true,
-            session: {
-              select: {
-                id: true,
-                mergeGroupId: true,
-                pairing: { select: { subject: true } },
-              },
-            },
-          },
-        });
-        const grouped = new Map<
-          string,
-          { id: string; mergeGroupId: string | null; subject: string }[]
-        >();
-        for (const item of blockRows) {
-          const pairKey = `${sessionBlockKey(item.session)}\0${item.tuteeId}`;
-          const list = grouped.get(pairKey);
-          const entry = {
-            id: item.session.id,
-            mergeGroupId: item.session.mergeGroupId,
-            subject: item.session.pairing.subject,
-          };
-          if (list) list.push(entry);
-          else grouped.set(pairKey, [entry]);
-        }
-        for (const [pairKey, entries] of grouped) {
-          entries.sort(
-            (a, b) =>
-              Number(isPrimaryBlockSession(b)) -
-                Number(isPrimaryBlockSession(a)) ||
-              (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
-          );
-          const combined = combineSessionSubjects(entries.map((e) => e.subject));
-          if (combined) mergedSubjectByPair.set(pairKey, combined);
-        }
-      }
+      const mergedSubjectByPair = await loadMergedSubjectByPair(
+        tx,
+        rows,
+        mergedBlockKeys,
+      );
       return {
         more,
         rows: rows.map((r) => {

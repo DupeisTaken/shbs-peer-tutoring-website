@@ -14,7 +14,11 @@ import { requireStudentSchoolParticipation } from "./school-departure-guards";
 
 export type RequestExecutionSource = Pick<StudentSurvey, "id" | "tuteeId" | "intakeTermId">;
 export type RequestExecutionAssignment = {
-  surveyId: string; pairingId: string; tuteeId: string; sourceTuteeId: string;
+  surveyId: string;
+  pairingId: string;
+  tuteeId: string;
+  sourceTuteeId: string;
+  pairingSubject?: string;
 };
 
 /** Period/planning admission precedes these locks. Different original requests
@@ -76,12 +80,17 @@ export async function studentRequestExecutionAssignments(db: DomainDb, row: Requ
 export async function studentRequestExecutionAssignmentsBatch(
   db: DomainDb,
   rows: readonly RequestExecutionSource[],
-  preloadedSuccessors?: readonly { sourcePairingId: string; targetPairingId: string }[],
+  preloadedSuccessors?: readonly {
+    sourcePairingId: string;
+    targetPairingId: string;
+  }[],
+  options?: { includePairingSubject?: boolean },
 ): Promise<Map<string, RequestExecutionAssignment[]>> {
   const result = new Map<string, RequestExecutionAssignment[]>();
   if (!rows.length) return result;
   for (const row of rows) result.set(row.id, []);
 
+  const includePairingSubject = Boolean(options?.includePairingSubject);
   const surveyIds = [...new Set(rows.map((row) => row.id))];
   const [allMappings, successors] = await Promise.all([
     db.studentRequestExecutionAssignment.findMany({
@@ -148,85 +157,131 @@ export async function studentRequestExecutionAssignmentsBatch(
   }
 
   const legacyExcludedList = [...legacyExcludedIds];
+  const onlyExplicitTermId =
+    explicitTermIds.size === 1 ? ([...explicitTermIds][0] ?? null) : null;
+  const onlyLegacyTermId =
+    legacyTermIds.size === 1 ? ([...legacyTermIds][0] ?? null) : null;
 
-  const [explicitLinks, legacyLinks] = await Promise.all([
-    explicitActiveBySurvey.size
-      ? db.pairingTutee.findMany({
-          where: {
-            pairingId: {
-              in: [...explicitPairingIds].filter((id) => !supersededIds.has(id)),
+  type RawLinkRow = {
+    pairingId: string;
+    tuteeId: string;
+    pairing?: { termId?: string; subject?: string };
+  };
+
+  const [explicitLinks, legacyLinks]: [RawLinkRow[], RawLinkRow[]] =
+    await Promise.all([
+      explicitActiveBySurvey.size
+        ? db.pairingTutee.findMany({
+            where: {
+              pairingId: {
+                in: [...explicitPairingIds].filter(
+                  (id) => !supersededIds.has(id),
+                ),
+              },
+              tuteeId: { in: [...explicitTuteeIds] },
+              pairing: {
+                termId: { in: [...explicitTermIds] },
+                term: { active: true },
+              },
             },
-            tuteeId: { in: [...explicitTuteeIds] },
-            pairing: {
-              termId: { in: [...explicitTermIds] },
-              term: { active: true },
+            select:
+              onlyExplicitTermId !== null && !includePairingSubject
+                ? { pairingId: true, tuteeId: true }
+                : {
+                    pairingId: true,
+                    tuteeId: true,
+                    pairing: {
+                      select: includePairingSubject
+                        ? { termId: true, subject: true }
+                        : { termId: true },
+                    },
+                  },
+            orderBy: { pairingId: "asc" },
+          })
+        : Promise.resolve([]),
+      legacyRows.length
+        ? db.pairingTutee.findMany({
+            where: {
+              tuteeId: { in: [...legacyTuteeIds] },
+              ...(legacyExcludedList.length
+                ? { pairingId: { notIn: legacyExcludedList } }
+                : {}),
+              pairing: {
+                termId: { in: [...legacyTermIds] },
+                term: { active: true },
+              },
             },
-          },
-          select: {
-            pairingId: true,
-            tuteeId: true,
-            pairing: { select: { termId: true } },
-          },
-          orderBy: { pairingId: "asc" },
-        })
-      : Promise.resolve([]),
-    legacyRows.length
-      ? db.pairingTutee.findMany({
-          where: {
-            tuteeId: { in: [...legacyTuteeIds] },
-            ...(legacyExcludedList.length
-              ? { pairingId: { notIn: legacyExcludedList } }
-              : {}),
-            pairing: {
-              termId: { in: [...legacyTermIds] },
-              term: { active: true },
-            },
-          },
-          select: {
-            pairingId: true,
-            tuteeId: true,
-            pairing: { select: { termId: true } },
-          },
-          orderBy: { pairingId: "asc" },
-        })
-      : Promise.resolve([]),
-  ]);
+            select:
+              onlyLegacyTermId !== null && !includePairingSubject
+                ? { pairingId: true, tuteeId: true }
+                : {
+                    pairingId: true,
+                    tuteeId: true,
+                    pairing: {
+                      select: includePairingSubject
+                        ? { termId: true, subject: true }
+                        : { termId: true },
+                    },
+                  },
+            orderBy: { pairingId: "asc" },
+          })
+        : Promise.resolve([]),
+    ]);
 
   if (explicitLinks.length) {
-    const validExplicit = new Set(
-      explicitLinks.map(
-        (link) => `${link.pairing.termId}:${link.pairingId}:${link.tuteeId}`,
-      ),
-    );
+    const validExplicitSubjectByKey = new Map<string, string | undefined>();
+    for (const link of explicitLinks) {
+      const termId = link.pairing?.termId ?? onlyExplicitTermId;
+      if (!termId) continue;
+      validExplicitSubjectByKey.set(
+        `${termId}:${link.pairingId}:${link.tuteeId}`,
+        includePairingSubject ? link.pairing?.subject : undefined,
+      );
+    }
     for (const [surveyId, entry] of explicitActiveBySurvey) {
-      const matched = entry.mappings
-        .filter(
-          (mapping) =>
-            !supersededIds.has(mapping.pairingId) &&
-            validExplicit.has(
-              `${entry.termId}:${mapping.pairingId}:${mapping.tuteeId}`,
-            ),
-        )
-        .map(({ surveyId: sid, pairingId, tuteeId, sourceTuteeId }) => ({
-          surveyId: sid,
-          pairingId,
-          tuteeId,
-          sourceTuteeId,
-        }));
+      const matched: RequestExecutionAssignment[] = [];
+      for (const mapping of entry.mappings) {
+        if (supersededIds.has(mapping.pairingId)) continue;
+        const key = `${entry.termId}:${mapping.pairingId}:${mapping.tuteeId}`;
+        if (!validExplicitSubjectByKey.has(key)) continue;
+        const subject = validExplicitSubjectByKey.get(key);
+        matched.push({
+          surveyId: mapping.surveyId,
+          pairingId: mapping.pairingId,
+          tuteeId: mapping.tuteeId,
+          sourceTuteeId: mapping.sourceTuteeId,
+          ...(includePairingSubject && typeof subject === "string"
+            ? { pairingSubject: subject }
+            : {}),
+        });
+      }
       result.set(surveyId, matched);
     }
   }
 
   if (legacyLinks.length) {
-    const legacyByTermTutee = new Map<string, { pairingId: string; tuteeId: string }[]>();
+    const legacyByTermTutee = new Map<
+      string,
+      { pairingId: string; tuteeId: string; pairingSubject?: string }[]
+    >();
     for (const link of legacyLinks) {
-      const key = `${link.pairing.termId}:${link.tuteeId}`;
+      const termId = link.pairing?.termId ?? onlyLegacyTermId;
+      if (!termId) continue;
+      const key = `${termId}:${link.tuteeId}`;
+      const entry = {
+        pairingId: link.pairingId,
+        tuteeId: link.tuteeId,
+        ...(includePairingSubject && typeof link.pairing?.subject === "string"
+          ? { pairingSubject: link.pairing.subject }
+          : {}),
+      };
       const bucket = legacyByTermTutee.get(key);
-      if (bucket) bucket.push({ pairingId: link.pairingId, tuteeId: link.tuteeId });
-      else legacyByTermTutee.set(key, [{ pairingId: link.pairingId, tuteeId: link.tuteeId }]);
+      if (bucket) bucket.push(entry);
+      else legacyByTermTutee.set(key, [entry]);
     }
     for (const row of legacyRows) {
-      const links = legacyByTermTutee.get(`${row.intakeTermId}:${row.tuteeId}`) ?? [];
+      const links =
+        legacyByTermTutee.get(`${row.intakeTermId}:${row.tuteeId}`) ?? [];
       result.set(
         row.id,
         links.map((link) => ({
@@ -234,6 +289,9 @@ export async function studentRequestExecutionAssignmentsBatch(
           pairingId: link.pairingId,
           tuteeId: link.tuteeId,
           sourceTuteeId: row.tuteeId,
+          ...(link.pairingSubject !== undefined
+            ? { pairingSubject: link.pairingSubject }
+            : {}),
         })),
       );
     }

@@ -329,6 +329,71 @@ export function configuredContactRequiresPhone(
   );
 }
 
+const DEFAULT_BUILTIN_CONTACT_LABELS: Record<BuiltinContactMethodId, string> = {
+  email: "Email",
+  text: "Text / SMS",
+  call: "Phone Call",
+  other: "Other",
+};
+
+/**
+ * Builds a reusable predicate equivalent to `missingPhoneForStoredContact(..., config)`,
+ * resolving, sorting, and indexing configured methods once for bulk roster/request loops.
+ */
+export function createMissingPhoneChecker(
+  config: Pick<TuteeContactConfig, "methods">,
+): (
+  preferredContact: string | null | undefined,
+  phone: string | null | undefined,
+) => boolean {
+  const resolved = resolveContactMethods(
+    config,
+    DEFAULT_BUILTIN_CONTACT_LABELS,
+  );
+  const byId = new Map(resolved.map((m) => [m.id, m]));
+  const sortedNonOther = sortMethodsLongestLabelFirst(resolved);
+  const hasOther = resolved.some((m) => m.isOther);
+  const phoneLabels = configuredPhoneMethodLabels(resolved);
+
+  return (preferredContact, phone) => {
+    if (phone?.trim()) return false;
+    const trimmed = preferredContact?.trim();
+    if (!trimmed) return false;
+    if (hasPhoneNumberDigits(trimmed)) return false;
+
+    let matchedId: string | null = null;
+    let matchedRemainder: string | null = null;
+    for (const method of sortedNonOther) {
+      const remainder = matchesLabelPrefix(trimmed, method.label);
+      if (remainder !== null) {
+        matchedId = method.id;
+        matchedRemainder = remainder;
+        break;
+      }
+    }
+    if (matchedId === null) {
+      const preset = detectContactMethodPreset(trimmed);
+      if (preset && byId.has(preset)) {
+        matchedId = preset;
+      } else if (hasOther) {
+        matchedId = "other";
+      }
+    }
+    const selected = matchedId ? byId.get(matchedId) : undefined;
+    if (selected) {
+      if (selected.requiresPhone) return true;
+      if (!selected.isOther) {
+        const remainder =
+          matchedRemainder ??
+          stripConfiguredContactMethodPrefix(trimmed, resolved);
+        if (!remainder) return false;
+        return contactMentionsPhoneMethod(remainder, phoneLabels);
+      }
+    }
+    return contactMentionsPhoneMethod(trimmed, phoneLabels);
+  };
+}
+
 /**
  * Server-side / locale-independent check for whether a stored `preferredContact` asks
  * for a phone-based channel (including admin-defined `requiresPhone: true` custom methods)
@@ -343,12 +408,10 @@ export function missingPhoneForStoredContact(
   const trimmed = preferredContact?.trim();
   if (!trimmed) return false;
   if (hasPhoneNumberDigits(trimmed)) return false;
-  const resolved = resolveContactMethods(config, {
-    email: "Email",
-    text: "Text / SMS",
-    call: "Phone Call",
-    other: "Other",
-  });
+  const resolved = resolveContactMethods(
+    config,
+    DEFAULT_BUILTIN_CONTACT_LABELS,
+  );
   return configuredContactRequiresPhone(trimmed, resolved);
 }
 

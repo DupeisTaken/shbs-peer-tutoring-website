@@ -252,7 +252,7 @@ export const personalScheduleRouter = createTRPCRouter({
         FROM "TutorApplication" a JOIN "InterviewAssignment" ia ON ia."applicationId" = a.id
           LEFT JOIN pending ON pending.id = a.id
         WHERE ia."tutorId" = ${ctx.session.tutorId} AND a."invalidatedAt" IS NULL AND a.status <> 'RECALLED'
-      ), work AS (
+      ), work AS MATERIALIZED (
         SELECT owned.*, CASE
           WHEN "canChair" AND status IN ('PENDING', 'INTERVIEW') AND "startsAt" IS NULL THEN 'schedule'
           WHEN status = 'INTERVIEW' AND NOT "ownVoteRecorded" THEN 'vote'

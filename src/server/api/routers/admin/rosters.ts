@@ -291,9 +291,12 @@ export const adminRostersProcedures = {
     const month = monthKey(now);
 
     // Preserve lazy opt-out finalization before reading pending tutee removals,
-    // running on root `ctx.db` outside any snapshot transaction.
-    await finalizeDueOptOuts(ctx.db);
-    const features = await getFeatures(ctx.db);
+    // running on root `ctx.db` outside any snapshot transaction concurrently with
+    // the read-only feature-flag lookup.
+    const [, features] = await Promise.all([
+      finalizeDueOptOuts(ctx.db),
+      getFeatures(ctx.db),
+    ]);
 
     const [
       pendingSignup,
@@ -446,7 +449,16 @@ export const adminRostersProcedures = {
       fetchRecentSessionBlocks(ctx.db, month, 10),
     ]);
 
-    const pendingTuteeIds = rawPendingTutees.map((row) => row.id);
+    const invalidTuteeIds = new Set(pendingSignup.invalidLegacyTuteeIds);
+    const linkedSurveyTutees = new Set(pendingSignup.linkedTuteeIds);
+    const unlinkedMissingOwnerIds = rawPendingTutees
+      .filter((row) => {
+        if (row.user) return false;
+        if (invalidTuteeIds.has(row.id)) return false;
+        if (elevated && linkedSurveyTutees.has(row.id)) return false;
+        return !pendingSignup.resolvedLegacyOwnerIds.has(row.id);
+      })
+      .map((row) => row.id);
     const removalTutorIds = [
       ...new Set(
         pendingOptOuts
@@ -454,18 +466,9 @@ export const adminRostersProcedures = {
           .filter((id): id is string => Boolean(id)),
       ),
     ];
-    const [invalidTutees, retainedOwners, removalTutors] = await Promise.all([
-      pendingTuteeIds.length
-        ? ctx.db.tuteeRequestInvalidity.findMany({
-            where: {
-              tuteeId: { in: pendingTuteeIds },
-              invalidatedAt: { not: null },
-            },
-            select: { tuteeId: true },
-          })
-        : Promise.resolve([]),
-      pendingTuteeIds.length
-        ? historicalOwners(ctx.db, pendingTuteeIds)
+    const [extraRetainedOwners, removalTutors] = await Promise.all([
+      unlinkedMissingOwnerIds.length
+        ? historicalOwners(ctx.db, unlinkedMissingOwnerIds)
         : Promise.resolve(
             new Map<
               string,
@@ -473,7 +476,7 @@ export const adminRostersProcedures = {
                 username: string | null;
                 email: string | null;
                 emailVerifiedAt: Date | null;
-              }
+              } | null
             >(),
           ),
       removalTutorIds.length
@@ -484,11 +487,13 @@ export const adminRostersProcedures = {
         : Promise.resolve([]),
     ]);
 
-    const invalidTuteeIds = new Set(invalidTutees.map((row) => row.tuteeId));
-    const linkedSurveyTutees = new Set(pendingSignup.linkedTuteeIds);
     const tutorNameById = new Map(
       removalTutors.map((tutor) => [tutor.id, tutor.englishName]),
     );
+    const getRetainedOwner = (tuteeId: string) =>
+      pendingSignup.retainedLegacyOwners.get(tuteeId) ??
+      extraRetainedOwners.get(tuteeId) ??
+      null;
 
     const pendingTutees = rawPendingTutees
       .filter((row) => {
@@ -497,14 +502,14 @@ export const adminRostersProcedures = {
         // survey-linked pending rows in the Tutee Signups panel so a positive
         // `pendingSignupCount` never displays an empty panel.
         if (elevated && linkedSurveyTutees.has(row.id)) return false;
-        const owner = row.user ?? retainedOwners.get(row.id) ?? null;
+        const owner = row.user ?? getRetainedOwner(row.id);
         if (elevated) {
           return requestEmailStatus(row.email, owner) !== "unverified";
         }
         return owner?.emailVerifiedAt !== null;
       })
       .map((row) => {
-        const owner = row.user ?? retainedOwners.get(row.id) ?? null;
+        const owner = row.user ?? getRetainedOwner(row.id);
         return {
           id: row.id,
           englishName: row.englishName,
@@ -612,8 +617,8 @@ export const adminRostersProcedures = {
 
   /** Scoped tutor subject willingness and active weekly slot IDs for authorized staff matching. */
   assignmentMatchingContext: adminProcedure.query(async ({ ctx }) => {
-    // Match `isAssignableTutor` so the projection stays bounded to active,
-    // assignable tutors instead of scanning historical/inactive tutor rows.
+    // Match `isAssignableTutor` via a two-step ID-set query so willingness and
+    // availability use indexed IN filters instead of correlated relation subqueries.
     const assignableTutorWhere = {
       status: "ACTIVE" as const,
       OR: [
@@ -636,21 +641,42 @@ export const adminRostersProcedures = {
         },
       ],
     };
+    const [assignableTutors, activeSubjects, activeSlots] = await Promise.all([
+      ctx.db.tutor.findMany({
+        where: assignableTutorWhere,
+        select: { id: true },
+      }),
+      ctx.db.subject.findMany({
+        where: { active: true },
+        select: { id: true },
+      }),
+      ctx.db.timeSlot.findMany({
+        where: { active: true },
+        select: { id: true },
+      }),
+    ]);
+    const tutorIds = assignableTutors.map((tutor) => tutor.id);
+    const subjectIds = activeSubjects.map((subject) => subject.id);
+    const slotIds = activeSlots.map((slot) => slot.id);
     const [willingness, availabilities] = await Promise.all([
-      ctx.db.tutorSubjectWillingness.findMany({
-        where: {
-          tutor: assignableTutorWhere,
-          subject: { active: true },
-        },
-        select: { tutorId: true, subjectId: true, willing: true },
-      }),
-      ctx.db.tutorAvailability.findMany({
-        where: {
-          tutor: assignableTutorWhere,
-          slot: { active: true },
-        },
-        select: { tutorId: true, slotId: true },
-      }),
+      tutorIds.length && subjectIds.length
+        ? ctx.db.tutorSubjectWillingness.findMany({
+            where: {
+              tutorId: { in: tutorIds },
+              subjectId: { in: subjectIds },
+            },
+            select: { tutorId: true, subjectId: true, willing: true },
+          })
+        : Promise.resolve([]),
+      tutorIds.length && slotIds.length
+        ? ctx.db.tutorAvailability.findMany({
+            where: {
+              tutorId: { in: tutorIds },
+              slotId: { in: slotIds },
+            },
+            select: { tutorId: true, slotId: true },
+          })
+        : Promise.resolve([]),
     ]);
     const slotIdsByTutor: Record<string, string[]> = {};
     for (const row of availabilities) {

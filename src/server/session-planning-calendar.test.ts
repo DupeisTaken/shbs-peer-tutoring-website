@@ -79,7 +79,12 @@ type CohortWhere = {
   status?: string | { in: string[] };
   startsAt?: { gte: Date };
   updatedAt?: { gte: Date };
-  plan?: { OR: [{ tutorId: string }, { id: { in: string[] } }] };
+  planId?: { in: string[] };
+  plan?: {
+    tutorId?: string;
+    id?: { in: string[] };
+    OR?: [{ tutorId: string }, { id: { in: string[] } }];
+  };
   OR?: CohortWhere[];
   AND?: CohortWhere[];
 };
@@ -102,10 +107,20 @@ function matchesCohortWhere(row: CohortRow, where: CohortWhere): boolean {
   if (where.status && !matchesStatus(row.status, where.status)) return false;
   if (where.startsAt && row.startsAt.getTime() < where.startsAt.gte.getTime()) return false;
   if (where.updatedAt && row.updatedAt.getTime() < where.updatedAt.gte.getTime()) return false;
+  if (where.planId && !where.planId.in.includes(row.planId)) return false;
   if (where.plan) {
-    const [byTutor, byId] = where.plan.OR;
-    if (row.plan.tutorId !== byTutor.tutorId && !byId.id.in.includes(row.plan.id)) {
-      return false;
+    if (where.plan.OR) {
+      const [byTutor, byId] = where.plan.OR;
+      if (row.plan.tutorId !== byTutor.tutorId && !byId.id.in.includes(row.plan.id)) {
+        return false;
+      }
+    } else {
+      if (where.plan.tutorId !== undefined && row.plan.tutorId !== where.plan.tutorId) {
+        return false;
+      }
+      if (where.plan.id && !where.plan.id.in.includes(row.plan.id)) {
+        return false;
+      }
     }
   }
   if (where.OR && !where.OR.some((clause) => matchesCohortWhere(row, clause))) return false;
@@ -418,9 +433,7 @@ it("uses ownership-scoped commitment UIDs and preserves identity when moved or c
   const before = await sessionCalendarFeed(f.database, token, now);
   expect(f.raw.sessionPlanParticipant.findMany).toHaveBeenCalledWith(expect.objectContaining({
     where: expect.objectContaining({
-      AND: expect.arrayContaining([
-        { OR: [{ tuteeId: { in: ["owned-student"] } }, { id: { in: [] } }] },
-      ]) as unknown,
+      tuteeId: { in: ["owned-student"] },
     }) as unknown,
   }));
   expect(before).not.toContain("owned-student");
@@ -561,7 +574,7 @@ it("exports separate stable tutor cohort identities and no peer roster data", as
   expect(f.raw.sessionPlanCohort.findMany).toHaveBeenCalledWith(expect.objectContaining({
     where: expect.objectContaining({
       plan: {
-        OR: [{ tutorId: "owned-tutor" }, { id: { in: [] } }],
+        tutorId: "owned-tutor",
         generationKey: { not: { startsWith: "extra-source:" } },
       },
     }) as unknown,
@@ -622,20 +635,31 @@ it.each([false, true])("retains transferred event UIDs only for the exact execut
   f.participantExecutions[0]!.tuteeId = "owned-student";
   expect(await sessionCalendarFeed(f.database, token, now)).toBe(before);
   if (tutor) {
-    expect(f.raw.sessionPlanCohort.findMany).toHaveBeenLastCalledWith(expect.objectContaining({
+    expect(f.raw.sessionPlanCohort.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({
         plan: {
-          OR: [{ tutorId: "owned-tutor" }, { id: { in: ["plan-1"] } }],
+          tutorId: "owned-tutor",
+          generationKey: { not: { startsWith: "extra-source:" } },
+        },
+      }) as unknown,
+    }));
+    expect(f.raw.sessionPlanCohort.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        planId: { in: ["plan-1"] },
+        plan: {
           generationKey: { not: { startsWith: "extra-source:" } },
         },
       }) as unknown,
     }));
   } else {
-    expect(f.raw.sessionPlanParticipant.findMany).toHaveBeenLastCalledWith(expect.objectContaining({
+    expect(f.raw.sessionPlanParticipant.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({
-        AND: expect.arrayContaining([
-          { OR: [{ tuteeId: { in: ["owned-student"] } }, { id: { in: ["participant-1"] } }] },
-        ]) as unknown,
+        tuteeId: { in: ["owned-student"] },
+      }) as unknown,
+    }));
+    expect(f.raw.sessionPlanParticipant.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        id: { in: ["participant-1"] },
       }) as unknown,
     }));
   }
