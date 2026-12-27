@@ -374,3 +374,25 @@ it("tracks switchInvitationAccount in-flight requests until signOut settles on r
   await expect(pendingRedirect).rejects.toThrow("NEXT_REDIRECT");
   expect(getInFlightRequestCount()).toBe(0);
 });
+
+it("rejects unprefixed legacy invitation proof cookies in production HTTPS", async () => {
+  vi.stubEnv("NODE_ENV", "production");
+  vi.stubEnv("AUTH_URL", "https://school.example.test");
+  try {
+    state.cookieGet.mockImplementation((name: string) =>
+      name === "invitation-invprod1" ? { value: "a".repeat(64) } : undefined,
+    );
+    await expect(resolveRememberedInvitation("invprod1")).resolves.toBeNull();
+
+    state.cookieGet.mockImplementation((name: string) =>
+      name === "__Secure-invitation-invprod1"
+        ? { value: "b".repeat(64) }
+        : undefined,
+    );
+    await expect(resolveRememberedInvitation("invprod1")).resolves.toBe(
+      "b".repeat(64),
+    );
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});

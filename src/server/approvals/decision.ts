@@ -5,6 +5,7 @@ import { z } from "zod";
 import {
   APPROVAL_OPERATIONS,
   APPROVAL_POLICY_VERSION,
+  HEAD_TARGET_PROTECTED_OPERATIONS,
   classifyApproval,
   humanizeOperation,
   proposalConfirmation,
@@ -432,6 +433,16 @@ export async function decideApprovalRequest(
                       request.operation,
                       {},
                       { checkpointRequiresHead: true },
+                    );
+                  } else if (
+                    HEAD_TARGET_PROTECTED_OPERATIONS.has(request.operation)
+                  ) {
+                    // Never downgrade a pending Head-protected account operation
+                    // to stored ADMIN authority if live target resolution throws.
+                    liveAuthority = classifyApproval(
+                      request.operation,
+                      {},
+                      { currentAccountRole: "HEAD" },
                     );
                   } else {
                     liveAuthority =

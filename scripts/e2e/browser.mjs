@@ -60,7 +60,7 @@ export async function startLoopbackAuthProxy({
     const headers = { ...req.headers };
     if (
       req.method?.toUpperCase() === "POST" &&
-      reqUrl.startsWith("/api/trpc/") &&
+      (reqUrl.startsWith("/api/trpc/") || reqUrl.startsWith("/api/auth/")) &&
       headers.origin === proxyOrigin
     ) {
       headers.origin = authOrigin;

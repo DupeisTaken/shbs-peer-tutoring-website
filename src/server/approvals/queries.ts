@@ -1,6 +1,8 @@
 import superjson from "superjson";
 import {
   APPROVAL_OPERATIONS,
+  HEAD_TARGET_PROTECTED_OPERATIONS,
+  HEAD_TARGET_PROTECTED_USER_OPERATIONS,
   classifyApproval,
   type ApprovalAuthority,
 } from "~/lib/approval-policy";
@@ -62,6 +64,61 @@ export function isOwnSelfServiceRequest(request: {
   return false;
 }
 
+function extractHeadProtectedTargetKey(
+  operation: string,
+  deserialized: unknown,
+): string | null {
+  if (
+    !HEAD_TARGET_PROTECTED_OPERATIONS.has(operation) ||
+    !deserialized ||
+    typeof deserialized !== "object" ||
+    Array.isArray(deserialized)
+  ) {
+    return null;
+  }
+  const obj = deserialized as Record<string, unknown>;
+  if (
+    HEAD_TARGET_PROTECTED_USER_OPERATIONS.has(operation) &&
+    typeof obj.userId === "string" &&
+    obj.userId.length > 0
+  ) {
+    return `user:${obj.userId}`;
+  }
+  if (
+    operation === "admin.updateTutor" &&
+    typeof obj.id === "string" &&
+    obj.id.length > 0
+  ) {
+    return `tutor:${obj.id}`;
+  }
+  if (
+    operation === "admin.updateTutee" &&
+    typeof obj.id === "string" &&
+    obj.id.length > 0
+  ) {
+    return `tutee:${obj.id}`;
+  }
+  if (
+    operation === "messaging.setPermission" &&
+    obj.target &&
+    typeof obj.target === "object" &&
+    !Array.isArray(obj.target)
+  ) {
+    const target = obj.target as Record<string, unknown>;
+    if (target.type === "ROLE" && target.role === "HEAD") {
+      return "role:HEAD";
+    }
+    if (
+      target.type === "USER" &&
+      typeof target.userId === "string" &&
+      target.userId.length > 0
+    ) {
+      return `user:${target.userId}`;
+    }
+  }
+  return null;
+}
+
 /** Review permissions reflect immutable requested effects, including conditional restores.
  * Unknown historical operations remain readable but cannot acquire replay authority. */
 export function requestAuthority(
@@ -72,6 +129,7 @@ export function requestAuthority(
     state: string;
   },
   checkpointAdapters?: ReadonlyMap<string, string>,
+  targetAccountRoles?: ReadonlyMap<string, string>,
 ) {
   if (!Object.hasOwn(APPROVAL_OPERATIONS, request.operation)) return null;
   const targets = request.targets as {
@@ -87,14 +145,30 @@ export function requestAuthority(
       request.payload as Parameters<typeof superjson.deserialize>[0],
     );
   } catch {
-    // Pending checkpoint restores must fail closed to HEAD-only authority when
-    // payload deserialization fails, never falling back to a stored ADMIN rule.
+    // Pending checkpoint restores and Head-protected account operations must fail
+    // closed to HEAD-only authority when payload deserialization fails, never
+    // falling back to a stored ADMIN rule.
     if (request.operation === "recovery.restoreCheckpoint") {
       const closed = classifyApproval(
         request.operation,
         {},
         {
           checkpointRequiresHead: true,
+        },
+      );
+      return (
+        closed && {
+          ...closed,
+          category: targets?.reviewAuthority?.category ?? closed.category,
+        }
+      );
+    }
+    if (HEAD_TARGET_PROTECTED_OPERATIONS.has(request.operation)) {
+      const closed = classifyApproval(
+        request.operation,
+        {},
+        {
+          currentAccountRole: "HEAD",
         },
       );
       return (
@@ -116,8 +190,23 @@ export function requestAuthority(
     // not preloaded, PROGRAM_REFRESH, or an unrecognized adapter.
     checkpointRequiresHead = checkpointAdapterRequiresHead(adapter);
   }
+  let currentAccountRole: string | undefined;
+  const targetKey = extractHeadProtectedTargetKey(
+    request.operation,
+    deserialized,
+  );
+  if (targetKey === "role:HEAD") {
+    currentAccountRole = "HEAD";
+  } else if (targetKey) {
+    // Fail closed to HEAD when targetAccountRoles was not preloaded for a
+    // pending Head-protected operation (matching checkpointAdapters).
+    currentAccountRole = targetAccountRoles
+      ? targetAccountRoles.get(targetKey)
+      : "HEAD";
+  }
   const current = classifyApproval(request.operation, deserialized, {
     checkpointRequiresHead,
+    currentAccountRole,
   });
   return (
     current && {
@@ -184,16 +273,73 @@ export async function listApprovalRequests(
             ),
           ]
         : [];
-      const checkpointAdapters = checkpointIds.length
-        ? new Map(
-            (
-              await tx.recoveryCheckpoint.findMany({
-                where: { id: { in: checkpointIds } },
-                select: { id: true, adapter: true },
-              })
-            ).map((checkpoint) => [checkpoint.id, checkpoint.adapter]),
+      const targetUserIds = new Set<string>();
+      const targetTutorIds = new Set<string>();
+      const targetStudentIds = new Set<string>();
+      if (isStaff) {
+        for (const request of rows) {
+          if (
+            request.state !== "PENDING" ||
+            !HEAD_TARGET_PROTECTED_OPERATIONS.has(request.operation)
           )
-        : new Map<string, string>();
+            continue;
+          try {
+            const decoded = superjson.deserialize(
+              request.payload as unknown as Parameters<
+                typeof superjson.deserialize
+              >[0],
+            );
+            const key = extractHeadProtectedTargetKey(
+              request.operation,
+              decoded,
+            );
+            if (!key) continue;
+            if (key.startsWith("user:")) targetUserIds.add(key.slice(5));
+            else if (key.startsWith("tutor:"))
+              targetTutorIds.add(key.slice(6));
+            else if (key.startsWith("tutee:"))
+              targetStudentIds.add(key.slice(6));
+          } catch {
+            // Malformed pending payloads fail closed inside requestAuthority().
+          }
+        }
+      }
+      const targetOrClauses = [
+        ...(targetUserIds.size > 0
+          ? [{ id: { in: [...targetUserIds] } }]
+          : []),
+        ...(targetTutorIds.size > 0
+          ? [{ tutorId: { in: [...targetTutorIds] } }]
+          : []),
+        ...(targetStudentIds.size > 0
+          ? [{ studentId: { in: [...targetStudentIds] } }]
+          : []),
+      ];
+      const [checkpointRows, targetUserRows] = await Promise.all([
+        checkpointIds.length
+          ? tx.recoveryCheckpoint.findMany({
+              where: { id: { in: checkpointIds } },
+              select: { id: true, adapter: true },
+            })
+          : [],
+        targetOrClauses.length
+          ? tx.user.findMany({
+              where: { OR: targetOrClauses },
+              select: { id: true, role: true, tutorId: true, studentId: true },
+            })
+          : [],
+      ]);
+      const checkpointAdapters = new Map(
+        checkpointRows.map((checkpoint) => [checkpoint.id, checkpoint.adapter]),
+      );
+      const targetAccountRoles = new Map<string, string>();
+      for (const user of targetUserRows) {
+        targetAccountRoles.set(`user:${user.id}`, user.role);
+        if (user.tutorId)
+          targetAccountRoles.set(`tutor:${user.tutorId}`, user.role);
+        if (user.studentId)
+          targetAccountRoles.set(`tutee:${user.studentId}`, user.role);
+      }
       return {
         rows: rows.map((request) => {
           // Demoted staff lose read access to students'/tutors' FERPA records captured in
@@ -201,7 +347,11 @@ export async function listApprovalRequests(
           const redact = !isStaff && !isOwnSelfServiceRequest(request);
           const authority = redact
             ? null
-            : requestAuthority(request, checkpointAdapters);
+            : requestAuthority(
+                request,
+                checkpointAdapters,
+                targetAccountRoles,
+              );
           return {
             ...request,
             ...(redact ? { payload: {}, targets: {}, reviewNote: null } : {}),

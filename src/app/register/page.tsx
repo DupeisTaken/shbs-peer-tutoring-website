@@ -12,6 +12,7 @@ import { RegisterFlow } from "./register-flow";
 import { db } from "~/server/db";
 import { getFeatures } from "~/server/program/features";
 import { auth } from "~/server/auth";
+import { shouldUseSecureCookiePrefix } from "~/server/auth/pending-two-factor";
 import { cookies } from "next/headers";
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -43,8 +44,10 @@ export default async function RegisterPage({
   ]);
   const initialProof =
     params?.invitation && cookieStore
-      ? (cookieStore.get(`__Secure-invitation-${params.invitation}`)?.value ??
-        cookieStore.get(`invitation-${params.invitation}`)?.value)
+      ? shouldUseSecureCookiePrefix()
+        ? cookieStore.get(`__Secure-invitation-${params.invitation}`)?.value
+        : (cookieStore.get(`__Secure-invitation-${params.invitation}`)?.value ??
+          cookieStore.get(`invitation-${params.invitation}`)?.value)
       : undefined;
   const hasVerifiedHandoff = Boolean(params?.invitation && initialProof);
   return (

@@ -1639,3 +1639,115 @@ it("#1459: approval.cancel avoids existence oracles and advisory-lock contention
     }),
   ).toMatchObject({ state: "CANCELLED" });
 });
+
+it("blocks Coordinators from queueing HEAD-targeted account/departure proposals and prevents regular Admins from rejecting HEAD-targeted requests", async () => {
+  const headUser = await db.user.findUniqueOrThrow({
+    where: { id: "approval-head" },
+    select: { id: true, profileVersion: true },
+  });
+  const headTutor = await db.tutor.create({
+    data: { englishName: "Head Linked Tutor" },
+  });
+  await db.user.update({
+    where: { id: headUser.id },
+    data: { tutorId: headTutor.id },
+  });
+
+  // Coordinator cannot queue any HEAD-protected operation targeting HEAD.
+  await expect(
+    trainee().departure.setState({
+      userId: headUser.id,
+      action: "GRADUATED",
+      explanation: "Unauthorized coordinator departure",
+      expectedRevision: 0,
+    }),
+  ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  await expect(
+    trainee().admin.updateAccountProfile({
+      userId: headUser.id,
+      name: "Forged Head",
+      firstName: "Forged",
+      lastName: "Head",
+      alternativeNames: null,
+      expectedProfileVersion: headUser.profileVersion,
+    }),
+  ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  await expect(
+    trainee().admin.updateAccountUsername({
+      userId: headUser.id,
+      username: "forgedhead",
+      expectedProfileVersion: headUser.profileVersion,
+    }),
+  ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  await expect(
+    trainee().admin.updateAccountAcademics({
+      userId: headUser.id,
+      status: "REPORTED",
+      gradeLevel: 12,
+      expectedProfileVersion: headUser.profileVersion,
+    }),
+  ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  await expect(
+    trainee().admin.setCrewStatus({
+      userId: headUser.id,
+      status: "ACTIVE",
+    }),
+  ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  await expect(
+    trainee().admin.setUserCanTranslate({
+      userId: headUser.id,
+      canTranslate: true,
+    }),
+  ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  await expect(
+    trainee().admin.updateTutor({
+      id: headTutor.id,
+      firstName: "Head",
+      lastName: "Linked",
+      status: "ACTIVE",
+    }),
+  ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  expect(await db.approvalRequest.count()).toBe(0);
+
+  // HEAD can submit their own self-service departure request without DoS from Coordinator,
+  // and regular ADMIN cannot view canDecide: true, approve, OR reject it.
+  const headDepartureReq = await head().departure.request({
+    action: "GRADUATED",
+    explanation: "Graduating Head",
+    expectedRevision: 0,
+  });
+  const adminListed = await admin().approval.list({
+    requestId: headDepartureReq.id,
+  });
+  expect(adminListed.rows[0]).toMatchObject({
+    id: headDepartureReq.id,
+    reviewerRoles: ["HEAD"],
+    canDecide: false,
+  });
+  await expect(
+    admin().approval.decide({
+      id: headDepartureReq.id,
+      approve: true,
+      note: "Admin cannot approve Head departure",
+    }),
+  ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  await expect(
+    admin().approval.decide({
+      id: headDepartureReq.id,
+      approve: false,
+      note: "Admin cannot reject Head departure",
+    }),
+  ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  expect(
+    await db.approvalRequest.findUnique({ where: { id: headDepartureReq.id } }),
+  ).toMatchObject({ state: "PENDING" });
+
+  // HEAD retains review authority to decide the request.
+  await expect(
+    head().approval.decide({
+      id: headDepartureReq.id,
+      approve: false,
+      note: "Head closes own request",
+    }),
+  ).resolves.toMatchObject({ state: "REJECTED" });
+});

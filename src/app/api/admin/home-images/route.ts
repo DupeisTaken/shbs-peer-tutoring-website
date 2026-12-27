@@ -83,6 +83,13 @@ export async function POST(req: NextRequest) {
     } catch {
       return jsonResponse({ code: "UNAVAILABLE", error: "unavailable" }, { status: 503 });
     }
+    const rawFetchSite = req.headers.get("sec-fetch-site");
+    if (
+      rawFetchSite !== null &&
+      rawFetchSite.trim().toLowerCase() !== "same-origin"
+    ) {
+      return jsonResponse({ code: "FORBIDDEN", error: "forbidden" }, { status: 403 });
+    }
     if (req.headers.get("origin") !== expectedOrigin) {
       return jsonResponse({ code: "FORBIDDEN", error: "forbidden" }, { status: 403 });
     }

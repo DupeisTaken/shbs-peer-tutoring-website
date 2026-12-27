@@ -81,7 +81,33 @@ it("never accepts EMAIL_CAPABILITY_PREVIOUS_SECRET for pending 2FA cookies", () 
   );
   // Still parses with current env.AUTH_SECRET; tampered signature never falls back.
   expect(parsePendingTwoFactorCookie(raw, now)).toEqual(payload);
+  const dot = raw.indexOf(".");
+  const tamperedSig =
+    (raw[dot + 1] === "A" ? "B" : "A") + raw.slice(dot + 2);
+  expect(parsePendingTwoFactorCookie(`${raw.slice(0, dot + 1)}${tamperedSig}`, now)).toBeNull();
+});
+
+it("rejects unprefixed legacy shbs-pending-2fa cookies in production HTTPS", () => {
+  vi.stubEnv("NODE_ENV", "production");
+  vi.stubEnv("AUTH_URL", "https://pt.example.test");
+
   expect(
-    parsePendingTwoFactorCookie(raw.slice(0, -1) + (raw.endsWith("A") ? "B" : "A"), now),
+    extractPendingTwoFactorFromHeader(`${LEGACY_PENDING_2FA_COOKIE}=legacy-val`),
   ).toBeNull();
+  expect(
+    extractPendingTwoFactorFromHeader(
+      `${LEGACY_PENDING_2FA_COOKIE}=legacy-val; ${HOST_PENDING_2FA_COOKIE}=host-val`,
+    ),
+  ).toBe("host-val");
+
+  const map = new Map<string, string>([
+    [LEGACY_PENDING_2FA_COOKIE, "legacy-val"],
+  ]);
+  const store = {
+    get: (name: string) =>
+      map.has(name) ? { value: map.get(name)! } : undefined,
+  };
+  expect(readPendingTwoFactorFromCookies(store)).toBeNull();
+  map.set(HOST_PENDING_2FA_COOKIE, "host-val");
+  expect(readPendingTwoFactorFromCookies(store)).toBe("host-val");
 });

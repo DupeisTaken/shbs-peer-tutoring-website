@@ -655,7 +655,7 @@ export const adminContentAuditProcedures = {
             >`
               SELECT DISTINCT ON (a."userId") a."userId", a."userName"
               FROM "AuditLog" a
-              WHERE (a.operation IS NULL OR NOT (a.operation = ANY(${supervisionOperations}::text[])))
+              WHERE (a.operation IS NULL OR (NOT (a.operation = ANY(${supervisionOperations}::text[])) AND NOT (a.operation LIKE 'messaging.%')))
                 AND NOT (a.entity = ANY(${supervisionEntities}::text[]))
               ORDER BY a."userId", a."createdAt" DESC
             `
@@ -678,6 +678,7 @@ export const adminContentAuditProcedures = {
               FROM "AuditLog" a
               WHERE a.operation IS NOT NULL
                 AND NOT (a.operation = ANY(${supervisionOperations}::text[]))
+                AND NOT (a.operation LIKE 'messaging.%')
                 AND NOT (a.entity = ANY(${supervisionEntities}::text[]))
               ORDER BY a.operation ASC
             `
@@ -700,7 +701,7 @@ export const adminContentAuditProcedures = {
           : ctx.db.$queryRaw<Array<{ entity: string }>>`
               SELECT DISTINCT a.entity
               FROM "AuditLog" a
-              WHERE (a.operation IS NULL OR NOT (a.operation = ANY(${supervisionOperations}::text[])))
+              WHERE (a.operation IS NULL OR (NOT (a.operation = ANY(${supervisionOperations}::text[])) AND NOT (a.operation LIKE 'messaging.%')))
                 AND NOT (a.entity = ANY(${supervisionEntities}::text[]))
               ORDER BY a.entity ASC
             `

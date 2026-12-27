@@ -397,7 +397,7 @@ describe("E2E harness safety invariants", () => {
       authUrl: E2E_CANONICAL_AUTH_URL,
     });
     try {
-      // Same-origin loopback POST /api/trpc/* -> rewritten to AUTH_URL
+      // Same-origin loopback POST /api/trpc/* and /api/auth/* -> rewritten to AUTH_URL
       const sameRes = await fetch(`${proxy.baseUrl}/api/trpc/echo`, {
         method: "POST",
         headers: {
@@ -407,6 +407,16 @@ describe("E2E harness safety invariants", () => {
         body: "{}",
       });
       assert.equal((await sameRes.json()).origin, E2E_CANONICAL_AUTH_URL);
+
+      const sameAuthRes = await fetch(`${proxy.baseUrl}/api/auth/callback/credentials`, {
+        method: "POST",
+        headers: {
+          origin: proxy.baseUrl,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        body: "csrfToken=test",
+      });
+      assert.equal((await sameAuthRes.json()).origin, E2E_CANONICAL_AUTH_URL);
 
       // Foreign Origin -> preserved untouched so CSRF perimeter rejects it
       const evilRes = await fetch(`${proxy.baseUrl}/api/trpc/echo`, {
@@ -418,6 +428,16 @@ describe("E2E harness safety invariants", () => {
         body: "{}",
       });
       assert.equal((await evilRes.json()).origin, "https://evil.example");
+
+      const evilAuthRes = await fetch(`${proxy.baseUrl}/api/auth/callback/credentials`, {
+        method: "POST",
+        headers: {
+          origin: "https://evil.example",
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        body: "csrfToken=test",
+      });
+      assert.equal((await evilAuthRes.json()).origin, "https://evil.example");
 
       // AUTH_URL redirects -> rewritten back to loopback proxy origin
       const redirRes = await fetch(`${proxy.baseUrl}/redirect`, {

@@ -30,6 +30,9 @@ function readInvitationProofCookie(
   cookieStore: { get(name: string): { value: string } | undefined },
   invitationId: string,
 ): string | undefined {
+  if (shouldUseSecureCookiePrefix()) {
+    return cookieStore.get(`__Secure-invitation-${invitationId}`)?.value;
+  }
   return (
     cookieStore.get(`__Secure-invitation-${invitationId}`)?.value ??
     cookieStore.get(`invitation-${invitationId}`)?.value

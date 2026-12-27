@@ -109,6 +109,12 @@ export async function POST(request: Request) {
     if (ipLimited) return ipLimited;
 
     try {
+      const rawFetchSite = request.headers.get("sec-fetch-site");
+      if (
+        rawFetchSite !== null &&
+        rawFetchSite.trim().toLowerCase() !== "same-origin"
+      )
+        return invalid(403);
       if (request.headers.get("origin") !== emailOrigin()) return invalid(403);
       if (
         request.headers

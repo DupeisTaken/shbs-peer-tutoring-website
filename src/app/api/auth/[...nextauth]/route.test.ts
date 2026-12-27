@@ -271,3 +271,58 @@ it("enforces Cache-Control: private, no-store and Vary: Cookie while preserving 
     "authjs.csrf-token=csrf1; Path=/; HttpOnly",
   ]);
 });
+
+it("rejects cross-origin Origin, non-same-origin Sec-Fetch-Site, and missing production Origin on POST before rate-limit charging", async () => {
+  vi.stubEnv("NODE_ENV", "production");
+  vi.stubEnv("AUTH_URL", "https://school.example.test");
+  vi.stubEnv("SIGNUP_TRUST_PROXY", "true");
+
+  const crossSite = await POST(
+    new NextRequest("https://school.example.test/api/auth/callback/credentials", {
+      method: "POST",
+      headers: {
+        origin: "https://school.example.test",
+        "sec-fetch-site": "cross-site",
+        "x-signup-client-ip": "192.0.2.90",
+      },
+    }),
+  );
+  expect(crossSite.status).toBe(403);
+
+  const foreignOrigin = await POST(
+    new NextRequest("https://school.example.test/api/auth/callback/credentials", {
+      method: "POST",
+      headers: {
+        origin: "https://other.example",
+        "sec-fetch-site": "same-origin",
+        "x-signup-client-ip": "192.0.2.90",
+      },
+    }),
+  );
+  expect(foreignOrigin.status).toBe(403);
+
+  const missingOriginProd = await POST(
+    new NextRequest("https://school.example.test/api/auth/callback/credentials", {
+      method: "POST",
+      headers: {
+        "x-signup-client-ip": "192.0.2.90",
+      },
+    }),
+  );
+  expect(missingOriginProd.status).toBe(403);
+  expect(handlersMock.POST).not.toHaveBeenCalled();
+
+  handlersMock.POST.mockResolvedValueOnce(new Response("ok", { status: 200 }));
+  const validSameOrigin = await POST(
+    new NextRequest("https://school.example.test/api/auth/callback/credentials", {
+      method: "POST",
+      headers: {
+        origin: "https://school.example.test",
+        "sec-fetch-site": "same-origin",
+        "x-signup-client-ip": "192.0.2.90",
+      },
+    }),
+  );
+  expect(validSameOrigin.status).toBe(200);
+  expect(handlersMock.POST).toHaveBeenCalledTimes(1);
+});

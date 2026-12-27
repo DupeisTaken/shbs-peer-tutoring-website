@@ -161,6 +161,12 @@ export async function postSchoolHoursRecipientResponse(
   }
   // These forms use a capability and configured public origin, never a site
   // session or request Host. GET, HEAD, previews and cross-site POST cannot send.
+  const rawFetchSite = request.headers.get("sec-fetch-site");
+  if (
+    rawFetchSite !== null &&
+    rawFetchSite.trim().toLowerCase() !== "same-origin"
+  )
+    return temporary(403, locale);
   if (request.headers.get("origin") !== configuredOrigin)
     return temporary(403, locale);
   if (

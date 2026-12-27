@@ -20,7 +20,7 @@ const SIGNIN_QR_MAX_PER_IP = 60;
 const SIGNIN_QR_MAX_GLOBAL = 300;
 const MAX_CONCURRENT_SIGNIN_QR_RENDERS = 4;
 const SIGNIN_QR_CACHE_CONTROL = "private, max-age=3600";
-const SIGNIN_QR_CSP = "default-src 'none'; sandbox";
+const SIGNIN_QR_CSP = "default-src 'none'; frame-ancestors 'none'; sandbox";
 
 type CachedSigninQr = {
   png: Uint8Array;

@@ -835,6 +835,7 @@ describe("#1195 (Part 2): admin.updateTutor policy & zero unused tutor query", (
     });
     const mockTx = {
       tutor: { findUnique },
+      user: { findUnique: vi.fn().mockResolvedValue(null) },
     } as unknown as TransactionDb;
 
     const authority = await proposalAuthority(mockTx, "admin.updateTutor", {

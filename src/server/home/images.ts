@@ -895,6 +895,16 @@ function readFourCC(bytes: Uint8Array, offset: number): string {
   );
 }
 
+const ALLOWED_WEBP_CHUNKS = new Set([
+  "VP8X",
+  "ICCP",
+  "ANIM",
+  "ANMF",
+  "ALPH",
+  "VP8 ",
+  "VP8L",
+]);
+
 function sanitizeWebp(bytes: Uint8Array): ImageSanitizationResult {
   if (bytes.byteLength < 20) {
     return { ok: false, code: "MALFORMED", message: "Truncated WebP image." };
@@ -920,6 +930,7 @@ function sanitizeWebp(bytes: Uint8Array): ImageSanitizationResult {
   let exifChunkWasAlreadyMinimal = false;
   let preservedOrientation: number | null = null;
   let sawXmpChunk = false;
+  let sawDroppedChunk = false;
   const keptChunks: { fourcc: string; payload: Uint8Array }[] = [];
 
   while (offset < declaredTotal) {
@@ -1036,8 +1047,10 @@ function sanitizeWebp(bytes: Uint8Array): ImageSanitizationResult {
       exifChunkCount += 1;
     } else if (fourcc === "XMP ") {
       sawXmpChunk = true;
-    } else {
+    } else if (ALLOWED_WEBP_CHUNKS.has(fourcc)) {
       keptChunks.push({ fourcc, payload });
+    } else {
+      sawDroppedChunk = true;
     }
     offset = paddedEnd;
   }
@@ -1057,6 +1070,7 @@ function sanitizeWebp(bytes: Uint8Array): ImageSanitizationResult {
   const needSynthesizeVp8x = keepExif && vp8xFlags === -1;
   const needRewrite =
     sawXmpChunk ||
+    sawDroppedChunk ||
     (exifChunkCount > 0 && !(exifChunkCount === 1 && keepExif && exifChunkWasAlreadyMinimal)) ||
     vp8xNeedsUpdate ||
     needSynthesizeVp8x;
@@ -1126,10 +1140,19 @@ function sanitizeWebp(bytes: Uint8Array): ImageSanitizationResult {
   writeUInt32LE(riffHeader, 4, payloadBytes);
   riffHeader.set([0x57, 0x45, 0x42, 0x50], 8); // WEBP
 
+  const output = concatUint8Arrays([riffHeader, ...outParts]);
+  if (output.byteLength > MAX_IMAGE_BYTES) {
+    return {
+      ok: false,
+      code: "TOO_LARGE",
+      message: `Image must be smaller than ${Math.floor(MAX_IMAGE_BYTES / (1024 * 1024))} MB.`,
+    };
+  }
+
   return {
     ok: true,
     mimeType: "image/webp",
-    data: concatUint8Arrays([riffHeader, ...outParts]),
+    data: output,
     width,
     height,
     strippedMetadata: true,
