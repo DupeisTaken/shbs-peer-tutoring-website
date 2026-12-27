@@ -25,6 +25,7 @@ vi.mock("~/server/email/sender", () => ({
 }));
 import { PrismaClient } from "../../generated/prisma";
 import { PrismaPg } from "@prisma/adapter-pg";
+import { utcDatabaseUrl } from "./database-url";
 import { db } from "./db";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
 import {
@@ -60,19 +61,25 @@ afterAll(() => db.$disconnect());
 
 it("cannot overspend the final durable allowance across independent clients or reconnects", async () => {
   const second: PrismaClient = new PrismaClient({
-    adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }),
+    adapter: new PrismaPg({
+      connectionString: utcDatabaseUrl(process.env.DATABASE_URL!),
+      max: 2,
+    }),
   });
-  const quotas = [{ key: "mail:global", max: 1, windowMs: 900_000 }];
-  const results = await Promise.allSettled([
-    reserveSignupQuotas(db, quotas),
-    reserveSignupQuotas(second, quotas),
-  ]);
-  expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
-  await second.$disconnect();
-  await expect(reserveSignupQuotas(second, quotas)).rejects.toMatchObject({
-    code: "TOO_MANY_REQUESTS",
-  });
-  await second.$disconnect();
+  try {
+    const quotas = [{ key: "mail:global", max: 1, windowMs: 900_000 }];
+    const results = await Promise.allSettled([
+      reserveSignupQuotas(db, quotas),
+      reserveSignupQuotas(second, quotas),
+    ]);
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    await second.$disconnect();
+    await expect(reserveSignupQuotas(second, quotas)).rejects.toMatchObject({
+      code: "TOO_MANY_REQUESTS",
+    });
+  } finally {
+    await second.$disconnect();
+  }
 });
 it("counts failed business operations, normalizes email, and keeps completion independent", async () => {
   const work = vi.fn(async () => {

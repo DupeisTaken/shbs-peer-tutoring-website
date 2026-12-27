@@ -5457,7 +5457,7 @@ describe("pairing group transitions and tutor scheduling refresh", () => {
   });
 
   it("defines a quarter end date apart from refreshes and restricts extra sessions to on or before that end date", async () => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: ["Date"] });
     const dec25 = new Date("2026-12-25T02:00:00Z"); // 2026-12-25 10:00 Asia/Shanghai
     vi.setSystemTime(dec25);
 

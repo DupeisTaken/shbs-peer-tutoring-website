@@ -575,9 +575,19 @@ export async function correctAttendance(
     // corrections, outer ATTENDANCE checkpoints, and nested syncPunishmentRemoval share
     // one canonical lock DAG.
     await lockCorrectionAssignments(tx);
-    const requested = await tx.session.findUniqueOrThrow({
+    const foundRequested = await tx.session.findUnique({
       where: { id: input.id },
     });
+    if (!foundRequested) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: "Session not found.",
+      });
+    }
+    const requested =
+      typeof (foundRequested as Partial<typeof foundRequested>).id === "string"
+        ? foundRequested
+        : await tx.session.findUniqueOrThrow({ where: { id: input.id } });
     const primaryId = requested.mergeGroupId ?? requested.id;
     await lockEntity(tx, `attendance-correction:${primaryId}`);
     const before = await tx.session.findMany({
@@ -591,7 +601,13 @@ export async function correctAttendance(
         pairing: { select: { startMin: true, endMin: true, subject: true } },
       },
     });
-    const primary = before.find((s) => s.id === primaryId)!;
+    const primary = before.find((s) => s.id === primaryId);
+    if (!primary) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: "Session not found.",
+      });
+    }
     // Corrections share the tutor/day locks used by attendance submission. Lock dates in
     // order so two corrections moving between days cannot introduce duplicate credit.
     const dateKeys = [

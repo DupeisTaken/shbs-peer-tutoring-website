@@ -17,6 +17,7 @@ import {
 } from "~/server/auth/username-core";
 import {
   inTransaction,
+  lockEntity,
   type DomainDb,
   type TransactionDb,
 } from "~/server/transactions";
@@ -304,6 +305,7 @@ export async function saveNameFieldPolicy(
 ) {
   return inTransaction(db, async (tx) => {
     await lockUsernameNamespace(tx);
+    await lockEntity(tx, "program:profile-policy");
     await tx.$executeRaw`LOCK TABLE "User", "Tutor", "Tutee" IN EXCLUSIVE MODE`;
     if (actor) {
       const liveActor = await tx.user.findUnique({

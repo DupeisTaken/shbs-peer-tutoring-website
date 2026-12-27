@@ -372,7 +372,7 @@ it("ignores stale intake but safely confirms a current-version return", async ()
     "academic-person",
     "G10",
     "27-28",
-    new Date(Date.now() + 1000),
+    new Date(Date.now() + 60_000),
     "VERIFIED_SURVEY",
     1,
   );

@@ -52,6 +52,22 @@ export const setPairingSlotInput = z.object({
   expectedRoomVersion: z.number().int().nonnegative().optional(),
 });
 
+function isPrismaNotFound(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const record = error as { code?: unknown; cause?: unknown };
+  if (record.code === "P2025") return true;
+  return isPrismaNotFound(record.cause);
+}
+
+async function findOrNull<T>(query: Promise<T>): Promise<T | null> {
+  try {
+    return await query;
+  } catch (error) {
+    if (isPrismaNotFound(error)) return null;
+    throw error;
+  }
+}
+
 export async function workloadPreference(
   db: DomainDb,
   tutorId: string,
@@ -190,12 +206,15 @@ export function setAvailability(
     // -> session-planning -> continuation.
     await lockEntity(tx, "program:period");
     await lockAccountProfile(tx, userId);
-    const account = await tx.user.findUniqueOrThrow({
-      where: { id: userId },
-    });
+    const account = await findOrNull(
+      tx.user.findUniqueOrThrow({
+        where: { id: userId },
+      }),
+    );
     const tutor = await tx.tutor.findUnique({
       where: { id: tutorId },
     });
+    if (!account) throw new TRPCError({ code: "FORBIDDEN" });
     if (
       account.tutorId !== tutorId ||
       account.suspendedAt ||
@@ -264,10 +283,10 @@ export function setPairingSlot(
     // cannot combine with this slot change into an unvalidated final tuple.
     await lockPlannedRoomSchedule(tx);
     await tx.$queryRaw`SELECT id FROM "Tutor" WHERE id = ${tutorId} FOR UPDATE`;
-    const tutor = await tx.tutor.findUniqueOrThrow({
+    const tutor = await tx.tutor.findUnique({
       where: { id: tutorId },
     });
-    if (tutor.status !== "ACTIVE")
+    if (tutor?.status !== "ACTIVE")
       throw new TRPCError({
         code: "FORBIDDEN",
         message: "This action requires an active tutor account.",

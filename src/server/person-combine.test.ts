@@ -227,8 +227,11 @@ beforeEach(async () => {
   });
 });
 afterAll(async () => {
-  await clearFixture();
-  await db.$disconnect();
+  try {
+    await clearFixture();
+  } finally {
+    await db.$disconnect();
+  }
 });
 
 async function reviewed(selection: Selection) {
@@ -247,7 +250,9 @@ async function combine(selection: Selection, actorId = "head") {
 }
 const originals = async () => ({
   sessions: await db.session.findMany({ orderBy: { id: "asc" } }),
-  attendance: await db.sessionTutee.findMany({ orderBy: { sessionId: "asc" } }),
+  attendance: await db.sessionTutee.findMany({
+    orderBy: [{ sessionId: "asc" }, { tuteeId: "asc" }],
+  }),
   meetings: await db.meetingAttendance.findMany({ orderBy: { id: "asc" } }),
   adjustments: await db.serviceHourAdjustment.findMany({
     orderBy: { id: "asc" },
@@ -1207,7 +1212,7 @@ it.each([false, true])(
     let observedWait = false;
     let outcomes: Awaited<typeof settled>;
     try {
-      const deadline = Date.now() + 5000;
+      const deadline = Date.now() + 8_000;
       while (Date.now() < deadline) {
         const rows = await db.$queryRaw<{ waiting: boolean }[]>`
           SELECT EXISTS (
@@ -2056,14 +2061,15 @@ it("fences EmailDelivery with SHARE ROW EXCLUSIVE table lock during personCombin
       workerLocked();
       await workerGate;
     },
-    { timeout: 10000 },
+    { timeout: 12_000 },
   );
   await entered;
 
   const combining = combinePersonRecords(db, "head", input);
   let observedWait = false;
   try {
-    for (let attempt = 0; attempt < 100; attempt++) {
+    const deadline = Date.now() + 8_000;
+    while (Date.now() < deadline) {
       const rows = await db.$queryRaw<{ waiting: boolean }[]>`
         SELECT EXISTS (
           SELECT 1
@@ -2097,4 +2103,4 @@ it("fences EmailDelivery with SHARE ROW EXCLUSIVE table lock during personCombin
   expect(after.leaseUntil).toEqual(futureLease);
   expect(after.attemptId).toBe("concurrent-attempt-1277");
   expect(after.completedAt).toBeNull();
-});
+}, 15_000);

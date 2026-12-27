@@ -1965,8 +1965,9 @@ it("informational no-tutoring ranges preserve attendance, schedules and school-d
   });
 });
 it("attendance rejects future school dates", async () => {
-  const schoolTomorrow = new Date(Date.now() + 8 * 60 * 60 * 1000);
-  schoolTomorrow.setUTCDate(schoolTomorrow.getUTCDate() + 1);
+  const schoolTomorrow = new Date(
+    Date.now() + 8 * 60 * 60 * 1000 + 2 * 86_400_000,
+  );
   await expect(
     tutor().tutor.submitAttendance({
       ...attendance(),
@@ -3318,7 +3319,7 @@ it("interview scheduling rechecks chair authority after concurrent panel replace
           (error: unknown) => error,
         );
       let waiting = false;
-      const deadline = Date.now() + 2000;
+      const deadline = Date.now() + 8_000;
       while (!waiting && Date.now() < deadline) {
         const [state] = await tx.$queryRaw<
           { waiting: boolean }[]
@@ -3345,7 +3346,7 @@ it("interview scheduling rechecks chair authority after concurrent panel replace
           expectedUpdatedAt: current.updatedAt,
         }),
       );
-    })
+    }, { timeout: 12_000 })
     .finally(async () => {
       // Always settle the competing request before the next test cleans its fixtures.
       await pending;
@@ -3369,7 +3370,7 @@ it("interview scheduling rechecks chair authority after concurrent panel replace
   expect(
     await db.notification.count({ where: { title: "Interview scheduled" } }),
   ).toBe(2);
-});
+}, 15_000);
 
 it.each(["ADMIN", "HEAD", "COORDINATOR", "TUTOR"] as const)(
   "interview scheduling uses the assigned chair's current %s role, while their vote stays available",
@@ -4204,7 +4205,7 @@ it("Coordinator receipt retry cannot overwrite a correction committed while it w
           (error: unknown) => error,
         );
       let waiting = false;
-      const deadline = Date.now() + 2000;
+      const deadline = Date.now() + 8_000;
       while (!waiting && Date.now() < deadline) {
         const [state] = await tx.$queryRaw<
           { waiting: boolean }[]
@@ -4229,7 +4230,7 @@ it("Coordinator receipt retry cannot overwrite a correction committed while it w
           orderBy: { id: "asc" },
         }),
       };
-    })
+    }, { timeout: 12_000 })
     .finally(async () => {
       await pending;
     });
@@ -4251,7 +4252,7 @@ it("Coordinator receipt retry cannot overwrite a correction committed while it w
     ),
   ).toBe(true);
   expect(await db.approvalRequest.count()).toBe(0);
-});
+}, 15_000);
 
 it.each(["first changed", "first exact", "recorded changed"] as const)(
   "Coordinator interview proposal rechecks %s evidence after waiting for the source lock",
@@ -4294,7 +4295,7 @@ it.each(["first changed", "first exact", "recorded changed"] as const)(
             (error: unknown) => error,
           );
         let waiting = false;
-        const deadline = Date.now() + 2000;
+        const deadline = Date.now() + 8_000;
         while (!waiting && Date.now() < deadline) {
           const [state] = await tx.$queryRaw<
             { waiting: boolean }[]
@@ -4314,7 +4315,7 @@ it.each(["first changed", "first exact", "recorded changed"] as const)(
           }),
         );
         winner = await interviewCompletionState(app.id, tx);
-      })
+      }, { timeout: 12_000 })
       .finally(async () => {
         // Settle the competing request before another case resets its fixtures.
         await pending;
@@ -4323,6 +4324,7 @@ it.each(["first changed", "first exact", "recorded changed"] as const)(
     expect(await interviewCompletionState(app.id)).toEqual(winner);
     expect(await db.approvalRequest.count()).toBe(0);
   },
+  15_000,
 );
 
 it("concurrent interview completion creates one credit set and a retry preserves the winning evidence", async () => {

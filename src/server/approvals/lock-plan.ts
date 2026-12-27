@@ -109,6 +109,7 @@ export const QUEUE_ACCOUNT_PROFILE_USER_ID_OPERATIONS: ReadonlySet<string> =
 export const QUEUE_LEADERSHIP_OPERATIONS: ReadonlySet<string> = new Set([
   "admin.setMemberships",
   "admin.setUserRole",
+  "admin.setUserCanTranslate",
   "admin.suspendUser",
   "admin.reinstateUser",
   "admin.decideAppeal",

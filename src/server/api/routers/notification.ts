@@ -106,10 +106,43 @@ export const notificationRouter = createTRPCRouter({
       }),
     )),
 
-  markAllRead: protectedProcedure.mutation(async ({ ctx }) => withHistoryReadMutation(ctx.db, { userId: ctx.session.user.id, historyAccessRevision: ctx.session.historyAccessRevision ?? 0 }, async (tx) =>
-    tx.notification.updateMany({
-      where: { AND: [await notificationOwnershipWhere(tx, ctx.session.user.id)], readAt: null, recoveryWithdrawnAt: null },
-      data: { readAt: new Date() },
-    }),
-  )),
+  markAllRead: protectedProcedure.mutation(async ({ ctx }) =>
+    withHistoryReadMutation(
+      ctx.db,
+      {
+        userId: ctx.session.user.id,
+        historyAccessRevision: ctx.session.historyAccessRevision ?? 0,
+      },
+      async (tx) => {
+        const targets = await tx.notification.findMany({
+          where: {
+            AND: [await notificationOwnershipWhere(tx, ctx.session.user.id)],
+            readAt: null,
+            recoveryWithdrawnAt: null,
+          },
+          select: { id: true },
+          orderBy: { id: "asc" },
+        });
+        if (targets.length === 0) return { count: 0 };
+        const ids = targets.map((row) => row.id).sort();
+        const locked = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM "Notification"
+          WHERE id = ANY(${ids}::text[])
+            AND "readAt" IS NULL
+            AND "recoveryWithdrawnAt" IS NULL
+          ORDER BY convert_to(id, 'UTF8') ASC
+          FOR UPDATE
+        `;
+        if (locked.length === 0) return { count: 0 };
+        return tx.notification.updateMany({
+          where: {
+            id: { in: locked.map((row) => row.id) },
+            readAt: null,
+            recoveryWithdrawnAt: null,
+          },
+          data: { readAt: new Date() },
+        });
+      },
+    ),
+  ),
 });

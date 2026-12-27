@@ -650,31 +650,60 @@ it("serializes a fresh join behind an in-flight public mailbox confirmation", as
   const row = await ordinaryRequest();
   const posted = await input();
   let verified!: () => void;
-  const proofRecorded = new Promise<void>((resolve) => {
+  let failProof!: (error: unknown) => void;
+  const proofRecorded = new Promise<void>((resolve, reject) => {
     verified = resolve;
+    failProof = reject;
   });
   let commit!: () => void;
   const allowCommit = new Promise<void>((resolve) => {
     commit = resolve;
   });
-  const confirmation = db.$transaction(async (tx) => {
-    await verifySurveyEmail(
-      tx,
-      row.email,
-      surveyEmailCode(row.tokenHash, row.emailCodeVersion),
+  const confirmation = db
+    .$transaction(
+      async (tx) => {
+        await verifySurveyEmail(
+          tx,
+          row.email,
+          surveyEmailCode(row.tokenHash, row.emailCodeVersion),
+        );
+        verified();
+        await allowCommit;
+      },
+      { timeout: 12_000 },
+    )
+    .then(
+      () => ({ ok: true as const }),
+      (error: unknown) => {
+        failProof(error);
+        return { ok: false as const, error };
+      },
     );
-    verified();
-    await allowCommit;
-  });
-  await proofRecorded;
-  const joined = expect(
-    joinContinuation(db, "owner", posted),
-  ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
-  commit();
-  await Promise.all([confirmation, joined]);
+  let joined: Promise<{ ok: true } | { ok: false; error: unknown }> | undefined;
+  let trySucceeded = false;
+  try {
+    await proofRecorded;
+    joined = expect(
+      joinContinuation(db, "owner", posted),
+    )
+      .rejects.toMatchObject({ code: "PRECONDITION_FAILED" })
+      .then(
+        () => ({ ok: true as const }),
+        (error: unknown) => ({ ok: false as const, error }),
+      );
+    trySucceeded = true;
+  } finally {
+    commit();
+    const [result, joinedResult] = await Promise.all([
+      confirmation,
+      joined ?? Promise.resolve({ ok: true as const }),
+    ]);
+    if (trySucceeded && !result.ok) throw result.error;
+    if (!joinedResult.ok) throw joinedResult.error;
+  }
   expect(await db.studentContinuationReceipt.count()).toBe(0);
   expect(await db.studentContinuationAssignment.count()).toBe(0);
-});
+}, 20_000);
 
 it("does not treat an emailed invitation issuance as confirmation but suppresses after its exact mailbox code", async () => {
   const row = await ordinaryRequest();

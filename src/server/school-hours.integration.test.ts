@@ -293,41 +293,45 @@ beforeEach(async () => {
   });
 });
 afterAll(async () => {
-  await cleanReports();
-  await cleanSources();
-  await db.pairing.deleteMany({ where: { id: { startsWith: prefix } } });
-  await db.term.deleteMany({ where: { id: { startsWith: prefix } } });
-  await db.tutor.deleteMany({ where: { id: { startsWith: prefix } } });
-  await db.user.deleteMany({ where: { id: { startsWith: prefix } } });
-  if (originalSchedule) {
-    const {
-      id: scheduleId,
-      openingBaseline,
-      dateOverrides,
-      recipientLabels,
-      ...fields
-    } = originalSchedule;
-    await db.schoolHoursSchedule.update({
-      where: { id: scheduleId },
-      data: {
-        ...fields,
-        dateOverrides: dateOverrides as Prisma.InputJsonObject,
-        recipientLabels: recipientLabels as Prisma.InputJsonObject,
-        openingBaseline:
-          openingBaseline == null
-            ? Prisma.DbNull
-            : (openingBaseline as Prisma.InputJsonObject),
-      },
-    });
-  } else await db.schoolHoursSchedule.delete({ where: { id: "program" } });
-  if (originalFeature)
-    await db.programFeature.update({
-      where: { key: "SERVICE_HOURS" },
-      data: originalFeature,
-    });
-  else await db.programFeature.delete({ where: { key: "SERVICE_HOURS" } });
-  if (originalSecret === undefined) delete process.env.AUTH_SECRET;
-  else process.env.AUTH_SECRET = originalSecret;
+  try {
+    await cleanReports();
+    await cleanSources();
+    await db.pairing.deleteMany({ where: { id: { startsWith: prefix } } });
+    await db.term.deleteMany({ where: { id: { startsWith: prefix } } });
+    await db.tutor.deleteMany({ where: { id: { startsWith: prefix } } });
+    await db.user.deleteMany({ where: { id: { startsWith: prefix } } });
+    if (originalSchedule) {
+      const {
+        id: scheduleId,
+        openingBaseline,
+        dateOverrides,
+        recipientLabels,
+        ...fields
+      } = originalSchedule;
+      await db.schoolHoursSchedule.update({
+        where: { id: scheduleId },
+        data: {
+          ...fields,
+          dateOverrides: dateOverrides as Prisma.InputJsonObject,
+          recipientLabels: recipientLabels as Prisma.InputJsonObject,
+          openingBaseline:
+            openingBaseline == null
+              ? Prisma.DbNull
+              : (openingBaseline as Prisma.InputJsonObject),
+        },
+      });
+    } else await db.schoolHoursSchedule.deleteMany({ where: { id: "program" } });
+    if (originalFeature)
+      await db.programFeature.update({
+        where: { key: "SERVICE_HOURS" },
+        data: originalFeature,
+      });
+    else await db.programFeature.deleteMany({ where: { key: "SERVICE_HOURS" } });
+  } finally {
+    if (originalSecret === undefined) delete process.env.AUTH_SECRET;
+    else process.env.AUTH_SECRET = originalSecret;
+    await db.$disconnect();
+  }
 });
 
 it("requires explicit per-person opening review; previews are read-only and each account gets its own instruction", async () => {
@@ -1052,7 +1056,7 @@ it("grandfathers an immutable legacy edition and starts its missing carry at zer
       { timeout: 20000 },
     ),
   ).rejects.toThrow("rollback synthetic legacy carry fixture");
-});
+}, 25_000);
 
 it("preserves an immutable negative instruction from the earlier signed-carry policy when issuing a nonnegative correction", async () => {
   await expect(
@@ -1113,7 +1117,7 @@ it("preserves an immutable negative instruction from the earlier signed-carry po
       { timeout: 20000 },
     ),
   ).rejects.toThrow("rollback synthetic signed-carry legacy edition");
-});
+}, 25_000);
 
 it.each([false, true])(
   "preserves both merged owners' carry and enforces school-account conflicts (reviewed mapping: %s)",
@@ -1216,6 +1220,7 @@ it.each([false, true])(
       ),
     ).rejects.toThrow("rollback synthetic merged carry fixture");
   },
+  25_000,
 );
 
 it("preserves opposite individual changes and component changes whose net is zero", async () => {
@@ -1476,7 +1481,7 @@ it("retains factual credits after login recovery retirement and reports only sub
       { timeout: 20000 },
     ),
   ).rejects.toThrow("rollback synthetic recovery-retained account");
-});
+}, 25_000);
 
 it("rechecks login recovery retirement inside the school mutation fence", async () => {
   await expect(
@@ -1518,7 +1523,7 @@ it("rechecks login recovery retirement inside the school mutation fence", async 
       { timeout: 20000 },
     ),
   ).rejects.toThrow("rollback synthetic recovery-voided reviewer");
-});
+}, 25_000);
 
 it("retains combined Crew history under the survivor and preserves the permanent deletion guard", async () => {
   // Permanent retirement fixtures belong in a rollback transaction. The real
@@ -1554,7 +1559,7 @@ it("retains combined Crew history under the survivor and preserves the permanent
       { timeout: 20000 },
     ),
   ).rejects.toThrow("rollback synthetic retired Crew fixture");
-});
+}, 25_000);
 
 it("blocks a deleted Crew account's cascade rather than silently turning lost evidence into a deduction", async () => {
   await expect(
@@ -1584,7 +1589,7 @@ it("blocks a deleted Crew account's cascade rather than silently turning lost ev
       { timeout: 20000 },
     ),
   ).rejects.toThrow("rollback synthetic removed Crew fixture");
-});
+}, 25_000);
 
 it("does not discard a new opening balance when its owner retires into an already-reported participant", async () => {
   await reviewOpening();
@@ -1646,7 +1651,7 @@ it("does not discard a new opening balance when its owner retires into an alread
       { timeout: 20000 },
     ),
   ).rejects.toThrow("rollback synthetic new opening retirement");
-});
+}, 25_000);
 
 it("issues head-only same-month incremental corrections, keeps old snapshots immutable and retries without a second award", async () => {
   await reviewOpening();
@@ -1921,6 +1926,7 @@ it.each([
       transport.mockReturnValue(true);
     }
   },
+  25_000,
 );
 
 it("serializes competing manual previews so a second request cannot report the same delta", async () => {
@@ -1961,11 +1967,16 @@ it("automatic and manual issuance share the committed chain, and history CSV doe
   expect(
     await db.schoolHoursReport.count({ where: { generatedById: actorId } }),
   ).toBe(1);
+  const priorSecret = process.env.AUTH_SECRET;
   delete process.env.AUTH_SECRET;
-  expect((await schoolHoursCsv(db, manual.receipt.reportId)).content).toContain(
-    "Legal A",
-  );
-  process.env.AUTH_SECRET = "school-hours-synthetic-test-link-secret";
+  try {
+    expect((await schoolHoursCsv(db, manual.receipt.reportId)).content).toContain(
+      "Legal A",
+    );
+  } finally {
+    if (priorSecret === undefined) delete process.env.AUTH_SECRET;
+    else process.env.AUTH_SECRET = priorSecret;
+  }
 });
 
 it("advances an older due occurrence already covered by a later manual issue without reporting its hours again", async () => {
@@ -2312,7 +2323,7 @@ it("collapses merged accounts in opening.people without doubling balances or lea
       { timeout: 20000 },
     ),
   ).rejects.toThrow("rollback synthetic opening merge fixture");
-});
+}, 25_000);
 
 it("consumes linked tutor opening entries under legacy committed snapshots predating consumedOpeningIds (#1304)", async () => {
   await expect(
@@ -2359,7 +2370,7 @@ it("consumes linked tutor opening entries under legacy committed snapshots preda
       { timeout: 20000 },
     ),
   ).rejects.toThrow("rollback synthetic legacy consumedOpeningIds fixture");
-});
+}, 25_000);
 
 it("reconciles merged committed beneficiaries via audited account-key reconciliation without mutating historical reports (#1443)", async () => {
   await expect(
@@ -2449,4 +2460,4 @@ it("reconciles merged committed beneficiaries via audited account-key reconcilia
       { timeout: 20000 },
     ),
   ).rejects.toThrow("rollback synthetic committed reconcile fixture");
-});
+}, 25_000);

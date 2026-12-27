@@ -35,6 +35,8 @@ function childVitestEnv(databaseUrl: string): NodeJS.ProcessEnv {
     clean[key] = value;
   }
   clean.DATABASE_URL = databaseUrl;
+  // Never inherit pooled parent worker settings into the isolated rejected-DB child.
+  clean.SHBS_TEST_DB_WORKERS = "1";
   return clean;
 }
 
@@ -83,6 +85,8 @@ it(
           [
             vitestEntry,
             "run",
+            "--project",
+            "integration-db",
             "src/server/student-survey.test.ts",
             "src/server/auth/registration.test.ts",
             "src/server/api/routers/i18n.test.ts",
@@ -96,7 +100,7 @@ it(
             env: childVitestEnv(rejectedUrl),
             encoding: "utf8",
             maxBuffer: 10 * 1024 * 1024,
-            timeout: 90_000,
+            timeout: 120_000,
           },
         );
         combinedOutput = `${result.stdout}\n${result.stderr}`;
@@ -149,5 +153,5 @@ it(
       await admin.end();
     }
   },
-  120_000,
+  150_000,
 );

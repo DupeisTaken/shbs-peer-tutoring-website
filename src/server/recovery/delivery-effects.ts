@@ -96,6 +96,12 @@ export type RecoveryGenericDeliveryGuard = {
       id: string;
       userId: string | null;
       event?: string;
+      category?: string;
+      preferenceTopic?: string | null;
+      recipient?: string;
+      destination?: string | null;
+      previousPrimary?: boolean;
+      context?: unknown;
       sourceNotificationId?: string | null;
     },
   ) => Promise<boolean>;
@@ -356,6 +362,17 @@ export async function cancelRecoveryDeliveryEffects(
   // Acquiring each exact row serially gives the worker and recovery one order.
   for (const deliveryId of deliveryIds)
     await tx.$queryRaw`SELECT id FROM "EmailDelivery" WHERE id=${deliveryId} FOR UPDATE`;
+  const notificationIds = [
+    ...new Set(
+      rows.flatMap((effect) =>
+        !effect.deliveryId && effect.notificationId
+          ? [effect.notificationId]
+          : [],
+      ),
+    ),
+  ].sort();
+  for (const notificationId of notificationIds)
+    await tx.$queryRaw`SELECT id FROM "Notification" WHERE id=${notificationId} FOR UPDATE`;
   const current = await effectRows(tx, scope);
   const evaluatedAt = now ?? new Date();
   const stoppedDeliveries = new Set<string>();

@@ -1,7 +1,7 @@
 import type { Session } from "next-auth";
 import type * as NotificationModule from "~/server/notifications/create";
 import { randomUUID } from "node:crypto";
-import { beforeEach, afterAll, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
 vi.mock("~/server/auth", () => ({ auth: async () => null }));
 vi.mock("~/server/email/sender", () => ({
   emailSender: { send: vi.fn() },
@@ -116,7 +116,10 @@ beforeEach(async () => {
       endMin: 960,
     },
   });
-  process.env.AUTH_URL = "http://localhost:3000";
+  vi.stubEnv("AUTH_URL", "http://localhost:3000");
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
 });
 afterAll(() => db.$disconnect());
 

@@ -281,3 +281,28 @@ export async function lockEntity(
     getPrismaSavepointContext(client),
   );
 }
+
+/** Shared transaction-scoped advisory lock tracked by the Lock-DAG verifier so
+ * shared-to-exclusive lock upgrades and ordering inversions are always caught. */
+export async function lockEntityShared(
+  client: TransactionDb,
+  key: string,
+): Promise<void> {
+  if (!isLockDagEnforcementEnabled()) {
+    await client.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtextextended(${key}, 0))`;
+    return;
+  }
+  const txIdentity = resolveTransactionClientIdentity(
+    client,
+    getActiveTransactionBinding(),
+  );
+  await withTrackedAdvisoryLock(
+    txIdentity,
+    key,
+    "SHARED",
+    async () => {
+      await client.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtextextended(${key}, 0))`;
+    },
+    getPrismaSavepointContext(client),
+  );
+}

@@ -4,6 +4,7 @@ import {
   announcementAudienceSchema,
   selectAnnouncementRecipients,
 } from "~/lib/announcement-recipients";
+import { REGISTRATION_KINDS } from "~/lib/registration-kind";
 import { announcementCandidates } from "~/server/announcement-recipients";
 import { lockUsernameNamespace } from "~/server/auth/username-namespace";
 import { staleConflict } from "~/server/concurrency";
@@ -99,11 +100,21 @@ export async function captureEarlyGovernanceRecoveryTargets(
 export async function guardGovernanceRecoveryTarget(
   ctx: TargetCaptureContext,
 ): Promise<void> {
-  const { client, operation, fields } = ctx;
+  const { client, operation, fields, evidence } = ctx;
+
+  if (operation === "admin.createAnnouncement") {
+    if (!evidence.prelockedScope) {
+      await lockUsernameNamespace(client);
+    }
+    await lockEntity(client, "announcements");
+    return;
+  }
 
   if (operation === "admin.updateAnnouncement") {
     const id = z.string().parse(fields.id);
-    await lockUsernameNamespace(client);
+    if (!evidence.prelockedScope) {
+      await lockUsernameNamespace(client);
+    }
     await lockEntity(client, "announcements");
     const existing = await client.announcement.findUnique({
       where: { id },
@@ -229,5 +240,74 @@ export async function captureGovernanceRecoveryTargets(
     )
       .map(({ id, name }) => ({ id, name }))
       .sort((a, b) => a.id.localeCompare(b.id));
+    // Capture narrowly scoped existing announcements matching exact normalized title & body
+    // so concurrent approvals of two identical proposals cannot publish duplicate broadcasts,
+    // while unrelated announcements never spuriously invalidate a pending proposal.
+    const normalizedTitle =
+      typeof fields.title === "string" ? fields.title.trim() : "";
+    const normalizedBody =
+      typeof fields.body === "string" ? fields.body.trim() : "";
+    if (typeof client.announcement?.findMany === "function") {
+      targets.matchingAnnouncements = await client.announcement.findMany({
+        where: {
+          title: normalizedTitle,
+          body: normalizedBody,
+        },
+        orderBy: { id: "asc" },
+        select: { id: true },
+      });
+    }
+    return;
+  }
+
+  // Snapshot matching unredeemed registration codes for the effective scope (kind, tutorId,
+  // normalized email & label) so concurrent duplicate approvals cannot issue two live codes.
+  if (operation === "admin.issueRegistrationCode") {
+    const parsedKind = z
+      .enum(REGISTRATION_KINDS)
+      .safeParse(fields.kind ?? "TUTOR");
+    const kind = parsedKind.success ? parsedKind.data : "TUTOR";
+    const tutorId =
+      kind === "TUTOR" && typeof fields.tutorId === "string"
+        ? fields.tutorId
+        : null;
+    let label =
+      typeof fields.label === "string" && fields.label.trim()
+        ? fields.label.trim()
+        : null;
+    let email =
+      typeof fields.email === "string" && fields.email.trim()
+        ? fields.email.trim().toLowerCase()
+        : null;
+    if (
+      tutorId &&
+      typeof client.tutor?.findUnique === "function" &&
+      (label === null || email === null)
+    ) {
+      const tutor = await client.tutor.findUnique({
+        where: { id: tutorId },
+        select: { englishName: true, email: true },
+      });
+      if (tutor) {
+        const trimmedName = tutor.englishName.trim();
+        label ??= trimmedName || null;
+        const trimmedEmail = tutor.email?.trim().toLowerCase() ?? "";
+        email ??= trimmedEmail || null;
+      }
+    }
+    if (typeof client.registrationCode?.findMany === "function") {
+      targets.matchingRegistrationCodes =
+        await client.registrationCode.findMany({
+          where: {
+            kind,
+            tutorId,
+            email,
+            label,
+            usedAt: null,
+          },
+          orderBy: { id: "asc" },
+          select: { id: true },
+        });
+    }
   }
 }

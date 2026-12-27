@@ -243,19 +243,24 @@ export const tutorRouter = createTRPCRouter({
   requestOptOut: activeTutorProcedure
     .input(statusRequestReasonInput)
     .mutation(({ ctx, input }) =>
-      requestOptOut(ctx.db, ctx.session.tutorId, input),
+      requestOptOut(ctx.db, ctx.session.tutorId, input, ctx.session.user.id),
     ),
 
   requestReentry: tutorProcedure
     .input(statusRequestReasonInput)
     .mutation(({ ctx, input }) =>
-      requestReentry(ctx.db, ctx.session.tutorId, input),
+      requestReentry(ctx.db, ctx.session.tutorId, input, ctx.session.user.id),
     ),
 
   recallStatusRequest: tutorProcedure
     .input(recallStatusRequestInput)
     .mutation(({ ctx, input }) =>
-      recallStatusRequest(ctx.db, ctx.session.tutorId, input),
+      recallStatusRequest(
+        ctx.db,
+        ctx.session.tutorId,
+        input,
+        ctx.session.user.id,
+      ),
     ),
 
   myTuteeRemovalRequests: tutorProcedure.query(({ ctx }) =>

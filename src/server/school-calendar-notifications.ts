@@ -8,6 +8,7 @@ import {
 } from "~/lib/notification-events";
 import { programDateKey, programDateTimeInput } from "~/lib/program-time";
 import { resolveSchoolCalendarDay } from "~/lib/school-calendar";
+import { lockUsernameNamespace } from "./auth/username-namespace";
 import { notificationData } from "./notifications/create";
 import { getSchoolCalendarDatedSessionUserIds } from "./school-calendar-session-audience";
 import {
@@ -313,6 +314,8 @@ export async function remindUpcomingSchoolCalendar(
   for (const candidate of rows) {
     if (!schoolCalendarReminderDue(candidate.date, now, timeZone)) continue;
     await inTransaction(db, async (tx) => {
+      await lockEntity(tx, "program:period");
+      await lockUsernameNamespace(tx);
       await lockEntity(tx, `school-calendar:${candidate.date}`);
       const source = await tx.schoolCalendarDay.findUnique({
         where: { date: candidate.date },
@@ -368,12 +371,49 @@ export async function remindUpcomingSchoolCalendar(
   }
 }
 
+async function checkSchoolCalendarEmailEligible(
+  tx: TransactionDb,
+  row: { event: string; userId: string },
+  schoolDate: string,
+  context: Record<string, unknown>,
+  now: Date,
+) {
+  const source = await tx.schoolCalendarDay.findUnique({
+    where: { date: schoolDate },
+  });
+  if (
+    !source ||
+    source.scheduleRevision !== context.calendarRevision ||
+    (row.event === "school_calendar_reset" ? source.active : !source.active)
+  )
+    return false;
+  const state = resolved(source);
+  if (
+    state.isSchoolDay !== context.isSchoolDay ||
+    state.effectiveTimetableWeekday !== context.timetableWeekday
+  )
+    return false;
+  const settings = await tx.programSettings.findUnique({
+    where: { id: "program" },
+    select: { timeZone: true },
+  });
+  const timeZone = settings?.timeZone ?? "Asia/Shanghai";
+  if (source.date < programDateKey(now, timeZone)) return false;
+  if (
+    row.event === "school_calendar_upcoming" &&
+    !schoolCalendarReminderDue(source.date, now, timeZone)
+  )
+    return false;
+  return (await eligibleUsers(tx, [row.userId])).length === 1;
+}
+
 /** Ordinary optional-mail delivery must recheck the source and linked identities;
  * a calendar edit after admission cannot recall already accepted SMTP transport. */
 export async function schoolCalendarEmailEligible(
   db: DomainDb,
   row: { event: string; context: unknown; userId: string | null },
   now = new Date(),
+  options?: { skipLock?: boolean },
 ) {
   if (!isSchoolCalendarNotification(row.event)) return true;
   const context = notificationEvent(
@@ -381,34 +421,25 @@ export async function schoolCalendarEmailEligible(
     row.context,
   ).context;
   if (!row.userId || typeof context.schoolDate !== "string") return false;
+  const schoolDate = context.schoolDate;
+  const checkedRow = { event: row.event, userId: row.userId };
+  if (options?.skipLock) {
+    return checkSchoolCalendarEmailEligible(
+      db,
+      checkedRow,
+      schoolDate,
+      context,
+      now,
+    );
+  }
   return inTransaction(db, async (tx) => {
-    await lockEntity(tx, `school-calendar:${context.schoolDate}`);
-    const source = await tx.schoolCalendarDay.findUnique({
-      where: { date: context.schoolDate as string },
-    });
-    if (
-      !source ||
-      source.scheduleRevision !== context.calendarRevision ||
-      (row.event === "school_calendar_reset" ? source.active : !source.active)
-    )
-      return false;
-    const state = resolved(source);
-    if (
-      state.isSchoolDay !== context.isSchoolDay ||
-      state.effectiveTimetableWeekday !== context.timetableWeekday
-    )
-      return false;
-    const settings = await tx.programSettings.findUnique({
-      where: { id: "program" },
-      select: { timeZone: true },
-    });
-    const timeZone = settings?.timeZone ?? "Asia/Shanghai";
-    if (source.date < programDateKey(now, timeZone)) return false;
-    if (
-      row.event === "school_calendar_upcoming" &&
-      !schoolCalendarReminderDue(source.date, now, timeZone)
-    )
-      return false;
-    return (await eligibleUsers(tx, [row.userId!])).length === 1;
+    await lockEntity(tx, `school-calendar:${schoolDate}`);
+    return checkSchoolCalendarEmailEligible(
+      tx,
+      checkedRow,
+      schoolDate,
+      context,
+      now,
+    );
   });
 }

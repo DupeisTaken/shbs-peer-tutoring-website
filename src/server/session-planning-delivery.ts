@@ -4,7 +4,8 @@ import { TRPCError } from "@trpc/server";
 import { Prisma, type SessionNotice } from "../../generated/prisma";
 import { db } from "~/server/db";
 import { afterCommitDatabase, deferUntilCommit } from "~/server/db-scope";
-import { inTransaction, safeErrorMeta, type DomainDb, type TransactionDb } from "~/server/transactions";
+import { lockUsernameNamespace } from "~/server/auth/username-namespace";
+import { inTransaction, lockEntity, safeErrorMeta, type DomainDb, type TransactionDb } from "~/server/transactions";
 import { emailSender, isEmailConfigured } from "~/server/email/sender";
 import { emailUrl } from "~/server/email/urls";
 import { rateLimit } from "~/server/rate-limit";
@@ -633,6 +634,13 @@ export async function retrySessionNotice(database: DomainDb, id: string, actorId
     });
   }
   return inTransaction(database, async tx => {
+    // Preserve canonical PROGRAM_PERIOD < USERNAME_NAMESPACE < PLANNED_ROOM_SCHEDULE
+    // < SESSION_PLANNING order so live actor/owner authority checks serialize against
+    // concurrent role/suspension/departure/combine/delete writers.
+    if (typeof tx.$executeRaw === "function") {
+      await lockEntity(tx, "program:period");
+      await lockUsernameNamespace(tx);
+    }
     await lockSessionPlanning(tx);
     await tx.$queryRaw`SELECT id FROM "SessionNotice" WHERE id = ${id} FOR UPDATE`;
     const [row, actor] = await Promise.all([

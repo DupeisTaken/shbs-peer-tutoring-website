@@ -19,9 +19,11 @@ async function reauthenticatedCaller(id: string) {
 }
 
 afterAll(async () => {
-  // Retired identity guards intentionally reject deletes; isolated fixture cleanup uses TRUNCATE.
-  await db.$executeRawUnsafe('TRUNCATE "User" CASCADE');
-  await db.$disconnect();
+  try {
+    await resetTestDatabase(db);
+  } finally {
+    await db.$disconnect();
+  }
 });
 
 it("shows one crew member with both patrol histories and refuses merge-family deletion", async () => {

@@ -637,7 +637,7 @@ export async function updateTutor(
           input.username !== undefined &&
           input.username.trim().toLowerCase() !== (before.username ?? "")
         ) {
-          if (account || !["HEAD", "ADMIN"].includes(session.role))
+          if (account || !["HEAD", "ADMIN"].includes(actor.role))
             throw new TRPCError({
               code: "FORBIDDEN",
               message:
@@ -770,7 +770,7 @@ export async function updateTutor(
         // The middleware's routing decision is not authority for a later state transition.
         if (
           before.status !== input.status &&
-          !["HEAD", "ADMIN"].includes(session.role)
+          !["HEAD", "ADMIN"].includes(actor.role)
         )
           throw new TRPCError({
             code: "CONFLICT",
@@ -880,7 +880,7 @@ export async function updateTutor(
           {
             userId: session.user.id,
             userName: session.user.name,
-            role: session.role,
+            role: actor.role,
             operation: "admin.updateTutor",
             action: `Updated tutor ${finalTutor.englishName}`,
             entity: "Tutor",

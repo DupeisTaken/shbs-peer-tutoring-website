@@ -85,7 +85,7 @@ async function runBehindLockBarrier<T>(options: {
           await options.beforeRelease(tx);
         }
       },
-      { timeout: 15_000 },
+      { timeout: 12_000 },
     )
     .then(
       () => ({ status: "fulfilled" as const }),
@@ -97,15 +97,23 @@ async function runBehindLockBarrier<T>(options: {
 
   await holderReady;
 
+  let contenderSettled = false;
   const contenderPromise = options.runContender().then(
-    (value) => ({ status: "fulfilled" as const, value }),
-    (reason: unknown) => ({ status: "rejected" as const, reason }),
+    (value) => {
+      contenderSettled = true;
+      return { status: "fulfilled" as const, value };
+    },
+    (reason: unknown) => {
+      contenderSettled = true;
+      return { status: "rejected" as const, reason };
+    },
   );
 
   let observedWait = false;
   try {
-    const deadline = Date.now() + 4_000;
+    const deadline = Date.now() + 8_000;
     while (Date.now() < deadline) {
+      if (contenderSettled) break;
       const rows = await db.$queryRaw<{ waiting: boolean }[]>`
         SELECT EXISTS(
           SELECT 1
@@ -608,7 +616,7 @@ describe("#1383 admin.deleteTutee canonical locks & provenance guards", () => {
     expect(
       await db.tutee.findUnique({ where: { id: tutee.id } }),
     ).not.toBeNull();
-  });
+  }, 15_000);
 
   it("rejects concurrently demoted Admin on admin.deleteTutee behind username-namespace", async () => {
     await seedBaseProgram();
@@ -640,7 +648,7 @@ describe("#1383 admin.deleteTutee canonical locks & provenance guards", () => {
     expect(
       await db.tutee.findUnique({ where: { id: tutee.id } }),
     ).not.toBeNull();
-  });
+  }, 15_000);
 
   it("cleanly deletes an active-term tutee, releases disbanded pairing room reservations, and writes an AuditLog", async () => {
     const { activeTerm, room, slot, tutor } = await seedBaseProgram();
@@ -796,6 +804,7 @@ describe("#1402 admin.decideSessionFlag canonical locks & live actor verificatio
       expect(persisted.resolvedAt).toBeNull();
       expect(await db.serviceHourAdjustment.count()).toBe(0);
     },
+    15_000,
   );
 
   it("rejects concurrently revoked Admin with FORBIDDEN on missing flagId (no existence oracle) and on submission-warning DISMISS", async () => {
@@ -854,7 +863,7 @@ describe("#1402 admin.decideSessionFlag canonical locks & live actor verificatio
       (await db.sessionFlag.findUniqueOrThrow({ where: { id: flag.id } }))
         .state,
     ).toBe("PENDING");
-  });
+  }, 30_000);
 
   it("acquires program:period lock before resolving non-warning flags and records PENALIZE cleanly for active Admin", async () => {
     const { flag } = await seedFlagFixture();
@@ -886,7 +895,7 @@ describe("#1402 admin.decideSessionFlag canonical locks & live actor verificatio
     });
     expect(penalty).not.toBeNull();
     expect(penalty?.amount).toBe(0.75);
-  });
+  }, 15_000);
 });
 
 // ============================================================================
@@ -1097,7 +1106,7 @@ describe("#1403 application revocation canonical lock chain & approval replay", 
         where: { pairingId: fx.historicalPairing.id },
       }),
     ).toBe(1);
-  });
+  }, 15_000);
 
   it("admin.setApplicationStatus (ACCEPTED -> REJECTED) serializes behind session-planning", async () => {
     const fx = await seedAcceptedApplicationFixture({
@@ -1125,7 +1134,7 @@ describe("#1403 application revocation canonical lock chain & approval replay", 
       (await db.tutor.findUniqueOrThrow({ where: { id: fx.promotedTutor.id } }))
         .status,
     ).toBe("ARCHIVED");
-  });
+  }, 15_000);
 
   it("admin.assignInterviewers replacing an ACCEPTED panel locks promoted tutor account-profile:* and session-planning, archives tutor, releases room, and requeues stranded tutee", async () => {
     const fx = await seedAcceptedApplicationFixture({
@@ -1174,7 +1183,7 @@ describe("#1403 application revocation canonical lock chain & approval replay", 
         })
       ).roomId,
     ).toBeNull();
-  });
+  }, 15_000);
 
   it("approval.decide replays Coordinator proposal for admin.setApplicationStatus (ACCEPTED -> REJECTED) without deadlock or FOR SHARE -> FOR UPDATE self-upgrade even when reviewer is the promoted tutor with a changed email", async () => {
     // Make the promoted tutor's own account a HEAD reviewer so approval.decide

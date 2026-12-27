@@ -95,8 +95,11 @@ beforeEach(async () => {
   }
 });
 afterAll(async () => {
-  await cleanup();
-  await db.$disconnect();
+  try {
+    await cleanup();
+  } finally {
+    await db.$disconnect();
+  }
 });
 
 it("includes the actual dated cohort on a closure, retained owners and no moved or cancelled participants", async () => {
@@ -493,7 +496,10 @@ it("coalesces late applied changes with advance reminders without inventing an u
 
 it("corrects civil/prior/new cohorts, cancels obsolete unsent mail and retains sent evidence", async () => {
   await applyMapping();
-  const old = await db.emailDelivery.findMany({ where: noticeWhere });
+  const old = await db.emailDelivery.findMany({
+    where: noticeWhere,
+    orderBy: { id: "asc" },
+  });
   await db.emailDelivery.update({
     where: { id: old[0]!.id },
     data: { status: "SENT", completedAt: now },
@@ -518,6 +524,7 @@ it("corrects civil/prior/new cohorts, cancels obsolete unsent mail and retains s
   }
   const latest = await db.emailDelivery.findMany({
     where: { ...noticeWhere, status: "PENDING" },
+    orderBy: { id: "asc" },
   });
   expect(latest).toHaveLength(6);
   expect(await schoolCalendarEmailEligible(db, latest[0]!, now)).toBe(true);

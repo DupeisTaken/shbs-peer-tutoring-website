@@ -150,27 +150,31 @@ beforeEach(async () => {
 });
 
 afterAll(async () => {
-  await cleanup();
-  if (savedSchedule) {
-    await db.schoolHoursSchedule.update({
-      where: { id: "program" },
-      data: savedSchedule,
-    });
-  } else await db.schoolHoursSchedule.deleteMany({ where: { id: "program" } });
-  if (savedSettings) {
-    await db.programSettings.update({
-      where: { id: "program" },
-      data: savedSettings,
-    });
-  } else await db.programSettings.deleteMany({ where: { id: "program" } });
-  if (savedFeature) {
-    await db.programFeature.update({
-      where: { key: "SERVICE_HOURS" },
-      data: savedFeature,
-    });
-  } else
-    await db.programFeature.deleteMany({ where: { key: "SERVICE_HOURS" } });
-  vi.unstubAllEnvs();
+  try {
+    await cleanup();
+    if (savedSchedule) {
+      await db.schoolHoursSchedule.update({
+        where: { id: "program" },
+        data: savedSchedule,
+      });
+    } else await db.schoolHoursSchedule.deleteMany({ where: { id: "program" } });
+    if (savedSettings) {
+      await db.programSettings.update({
+        where: { id: "program" },
+        data: savedSettings,
+      });
+    } else await db.programSettings.deleteMany({ where: { id: "program" } });
+    if (savedFeature) {
+      await db.programFeature.update({
+        where: { key: "SERVICE_HOURS" },
+        data: savedFeature,
+      });
+    } else
+      await db.programFeature.deleteMany({ where: { key: "SERVICE_HOURS" } });
+  } finally {
+    vi.unstubAllEnvs();
+    await db.$disconnect();
+  }
 });
 
 it("creates a timezone-bound own-mailbox reminder without a site actor or automatic schedule", async () => {

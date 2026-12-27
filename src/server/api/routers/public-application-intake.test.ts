@@ -113,9 +113,12 @@ beforeEach(async () => {
   await db.subject.create({ data: { id: "intake-math", name: "Math" } });
 });
 afterAll(async () => {
-  if (originalTrustProxy === undefined) delete process.env.SIGNUP_TRUST_PROXY;
-  else process.env.SIGNUP_TRUST_PROXY = originalTrustProxy;
-  await db.$disconnect();
+  try {
+    if (originalTrustProxy === undefined) delete process.env.SIGNUP_TRUST_PROXY;
+    else process.env.SIGNUP_TRUST_PROXY = originalTrustProxy;
+  } finally {
+    await db.$disconnect();
+  }
 });
 
 it("serializes concurrent tutor retries across address casing and networks without extra notices", async () => {
@@ -322,26 +325,32 @@ it("does not reserve capacity while crew is disabled or tutor recruitment is clo
 });
 
 it("canonicalizes trusted IPv6 networks and mapped IPv4, ignores spoofable forwarding headers, and fails closed without SIGNUP_TRUST_PROXY", () => {
-  process.env.SIGNUP_TRUST_PROXY = "true";
-  const ip = (value: string) =>
-    applicationClientIp(new Headers({ "x-signup-client-ip": value }));
-  expect(ip("2001:0DB8:0001:0002::abcd")).toBe(ip("2001:db8:1:2::ffff"));
-  expect(ip("::ffff:192.0.2.1")).toBe(ip("192.0.2.1"));
-  expect(ip("192.0.2.1, 198.51.100.1")).toBe("unknown");
-  expect(ip("not an address")).toBe("unknown");
-  expect(ip("fe80::1%en0")).toBe("unknown");
-  expect(applicationClientIp(new Headers())).toBe("unknown");
-  expect(
-    applicationClientIp(
-      new Headers({
-        "x-forwarded-for": "192.0.2.1",
-        "x-real-ip": "192.0.2.2",
-      }),
-    ),
-  ).toBe("unknown");
+  const priorTrustProxy = process.env.SIGNUP_TRUST_PROXY;
+  try {
+    process.env.SIGNUP_TRUST_PROXY = "true";
+    const ip = (value: string) =>
+      applicationClientIp(new Headers({ "x-signup-client-ip": value }));
+    expect(ip("2001:0DB8:0001:0002::abcd")).toBe(ip("2001:db8:1:2::ffff"));
+    expect(ip("::ffff:192.0.2.1")).toBe(ip("192.0.2.1"));
+    expect(ip("192.0.2.1, 198.51.100.1")).toBe("unknown");
+    expect(ip("not an address")).toBe("unknown");
+    expect(ip("fe80::1%en0")).toBe("unknown");
+    expect(applicationClientIp(new Headers())).toBe("unknown");
+    expect(
+      applicationClientIp(
+        new Headers({
+          "x-forwarded-for": "192.0.2.1",
+          "x-real-ip": "192.0.2.2",
+        }),
+      ),
+    ).toBe("unknown");
 
-  delete process.env.SIGNUP_TRUST_PROXY;
-  expect(ip("192.0.2.1")).toBe("unknown");
+    delete process.env.SIGNUP_TRUST_PROXY;
+    expect(ip("192.0.2.1")).toBe("unknown");
+  } finally {
+    if (priorTrustProxy === undefined) delete process.env.SIGNUP_TRUST_PROXY;
+    else process.env.SIGNUP_TRUST_PROXY = priorTrustProxy;
+  }
 });
 
 it("allows neutral historical-claim accounts (tutorId: null, tutorAccessRevoked: true) to submit signed-in tutor applications while blocking revoked tutors (#1045)", async () => {

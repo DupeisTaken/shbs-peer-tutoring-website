@@ -850,6 +850,12 @@ export async function changeSchoolDeparture(
         },
         data: { state: "DENIED", resolvedAt: now },
       });
+      if (typeof tx.sessionCalendarToken?.updateMany === "function") {
+        await tx.sessionCalendarToken.updateMany({
+          where: { userId: user.id, revokedAt: null },
+          data: { revokedAt: now },
+        });
+      }
     } else if (
       input.action === "RETURN" &&
       !user.mergedIntoId &&

@@ -1274,12 +1274,21 @@ export async function submitAttendance(
           noActualSession,
           durationMin: computed.durationMin,
         });
+      // Defer inline excuse mutations, auto-issued absence cards, and punishment
+      // removal whenever an overlapping hold OR a stale-cohort / roster-mismatch
+      // warning triggers admin review so a stale snapshot never silently rejects
+      // an unseen late excuse or auto-cards/expels a tutee before admin review.
+      const holdConsequences =
+        overlappingReviewHold ||
+        (triggerReview &&
+          (warnings.has("stale_cohort_version") ||
+            warnings.has("roster_mismatch")));
       // Enforce tutee self-excuse rules: tutors cannot manually mark EXCUSED_ABSENT
       // without a tutee-submitted excuse, cannot overwrite an already-excused absence
       // to UNEXCUSED_ABSENT, and inline-resolve any PENDING_TUTOR late excuses
-      // (deferred whenever overlappingReviewHold is true so a duplicate/overlapping
-      // entry cannot approve/reject late excuses, award auto-excuse cards, or expel
-      // tutees before admin review).
+      // (deferred whenever holdConsequences is true so an overlapping, stale-cohort,
+      // or roster-mismatched entry cannot approve/reject late excuses, award
+      // auto-excuse cards, or expel tutees before admin review).
       let effectiveTuteeRows = tuteeRows;
       if (!plannedContext && input.tutorStatus !== "TUTOR_ABSENT") {
         if (tuteeRows.some((row) => row.status === "EXCUSED_ABSENT")) {
@@ -1295,7 +1304,7 @@ export async function submitAttendance(
       if (
         plannedContext &&
         input.tutorStatus === "TUTOR_ABSENT" &&
-        !overlappingReviewHold
+        !holdConsequences
       ) {
         const tutorAbsentAt = new Date();
         const [effectiveTutorAbsentExcuses, tutorAbsentParticipants] =
@@ -1502,7 +1511,7 @@ export async function submitAttendance(
           }
         }
         effectiveTuteeRows = resolvedRows;
-        if (!overlappingReviewHold && presentPendingExcuses.length > 0) {
+        if (!holdConsequences && presentPendingExcuses.length > 0) {
           const settledAt = new Date();
           for (const excuse of presentPendingExcuses) {
             await tx.sessionTuteeExcuse.update({
@@ -1515,7 +1524,7 @@ export async function submitAttendance(
             });
           }
         }
-        if (!overlappingReviewHold && presentEffectiveExcuses.length > 0) {
+        if (!holdConsequences && presentEffectiveExcuses.length > 0) {
           const attendedAt = new Date();
           for (const excuse of presentEffectiveExcuses) {
             const execTuteeId =
@@ -1531,7 +1540,7 @@ export async function submitAttendance(
             });
           }
         }
-        if (!overlappingReviewHold && inlineDecisions.length > 0) {
+        if (!holdConsequences && inlineDecisions.length > 0) {
           const decidedAt = new Date();
           const tz = await getProgramTimeZone(tx);
           for (const { excuse, decision } of inlineDecisions) {
@@ -1698,12 +1707,13 @@ export async function submitAttendance(
       // de-duplicated by tutee (so a merged block can't double-card the same person):
       //  - tutor-requested -> PENDING (team rechecks), with the required reason;
       //  - auto-issued: each UNEXCUSED_ABSENT tutee -> RED (created VALID per policy).
-      // Skip auto-issued absence cards when the tutor was absent or when an overlapping
-      // submission is held for review so a non-held or duplicate entry cannot card a tutee.
+      // Skip auto-issued absence cards when the tutor was absent or when an overlapping,
+      // stale-cohort, or roster-mismatched submission is held for admin review so a
+      // non-held, duplicate, or stale entry cannot card or expel a tutee before review.
       const autoRed = autoAbsenceCardTuteeIds({
         tutorStatus: input.tutorStatus,
         tutees: tuteeRows,
-        overlappingReviewHold,
+        overlappingReviewHold: holdConsequences,
       }).sort();
       const cardRows: {
         tuteeId: string;
@@ -1818,11 +1828,12 @@ export async function submitAttendance(
           data: {
             sessionId: primaryId,
             tutorId,
-            // observed: -2 marks an overlapping submission hold structurally so custom
-            // admin decisionNotes (on PENALIZE/WARN/ESCALATE) cannot erase overlap status
+            // observed: -2 marks an overlapping submission hold and -3 marks a
+            // stale-cohort/roster-mismatch consequence hold structurally so custom
+            // admin decisionNotes (on PENALIZE/WARN/ESCALATE) cannot erase hold status
             // while keeping expected: -1 compatible with all submission-warning contracts.
             expected: -1,
-            observed: overlappingReviewHold ? -2 : -1,
+            observed: overlappingReviewHold ? -2 : holdConsequences ? -3 : -1,
             decisionNote: `Attendance review warnings: ${enReasons}.`,
           },
         });

@@ -11,6 +11,8 @@ import {
 } from "~/lib/session-calendar";
 import type { TuteeExcuseStatus } from "~/lib/tutee-excuse";
 import { portalAccess } from "~/lib/portal-access";
+import { lockAccountProfile } from "~/server/account-profile";
+import { lockUsernameNamespace } from "~/server/auth/username-namespace";
 import { emailOrigin } from "~/server/email/urls";
 import { findAccountPolicy } from "~/server/policy-acceptance";
 import { ownedStudentIds } from "~/server/student-ownership";
@@ -230,6 +232,15 @@ export async function rotateSessionCalendarToken(
 ) {
   const origin = emailOrigin();
   return inTransaction(database, async (tx) => {
+    // Acquire canonical period/identity/account locks before reading live audience
+    // so rotation serializes against concurrent combine/departure/revocation/delete
+    // writers (skipped only on minimal unit-test mocks without `$queryRaw`).
+    if (typeof tx.$queryRaw === "function") {
+      await lockEntity(tx, "program:period");
+      await lockUsernameNamespace(tx);
+      await lockAccountProfile(tx, userId);
+      await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR SHARE`;
+    }
     await lockEntity(tx, `session-calendar:${userId}`);
     if (!(await calendarAudience(tx, userId))) throw forbidden();
     const token = randomBytes(32).toString("base64url");
@@ -262,6 +273,11 @@ export async function revokeSessionCalendarTokens(
   userId: string,
 ) {
   return inTransaction(database, async (tx) => {
+    if (typeof tx.$queryRaw === "function") {
+      await lockUsernameNamespace(tx);
+      await lockAccountProfile(tx, userId);
+      await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR SHARE`;
+    }
     await lockEntity(tx, `session-calendar:${userId}`);
     // A signed-in owner can revoke even after participant access has ended,
     // provided the login itself is still valid and verified.

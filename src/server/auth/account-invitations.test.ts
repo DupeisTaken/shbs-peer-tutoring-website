@@ -1608,30 +1608,30 @@ it("uses a distinct Viewer invitation and creates credentials only after its exp
 });
 
 it("starts a fresh fixed review window after near-expiry Viewer verification", async () => {
-  const started = await startViewerSignup({
-    email,
-    name: "Late Viewer",
-    affiliation: "Family",
-  });
-  if (!started.ok) throw Error("Expected signup");
-  const oldExpiry = new Date(Date.now() + 1000);
-  await db.viewerSignup.update({
-    where: { email },
-    data: { codeExpiresAt: oldExpiry },
-  });
-  const verified = await verifyViewerCode(email, started.code);
-  if (!verified.ok) throw Error("Expected verification");
-  const source = await db.viewerSignup.findUniqueOrThrow({ where: { email } });
-  expect(+source.codeExpiresAt - +source.verifiedAt!).toBe(15 * 60_000);
-  const again = await verifyViewerCode(email, started.code);
-  expect(again).toEqual(verified);
-  expect(
-    (await db.viewerSignup.findUniqueOrThrow({ where: { email } }))
-      .codeExpiresAt,
-  ).toEqual(source.codeExpiresAt);
   vi.useFakeTimers({ toFake: ["Date"] });
-  vi.setSystemTime(+oldExpiry + 1000);
   try {
+    const started = await startViewerSignup({
+      email,
+      name: "Late Viewer",
+      affiliation: "Family",
+    });
+    if (!started.ok) throw Error("Expected signup");
+    const oldExpiry = new Date(Date.now() + 60_000);
+    await db.viewerSignup.update({
+      where: { email },
+      data: { codeExpiresAt: oldExpiry },
+    });
+    const verified = await verifyViewerCode(email, started.code);
+    if (!verified.ok) throw Error("Expected verification");
+    const source = await db.viewerSignup.findUniqueOrThrow({ where: { email } });
+    expect(+source.codeExpiresAt - +source.verifiedAt!).toBe(15 * 60_000);
+    const again = await verifyViewerCode(email, started.code);
+    expect(again).toEqual(verified);
+    expect(
+      (await db.viewerSignup.findUniqueOrThrow({ where: { email } }))
+        .codeExpiresAt,
+    ).toEqual(source.codeExpiresAt);
+    vi.setSystemTime(+oldExpiry + 1000);
     const invite = await issueViewerAccountInvitation(
       db,
       email,
@@ -2133,7 +2133,7 @@ it("history-only credentials preserve the archived record until a separate expli
     },
   });
   await startHistoryAccount(db, { token, email });
-  const oldDeadline = new Date(Date.now() + 1000);
+  const oldDeadline = new Date(Date.now() + 60_000);
   await db.tuteeHistoryInvitation.update({
     where: { tuteeId: archive.id },
     data: { setupCodeExpiresAt: oldDeadline },

@@ -41,7 +41,13 @@ export async function updateAccountProfile(
       await lockUsernameNamespace(tx);
       await lockAccountProfile(tx, userId);
     }
-    const current = await tx.user.findUniqueOrThrow({ where: { id: userId } });
+    const current = await tx.user.findUnique({ where: { id: userId } });
+    if (!current) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: "Account not found.",
+      });
+    }
     if (current.mergedIntoId || current.recoveryVoidedAt)
       throw new TRPCError({
         code: "CONFLICT",

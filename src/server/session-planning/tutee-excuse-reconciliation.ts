@@ -49,7 +49,7 @@ function isHeldOverlappingSubmissionFlag(flag: {
 }): boolean {
   return (
     holdsSubmissionCredit(flag) &&
-    (flag.observed === -2 ||
+    (flag.observed <= -2 ||
       (typeof flag.decisionNote === "string" &&
         flag.decisionNote.includes("overlaps")))
   );

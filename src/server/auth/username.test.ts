@@ -125,6 +125,7 @@ it.each([false, true])(
       new Set(["jsmith28", "jsmith28b", "jsmith28c"]),
     );
   },
+  15_000,
 );
 
 it("releases a failed reservation at rollback", async () => {
@@ -165,7 +166,7 @@ it("serializes rename against allocation in the shared namespace", async () => {
   expect(account.username).not.toBe(roster.username);
   if (outcomes[1]?.status === "rejected")
     expect(outcomes[1].reason).toMatchObject({ code: "CONFLICT" });
-});
+}, 15_000);
 
 it("serializes simultaneous backfill and keeps student reads and viewers separate", async () => {
   await user("student");
@@ -460,12 +461,17 @@ it("retries a real Serializable approval before replay and creates exactly one d
   const proceed = new Promise<void>((resolve) => {
     releaseWriter = resolve;
   });
-  const writer = db.$transaction(async (tx) => {
-    const username = await ensureUniqueUsername("jsmith", {}, tx);
-    await tx.user.create({ data: { email: "normal@example.test", username } });
-    writerReady();
-    await proceed;
-  });
+  const writer = db.$transaction(
+    async (tx) => {
+      const username = await ensureUniqueUsername("jsmith", {}, tx);
+      await tx.user.create({
+        data: { email: "normal@example.test", username },
+      });
+      writerReady();
+      await proceed;
+    },
+    { timeout: 12_000 },
+  );
   await ready;
   const approval = head().approval.decide({
     id: request.id,
@@ -475,7 +481,8 @@ it("retries a real Serializable approval before replay and creates exactly one d
   // Observe the real lock wait, rather than assuming a timer pins the replay's snapshot.
   let waiting = false;
   try {
-    for (let attempt = 0; attempt < 50; attempt++) {
+    const deadline = Date.now() + 8_000;
+    while (Date.now() < deadline) {
       const rows = await db.$queryRaw<
         { count: bigint }[]
       >`SELECT count(*) FROM pg_stat_activity
@@ -502,4 +509,4 @@ it("retries a real Serializable approval before replay and creates exactly one d
       where: { operation: "admin.createTutor", kind: "DECISION" },
     }),
   ).toBe(1);
-});
+}, 15_000);

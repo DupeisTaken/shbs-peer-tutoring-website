@@ -1,7 +1,7 @@
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import type { PrismaClient } from "../../generated/prisma";
 import { db } from "~/server/db";
-import { scopedDatabase } from "~/server/db-scope";
+import { scopedDatabase, unwrapDatabaseClient } from "~/server/db-scope";
 import {
   getPgListenerStatus,
   resetNotifyBusForTest,
@@ -121,15 +121,19 @@ describe("db-scope nested savepoint pg_notify coalescing", () => {
         ).rejects.toThrow("INNER_SAVEPOINT_ROLLBACK");
       });
 
-      await new Promise((resolve) => setTimeout(resolve, 20));
-
       // Outer committed: notifications from outer + committed savepoint delivered ONCE via root client.
-      expect(received).toEqual([
-        "schedule:sessionPlanCohort",
-        "i18n:override",
-      ]);
+      await vi.waitFor(
+        () => {
+          expect(received).toEqual([
+            "schedule:sessionPlanCohort",
+            "i18n:override",
+          ]);
+          expect(rootExecuteRawUnsafe).toHaveBeenCalledTimes(1);
+        },
+        { timeout: 5_000, interval: 15 },
+      );
+      await new Promise<void>((resolve) => setImmediate(resolve));
       expect(outerTxExecuteRawUnsafe).not.toHaveBeenCalled();
-      expect(rootExecuteRawUnsafe).toHaveBeenCalledTimes(1);
       expect(getPgListenerStatus().publishErrors).toBe(0);
 
       // 2. Outer rollback discards BOTH outer and previously-committed nested savepoint notifications.
@@ -149,7 +153,7 @@ describe("db-scope nested savepoint pg_notify coalescing", () => {
         }),
       ).rejects.toThrow("OUTER_ROLLBACK");
 
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      await new Promise<void>((resolve) => setImmediate(resolve));
       expect(received).toEqual([]);
       expect(rootExecuteRawUnsafe).not.toHaveBeenCalled();
       expect(outerTxExecuteRawUnsafe).not.toHaveBeenCalled();
@@ -157,7 +161,7 @@ describe("db-scope nested savepoint pg_notify coalescing", () => {
       unsubSchedule();
       unsubI18n();
     }
-  });
+  }, 10_000);
 
   it("real PostgreSQL nested savepoints emit pg_notify via root client with zero P2028 errors and suppress rolled-back inner/outer writes", async () => {
     await resetTestDatabase(db);
@@ -169,6 +173,28 @@ describe("db-scope nested savepoint pg_notify coalescing", () => {
     const unsubSchedule = subscribeNotifyChannel("shbs_schedule", (payload) => {
       receivedSchedule.push(payload);
     });
+
+    const rawRoot = unwrapDatabaseClient(db) as {
+      $executeRawUnsafe: (
+        query: string,
+        ...values: unknown[]
+      ) => Promise<unknown>;
+    };
+    const originalExecuteRawUnsafe = rawRoot.$executeRawUnsafe;
+    const pendingPublishes: Promise<unknown>[] = [];
+    const executeSpy = vi
+      .spyOn(rawRoot, "$executeRawUnsafe")
+      .mockImplementation((query: string, ...values: unknown[]) => {
+        const promise = originalExecuteRawUnsafe.call(
+          rawRoot,
+          query,
+          ...values,
+        );
+        if (query.includes("pg_notify")) {
+          pendingPublishes.push(promise);
+        }
+        return promise;
+      });
 
     try {
       // Enable actual SQL SELECT pg_notify(...) execution against PostgreSQL 16.
@@ -213,7 +239,16 @@ describe("db-scope nested savepoint pg_notify coalescing", () => {
         ).rejects.toThrow("SAVEPOINT_ABORT");
       });
 
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      await vi.waitFor(
+        () => {
+          expect(receivedI18n).toContain("override");
+          expect(receivedSchedule).toContain("room");
+          expect(pendingPublishes.length).toBeGreaterThan(0);
+        },
+        { timeout: 5_000, interval: 15 },
+      );
+      await Promise.allSettled(pendingPublishes);
+      await Promise.resolve();
 
       expect(getPgListenerStatus().publishErrors).toBe(errorsBefore);
       expect(receivedI18n).toContain("override");
@@ -223,6 +258,7 @@ describe("db-scope nested savepoint pg_notify coalescing", () => {
 
       // Case B: nested savepoint commits inside an outer transaction that then rolls back.
       receivedI18n.length = 0;
+      pendingPublishes.length = 0;
       await expect(
         inTransaction(db, async (tx) => {
           await inTransaction(tx, async (sp) => {
@@ -238,13 +274,15 @@ describe("db-scope nested savepoint pg_notify coalescing", () => {
         }),
       ).rejects.toThrow("OUTER_ABORT");
 
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      await new Promise<void>((resolve) => setImmediate(resolve));
 
+      expect(pendingPublishes).toEqual([]);
       expect(receivedI18n).toEqual([]);
       expect(getPgListenerStatus().publishErrors).toBe(errorsBefore);
     } finally {
+      executeSpy.mockRestore();
       unsubI18n();
       unsubSchedule();
     }
-  });
+  }, 15_000);
 });

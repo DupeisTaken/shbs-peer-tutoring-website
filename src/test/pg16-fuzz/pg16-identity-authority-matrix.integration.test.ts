@@ -56,6 +56,13 @@ function nextTag(prefix: string): string {
   return `${prefix}_${idCounter}`;
 }
 
+async function nextMillisecond(): Promise<void> {
+  const start = Date.now();
+  while (Date.now() <= start) {
+    await new Promise((resolve) => setTimeout(resolve, 2));
+  }
+}
+
 function makeCaller(opts: {
   userId: string;
   role: Session["role"];
@@ -1076,7 +1083,7 @@ describe("PG16 Stateful Identity & Authority Matrix Fuzzing", () => {
                 });
                 // Guarantee distinct TIMESTAMP(3) millisecond across back-to-back
                 // revocations so advance_account_session_version() sees IS DISTINCT FROM.
-                await new Promise((resolve) => setTimeout(resolve, 2));
+                await nextMillisecond();
                 const res = await caller.account.revokeAllSessions();
                 expect(res.ok).toBe(true);
                 expectedVersion += 1;
@@ -2357,7 +2364,7 @@ describe("PG16 Stateful Identity & Authority Matrix Fuzzing", () => {
           async run(m: Model, r: RealEnv) {
             if (this.action === "REVOKE") {
               // Ensure TIMESTAMP(3) advances across back-to-back revocations on fast CPUs.
-              await new Promise((resolve) => setTimeout(resolve, 2));
+              await nextMillisecond();
               if (m.tokenSessionVersion === m.sessionVersion) {
                 const caller = makeCaller({
                   userId: r.userId,

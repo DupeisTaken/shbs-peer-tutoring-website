@@ -134,9 +134,15 @@ export function acceptStudentPortalPolicy(
     // Canonical order: username-namespace -> account-profile:<userId> -> User FOR UPDATE -> policy:<slug>.
     await lockAccountProfile(tx, userId);
     await lockPolicy(tx, input.slug);
-    const user = await tx.user.findUniqueOrThrow({
+    const user = await tx.user.findUnique({
       where: { id: userId },
     });
+    if (!user) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: "Account not found.",
+      });
+    }
     if (
       user.role === "VIEWER" ||
       user.suspendedAt ||

@@ -31,13 +31,70 @@ type RequestKind = "OPT_OUT" | "REENTRY";
 type Actor = { id: string; name?: string | null };
 const COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000;
 
+function isPrismaNotFound(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const record = error as { code?: unknown; cause?: unknown };
+  if (record.code === "P2025") return true;
+  return isPrismaNotFound(record.cause);
+}
+
+async function findOrNull<T>(query: Promise<T>): Promise<T | null> {
+  try {
+    return await query;
+  } catch (error) {
+    if (isPrismaNotFound(error)) return null;
+    throw error;
+  }
+}
+
+async function findMembershipRequest(
+  tx: TransactionDb,
+  kind: Member["kind"],
+  requestId: string,
+) {
+  const row =
+    kind === "tutor"
+      ? typeof tx.tutorStatusRequest.findUnique === "function"
+        ? await tx.tutorStatusRequest.findUnique({ where: { id: requestId } })
+        : await findOrNull(
+            tx.tutorStatusRequest.findUniqueOrThrow({
+              where: { id: requestId },
+            }),
+          )
+      : typeof tx.crewStatusRequest.findUnique === "function"
+        ? await tx.crewStatusRequest.findUnique({ where: { id: requestId } })
+        : await findOrNull(
+            tx.crewStatusRequest.findUniqueOrThrow({
+              where: { id: requestId },
+            }),
+          );
+  if (!row) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: "Membership request not found.",
+    });
+  }
+  return row;
+}
+
 /** One lock namespace covers submission, recall and review. The row lock also serializes
  * direct roster status edits; authorization middleware alone is not a fresh state check. */
 async function lockMember(tx: TransactionDb, member: Member) {
   await lockEntity(tx, `membership:${member.kind}:${member.id}`);
   if (member.kind === "tutor") {
     await tx.$queryRaw`SELECT id FROM "Tutor" WHERE id = ${member.id} FOR UPDATE`;
-    const row = await tx.tutor.findUniqueOrThrow({ where: { id: member.id } });
+    const row =
+      typeof tx.tutor.findUnique === "function"
+        ? await tx.tutor.findUnique({ where: { id: member.id } })
+        : await findOrNull(
+            tx.tutor.findUniqueOrThrow({ where: { id: member.id } }),
+          );
+    if (!row) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: "Tutor not found.",
+      });
+    }
     return {
       status: row.status,
       name: row.englishName,
@@ -48,7 +105,15 @@ async function lockMember(tx: TransactionDb, member: Member) {
     };
   }
   await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${member.id} FOR UPDATE`;
-  const row = await tx.user.findUniqueOrThrow({ where: { id: member.id } });
+  const row = await findOrNull(
+    tx.user.findUniqueOrThrow({ where: { id: member.id } }),
+  );
+  if (!row) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: "Account not found.",
+    });
+  }
   return {
     status: row.crewStatus,
     name: row.name ?? "Crew member",
@@ -59,14 +124,16 @@ async function lockMember(tx: TransactionDb, member: Member) {
   };
 }
 
-/** Share decideMembership's canonical lock order (program:period -> lockAccountProfile ->
- * optional policy:tutor-policy -> lockMember) so self-service writes never deadlock with review or profile updates. */
+/** Share decideMembership's canonical lock order (program:period -> username-namespace ->
+ * sorted account-profile:* -> optional policy:tutor-policy -> lockMember) so self-service
+ * writes never deadlock with review, profile updates, or concurrent ownership transfers. */
 async function lockAndVerifySelfMember(
   tx: TransactionDb,
   member: Member,
-  options?: { requireTutorPolicy?: boolean },
+  options?: { requireTutorPolicy?: boolean; actorUserId?: string },
 ) {
   await lockEntity(tx, "program:period");
+  await lockUsernameNamespace(tx);
   if (member.kind === "crew") await assertFeatureEnabled(tx, "CREW");
   const initialOwner =
     member.kind === "crew"
@@ -76,13 +143,28 @@ async function lockAndVerifySelfMember(
           select: { id: true },
         });
   const ownerId = member.kind === "crew" ? member.id : initialOwner?.id;
-  if (ownerId) await lockAccountProfile(tx, ownerId);
+  const profileLockIds = [
+    ...new Set(
+      [ownerId, options?.actorUserId].filter((id): id is string => Boolean(id)),
+    ),
+  ].sort();
+  if (profileLockIds.length === 1) {
+    await lockAccountProfile(tx, profileLockIds[0]!);
+  } else if (profileLockIds.length > 1) {
+    for (const id of profileLockIds) {
+      await lockEntity(tx, `account-profile:${id}`);
+    }
+    for (const id of profileLockIds) {
+      await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${id} FOR UPDATE`;
+    }
+  }
   if (member.kind === "tutor" && options?.requireTutorPolicy) {
     await lockPolicy(tx, "tutor-policy");
   }
   const current = await lockMember(tx, member);
   if (member.kind === "crew") {
     if (
+      (options?.actorUserId && member.id !== options.actorUserId) ||
       current.role === "VIEWER" ||
       current.suspendedAt ||
       current.mergedIntoId ||
@@ -107,6 +189,7 @@ async function lockAndVerifySelfMember(
   if (
     !owner ||
     owner.id !== ownerId ||
+    (options?.actorUserId && owner.id !== options.actorUserId) ||
     owner.role === "VIEWER" ||
     owner.suspendedAt ||
     owner.mergedIntoId ||
@@ -128,10 +211,12 @@ export async function requestMembership(
   member: Member,
   kind: RequestKind,
   reason?: string,
+  actorUserId?: string,
 ) {
   return inTransaction(db, async (tx) => {
     const current = await lockAndVerifySelfMember(tx, member, {
       requireTutorPolicy: member.kind === "tutor" && kind === "REENTRY",
+      actorUserId,
     });
     if (current.status !== (kind === "OPT_OUT" ? "ACTIVE" : "OPTED_OUT")) {
       throw new TRPCError({
@@ -226,9 +311,10 @@ export async function recallMembership(
   db: DomainDb,
   member: Member,
   requestId?: string,
+  actorUserId?: string,
 ) {
   return inTransaction(db, async (tx) => {
-    await lockAndVerifySelfMember(tx, member);
+    await lockAndVerifySelfMember(tx, member, { actorUserId });
     const request =
       member.kind === "tutor"
         ? await tx.tutorStatusRequest.findFirst({
@@ -280,14 +366,7 @@ export async function decideMembership(
   actor: Actor,
 ) {
   return inTransaction(db, async (tx) => {
-    const initial =
-      kind === "tutor"
-        ? await tx.tutorStatusRequest.findUniqueOrThrow({
-            where: { id: requestId },
-          })
-        : await tx.crewStatusRequest.findUniqueOrThrow({
-            where: { id: requestId },
-          });
+    const initial = await findMembershipRequest(tx, kind, requestId);
     const member: Member = {
       kind,
       id: "tutorId" in initial ? initial.tutorId : initial.userId,
@@ -377,14 +456,7 @@ export async function decideMembership(
             "Cannot modify membership for a retired or recovery-voided account.",
         });
       }
-      const request =
-        kind === "tutor"
-          ? await tx.tutorStatusRequest.findUniqueOrThrow({
-              where: { id: requestId },
-            })
-          : await tx.crewStatusRequest.findUniqueOrThrow({
-              where: { id: requestId },
-            });
+      const request = await findMembershipRequest(tx, kind, requestId);
       if (request.state !== "PENDING")
         throw new TRPCError({
           code: "CONFLICT",

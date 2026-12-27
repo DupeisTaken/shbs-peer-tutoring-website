@@ -212,40 +212,44 @@ afterEach(() => {
   expect(mail.send).not.toHaveBeenCalled();
 });
 afterAll(async () => {
-  await cleanup();
-  if (originalSchedule) {
-    const { openingBaseline, dateOverrides, recipientLabels, ...fields } =
-      originalSchedule;
-    await db.schoolHoursSchedule.update({
-      where: { id: "program" },
-      data: {
-        ...fields,
-        openingBaseline:
-          openingBaseline == null
-            ? Prisma.DbNull
-            : (openingBaseline as Prisma.InputJsonObject),
-        dateOverrides: dateOverrides as Prisma.InputJsonObject,
-        recipientLabels: recipientLabels as Prisma.InputJsonObject,
-      },
-    });
-  } else await db.schoolHoursSchedule.deleteMany({ where: { id: "program" } });
-  if (originalSettings)
-    await db.programSettings.update({
-      where: { id: "program" },
-      data: {
-        emailNotificationsEnabled: originalSettings.emailNotificationsEnabled,
-        timeZone: originalSettings.timeZone,
-      },
-    });
-  else await db.programSettings.deleteMany({ where: { id: "program" } });
-  if (originalFeature)
-    await db.programFeature.update({
-      where: { key: "SERVICE_HOURS" },
-      data: originalFeature,
-    });
-  else await db.programFeature.deleteMany({ where: { key: "SERVICE_HOURS" } });
-  if (originalSecret === undefined) delete process.env.AUTH_SECRET;
-  else process.env.AUTH_SECRET = originalSecret;
+  try {
+    await cleanup();
+    if (originalSchedule) {
+      const { openingBaseline, dateOverrides, recipientLabels, ...fields } =
+        originalSchedule;
+      await db.schoolHoursSchedule.update({
+        where: { id: "program" },
+        data: {
+          ...fields,
+          openingBaseline:
+            openingBaseline == null
+              ? Prisma.DbNull
+              : (openingBaseline as Prisma.InputJsonObject),
+          dateOverrides: dateOverrides as Prisma.InputJsonObject,
+          recipientLabels: recipientLabels as Prisma.InputJsonObject,
+        },
+      });
+    } else await db.schoolHoursSchedule.deleteMany({ where: { id: "program" } });
+    if (originalSettings)
+      await db.programSettings.update({
+        where: { id: "program" },
+        data: {
+          emailNotificationsEnabled: originalSettings.emailNotificationsEnabled,
+          timeZone: originalSettings.timeZone,
+        },
+      });
+    else await db.programSettings.deleteMany({ where: { id: "program" } });
+    if (originalFeature)
+      await db.programFeature.update({
+        where: { key: "SERVICE_HOURS" },
+        data: originalFeature,
+      });
+    else await db.programFeature.deleteMany({ where: { key: "SERVICE_HOURS" } });
+  } finally {
+    if (originalSecret === undefined) delete process.env.AUTH_SECRET;
+    else process.env.AUTH_SECRET = originalSecret;
+    await db.$disconnect();
+  }
 });
 
 const settings = (

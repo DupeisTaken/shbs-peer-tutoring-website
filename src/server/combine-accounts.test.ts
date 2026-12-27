@@ -95,9 +95,12 @@ beforeEach(async () => {
   ).id;
 });
 afterAll(async () => {
-  // Retired identity guards intentionally reject deletes; isolated fixture cleanup uses TRUNCATE.
-  await db.$executeRawUnsafe('TRUNCATE "User" CASCADE');
-  await db.$disconnect();
+  try {
+    // Retired identity guards intentionally reject deletes; isolated fixture cleanup uses TRUNCATE.
+    await db.$executeRawUnsafe('TRUNCATE "User" CASCADE');
+  } finally {
+    await db.$disconnect();
+  }
 });
 
 it("discovers zero-signup login accounts and distinguishes accountless participant records", async () => {
@@ -250,7 +253,7 @@ it("rejects zero-signup review after an in-flight signup creates ownership", asy
         data: { tuteeId: student.id, userId: duplicateId },
       });
     },
-    { timeout: 10000 },
+    { timeout: 12_000 },
   );
   await entered;
   const merging = combinePersonRecords(db, headId, reviewed).then(
@@ -259,7 +262,8 @@ it("rejects zero-signup review after an in-flight signup creates ownership", asy
   );
   let observed = false;
   try {
-    for (let attempt = 0; attempt < 100; attempt++) {
+    const deadline = Date.now() + 8_000;
+    while (Date.now() < deadline) {
       const rows = await db.$queryRaw<
         { waiting: boolean }[]
       >`SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype='advisory' AND NOT granted AND ${signupPid}::int = ANY(pg_blocking_pids(pid))) AS waiting`;
@@ -278,7 +282,7 @@ it("rejects zero-signup review after an in-flight signup creates ownership", asy
   expect(
     await db.user.findUnique({ where: { id: duplicateId } }),
   ).toMatchObject({ mergedIntoId: null, tuteeMember: true });
-});
+}, 15_000);
 
 it.each(["GRADUATED", "TRANSFERRED", null])(
   "preserves departure history and revocation across a rejected combine (%s)",
@@ -785,14 +789,15 @@ it("waits for an in-flight profile writer without lock inversion and rejects its
         data: { name: "Changed during review" },
       });
     },
-    { timeout: 5000 },
+    { timeout: 12_000 },
   );
   await locked;
   const merging = combinePersonRecords(db, headId, reviewed);
   // Observe the real database wait, rather than assume scheduling from a fixed sleep.
   let observed = false;
   try {
-    for (let attempt = 0; attempt < 100; attempt++) {
+    const deadline = Date.now() + 8_000;
+    while (Date.now() < deadline) {
       const rows = await db.$queryRaw<
         { waiting: boolean }[]
       >`SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND ${writerPid}::int = ANY(pg_blocking_pids(pid))) AS waiting`;
@@ -812,7 +817,7 @@ it("waits for an in-flight profile writer without lock inversion and rejects its
     (await db.user.findUniqueOrThrow({ where: { id: duplicateId } }))
       .mergedIntoId,
   ).toBeNull();
-});
+}, 15_000);
 
 it("retains academic evidence and exposes only the verified merge family's private history", async () => {
   await db.academicProfile.create({

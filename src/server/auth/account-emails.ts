@@ -524,8 +524,28 @@ export async function manageSecondaryEmail(
       });
     // A pending challenge can outlive a different person's successful claim.
     // Cancellation must never remove that person's verified registry row.
-    if (address?.userId === userId)
+    if (address?.userId === userId) {
       await tx.accountEmail.delete({ where: { email } });
+      // Skip any pending non-security deliveries queued for a removed verified address.
+      if (
+        address.verifiedAt &&
+        typeof tx.emailDelivery?.updateMany === "function"
+      ) {
+        await tx.emailDelivery.updateMany({
+          where: {
+            userId,
+            recipient: email,
+            status: "PENDING",
+            category: { not: "security" },
+          },
+          data: {
+            status: "SKIPPED",
+            completedAt: new Date(),
+            leaseUntil: null,
+          },
+        });
+      }
+    }
     // The removed address cannot be recovered via an old grant, even if later re-added.
     await tx.passwordResetToken.updateMany({
       where: { userId, targetEmail: email, consumedAt: null },

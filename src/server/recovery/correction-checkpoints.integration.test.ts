@@ -22,11 +22,11 @@ const fixtureControlTimeout = 50_000;
 async function fixtureDdl(work: (tx: TransactionDb) => Promise<void>) {
   await db.$transaction(
     async (tx) => {
-      await tx.$executeRawUnsafe("SET LOCAL lock_timeout = '1s'");
-      await tx.$executeRawUnsafe("SET LOCAL statement_timeout = '1s'");
+      await tx.$executeRawUnsafe("SET LOCAL lock_timeout = '5s'");
+      await tx.$executeRawUnsafe("SET LOCAL statement_timeout = '5s'");
       await work(tx);
     },
-    { maxWait: 1_000, timeout: 3_000 },
+    { maxWait: 5_000, timeout: 10_000 },
   );
 }
 

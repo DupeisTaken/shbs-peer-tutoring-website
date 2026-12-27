@@ -36,6 +36,25 @@ export async function lockAttendanceApprovalPatrolOwner(
   return parsed.data.id;
 }
 
+const attendanceCorrectionLockValueSchema = z.object({
+  id: z.string().optional(),
+  tutees: z.array(z.object({ tuteeId: z.string() })).optional(),
+});
+
+function unwrapAttendanceLockValue(value: unknown): unknown {
+  if (
+    value &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    !("id" in value) &&
+    !("tutees" in value) &&
+    "json" in value
+  ) {
+    return value.json;
+  }
+  return value;
+}
+
 /** These approvals need READ COMMITTED: PostgreSQL establishes a serializable snapshot
  * before an advisory-lock wait, which would hide attendance committed during that wait.
  * Acquire the barrier first, then retain review evidence with the same domain locks as
@@ -59,71 +78,68 @@ export async function lockAttendanceApproval(
   // account/profile/role writers.
   await lockUsernameNamespace(tx);
   if (
-    operation === "corrections.correctPatrol" &&
-    options?.value !== undefined
-  ) {
-    await lockAttendanceApprovalPatrolOwner(tx, options.value);
-  }
-  if (
     operation === "corrections.correctAttendance" &&
     options?.value !== undefined
   ) {
-    const parsed = z
-      .object({
-        id: z.string(),
-        tutees: z
-          .array(z.object({ tuteeId: z.string() }))
-          .optional()
-          .default([]),
-      })
-      .safeParse(options.value);
-    let profileLockUserIds: string[] = [];
-    if (parsed.success) {
-      const preflightRawTuteeIds = new Set(
-        parsed.data.tutees.map((t) => t.tuteeId),
-      );
-      if (
-        typeof tx.session?.findUnique === "function" &&
-        typeof tx.session?.findMany === "function"
-      ) {
-        const preflightRequested = await tx.session.findUnique({
-          where: { id: parsed.data.id },
-          select: { id: true, mergeGroupId: true },
+    const parsed = attendanceCorrectionLockValueSchema.safeParse(
+      unwrapAttendanceLockValue(options.value),
+    );
+    const preflightRawTuteeIds = new Set<string>(
+      parsed.success ? (parsed.data.tutees?.map((t) => t.tuteeId) ?? []) : [],
+    );
+    if (
+      parsed.success &&
+      parsed.data.id &&
+      typeof tx.session?.findUnique === "function"
+    ) {
+      const preflightRequested = await tx.session.findUnique({
+        where: { id: parsed.data.id },
+        select: { id: true, mergeGroupId: true },
+      });
+      if (preflightRequested && typeof tx.session?.findMany === "function") {
+        const preflightPrimaryId =
+          preflightRequested.mergeGroupId ?? preflightRequested.id;
+        const preflightSessions = await tx.session.findMany({
+          where: {
+            OR: [
+              { id: preflightPrimaryId },
+              { mergeGroupId: preflightPrimaryId },
+            ],
+          },
+          select: { tutees: { select: { tuteeId: true } } },
         });
-        if (preflightRequested) {
-          const preflightPrimaryId =
-            preflightRequested.mergeGroupId ?? preflightRequested.id;
-          const preflightSessions = await tx.session.findMany({
-            where: {
-              OR: [
-                { id: preflightPrimaryId },
-                { mergeGroupId: preflightPrimaryId },
-              ],
-            },
-            select: { tutees: { select: { tuteeId: true } } },
-          });
-          for (const row of preflightSessions) {
-            for (const tt of row.tutees) preflightRawTuteeIds.add(tt.tuteeId);
-          }
+        for (const row of preflightSessions) {
+          for (const tt of row.tutees) preflightRawTuteeIds.add(tt.tuteeId);
         }
       }
-      const actorId = options.actorId ?? userIds[0] ?? "";
-      const plan = await resolveTuteeLockPlan(tx, actorId, [
-        ...preflightRawTuteeIds,
-      ]);
-      profileLockUserIds = plan.profileLockUserIds;
     }
+    // Pre-lock sorted account-profile:* and sorted User rows (FOR UPDATE dominating FOR SHARE)
+    // before approval:<id> so dual-role reviewers/requesters never upgrade FOR SHARE -> FOR UPDATE
+    // or acquire account-profile:* after approval:<id> during correctAttendance replay.
+    const actorId = options.actorId ?? userIds[0] ?? "";
     const shareUserIds = options.actorId
       ? [...userIds, options.actorId]
       : userIds;
+    const plan = await resolveTuteeLockPlan(tx, actorId, [
+      ...preflightRawTuteeIds,
+    ]);
     await applyAccountProfileLockPlan(
       tx,
-      planAccountProfileLocks(profileLockUserIds, shareUserIds),
+      planAccountProfileLocks(plan.profileLockUserIds, shareUserIds),
     );
   } else {
+    if (
+      operation === "corrections.correctPatrol" &&
+      options?.value !== undefined
+    ) {
+      await lockAttendanceApprovalPatrolOwner(tx, options.value);
+    }
+    const shareUserIds = options?.actorId
+      ? [...userIds, options.actorId]
+      : userIds;
     // FOR SHARE protects role/suspension checks too; KEY SHARE would permit those updates.
     // Acquire User FOR SHARE BEFORE course-catalogue/session-planning to preserve canonical DAG.
-    for (const id of [...new Set(userIds)].sort())
+    for (const id of [...new Set(shareUserIds)].sort())
       await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${id} FOR SHARE`;
   }
   if (operation === "admin.updateTimeSlot" && !options?.deferDomainLocks) {
