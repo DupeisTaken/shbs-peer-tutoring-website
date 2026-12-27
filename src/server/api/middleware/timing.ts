@@ -9,8 +9,7 @@ import {
 } from "~/server/transactions";
 
 export type TimingMiddlewareResult =
-  | { ok: true; data: unknown }
-  | { ok: false; error: TRPCError };
+  { ok: true; data: unknown } | { ok: false; error: TRPCError };
 
 /**
  * Middleware that times procedure execution. The measurement starts *after* the optional
@@ -31,7 +30,14 @@ export async function timingMiddleware<TResult extends TimingMiddlewareResult>({
   type: "query" | "mutation" | "subscription";
   isDev: boolean;
 }): Promise<TResult> {
-  if (isDev && env.TRPC_DEV_DELAY) {
+  const devDelayEnabled =
+    env.TRPC_DEV_DELAY === true || (env.TRPC_DEV_DELAY as unknown) === "true";
+  if (
+    isDev &&
+    !process.env.VITEST &&
+    process.env.NODE_ENV !== "test" &&
+    devDelayEnabled
+  ) {
     const waitMs = Math.floor(Math.random() * 400) + 100;
     await new Promise((resolve) => setTimeout(resolve, waitMs));
   }

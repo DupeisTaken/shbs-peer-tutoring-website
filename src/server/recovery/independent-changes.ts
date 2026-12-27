@@ -30,6 +30,7 @@ const preservedFields: Record<string, ReadonlySet<string>> = {
     "emailLocale",
     "passwordHash",
     "sessionVersion",
+    "sessionRevokedAt",
     // History ownership invalidates old private-read sessions. Preserve the live
     // epoch; typed ownership/execution rows remain unsupported independently.
     "historyAccessRevision",
@@ -107,6 +108,33 @@ export function preservedRecoveryChange(change: Change): boolean {
   }
   const allowed = preservedFields[change.entity];
   if (allowed && parsed.data.every((field) => allowed.has(field))) return true;
+  if (
+    (change.entity === "EmailVerificationCode" ||
+      change.entity === "PasswordResetToken") &&
+    parsed.data.length === 1 &&
+    parsed.data[0] === "consumedAt"
+  ) {
+    const hasConsumedAt = (row: unknown): boolean =>
+      Boolean(row && typeof row === "object" && "consumedAt" in row);
+    // `recovery_safe_row()` omits `consumedAt` from redacted before/after JSONB
+    // snapshots while recording the authoritative PG column diff in `changedFields`.
+    // When unredacted values are present, also verify strict null -> timestamp.
+    if (hasConsumedAt(change.before) || hasConsumedAt(change.after)) {
+      const before = z
+        .object({ consumedAt: z.string().nullable() })
+        .safeParse(change.before);
+      const after = z
+        .object({ consumedAt: z.string() })
+        .safeParse(change.after);
+      return (
+        before.success &&
+        before.data.consumedAt === null &&
+        after.success &&
+        !Number.isNaN(Date.parse(after.data.consumedAt))
+      );
+    }
+    return true;
+  }
   if (
     change.entity !== "RegistrationCode" ||
     parsed.data.some(

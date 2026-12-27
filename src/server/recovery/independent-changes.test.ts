@@ -12,8 +12,15 @@ const change = {
   changedFields: ["name", "profileVersion"],
 };
 it("preserves an independent account email-language edit without admitting adjacent authority changes", () => {
-  expect(preservedRecoveryChange({ ...change, changedFields: ["emailLocale"] })).toBe(true);
-  expect(preservedRecoveryChange({ ...change, changedFields: ["emailLocale", "mergedIntoId"] })).toBe(false);
+  expect(
+    preservedRecoveryChange({ ...change, changedFields: ["emailLocale"] }),
+  ).toBe(true);
+  expect(
+    preservedRecoveryChange({
+      ...change,
+      changedFields: ["emailLocale", "mergedIntoId"],
+    }),
+  ).toBe(false);
 });
 it("preserves live history invalidation epochs without adopting ownership or execution changes", () => {
   const epoch = {
@@ -170,4 +177,99 @@ it("preserves generated scheduling epochs only with supported independent author
       changedFields: ["state", "version"],
     }),
   ).toBe(false);
+});
+
+it("preserves User.sessionRevokedAt alongside sessionVersion without admitting ownership changes", () => {
+  expect(
+    preservedRecoveryChange({
+      ...change,
+      changedFields: ["sessionRevokedAt", "sessionVersion"],
+    }),
+  ).toBe(true);
+  expect(
+    preservedRecoveryChange({
+      ...change,
+      changedFields: ["sessionRevokedAt", "mergedIntoId"],
+    }),
+  ).toBe(false);
+});
+
+it("preserves consumedAt revocations on EmailVerificationCode and PasswordResetToken (redacted PG snapshots and monotonic values)", () => {
+  for (const entity of ["EmailVerificationCode", "PasswordResetToken"]) {
+    expect(
+      preservedRecoveryChange({
+        entity,
+        operation: "UPDATE",
+        changedFields: ["consumedAt"],
+        before: {
+          id: "tok_1",
+          userId: "u_1",
+          expiresAt: "2026-12-28T00:00:00.000Z",
+        },
+        after: {
+          id: "tok_1",
+          userId: "u_1",
+          expiresAt: "2026-12-28T00:00:00.000Z",
+        },
+      }),
+      `${entity} redacted recovery_safe_row snapshot`,
+    ).toBe(true);
+    expect(
+      preservedRecoveryChange({
+        entity,
+        operation: "UPDATE",
+        changedFields: ["consumedAt"],
+        before: { consumedAt: null },
+        after: { consumedAt: "2026-12-27T00:00:00.000Z" },
+      }),
+      `${entity} null -> timestamp`,
+    ).toBe(true);
+
+    // Reject un-consumption, overwrite of already-consumed rows, invalid timestamps, extra fields, and INSERT/DELETE.
+    expect(
+      preservedRecoveryChange({
+        entity,
+        operation: "UPDATE",
+        changedFields: ["consumedAt"],
+        before: { consumedAt: "2026-12-26T00:00:00.000Z" },
+        after: { consumedAt: null },
+      }),
+    ).toBe(false);
+    expect(
+      preservedRecoveryChange({
+        entity,
+        operation: "UPDATE",
+        changedFields: ["consumedAt"],
+        before: { consumedAt: "2026-12-26T00:00:00.000Z" },
+        after: { consumedAt: "2026-12-27T00:00:00.000Z" },
+      }),
+    ).toBe(false);
+    expect(
+      preservedRecoveryChange({
+        entity,
+        operation: "UPDATE",
+        changedFields: ["consumedAt"],
+        before: { consumedAt: null },
+        after: { consumedAt: "not-a-timestamp" },
+      }),
+    ).toBe(false);
+    expect(
+      preservedRecoveryChange({
+        entity,
+        operation: "UPDATE",
+        changedFields: ["consumedAt", "expiresAt"],
+        before: { consumedAt: null },
+        after: { consumedAt: "2026-12-27T00:00:00.000Z" },
+      }),
+    ).toBe(false);
+    expect(
+      preservedRecoveryChange({
+        entity,
+        operation: "INSERT",
+        changedFields: ["consumedAt"],
+        before: null,
+        after: { consumedAt: "2026-12-27T00:00:00.000Z" },
+      }),
+    ).toBe(false);
+  }
 });
