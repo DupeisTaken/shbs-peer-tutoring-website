@@ -44,9 +44,15 @@ export const correctionsRouter = createTRPCRouter({
       inTransaction(
         ctx.db,
         async (tx) => {
-          const row = await tx.session.findUniqueOrThrow({
+          const row = await tx.session.findUnique({
             where: { id: input.id },
           });
+          if (!row) {
+            throw new TRPCError({
+              code: "NOT_FOUND",
+              message: "Session not found.",
+            });
+          }
           const primaryId = row.mergeGroupId ?? row.id;
           return tx.session.findMany({
             where: { OR: [{ id: primaryId }, { mergeGroupId: primaryId }] },

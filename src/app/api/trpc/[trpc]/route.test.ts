@@ -540,8 +540,8 @@ describe("/api/trpc/[trpc] route", () => {
       ),
     ).toBeNull();
 
-    // Capture the route handler installed by capture-help-screenshots.ts.
-    let registeredPattern: string | undefined;
+    // Capture the route handlers installed by capture-help-screenshots.ts.
+    const registeredPatterns: string[] = [];
     let registeredHandler:
       | ((route: {
           request: () => {
@@ -559,7 +559,7 @@ describe("/api/trpc/[trpc] route", () => {
     const installed = await installLoopbackTrpcOriginRoute(
       {
         route: async (pattern, handler) => {
-          registeredPattern = pattern;
+          registeredPatterns.push(pattern);
           registeredHandler = handler;
         },
       },
@@ -567,7 +567,7 @@ describe("/api/trpc/[trpc] route", () => {
       "https://demo.shbs-tutoring.example",
     );
     expect(installed).toBe(true);
-    expect(registeredPattern).toBe("**/api/trpc/**");
+    expect(registeredPatterns).toEqual(["**/api/trpc/**", "**/api/auth/**"]);
     expect(registeredHandler).toBeDefined();
 
     // Un-rewritten browser loopback POST stays strictly rejected (403) by route.ts.

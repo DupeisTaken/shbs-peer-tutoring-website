@@ -128,7 +128,7 @@ it("serves the exact permitted public image bytes without requiring a login and 
   expectPrivateRevalidated(response);
   expect(response.headers.get("Content-Type")).toBe("image/jpeg");
   expect(response.headers.get("Content-Security-Policy")).toBe(
-    "default-src 'none'; sandbox",
+    "default-src 'none'; frame-ancestors 'none'; sandbox",
   );
   expect(Buffer.from(await response.arrayBuffer())).toEqual(
     Buffer.from([0xff, 0xd8, 0xff, 0xd9]),

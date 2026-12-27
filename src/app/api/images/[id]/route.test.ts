@@ -42,7 +42,7 @@ it("serves images with nosniff and sandboxed CSP headers", async () => {
   );
   expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
   expect(res.headers.get("Content-Security-Policy")).toBe(
-    "default-src 'none'; sandbox",
+    "default-src 'none'; frame-ancestors 'none'; sandbox",
   );
   expect(res.headers.get("ETag")).toBe('"img_1"');
 
@@ -63,7 +63,7 @@ it("serves images with nosniff and sandboxed CSP headers", async () => {
   );
   expect(notModified.headers.get("X-Content-Type-Options")).toBe("nosniff");
   expect(notModified.headers.get("Content-Security-Policy")).toBe(
-    "default-src 'none'; sandbox",
+    "default-src 'none'; frame-ancestors 'none'; sandbox",
   );
   expect((await notModified.arrayBuffer()).byteLength).toBe(0);
   expect(findUnique).toHaveBeenCalledWith({
@@ -106,7 +106,7 @@ it("rejects invalid image IDs without querying the database", async () => {
   expect(res.headers.get("Cache-Control")).toBe("no-store");
   expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
   expect(res.headers.get("Content-Security-Policy")).toBe(
-    "default-src 'none'; sandbox",
+    "default-src 'none'; frame-ancestors 'none'; sandbox",
   );
   expect(findUnique).not.toHaveBeenCalled();
 });
@@ -120,7 +120,7 @@ it("returns 404 with Cache-Control: no-store and security headers when image is 
   expect(directRes.headers.get("Cache-Control")).toBe("no-store");
   expect(directRes.headers.get("X-Content-Type-Options")).toBe("nosniff");
   expect(directRes.headers.get("Content-Security-Policy")).toBe(
-    "default-src 'none'; sandbox",
+    "default-src 'none'; frame-ancestors 'none'; sandbox",
   );
 
   findUnique.mockReset();
@@ -141,7 +141,7 @@ it("returns 404 with Cache-Control: no-store and security headers when image is 
   expect(conditionalRes.headers.get("Cache-Control")).toBe("no-store");
   expect(conditionalRes.headers.get("X-Content-Type-Options")).toBe("nosniff");
   expect(conditionalRes.headers.get("Content-Security-Policy")).toBe(
-    "default-src 'none'; sandbox",
+    "default-src 'none'; frame-ancestors 'none'; sandbox",
   );
   expect(findUnique).toHaveBeenCalledWith({
     where: { id: "img_missing" },
@@ -158,7 +158,7 @@ it("fails closed with 503 and security headers when the database throws", async 
   expect(res.headers.get("Cache-Control")).toBe("no-store");
   expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
   expect(res.headers.get("Content-Security-Policy")).toBe(
-    "default-src 'none'; sandbox",
+    "default-src 'none'; frame-ancestors 'none'; sandbox",
   );
   expect(await res.text()).not.toContain("postgres");
 
@@ -179,7 +179,7 @@ it("fails closed with 503 and security headers when the database throws", async 
   expect(conditionalRes.headers.get("Cache-Control")).toBe("no-store");
   expect(conditionalRes.headers.get("X-Content-Type-Options")).toBe("nosniff");
   expect(conditionalRes.headers.get("Content-Security-Policy")).toBe(
-    "default-src 'none'; sandbox",
+    "default-src 'none'; frame-ancestors 'none'; sandbox",
   );
   expect(await conditionalRes.text()).not.toContain("postgres");
 });
@@ -201,7 +201,7 @@ it("rate-limits per IP before DB lookup and keeps global quota isolated from one
   expect(blocked.headers.get("Cache-Control")).toBe("no-store");
   expect(blocked.headers.get("X-Content-Type-Options")).toBe("nosniff");
   expect(blocked.headers.get("Content-Security-Policy")).toBe(
-    "default-src 'none'; sandbox",
+    "default-src 'none'; frame-ancestors 'none'; sandbox",
   );
   expect(findUnique).not.toHaveBeenCalled();
 
@@ -241,7 +241,7 @@ it("rate-limits globally across distinct IPs without letting invalid IDs exhaust
   expect(blocked.headers.get("Cache-Control")).toBe("no-store");
   expect(blocked.headers.get("X-Content-Type-Options")).toBe("nosniff");
   expect(blocked.headers.get("Content-Security-Policy")).toBe(
-    "default-src 'none'; sandbox",
+    "default-src 'none'; frame-ancestors 'none'; sandbox",
   );
   expect(findUnique).not.toHaveBeenCalled();
 });

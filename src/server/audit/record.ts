@@ -97,6 +97,9 @@ export const SUPERVISION_AUDIT_OPERATIONS = [
   "messaging.review",
   "messaging.moderate",
   "messaging.restrict",
+  "messaging.setPermission",
+  "messaging.send",
+  "messaging.markRead",
 ] as const;
 
 export const SUPERVISION_AUDIT_ENTITIES = [
@@ -104,18 +107,32 @@ export const SUPERVISION_AUDIT_ENTITIES = [
   "DirectMessage",
   "Message",
   "MessageRestriction",
+  "MessagePermission",
+  "messaging",
 ] as const;
 
 const supervisionOperationSet = new Set<string>(SUPERVISION_AUDIT_OPERATIONS);
 const supervisionEntitySet = new Set<string>(SUPERVISION_AUDIT_ENTITIES);
 
+function isSupervisionOperationName(operation: string): boolean {
+  return (
+    supervisionOperationSet.has(operation) || operation.startsWith("messaging.")
+  );
+}
+
 /** NULL-safe Prisma AND filters excluding Admin/Head-only messaging supervision
- * entries without dropping legacy rows whose `operation` column is NULL. */
+ * and private messaging activity without dropping legacy rows whose `operation`
+ * column is NULL. */
 export const NON_SUPERVISION_AUDIT_FILTERS: Prisma.AuditLogWhereInput[] = [
   {
     OR: [
       { operation: null },
-      { operation: { notIn: [...SUPERVISION_AUDIT_OPERATIONS] } },
+      {
+        AND: [
+          { operation: { notIn: [...SUPERVISION_AUDIT_OPERATIONS] } },
+          { NOT: { operation: { startsWith: "messaging." } } },
+        ],
+      },
     ],
   },
   {
@@ -134,7 +151,7 @@ function containsSupervisionDetails(details: unknown, depth = 0): boolean {
   }
   if (
     typeof obj.operation === "string" &&
-    supervisionOperationSet.has(obj.operation)
+    isSupervisionOperationName(obj.operation)
   ) {
     return true;
   }
@@ -150,13 +167,13 @@ function containsSupervisionDetails(details: unknown, depth = 0): boolean {
 }
 
 /** True when an AuditLog row (or its recorded evidence envelope) belongs to
- * Admin/Head-only private message supervision / MessageModeration. */
+ * Admin/Head-only private message supervision / MessageModeration / messaging activity. */
 export function isSupervisionAuditEntry(entry: {
   operation?: string | null;
   entity?: string | null;
   details?: unknown;
 }): boolean {
-  if (entry.operation && supervisionOperationSet.has(entry.operation)) {
+  if (entry.operation && isSupervisionOperationName(entry.operation)) {
     return true;
   }
   if (entry.entity && supervisionEntitySet.has(entry.entity)) {

@@ -782,3 +782,17 @@ it("sets Cache-Control: private, no-store and Vary: Cookie on auth redirects and
     expect(res?.headers.get("referrer-policy"), path).toBe("strict-origin");
   }
 });
+
+it("preserves sandbox CSP alongside frame-ancestors none on binary image and QR API routes", async () => {
+  for (const path of [
+    "/api/images/sample123",
+    "/api/help/images/guide-shot-1",
+    "/api/signin-qr",
+    "/api/public-qr?destination=site&locale=en",
+  ]) {
+    const res = await proxy(pageRequest(`https://school.example${path}`), event);
+    expect(res?.headers.get("content-security-policy"), path).toBe(
+      "default-src 'none'; frame-ancestors 'none'; sandbox",
+    );
+  }
+});

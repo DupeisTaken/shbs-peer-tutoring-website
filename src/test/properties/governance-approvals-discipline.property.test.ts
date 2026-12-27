@@ -6,6 +6,7 @@ import {
   APPROVAL_OPERATIONS,
   COORDINATOR_DIRECT_OPERATIONS,
   HEAD_APPROVAL_OPERATIONS,
+  HEAD_TARGET_PROTECTED_OPERATIONS,
   classifyApproval,
   proposalConfirmation,
   type ApprovalAuthority,
@@ -786,6 +787,7 @@ describe("Cluster 1: Approval authority, policy classification, self-service fen
     });
     const mockDb = {
       tutor: { findUnique: tutorFindUnique },
+      user: { findUnique: vi.fn().mockResolvedValue(null) },
     } as unknown as TransactionDb;
 
     await fc.assert(
@@ -6666,6 +6668,29 @@ describe("Initial tutor application reversal reconciliation & lock-DAG invariant
           ) {
             expect(inOpen).toBe(true);
           }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("narrows direct, requester, and reviewer roles exclusively to HEAD for every HEAD-protected operation when targeting a HEAD account", () => {
+    const ops = [...HEAD_TARGET_PROTECTED_OPERATIONS];
+    fc.assert(
+      fc.property(
+        fc.constantFrom(...ops),
+        fc.dictionary(fc.string({ maxLength: 16 }), fc.jsonValue(), {
+          maxKeys: 6,
+          noNullPrototype: true,
+        }),
+        (operation, input) => {
+          const authority = classifyApproval(operation, input, {
+            currentAccountRole: "HEAD",
+          });
+          expect(authority).not.toBeNull();
+          expect(authority?.directRoles).toEqual(["HEAD"]);
+          expect(authority?.requesterRoles).toEqual(["HEAD"]);
+          expect(authority?.reviewerRoles).toEqual(["HEAD"]);
         },
       ),
       { numRuns: PROP_RUNS.standard },

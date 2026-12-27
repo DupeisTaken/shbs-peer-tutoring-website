@@ -50,6 +50,7 @@ const allowedParameters = new Set(["destination", "locale", "download"]);
 const headers = {
   "Cache-Control": "no-store",
   "X-Content-Type-Options": "nosniff",
+  "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'; sandbox",
 };
 
 function rateLimitedResponse(retryAfterMs: number) {
@@ -125,6 +126,8 @@ export async function GET(request: Request) {
       const cacheHeaders = {
         "Cache-Control": PUBLIC_QR_CACHE_CONTROL,
         "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy":
+          "default-src 'none'; frame-ancestors 'none'; sandbox",
         ETag: cached.etag,
         "Content-Disposition": disposition,
       };
@@ -174,6 +177,8 @@ export async function GET(request: Request) {
       const cacheHeaders = {
         "Cache-Control": PUBLIC_QR_CACHE_CONTROL,
         "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy":
+          "default-src 'none'; frame-ancestors 'none'; sandbox",
         ETag: etag,
         "Content-Disposition": disposition,
       };

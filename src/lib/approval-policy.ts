@@ -329,6 +329,53 @@ const reversals = new Set([
   "historicalAcademics.correctBatch",
 ]);
 
+/** Operations that mutate a specific User account (by `userId`) and therefore must
+ * remain strictly Head-only whenever the target account holds the `HEAD` role. */
+export const HEAD_TARGET_PROTECTED_USER_OPERATIONS: ReadonlySet<string> =
+  new Set([
+    "departure.setState",
+    "admin.updateAccountProfile",
+    "admin.updateAccountUsername",
+    "admin.updateAccountAcademics",
+    "admin.setCrewStatus",
+    "admin.setUserCanTranslate",
+    "admin.setUserCanTutor",
+    "admin.setMemberships",
+    "admin.setUserRole",
+    "admin.suspendUser",
+    "admin.reinstateUser",
+    "messaging.restrict",
+  ]);
+
+/** Operations targeting a User, linked Tutor/Tutee account, or messaging permission
+ * whose authority narrows to `HEAD` whenever the target currently holds `HEAD`. */
+export const HEAD_TARGET_PROTECTED_OPERATIONS: ReadonlySet<string> = new Set([
+  ...HEAD_TARGET_PROTECTED_USER_OPERATIONS,
+  "admin.updateTutor",
+  "admin.updateTutee",
+  "messaging.setPermission",
+]);
+
+function applyHeadTargetProtection(
+  operation: string,
+  authority: ApprovalAuthority | null,
+  currentAccountRole?: string,
+): ApprovalAuthority | null {
+  if (
+    !authority ||
+    currentAccountRole !== "HEAD" ||
+    !HEAD_TARGET_PROTECTED_OPERATIONS.has(operation)
+  ) {
+    return authority;
+  }
+  return {
+    ...authority,
+    directRoles: ["HEAD"],
+    requesterRoles: ["HEAD"],
+    reviewerRoles: ["HEAD"],
+  };
+}
+
 /** Authority depends on effects, including legacy payloads. Context comes from live DB state;
  * callers cannot conceal dependent restoration effects from review. */
 export function classifyApproval(
@@ -336,6 +383,34 @@ export function classifyApproval(
   input?: unknown,
   context: {
     /** Retained for backwards-compatible callers/tests; all `admin.updateTutor` edits unconditionally classify as `ACCOUNT_ACCESS`. */
+    currentTutorStatus?: string;
+    currentCardReviewStatus?: string;
+    currentTuteeStatus?: string;
+    currentNewsStatus?: string;
+    currentAnnouncementActive?: boolean;
+    interviewCompleted?: boolean;
+    changesRecordedMeetingAttendance?: boolean;
+    meetingHasAttendance?: boolean;
+    changesRecordedSlotAttendance?: boolean;
+    currentRegistrationKind?: string;
+    currentAccountRole?: string;
+    restoresArchivedRecord?: boolean;
+    discretionarySignupChange?: boolean;
+    checkpointRequiresHead?: boolean;
+  } = {},
+): ApprovalAuthority | null {
+  const authority = classifyApprovalBase(operation, input, context);
+  return applyHeadTargetProtection(
+    operation,
+    authority,
+    context.currentAccountRole,
+  );
+}
+
+function classifyApprovalBase(
+  operation: string,
+  input?: unknown,
+  context: {
     currentTutorStatus?: string;
     currentCardReviewStatus?: string;
     currentTuteeStatus?: string;

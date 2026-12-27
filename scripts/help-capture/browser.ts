@@ -139,12 +139,23 @@ export async function installLoopbackTrpcOriginRoute(
   const overrideOrigin = resolveLoopbackTrpcOriginOverride(baseUrl, authUrl);
   if (!overrideOrigin || !context.route) return false;
   const baseOrigin = new URL(baseUrl).origin;
-  await context.route("**/api/trpc/**", async (route) => {
+  const routeHandler = async (route: {
+    request: () => {
+      method: () => string;
+      url: () => string;
+      allHeaders?: () => Promise<Record<string, string>>;
+      headers: () => Record<string, string>;
+    };
+    fetch: (options: { headers: Record<string, string> }) => Promise<unknown>;
+    fulfill: (options: { response: unknown }) => Promise<void>;
+    continue: () => Promise<void>;
+  }) => {
     const req = route.request();
     const reqUrl = req.url();
     if (
       req.method().toUpperCase() === "POST" &&
-      reqUrl.startsWith(`${baseOrigin}/api/trpc/`)
+      (reqUrl.startsWith(`${baseOrigin}/api/trpc/`) ||
+        reqUrl.startsWith(`${baseOrigin}/api/auth/`))
     ) {
       const rawHeaders = req.allHeaders
         ? await req.allHeaders()
@@ -160,7 +171,9 @@ export async function installLoopbackTrpcOriginRoute(
       return;
     }
     await route.continue();
-  });
+  };
+  await context.route("**/api/trpc/**", routeHandler);
+  await context.route("**/api/auth/**", routeHandler);
   return true;
 }
 

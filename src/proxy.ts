@@ -120,10 +120,28 @@ function clearLingeringPendingTwoFactorOnSigninGet(
   }
 }
 
-function apiPassThrough(): NextResponse {
+const SANDBOXED_BINARY_API_CSP =
+  "default-src 'none'; frame-ancestors 'none'; sandbox";
+
+function isSandboxedBinaryApiPath(pathname: string): boolean {
+  return (
+    pathname.startsWith("/api/images/") ||
+    pathname.startsWith("/api/help/images/") ||
+    pathname === "/api/signin-qr" ||
+    pathname === "/api/public-qr"
+  );
+}
+
+function apiCspForPath(pathname: string): string {
+  return isSandboxedBinaryApiPath(pathname)
+    ? SANDBOXED_BINARY_API_CSP
+    : API_ENFORCED_CSP;
+}
+
+function apiPassThrough(pathname: string): NextResponse {
   const response = NextResponse.next();
   applyBoundarySecurityHeaders(response, {
-    csp: API_ENFORCED_CSP,
+    csp: apiCspForPath(pathname),
     skipReferrerPolicy: true,
   });
   return response;
@@ -141,7 +159,7 @@ export default async function proxy(
     (request.method === "GET" &&
       request.nextUrl.pathname.startsWith("/api/i18n/bundle/"))
   ) {
-    return apiPassThrough();
+    return apiPassThrough(request.nextUrl.pathname);
   }
   // The capability is checked by these two report-only handlers. A stale site
   // session must not redirect a school recipient away from their report link.
@@ -158,7 +176,8 @@ export default async function proxy(
   // Bodyless GET /api/trpc/health readiness probes bypass shutdown in-flight
   // tracking and DB-backed session recovery, preserving probeHealth()'s
   // bounded timeout, coalescing, caching, and immediate 503 during drain.
-  if (isHealthProbeRequest(request)) return apiPassThrough();
+  if (isHealthProbeRequest(request))
+    return apiPassThrough(request.nextUrl.pathname);
   // Read-only live-auth polling endpoints enforce fail-closed live Postgres
   // session checks inside their own handlers (and track in-flight requests
   // themselves). Bypassing proxy session recovery avoids duplicate User PK
@@ -171,7 +190,7 @@ export default async function proxy(
       request.nextUrl.pathname === "/api/internal/metrics" ||
       request.nextUrl.pathname === "/api/internal/status")
   )
-    return apiPassThrough();
+    return apiPassThrough(request.nextUrl.pathname);
   return withInFlightRequest(async () => {
     const isApi = request.nextUrl.pathname.startsWith("/api/");
     const recovery = await recoverInvalidSession(
@@ -182,7 +201,7 @@ export default async function proxy(
     if (recovery) {
       if (isApi) {
         applyBoundarySecurityHeaders(recovery, {
-          csp: API_ENFORCED_CSP,
+          csp: apiCspForPath(request.nextUrl.pathname),
           skipReferrerPolicy: true,
         });
         return recovery;
@@ -190,7 +209,7 @@ export default async function proxy(
       clearLingeringPendingTwoFactorOnSigninGet(recovery, request);
       return applyDocumentCspAndHeaders(recovery, request);
     }
-    if (isApi) return apiPassThrough();
+    if (isApi) return apiPassThrough(request.nextUrl.pathname);
     const response = await authenticatePage(request, event);
     if (response && response.status >= 300 && response.status < 400) {
       response.headers.set("Cache-Control", "private, no-store");
@@ -237,7 +256,7 @@ export default async function proxy(
           },
         );
         applyBoundarySecurityHeaders(response, {
-          csp: API_ENFORCED_CSP,
+          csp: apiCspForPath(request.nextUrl.pathname),
           skipReferrerPolicy: true,
         });
         return response;

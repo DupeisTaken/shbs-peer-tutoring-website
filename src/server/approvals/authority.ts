@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  HEAD_TARGET_PROTECTED_USER_OPERATIONS,
   classifyApproval,
   type ApprovalAuthority,
 } from "~/lib/approval-policy";
@@ -332,16 +333,50 @@ export async function proposalAuthority(
           select: { kind: true },
         })
       : null;
+  let currentAccountRole: string | undefined;
+  if (
+    HEAD_TARGET_PROTECTED_USER_OPERATIONS.has(operation) &&
+    typeof input.userId === "string"
+  ) {
+    currentAccountRole = (
+      await client.user.findUnique({
+        where: { id: input.userId },
+        select: { role: true },
+      })
+    )?.role;
+  } else if (operation === "admin.updateTutor" && typeof input.id === "string") {
+    currentAccountRole = (
+      await client.user.findUnique({
+        where: { tutorId: input.id },
+        select: { role: true },
+      })
+    )?.role;
+  } else if (operation === "admin.updateTutee" && typeof input.id === "string") {
+    currentAccountRole = (
+      await client.user.findUnique({
+        where: { studentId: input.id },
+        select: { role: true },
+      })
+    )?.role;
+  } else if (
+    operation === "messaging.setPermission" &&
+    input.target &&
+    typeof input.target === "object"
+  ) {
+    const target = input.target as Record<string, unknown>;
+    if (target.type === "ROLE" && typeof target.role === "string") {
+      currentAccountRole = target.role;
+    } else if (target.type === "USER" && typeof target.userId === "string") {
+      currentAccountRole = (
+        await client.user.findUnique({
+          where: { id: target.userId },
+          select: { role: true },
+        })
+      )?.role;
+    }
+  }
   return classifyApproval(operation, value, {
-    currentAccountRole:
-      operation === "admin.setMemberships" && typeof input.userId === "string"
-        ? (
-            await client.user.findUnique({
-              where: { id: input.userId },
-              select: { role: true },
-            })
-          )?.role
-        : undefined,
+    currentAccountRole,
     currentCardReviewStatus: card?.reviewStatus,
     currentTuteeStatus: tutee?.status,
     currentNewsStatus: news?.status,

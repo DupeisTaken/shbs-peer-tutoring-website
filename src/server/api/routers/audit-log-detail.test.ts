@@ -259,6 +259,39 @@ describe("auditLog projection and messaging supervision gating (#1167)", () => {
       },
     },
     {
+      label: "messaging.setPermission",
+      row: {
+        ...entry,
+        id: "sup-permission",
+        operation: "messaging.setPermission",
+        entity: "MessagePermission",
+        action: "Set Permission",
+        details: { reason: "PRIVATE_SUPERVISION_REASON_PERMISSION", after: { allow: false } },
+      },
+    },
+    {
+      label: "messaging.send",
+      row: {
+        ...entry,
+        id: "sup-send",
+        operation: "messaging.send",
+        entity: "messaging",
+        action: "Send message",
+        details: { recipientId: "student-1" },
+      },
+    },
+    {
+      label: "messaging.markRead",
+      row: {
+        ...entry,
+        id: "sup-mark-read",
+        operation: "messaging.markRead",
+        entity: "messaging",
+        action: "Mark read",
+        details: { conversationId: "conv-1" },
+      },
+    },
+    {
       label: "automatic MessageModeration change envelope",
       row: {
         ...entry,
@@ -340,7 +373,7 @@ describe("auditLog projection and messaging supervision gating (#1167)", () => {
   );
 
   it("excludes messaging supervision rows from admin.auditLog for COORDINATOR, VIEWER, and departed TUTOR observers with NULL-safe filtering", async () => {
-    const supRows = supervisionEntries.slice(0, 4).map((item) => item.row);
+    const supRows = supervisionEntries.slice(0, 7).map((item) => item.row);
     const normalRow = { ...entry, id: "normal-legacy", operation: null };
 
     for (const scenario of [
@@ -370,13 +403,21 @@ describe("auditLog projection and messaging supervision gating (#1167)", () => {
             OR: [
               { operation: null },
               {
-                operation: {
-                  notIn: [
-                    "messaging.review",
-                    "messaging.moderate",
-                    "messaging.restrict",
-                  ],
-                },
+                AND: [
+                  {
+                    operation: {
+                      notIn: [
+                        "messaging.review",
+                        "messaging.moderate",
+                        "messaging.restrict",
+                        "messaging.setPermission",
+                        "messaging.send",
+                        "messaging.markRead",
+                      ],
+                    },
+                  },
+                  { NOT: { operation: { startsWith: "messaging." } } },
+                ],
               },
             ],
           },
@@ -387,6 +428,8 @@ describe("auditLog projection and messaging supervision gating (#1167)", () => {
                 "DirectMessage",
                 "Message",
                 "MessageRestriction",
+                "MessagePermission",
+                "messaging",
               ],
             },
           },
@@ -408,7 +451,7 @@ describe("auditLog projection and messaging supervision gating (#1167)", () => {
           ),
       );
       const result = await f.caller.admin.auditLog({});
-      expect(result).toHaveLength(5);
+      expect(result).toHaveLength(supRows.length + 1);
       expect(JSON.stringify(result)).not.toContain("PRIVATE_SUPERVISION");
     }
   });
@@ -423,6 +466,9 @@ describe("auditLog projection and messaging supervision gating (#1167)", () => {
           { operation: "messaging.review" },
           { operation: "messaging.moderate" },
           { operation: "messaging.restrict" },
+          { operation: "messaging.setPermission" },
+          { operation: "messaging.send" },
+          { operation: "messaging.markRead" },
         ])
         .mockResolvedValueOnce([
           { entity: "Tutor" },
@@ -430,6 +476,8 @@ describe("auditLog projection and messaging supervision gating (#1167)", () => {
           { entity: "DirectMessage" },
           { entity: "Message" },
           { entity: "MessageRestriction" },
+          { entity: "MessagePermission" },
+          { entity: "messaging" },
         ]);
       const options = await f.caller.admin.auditFilterOptions();
       expect(options.operations).toEqual(["admin.updateTutor"]);
@@ -445,13 +493,21 @@ describe("auditLog projection and messaging supervision gating (#1167)", () => {
               OR: [
                 { operation: null },
                 {
-                  operation: {
-                    notIn: [
-                      "messaging.review",
-                      "messaging.moderate",
-                      "messaging.restrict",
-                    ],
-                  },
+                  AND: [
+                    {
+                      operation: {
+                        notIn: [
+                          "messaging.review",
+                          "messaging.moderate",
+                          "messaging.restrict",
+                          "messaging.setPermission",
+                          "messaging.send",
+                          "messaging.markRead",
+                        ],
+                      },
+                    },
+                    { NOT: { operation: { startsWith: "messaging." } } },
+                  ],
                 },
               ],
             },
@@ -462,6 +518,8 @@ describe("auditLog projection and messaging supervision gating (#1167)", () => {
                   "DirectMessage",
                   "Message",
                   "MessageRestriction",
+                  "MessagePermission",
+                  "messaging",
                 ],
               },
             },
@@ -533,13 +591,21 @@ describe("auditLog projection and messaging supervision gating (#1167)", () => {
           OR: [
             { operation: null },
             {
-              operation: {
-                notIn: [
-                  "messaging.review",
-                  "messaging.moderate",
-                  "messaging.restrict",
-                ],
-              },
+              AND: [
+                {
+                  operation: {
+                    notIn: [
+                      "messaging.review",
+                      "messaging.moderate",
+                      "messaging.restrict",
+                      "messaging.setPermission",
+                      "messaging.send",
+                      "messaging.markRead",
+                    ],
+                  },
+                },
+                { NOT: { operation: { startsWith: "messaging." } } },
+              ],
             },
           ],
         },
@@ -550,6 +616,8 @@ describe("auditLog projection and messaging supervision gating (#1167)", () => {
               "DirectMessage",
               "Message",
               "MessageRestriction",
+              "MessagePermission",
+              "messaging",
             ],
           },
         },

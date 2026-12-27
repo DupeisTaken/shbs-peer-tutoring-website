@@ -334,7 +334,7 @@ export async function readNextApplicationSession(response: Response) {
   operatorAssert(parsed.success, "NEXT_ACCEPTANCE_INVALID_RESPONSE");
   return parsed.data;
 }
-const PENDING_2FA_COOKIE = "shbs-pending-2fa";
+const PENDING_2FA_COOKIE = "__Host-shbs-pending-2fa";
 const PENDING_2FA_TTL_MS = 10 * 60_000;
 
 /** Sign a pending-2FA challenge cookie matching src/server/auth/pending-two-factor.ts
@@ -393,7 +393,7 @@ async function signin(
     redirect: "manual",
     headers: {
       Cookie: jar.header(),
-      Origin: origin,
+      Origin: SYNTHETIC_AUTH_ORIGIN,
       "Content-Type": "application/x-www-form-urlencoded",
       "X-Auth-Return-Redirect": "1",
     },

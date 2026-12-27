@@ -6,7 +6,7 @@ import { resetPublicQrCacheForTest } from "~/server/public-qr/cache";
 import { resetRateLimitsForTest } from "~/server/rate-limit";
 import { GET } from "./route";
 
-const SANDBOX_CSP = "default-src 'none'; sandbox";
+const SANDBOX_CSP = "default-src 'none'; frame-ancestors 'none'; sandbox";
 
 beforeEach(() => {
   resetRateLimitsForTest("public-endpoints");

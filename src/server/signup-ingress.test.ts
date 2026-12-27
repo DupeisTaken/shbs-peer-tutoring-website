@@ -1348,3 +1348,153 @@ it("rejects expired-authTime cookies and plain session cookies in production HTT
   expect(await hasVerifiedSessionCookie(plainProdCookie)).toBe(false);
   expect(await hasVerifiedSessionCookie(secureProdCookie)).toBe(true);
 });
+
+it("scopes large-transfer slot and extended body caps by verified JWT role/canTranslate so students cannot starve admin imports", async () => {
+  const studentCookie = await signedSessionCookie("authjs.session-token", {
+    sub: "student-1",
+    role: "STUDENT",
+  });
+  const translatorCookie = await encode({
+    token: {
+      sub: "translator-1",
+      role: "STUDENT",
+      tutorId: null,
+      canTranslate: true,
+      sessionVersion: 1,
+      authTime: Date.now(),
+    },
+    secret: process.env.AUTH_SECRET ?? "test-secret",
+    salt: "authjs.session-token",
+  }).then((v) => `authjs.session-token=${v}`);
+  const adminCookie = await signedSessionCookie("authjs.session-token", {
+    sub: "admin-1",
+    role: "ADMIN",
+  });
+
+  // Student gets 32 KiB cap (413) on recordTransfer.import and home.setLayout.
+  expect(
+    ingressMaxBodyBytes(["recordTransfer.import"], {
+      userId: "student-1",
+      role: "STUDENT",
+      canTranslate: false,
+    }),
+  ).toBe(DEFAULT_TRPC_MAX_BODY_BYTES);
+  expect(
+    ingressMaxBodyBytes(["home.setLayout"], {
+      userId: "student-1",
+      role: "STUDENT",
+      canTranslate: false,
+    }),
+  ).toBe(DEFAULT_TRPC_MAX_BODY_BYTES);
+  // Translator gets 2 MiB on translator paths only, not on admin-only paths.
+  expect(
+    ingressMaxBodyBytes(["localization.setString"], {
+      userId: "translator-1",
+      role: "STUDENT",
+      canTranslate: true,
+    }),
+  ).toBe(MEDIUM_TRPC_MAX_BODY_BYTES);
+  expect(
+    ingressMaxBodyBytes(["home.setLayout"], {
+      userId: "translator-1",
+      role: "STUDENT",
+      canTranslate: true,
+    }),
+  ).toBe(DEFAULT_TRPC_MAX_BODY_BYTES);
+
+  const oversized = "x".repeat(DEFAULT_TRPC_MAX_BODY_BYTES + 128);
+  const studentTransferRes = await signupIngress(
+    new Request("http://localhost/api/trpc/recordTransfer.import", {
+      method: "POST",
+      headers: { cookie: studentCookie, "content-type": "application/json" },
+      body: oversized,
+    }),
+    async () => new Response("should-not-run"),
+  );
+  expect(studentTransferRes.status).toBe(413);
+
+  const translatorAllowedRes = await signupIngress(
+    new Request("http://localhost/api/trpc/localization.setString", {
+      method: "POST",
+      headers: { cookie: translatorCookie, "content-type": "application/json" },
+      body: oversized,
+    }),
+    async () => new Response("ok"),
+  );
+  expect(translatorAllowedRes.status).toBe(200);
+
+  // Student hitting recordTransfer.import cannot hold the singleton large-transfer slot
+  // and starve a concurrent ADMIN recordTransfer.preview.
+  let releaseStudent!: () => void;
+  let studentEntered = false;
+  const pendingStudent = signupIngress(
+    new Request("http://localhost/api/trpc/recordTransfer.import", {
+      method: "POST",
+      headers: { cookie: studentCookie, "content-type": "application/json" },
+      body: "{}",
+    }),
+    async () => {
+      studentEntered = true;
+      await new Promise<void>((resolve) => {
+        releaseStudent = resolve;
+      });
+      return new Response("forbidden", { status: 403 });
+    },
+  );
+  try {
+    await vi.waitFor(() => expect(studentEntered).toBe(true));
+    const adminPreviewRes = await signupIngress(
+      new Request("http://localhost/api/trpc/recordTransfer.preview", {
+        method: "POST",
+        headers: { cookie: adminCookie, "content-type": "application/json" },
+        body: "{}",
+      }),
+      async () => new Response("ok-admin"),
+    );
+    expect(adminPreviewRes.status).toBe(200);
+  } finally {
+    releaseStudent();
+    await pendingStudent;
+  }
+});
+
+it("enforces per-user auth concurrency and op limits on mixed batches containing public signupLane procedures", async () => {
+  const userCookie = await signedSessionCookie("authjs.session-token", {
+    sub: "mixed-batch-user",
+    role: "STUDENT",
+  });
+  const releases: (() => void)[] = [];
+  const hold = () =>
+    new Promise<Response>((resolve) => {
+      releases.push(() => resolve(new Response("ok")));
+    });
+
+  const pending = Array.from({ length: MAX_AUTH_IN_FLIGHT_PER_USER }, () =>
+    signupIngress(
+      new Request(
+        "http://localhost/api/trpc/i18n.languages,messaging.inboxPage?batch=1",
+        { headers: { cookie: userCookie } },
+      ),
+      hold,
+    ),
+  );
+  try {
+    await vi.waitFor(() =>
+      expect(releases).toHaveLength(MAX_AUTH_IN_FLIGHT_PER_USER),
+    );
+    expect(getIngressStats().authInFlight).toBe(MAX_AUTH_IN_FLIGHT_PER_USER);
+    expect(getIngressStats().publicInFlight).toBe(0);
+
+    const overflow = await signupIngress(
+      new Request(
+        "http://localhost/api/trpc/i18n.languages,messaging.inboxPage?batch=1",
+        { headers: { cookie: userCookie } },
+      ),
+      async () => new Response("should-not-run"),
+    );
+    expect(overflow.status).toBe(429);
+  } finally {
+    for (const release of releases) release();
+    await Promise.all(pending);
+  }
+});

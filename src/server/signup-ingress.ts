@@ -56,11 +56,57 @@ export const EXTENDED_AUTH_BODY_PATHS: ReadonlySet<string> = new Set([
   "localization.setString",
 ]);
 
+export interface VerifiedIngressSession {
+  userId: string;
+  role: string;
+  canTranslate: boolean;
+}
+
+const ELEVATED_INGRESS_ROLES: ReadonlySet<string> = new Set([
+  "HEAD",
+  "ADMIN",
+  "COORDINATOR",
+]);
+
+const RECORD_TRANSFER_INGRESS_ROLES: ReadonlySet<string> = new Set([
+  "HEAD",
+  "ADMIN",
+]);
+
+/** Extended-body procedures accessible to assigned translators (`canTranslate`) as well as elevated staff. */
+const TRANSLATOR_EXTENDED_BODY_PATHS: ReadonlySet<string> = new Set([
+  "home.setNewsTranslation",
+  "home.setSectionTranslation",
+  "home.setContent",
+  "localization.setString",
+]);
+
+export function canAcquireLargeTransferSlot(
+  session: VerifiedIngressSession | null | undefined,
+): boolean {
+  return Boolean(session && RECORD_TRANSFER_INGRESS_ROLES.has(session.role));
+}
+
+function canUseExtendedBodyPath(
+  path: string,
+  session: VerifiedIngressSession,
+): boolean {
+  if (!EXTENDED_AUTH_BODY_PATHS.has(path)) return false;
+  if (ELEVATED_INGRESS_ROLES.has(session.role)) return true;
+  return session.canTranslate && TRANSLATOR_EXTENDED_BODY_PATHS.has(path);
+}
+
 export function ingressMaxBodyBytes(
   paths: readonly string[],
-  hasVerifiedSession: boolean,
+  session: boolean | VerifiedIngressSession | null,
 ): number {
-  if (!hasVerifiedSession || paths.length === 0) {
+  const verified: VerifiedIngressSession | null =
+    typeof session === "boolean"
+      ? session
+        ? { userId: "", role: "ADMIN", canTranslate: true }
+        : null
+      : session;
+  if (!verified || paths.length === 0) {
     return DEFAULT_TRPC_MAX_BODY_BYTES;
   }
   if (paths.some((p) => !p || signupLane(p) !== null)) {
@@ -68,9 +114,11 @@ export function ingressMaxBodyBytes(
   }
   const singlePath = paths.length === 1 ? paths[0] : undefined;
   if (singlePath !== undefined && RECORD_TRANSFER_BODY_PATHS.has(singlePath)) {
-    return RECORD_TRANSFER_MAX_BODY_BYTES;
+    return canAcquireLargeTransferSlot(verified)
+      ? RECORD_TRANSFER_MAX_BODY_BYTES
+      : DEFAULT_TRPC_MAX_BODY_BYTES;
   }
-  if (paths.every((p) => EXTENDED_AUTH_BODY_PATHS.has(p))) {
+  if (paths.every((p) => canUseExtendedBodyPath(p, verified))) {
     return MEDIUM_TRPC_MAX_BODY_BYTES;
   }
   return DEFAULT_TRPC_MAX_BODY_BYTES;
@@ -155,7 +203,7 @@ const SATURATION_WARN_INTERVAL_MS = 10_000;
 
 async function verifySessionCookieCandidates(
   candidates: readonly SessionCookieCandidate[],
-): Promise<string | null> {
+): Promise<VerifiedIngressSession | null> {
   const secrets = configuredAuthSecrets();
   if (secrets.length === 0) return null;
   const secret = secrets.length === 1 ? secrets[0]! : secrets;
@@ -176,7 +224,14 @@ async function verifySessionCookieCandidates(
         token.sub.length > 0 &&
         !isSessionAbsoluteExpired(token.authTime, token.role)
       ) {
-        return token.sub;
+        const role = typeof token.role === "string" ? token.role : "";
+        const suspended = Boolean(token.suspended);
+        return {
+          userId: token.sub,
+          role: suspended ? "" : role,
+          canTranslate:
+            !suspended && role !== "VIEWER" && Boolean(token.canTranslate),
+        };
       }
     } catch {
       // Fail closed on decryption/format errors and check any remaining namespace.
@@ -304,18 +359,22 @@ export async function signupIngress(
     if (paths.length > TRPC_BATCH_OPTIONS.maxItems)
       return reject(413, "Too many batched operations");
     const lanes = paths.map(signupLane);
-    const isSignupPath = lanes.some(Boolean);
-    const sessionCandidates = isSignupPath
-      ? null
-      : extractSessionCookieCandidates(req.headers.get("cookie"));
-    const verifiedUserId = sessionCandidates
+    const hasNonSignupOp = lanes.some((lane) => lane === null);
+    // Verify session cookies whenever any operation in the batch is outside the
+    // public signup lanes so mixed batches cannot bypass per-user auth concurrency
+    // or route protected procedures through the public concurrency pool.
+    const sessionCandidates = hasNonSignupOp
+      ? extractSessionCookieCandidates(req.headers.get("cookie"))
+      : null;
+    const verifiedSession = sessionCandidates
       ? await verifySessionCookieCandidates(sessionCandidates)
       : null;
-    const hasVerifiedSession = verifiedUserId !== null;
-    const publicRequest = isSignupPath || !hasVerifiedSession;
+    const verifiedUserId = verifiedSession?.userId ?? null;
+    const hasVerifiedSession = verifiedSession !== null;
+    const publicRequest = !hasNonSignupOp || !hasVerifiedSession;
     const pool = publicRequest ? "public" : "auth";
     let acquiredAuthUserId: string | null = null;
-    if (publicRequest) {
+    if (publicRequest || verifiedUserId === null) {
       if ((s.shbsIngressPublicInFlight ?? 0) >= PUBLIC_IN_FLIGHT_MAX)
         return reject(429, "SIGNUP_RETRY", 5, "public");
       s.shbsIngressPublicInFlight = (s.shbsIngressPublicInFlight ?? 0) + 1;
@@ -398,14 +457,15 @@ export async function signupIngress(
           }
         }
       }
-      // Body caps are scoped by procedure and verified session: 10 MiB is restricted
-      // to single-operation recordTransfer preview/import, 2 MiB to allowlisted
-      // CMS/import/policy procedures, and 32 KiB everywhere else.
-      const maxBytes = ingressMaxBodyBytes(paths, hasVerifiedSession);
+      // Body caps are scoped by procedure AND verified JWT role/capability: 10 MiB
+      // and the singleton large-transfer slot are restricted to ADMIN/HEAD on
+      // recordTransfer preview/import, 2 MiB to elevated staff / translators on
+      // allowlisted CMS/import/policy procedures, and 32 KiB everywhere else.
+      const maxBytes = ingressMaxBodyBytes(paths, verifiedSession);
       if (Number(req.headers.get("content-length")) > maxBytes)
         return reject(413, "Request too large", 60, pool);
       const isLargeTransfer =
-        hasVerifiedSession &&
+        canAcquireLargeTransferSlot(verifiedSession) &&
         paths.length === 1 &&
         paths[0] !== undefined &&
         RECORD_TRANSFER_BODY_PATHS.has(paths[0]);
@@ -458,7 +518,7 @@ export async function signupIngress(
         return reject(400, "Invalid path", 60, pool);
       throw error;
     } finally {
-      if (publicRequest) {
+      if (publicRequest || verifiedUserId === null) {
         s.shbsIngressPublicInFlight = Math.max(
           0,
           (s.shbsIngressPublicInFlight ?? 1) - 1,

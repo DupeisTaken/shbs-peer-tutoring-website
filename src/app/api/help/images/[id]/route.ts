@@ -50,11 +50,17 @@ function etagMatches(ifNoneMatch: string | null, etag: string): boolean {
     .some((candidate) => candidate.trim() === "*" || normalize(candidate) === expected);
 }
 
+const helpImageHeaders = {
+  ...helpPrivateHeaders,
+  "Content-Security-Policy":
+    "default-src 'none'; frame-ancestors 'none'; sandbox",
+};
+
 function rateLimitedResponse(retryAfterMs: number) {
   return new Response("Too many requests. Try again later.", {
     status: 429,
     headers: {
-      ...helpPrivateHeaders,
+      ...helpImageHeaders,
       "Retry-After": String(Math.max(1, Math.ceil(retryAfterMs / 1000))),
     },
   });
@@ -70,7 +76,7 @@ export async function GET(
     if (locale !== "en" && locale !== "zh")
       return new Response("Unsupported language", {
         status: 400,
-        headers: helpPrivateHeaders,
+        headers: helpImageHeaders,
       });
     const ip = trustedClientIp(request.headers);
     const ipLimit = rateLimit(`help-images:ip:${ip}`, {
@@ -82,7 +88,7 @@ export async function GET(
     if (!HELP_IMAGE_ID_PATTERN.test(id))
       return new Response("Not found", {
         status: 404,
-        headers: helpPrivateHeaders,
+        headers: helpImageHeaders,
       });
     try {
       const session = await auth();
@@ -123,17 +129,16 @@ export async function GET(
       if (!screenshot)
         return new Response("Not found", {
           status: 404,
-          headers: helpPrivateHeaders,
+          headers: helpImageHeaders,
         });
       // Every request still runs live auth + audience allowlist checks above (`private, no-cache`
       // forces revalidation on every repeat visit and forbids shared caches), while matching ETag
       // returns `304 Not Modified` with 0 disk I/O and 0 transferred bytes.
       const etag = `"help-${screenshot.id}-${screenshot.locale}-${screenshot.sha256}"`;
       const successHeaders = {
-        ...helpPrivateHeaders,
+        ...helpImageHeaders,
         "Cache-Control": "private, no-cache",
         ETag: etag,
-        "Content-Security-Policy": "default-src 'none'; sandbox",
       };
       if (etagMatches(request.headers.get("if-none-match"), etag)) {
         return new Response(null, {
@@ -154,7 +159,7 @@ export async function GET(
         "Screenshot temporarily unavailable. Reload this guide to try again.",
         {
           status: 503,
-          headers: helpPrivateHeaders,
+          headers: helpImageHeaders,
         },
       );
     }
@@ -162,7 +167,7 @@ export async function GET(
     if (error instanceof ShutdownAdmissionClosedError) {
       return new Response("Service shutting down", {
         status: 503,
-        headers: helpPrivateHeaders,
+        headers: helpImageHeaders,
       });
     }
     throw error;

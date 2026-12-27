@@ -30,6 +30,9 @@ export function pendingTwoFactorCookieName(): string {
 export function readPendingTwoFactorFromCookies(cookieStore: {
   get(name: string): { value: string } | undefined;
 }): string | null {
+  if (shouldUseSecureCookiePrefix()) {
+    return cookieStore.get(HOST_PENDING_2FA_COOKIE)?.value ?? null;
+  }
   return (
     cookieStore.get(HOST_PENDING_2FA_COOKIE)?.value ??
     cookieStore.get(LEGACY_PENDING_2FA_COOKIE)?.value ??
@@ -142,11 +145,12 @@ export function parsePendingTwoFactorCookie(
   };
 }
 
-/** Extract the pending 2FA cookie from a `Cookie` header (`__Host-` preferred, legacy fallback). */
+/** Extract the pending 2FA cookie from a `Cookie` header (`__Host-` only on production HTTPS). */
 export function extractPendingTwoFactorFromHeader(
   cookieHeader: string | null | undefined,
 ): string | null {
   if (!cookieHeader) return null;
+  const requireHostPrefix = shouldUseSecureCookiePrefix();
   let legacyValue: string | null = null;
   for (const part of cookieHeader.split(";")) {
     const eq = part.indexOf("=");
@@ -163,7 +167,7 @@ export function extractPendingTwoFactorFromHeader(
       decoded = raw;
     }
     if (name === HOST_PENDING_2FA_COOKIE) return decoded;
-    legacyValue ??= decoded;
+    if (!requireHostPrefix) legacyValue ??= decoded;
   }
   return legacyValue;
 }

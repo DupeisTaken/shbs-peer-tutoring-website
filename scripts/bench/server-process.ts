@@ -103,6 +103,7 @@ export async function authenticateViaHttp(options: {
       redirect: "manual",
       headers: {
         "content-type": "application/x-www-form-urlencoded",
+        origin: BENCH_CANONICAL_AUTH_URL,
         cookie: serializeCookieJar(jar),
         "x-auth-return-redirect": "1",
         ...ipHeaders,

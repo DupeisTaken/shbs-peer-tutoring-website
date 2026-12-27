@@ -123,6 +123,7 @@ function fixture(access: Access = "VIEWER") {
     session: {
       ...empty(),
       findMany: vi.fn().mockResolvedValue([sessionRow]),
+      findUnique: vi.fn().mockResolvedValue(sessionRow),
       findUniqueOrThrow: vi.fn().mockResolvedValue(sessionRow),
     },
     sessionTutee: empty(),

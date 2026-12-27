@@ -1604,3 +1604,34 @@ it("enforces historical lifecycle guards across child and reference tables while
   });
   expect(repeat.summary.every((row) => row.created === 0)).toBe(true);
 });
+
+it("returns BAD_REQUEST instead of INTERNAL_SERVER_ERROR on malformed, empty, or >5,000-row CSV inputs", async () => {
+  await expect(
+    caller().recordTransfer.preview({
+      files: [{ name: "Term.csv", text: "" }],
+    }),
+  ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+  await expect(
+    caller().recordTransfer.preview({
+      files: [{ name: "Term.csv", text: 'id,name\n1,"unclosed' }],
+    }),
+  ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+  await expect(
+    caller().recordTransfer.preview({
+      files: [{ name: "Term.csv", text: 'id,name\n1,"a"b' }],
+    }),
+  ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+  const header = "id,name,schoolYear,quarter,active";
+  const tooManyRows = [
+    header,
+    ...Array.from({ length: 5_001 }, (_, i) => `t${i},Term ${i},24-25,Q1,false`),
+  ].join("\n");
+  await expect(
+    caller().recordTransfer.preview({
+      files: [{ name: "Term.csv", text: tooManyRows }],
+    }),
+  ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+});

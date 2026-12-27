@@ -16,7 +16,7 @@ const IMAGE_MAX_PER_IP = 120;
 const IMAGE_MAX_GLOBAL = 600;
 const securityHeaders = {
   "X-Content-Type-Options": "nosniff",
-  "Content-Security-Policy": "default-src 'none'; sandbox",
+  "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'; sandbox",
 };
 const errorHeaders = {
   ...securityHeaders,

@@ -267,7 +267,15 @@ export async function applyRecords(
     const table = file.name.slice(0, -4) as Table;
     const columns = schema.get(table);
     if (!columns) fail(`${file.name}: unsupported record type.`);
-    const [header, ...rows] = parseRecordCsv(file.text);
+    let parsedCsv: string[][];
+    try {
+      parsedCsv = parseRecordCsv(file.text);
+    } catch (error) {
+      fail(
+        `${file.name}: ${error instanceof Error ? error.message : "Invalid CSV."}`,
+      );
+    }
+    const [header, ...rows] = parsedCsv;
     if (
       !header?.length ||
       new Set(header).size !== header.length ||

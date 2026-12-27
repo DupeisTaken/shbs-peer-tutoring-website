@@ -1135,4 +1135,60 @@ describe("validateAndSanitizeHomeImage", () => {
       });
     }
   });
+
+  it("drops unknown WebP RIFF chunks via allowlist and enforces MAX_IMAGE_BYTES after VP8X synthesis", () => {
+    const withUnknownChunks = makeWebpLossless(16, 16, [
+      { fourcc: "JUNK", payload: Buffer.from("ARBITRARY_JUNK_CHUNK_MARKER", "utf8") },
+      { fourcc: "INFO", payload: Buffer.from("ARBITRARY_INFO_CHUNK_MARKER", "utf8") },
+    ]);
+    const sanitized = validateAndSanitizeHomeImage(withUnknownChunks, "image/webp");
+    expect(sanitized.ok).toBe(true);
+    if (sanitized.ok) {
+      expect(sanitized.strippedMetadata).toBe(true);
+      const text = Buffer.from(sanitized.data).toString("latin1");
+      expect(text).not.toContain("ARBITRARY_JUNK_CHUNK_MARKER");
+      expect(text).not.toContain("ARBITRARY_INFO_CHUNK_MARKER");
+      expect(validateAndSanitizeHomeImage(sanitized.data, "image/webp")).toMatchObject({
+        ok: true,
+        strippedMetadata: false,
+      });
+    }
+
+    // WebP at exact MAX_IMAGE_BYTES with minimal EXIF orientation (and NO VP8X header)
+    // would grow by 18 bytes when synthesizing VP8X and must be rejected as TOO_LARGE.
+    const minimalExif = makeRichExifTiff(6, "II", {
+      make: "",
+      artist: "",
+      gps: "",
+    });
+    const probe = makeWebpLossless(16, 16, [{ fourcc: "EXIF", payload: minimalExif }]);
+    const sanitizedProbe = validateAndSanitizeHomeImage(probe, "image/webp");
+    expect(sanitizedProbe.ok).toBe(true);
+    if (!sanitizedProbe.ok) return;
+    const minExifPayload = extractWebpChunk(sanitizedProbe.data, "EXIF")!;
+    const vp8lPayload = extractWebpChunk(makeWebpLossless(16, 16), "VP8L")!;
+    const buildChunk = (fourcc: string, payload: Uint8Array) => {
+      const hdr = Buffer.alloc(8);
+      hdr.write(fourcc, 0, "ascii");
+      hdr.writeUInt32LE(payload.byteLength, 4);
+      const pad = payload.byteLength % 2 === 1 ? Buffer.from([0]) : Buffer.alloc(0);
+      return Buffer.concat([hdr, Buffer.from(payload), pad]);
+    };
+    const vp8lChunk = buildChunk("VP8L", vp8lPayload);
+    const exifChunk = buildChunk("EXIF", minExifPayload);
+    // 12-byte RIFF header + vp8lChunk + exifChunk + 8-byte ICCP header + iccPayload === MAX_IMAGE_BYTES
+    const iccPayloadSize =
+      MAX_IMAGE_BYTES - 12 - vp8lChunk.byteLength - exifChunk.byteLength - 8;
+    const iccpChunk = buildChunk("ICCP", new Uint8Array(iccPayloadSize));
+    const riffHdr = Buffer.alloc(12);
+    riffHdr.write("RIFF", 0, "ascii");
+    riffHdr.writeUInt32LE(4 + vp8lChunk.byteLength + iccpChunk.byteLength + exifChunk.byteLength, 4);
+    riffHdr.write("WEBP", 8, "ascii");
+    const atLimitWebp = Buffer.concat([riffHdr, vp8lChunk, iccpChunk, exifChunk]);
+    expect(atLimitWebp.byteLength).toBe(MAX_IMAGE_BYTES);
+    expect(validateAndSanitizeHomeImage(atLimitWebp, "image/webp")).toMatchObject({
+      ok: false,
+      code: "TOO_LARGE",
+    });
+  });
 });

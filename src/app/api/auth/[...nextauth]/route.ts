@@ -4,6 +4,7 @@ import { databaseScope } from "~/server/db-scope";
 import { handlers } from "~/server/auth";
 import { trustedClientIp } from "~/server/auth/client-ip";
 import { readBoundedRequestBody } from "~/server/bounded-request-body";
+import { emailOrigin } from "~/server/email/urls";
 import { rateLimit } from "~/server/rate-limit";
 import {
   ShutdownAdmissionClosedError,
@@ -109,8 +110,46 @@ export function GET(request: NextRequest) {
   });
 }
 
+function checkAuthPostPerimeter(request: NextRequest): Response | null {
+  const rawFetchSite = request.headers.get("sec-fetch-site");
+  if (
+    rawFetchSite !== null &&
+    rawFetchSite.trim().toLowerCase() !== "same-origin"
+  ) {
+    return rejectAuthBody(403, "Forbidden");
+  }
+  const originHeader = request.headers.get("origin")?.trim() ?? null;
+  const isProduction = process.env.NODE_ENV === "production";
+  if (!originHeader) {
+    return isProduction ? rejectAuthBody(403, "Forbidden") : null;
+  }
+  const hasConfiguredAuthUrl = Boolean(process.env.AUTH_URL?.trim());
+  const allowedOrigins = new Set<string>();
+  try {
+    allowedOrigins.add(emailOrigin());
+  } catch {
+    if (isProduction) {
+      return rejectAuthBody(503, "Service unavailable");
+    }
+  }
+  if (!isProduction && !hasConfiguredAuthUrl) {
+    try {
+      allowedOrigins.add(new URL(request.url).origin);
+    } catch {
+      // Ignore malformed URL; fail closed below.
+    }
+  }
+  if (!allowedOrigins.has(originHeader)) {
+    return rejectAuthBody(403, "Forbidden");
+  }
+  return null;
+}
+
 export function POST(request: NextRequest) {
   return withInFlightRequest(async () => {
+    const perimeterRejected = checkAuthPostPerimeter(request);
+    if (perimeterRejected) return perimeterRejected;
+
     const limited = enforceAuthRouteRateLimit(request, "post");
     if (limited) return limited;
 
