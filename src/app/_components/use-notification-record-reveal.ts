@@ -71,18 +71,50 @@ export function useNotificationRecordReveal(
 ) {
   const completed = useRef<NotificationRecordArrival | null>(null);
   const cancel = useRef(onCancel);
+  const arrivalRef = useRef(arrival);
+  const highlightCleanupRef = useRef<(() => void) | undefined>(undefined);
+  const arrivalSequence = arrival?.sequence;
+  const arrivalPathname = arrival?.pathname;
+  const arrivalHash = arrival?.hash;
+
   useEffect(() => {
     cancel.current = onCancel;
   }, [onCancel]);
+
   useEffect(() => {
-    if (!arrival || completed.current?.sequence === arrival.sequence) return;
+    arrivalRef.current = arrival;
+  }, [arrival]);
+
+  // Keep the 2.8s arrival highlight alive across transient `ready` flickers
+  // (e.g. background refetches) after reveal succeeds; clear it only on unmount,
+  // arrival dismissal (`null`), or when a new arrival sequence starts.
+  useEffect(() => {
+    return () => {
+      highlightCleanupRef.current?.();
+      highlightCleanupRef.current = undefined;
+    };
+  }, [arrivalSequence, arrivalPathname, arrivalHash]);
+
+  useEffect(() => {
+    if (
+      arrivalSequence === undefined ||
+      arrivalPathname === undefined ||
+      arrivalHash === undefined ||
+      completed.current?.sequence === arrivalSequence
+    ) {
+      return;
+    }
+    const currentArrival = arrivalRef.current ?? {
+      sequence: arrivalSequence,
+      pathname: arrivalPathname,
+      hash: arrivalHash,
+    };
     let stopped = false;
     let observer: MutationObserver | undefined;
     let timeoutId: ReturnType<typeof setTimeout> | undefined;
-    let highlightCleanup: (() => void) | undefined;
     const ownsLocation = () =>
-      window.location.pathname === arrival.pathname &&
-      window.location.hash === arrival.hash;
+      window.location.pathname === arrivalPathname &&
+      window.location.hash === arrivalHash;
     const stop = () => {
       stopped = true;
       observer?.disconnect();
@@ -94,11 +126,11 @@ export function useNotificationRecordReveal(
     const abandon = () => {
       if (stopped) return;
       stop();
-      completed.current = arrival;
-      cancel.current(arrival);
+      completed.current = currentArrival;
+      cancel.current(currentArrival);
     };
     const applyArrivalHighlight = (target: HTMLElement) => {
-      highlightCleanup?.();
+      highlightCleanupRef.current?.();
       const addedClasses = ARRIVAL_HIGHLIGHT_CLASSES.filter(
         (cls) => !target.classList.contains(cls),
       );
@@ -113,15 +145,18 @@ export function useNotificationRecordReveal(
         }
         target.removeEventListener("blur", clearHighlight);
         clearTimeout(highlightTimer);
+        if (highlightCleanupRef.current === clearHighlight) {
+          highlightCleanupRef.current = undefined;
+        }
       };
       const highlightTimer = setTimeout(clearHighlight, ARRIVAL_HIGHLIGHT_MS);
       target.addEventListener("blur", clearHighlight, { once: true });
-      highlightCleanup = clearHighlight;
+      highlightCleanupRef.current = clearHighlight;
     };
     const attempt = () => {
       if (stopped || !ready) return;
       if (!ownsLocation()) return abandon();
-      const target = document.getElementById(arrival.hash.slice(1));
+      const target = document.getElementById(arrivalHash.slice(1));
       // A hidden, inert, or modal-obstructed node is not a committed destination.
       // Its owning adapter must select/reveal it (and any blocking modal must close)
       // first; MutationObserver covers later mounts and attribute changes as well.
@@ -179,7 +214,7 @@ export function useNotificationRecordReveal(
         return;
       }
       stop();
-      completed.current = arrival;
+      completed.current = currentArrival;
       applyArrivalHighlight(target);
     };
     const location = () => {
@@ -202,11 +237,10 @@ export function useNotificationRecordReveal(
     }
     return () => {
       stop();
-      highlightCleanup?.();
       for (const name of ["wheel", "touchstart", "pointerdown", "keydown"])
         window.removeEventListener(name, abandon, true);
       window.removeEventListener("hashchange", location);
       window.removeEventListener("popstate", location);
     };
-  }, [arrival, ready]);
+  }, [arrivalSequence, arrivalPathname, arrivalHash, ready]);
 }

@@ -47,6 +47,16 @@ export type WorkspaceNavLabels = {
   helpCenter: string;
 };
 
+const KNOWN_WORKSPACE_ROLES = [
+  "HEAD",
+  "ADMIN",
+  "COORDINATOR",
+  "VIEWER",
+  "TUTOR",
+  "CREW",
+  "STUDENT",
+];
+
 /**
  * Pure, server-authoritative resolver for the signed-in workspace switcher.
  *
@@ -78,7 +88,12 @@ export function resolveWorkspaceNavigation({
     ? labels.viewer
     : labels.management;
 
-  if (account.suspendedAt || account.mergedIntoId || account.recoveryVoidedAt) {
+  if (
+    account.suspendedAt ||
+    account.mergedIntoId ||
+    account.recoveryVoidedAt ||
+    !KNOWN_WORKSPACE_ROLES.includes(account.role)
+  ) {
     return { managementLabel, items: [] };
   }
 

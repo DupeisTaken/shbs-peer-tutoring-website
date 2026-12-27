@@ -69,16 +69,28 @@ export function helpAccess(
 
   const access = portalAccess(account);
   const staff = ["HEAD", "ADMIN", "COORDINATOR"].includes(account.role);
-  if (access.canParticipate || (access.departed && account.role !== "VIEWER"))
+  const knownParticipant = [
+    "HEAD",
+    "ADMIN",
+    "COORDINATOR",
+    "TUTOR",
+    "CREW",
+    "STUDENT",
+  ].includes(account.role);
+  if (access.canParticipate || (access.departed && knownParticipant))
     audiences.push("student");
-  const elevated = staff || account.role === "VIEWER";
   if (
+    knownParticipant &&
     !account.tutorAccessRevoked &&
     account.tutor &&
-    (!elevated || account.tutor.status !== "ARCHIVED")
+    (!staff || account.tutor.status !== "ARCHIVED")
   )
     audiences.push("tutor");
-  if (crewEnabled && (account.crewStatus != null || account.role === "CREW"))
+  if (
+    crewEnabled &&
+    access.canParticipate &&
+    (account.crewStatus === "ACTIVE" || account.crewStatus === "OPTED_OUT")
+  )
     audiences.push("crew");
   if (access.canReadManagement) audiences.push("observer");
   if (staff) audiences.push("staff");

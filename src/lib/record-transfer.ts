@@ -89,22 +89,21 @@ export function recordCsv(
   columns: string[],
   rows: Record<string, unknown>[],
 ): string {
-  return (
-    "\uFEFF" +
-    toCsv([
-      columns,
-      ...rows.map((row) =>
-        columns.map((column) => {
-          const value = row[column];
-          if (value == null) return "\\N";
-          if (typeof value === "number") return value;
-          const text =
-            typeof value === "string" ? value : JSON.stringify(value);
-          return /^[\\']/.test(text) ? text[0] + text : text;
-        }),
-      ),
-    ])
-  );
+  const header = toCsv([columns]);
+  if (rows.length === 0) return `\uFEFF${header}`;
+  const body = rows.map((row) => {
+    const cells = columns.map((column) => {
+      const value = Object.hasOwn(row, column) ? row[column] : undefined;
+      if (value == null) return "\\N";
+      if (typeof value === "number") return value;
+      const text = typeof value === "string" ? value : JSON.stringify(value);
+      return /^[\\']/.test(text) ? text[0] + text : text;
+    });
+    // Quote a single-column empty string so RFC-style parsers that ignore a
+    // trailing newline never drop an empty final record.
+    return cells.length === 1 && cells[0] === "" ? '""' : toCsv([cells]);
+  });
+  return `\uFEFF${[header, ...body].join("\r\n")}`;
 }
 
 export function decodeRecordCell(cell: string): string | null {

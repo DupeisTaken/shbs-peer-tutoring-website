@@ -489,7 +489,8 @@ function localizeValidationDetail(
   for (const dynamic of DYNAMIC_VALIDATION_DETAIL_PHRASES) {
     const match = dynamic.pattern.exec(trimmed);
     if (match?.[1]) {
-      return dynamic.entry[locale].replace(dynamic.placeholder, match[1]);
+      const value = match[1];
+      return dynamic.entry[locale].replace(dynamic.placeholder, () => value);
     }
   }
   const withPeriod = `${trimmed}.`;
@@ -534,12 +535,12 @@ const DYNAMIC_ACCOUNT_ERRORS: readonly DynamicAccountError[] = [
         moreCount === 1
           ? copy.moreOne
           : moreCount > 1
-            ? copy.moreMany.replace("{count}", String(moreCount))
+            ? copy.moreMany.replace("{count}", () => String(moreCount))
             : copy.end;
       const template = match[1] === "field" ? copy.single : copy.plural;
-      return template
-        .replace("{details}", details)
-        .replace("{suffix}", suffix);
+      return template.replace(/\{details\}|\{suffix\}/g, (token) =>
+        token === "{details}" ? details : suffix,
+      );
     },
   },
   {
@@ -596,9 +597,18 @@ const DYNAMIC_ACCOUNT_ERRORS: readonly DynamicAccountError[] = [
     localize: (match, locale) => {
       const copy = ICU_VALIDATION_COPY[locale];
       const parts: string[] = [];
-      if (match[1]) parts.push(copy.missing.replace("{names}", match[1]));
-      if (match[2]) parts.push(copy.unexpected.replace("{names}", match[2]));
-      if (match[3]) parts.push(copy.changed.replace("{names}", match[3]));
+      if (match[1]) {
+        const names = match[1];
+        parts.push(copy.missing.replace("{names}", () => names));
+      }
+      if (match[2]) {
+        const names = match[2];
+        parts.push(copy.unexpected.replace("{names}", () => names));
+      }
+      if (match[3]) {
+        const names = match[3];
+        parts.push(copy.changed.replace("{names}", () => names));
+      }
       parts.push(copy.guidance);
       return parts.join(copy.joiner);
     },
@@ -647,14 +657,15 @@ export function localizeAccountError(message: string, locale: string): string {
       return message;
     }
     if (!match[1]) continue;
+    const captured = match[1];
     if (primary && primary !== "en" && Object.hasOwn(dynamic.entry, primary)) {
       return dynamic.entry[primary as LocalizedErrorLocale].replace(
         dynamic.placeholder,
-        match[1],
+        () => captured,
       );
     }
     return dynamic.entry.en
-      ? dynamic.entry.en.replace(dynamic.placeholder, match[1])
+      ? dynamic.entry.en.replace(dynamic.placeholder, () => captured)
       : message;
   }
   return message;

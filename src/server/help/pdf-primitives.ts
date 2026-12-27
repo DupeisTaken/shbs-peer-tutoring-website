@@ -12,7 +12,7 @@ import {
 export type FontWeight = "regular" | "medium" | "semibold" | "bold" | "mono";
 
 export const HAS_CJK =
-  /[\u2E80-\u9FFF\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFFEF\u3000-\u303F]/u;
+  /[\u2E80-\u9FFF\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFFEF\u3000-\u303F\u{20000}-\u{323AF}]/u;
 
 export const FONT_NAME: Record<FontWeight, string> = {
   regular: "Geist",
@@ -534,7 +534,8 @@ export function drawAccentStrip(
     doc.font(fontFor(line, "regular")).fontSize(fontSize);
     contentH += doc.heightOfString(line, lineOpts) + strip.measureLineAfter;
   }
-  const boxH = contentH + strip.padY * 2 - strip.measureLineAfter;
+  const boxH =
+    contentH + strip.padY * 2 - (lines.length > 0 ? strip.measureLineAfter : 0);
   const needed = boxH + strip.pageBreakMargin;
   if (
     needed <= pageHeight() &&
@@ -571,7 +572,11 @@ export function drawAccentStrip(
     doc.y += strip.drawLineAfter;
   }
   doc.x = margin;
-  doc.y = Math.max(doc.y + strip.padY - strip.drawLineAfter, boxY + boxH) + strip.afterGap;
+  doc.y =
+    Math.max(
+      doc.y + strip.padY - (lines.length > 0 ? strip.drawLineAfter : 0),
+      boxY + boxH,
+    ) + strip.afterGap;
 }
 
 export type HelpCalloutLayout = ReturnType<typeof layoutHelpCallouts>;

@@ -76,6 +76,8 @@ export function blockOverlapsSlot(
 ): boolean {
   return (
     block.dayOfWeek === slot.dayOfWeek &&
+    block.startMin < block.endMin &&
+    slot.startMin < slot.endMin &&
     block.startMin < slot.endMin &&
     block.endMin > slot.startMin
   );
@@ -178,7 +180,9 @@ export function formatCompactWeekdaySpans(
   days: readonly number[],
   formatDay: (dayOfWeek: number) => string,
 ): string {
-  const unique = [...new Set(days)].filter((d) => d >= 1 && d <= 7).sort((a, b) => a - b);
+  const unique = [...new Set(days)]
+    .filter((d) => Number.isInteger(d) && d >= 1 && d <= 7)
+    .sort((a, b) => a - b);
   if (unique.length === 0) return "";
   const parts: string[] = [];
   let start = unique[0]!;
@@ -228,7 +232,7 @@ export function formatMergedTimeSpans(
   }
 
   const singleDayBuckets = new Map<number, { startMin: number; endMin: number }[]>();
-  const rendered: { sortDay: number; sortMin: number; text: string }[] = [];
+  const rendered: { sortDay: number; sortMin: number; sortEndMin: number; text: string }[] = [];
 
   for (const entry of byRange.values()) {
     const sortedDays = [...entry.days].sort((a, b) => a - b);
@@ -236,6 +240,7 @@ export function formatMergedTimeSpans(
       rendered.push({
         sortDay: sortedDays[0]!,
         sortMin: entry.startMin,
+        sortEndMin: entry.endMin,
         text: `${formatCompactWeekdaySpans(sortedDays, formatDay)} ${minToHm(entry.startMin)}–${minToHm(entry.endMin)}`,
       });
     } else {
@@ -252,11 +257,18 @@ export function formatMergedTimeSpans(
     rendered.push({
       sortDay: day,
       sortMin: list[0]!.startMin,
+      sortEndMin: list[0]!.endMin,
       text: `${formatDay(day)} ${ranges}`,
     });
   }
 
-  rendered.sort((a, b) => a.sortDay - b.sortDay || a.sortMin - b.sortMin);
+  rendered.sort(
+    (a, b) =>
+      a.sortDay - b.sortDay ||
+      a.sortMin - b.sortMin ||
+      a.sortEndMin - b.sortEndMin ||
+      (a.text < b.text ? -1 : a.text > b.text ? 1 : 0),
+  );
   return rendered.map((item) => item.text).join(" · ");
 }
 
@@ -267,7 +279,7 @@ export function groupRoomBlocksByReason<T extends RoomBlockSummaryInput>(
   const byKey = new Map<string, { reason: string | null; blocks: T[] }>();
   for (const block of blocks) {
     const clean = normalizeBlockReason(block.reason);
-    const key = clean || "__none__";
+    const key = clean ? `reason:${clean}` : "__none__";
     const group = byKey.get(key) ?? { reason: clean || null, blocks: [] };
     group.blocks.push(block);
     byKey.set(key, group);
@@ -338,25 +350,35 @@ export function summarizeSharedRoomRules(
       startMin: number;
       endMin: number;
       reason: string | null;
-      entries: { roomId: string; blockId: string }[];
+      entries: { roomId: string; blockIds: string[] }[];
     }
   >();
 
   for (const room of rooms) {
-    const seenInRoom = new Set<string>();
+    const byRoomSig = new Map<string, Set<string>>();
     for (const block of room.unavailabilities) {
       const sig = roomBlockSignature(block);
-      if (seenInRoom.has(sig)) continue;
-      seenInRoom.add(sig);
-      const bucket = bySig.get(sig) ?? {
-        dayOfWeek: block.dayOfWeek,
-        startMin: block.startMin,
-        endMin: block.endMin,
-        reason: normalizeBlockReason(block.reason) || null,
-        entries: [],
-      };
-      bucket.entries.push({ roomId: room.id, blockId: block.id });
-      bySig.set(sig, bucket);
+      let ids = byRoomSig.get(sig);
+      if (!ids) {
+        ids = new Set<string>();
+        byRoomSig.set(sig, ids);
+      }
+      ids.add(block.id);
+      if (!bySig.has(sig)) {
+        bySig.set(sig, {
+          dayOfWeek: block.dayOfWeek,
+          startMin: block.startMin,
+          endMin: block.endMin,
+          reason: normalizeBlockReason(block.reason) || null,
+          entries: [],
+        });
+      }
+    }
+    for (const [sig, ids] of byRoomSig) {
+      bySig.get(sig)!.entries.push({
+        roomId: room.id,
+        blockIds: [...ids].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+      });
     }
   }
 
@@ -377,13 +399,25 @@ export function summarizeSharedRoomRules(
     }
   >();
 
-  for (const bucket of bySig.values()) {
+  const sortedBuckets = [...bySig.values()].sort(
+    (a, b) =>
+      a.dayOfWeek - b.dayOfWeek ||
+      a.startMin - b.startMin ||
+      a.endMin - b.endMin ||
+      ((a.reason ?? "") < (b.reason ?? "")
+        ? -1
+        : (a.reason ?? "") > (b.reason ?? "")
+          ? 1
+          : 0),
+  );
+
+  for (const bucket of sortedBuckets) {
     if (bucket.entries.length < 2) continue;
     const sortedEntries = [...bucket.entries].sort(
       (a, b) => (roomIndex.get(a.roomId)?.index ?? 0) - (roomIndex.get(b.roomId)?.index ?? 0),
     );
     const roomIds = sortedEntries.map((e) => e.roomId);
-    const ruleKey = `${bucket.reason ?? "__none__"}::${roomIds.join(",")}`;
+    const ruleKey = JSON.stringify([bucket.reason, roomIds]);
     const rule = byRule.get(ruleKey) ?? {
       reason: bucket.reason,
       roomIds,
@@ -405,8 +439,10 @@ export function summarizeSharedRoomRules(
     };
     span.days.add(bucket.dayOfWeek);
     for (const entry of sortedEntries) {
-      rule.blockIds.push(entry.blockId);
-      span.blockIds.push(entry.blockId);
+      for (const blockId of entry.blockIds) {
+        rule.blockIds.push(blockId);
+        span.blockIds.push(blockId);
+      }
     }
     rule.spanMap.set(spanKey, span);
     byRule.set(ruleKey, rule);
@@ -447,7 +483,8 @@ export function summarizeSharedRoomRules(
     (a, b) =>
       b.roomIds.length - a.roomIds.length ||
       b.periods.length - a.periods.length ||
-      (a.reason ?? "").localeCompare(b.reason ?? ""),
+      (a.reason ?? "").localeCompare(b.reason ?? "") ||
+      (a.key < b.key ? -1 : a.key > b.key ? 1 : 0),
   );
   return rules;
 }

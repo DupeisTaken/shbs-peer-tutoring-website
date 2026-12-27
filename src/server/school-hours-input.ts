@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { isProgramTimeZone } from "~/lib/program-time";
+import { sumSchoolHoursCarry } from "./school-hours-posting";
 
 export const schoolHoursMonth = z
   .string()
@@ -160,10 +161,14 @@ export const schoolHoursCarrySchema = z
   .string()
   .max(800)
   .regex(/^-?\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i)
-  .refine(
-    (value) => Number.isFinite(Number(value)),
-    "Use a finite hour balance.",
-  );
+  .refine((value) => {
+    try {
+      sumSchoolHoursCarry([value]);
+      return true;
+    } catch {
+      return false;
+    }
+  }, "Use a finite hour balance.");
 export const schoolHoursRowSchema = z.object({
   beneficiaryId: z.string(),
   exportName: z.string(),

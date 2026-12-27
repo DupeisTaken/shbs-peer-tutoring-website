@@ -2,7 +2,10 @@ import type { AuditSummaryComparison } from "./audit-change-summary";
 import { auditReferenceEntity, reviewEntity } from "./review-vocabulary";
 
 const record = (value: unknown) =>
-  value !== null && typeof value === "object" && !Array.isArray(value)
+  value !== null &&
+  typeof value === "object" &&
+  !Array.isArray(value) &&
+  !(value instanceof Date)
     ? (value as Record<string, unknown>)
     : undefined;
 export function auditCapturedName(value: unknown): string | undefined {

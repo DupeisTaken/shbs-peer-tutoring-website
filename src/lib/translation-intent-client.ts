@@ -139,7 +139,7 @@ export type TranslationIntentOwner = {
   denyAuthority?: () => void;
 };
 const reference = (metadata: TranslationIntentMetadata) =>
-  `${metadata.actorId}\0${metadata.id}`;
+  `${metadata.actorId}\0${metadata.id.toLowerCase()}`;
 export const isTranslationIntentUnresolved = (entry: TranslationIntentEntry) =>
   entry.status === "PENDING" || entry.status === "UNKNOWN";
 
@@ -152,7 +152,12 @@ export function parseTranslationIntentReceipt(
   if (!isPlainRecord(value)) {
     throw new Error("Invalid translation receipt result.");
   }
-  if (value.version !== 1 || value.intentId !== metadata.id) {
+  const normalizedId = metadata.id.toLowerCase();
+  if (
+    value.version !== 1 ||
+    typeof value.intentId !== "string" ||
+    value.intentId.toLowerCase() !== normalizedId
+  ) {
     throw new Error("Invalid translation receipt identity.");
   }
   let result: TranslationReceiptResult;
@@ -160,7 +165,7 @@ export function parseTranslationIntentReceipt(
     result = {
       status: "NOT_RECORDED",
       version: 1,
-      intentId: metadata.id,
+      intentId: normalizedId,
     };
   } else if (value.status === "STOPPED") {
     if (!(value.stoppedAt instanceof Date) || Number.isNaN(value.stoppedAt.getTime())) {
@@ -169,7 +174,7 @@ export function parseTranslationIntentReceipt(
     result = {
       status: "STOPPED",
       version: 1,
-      intentId: metadata.id,
+      intentId: normalizedId,
       stoppedAt: value.stoppedAt,
     };
   } else if (value.status === "ACCEPTED") {
@@ -191,7 +196,7 @@ export function parseTranslationIntentReceipt(
     result = {
       status: "ACCEPTED",
       version: 1,
-      intentId: metadata.id,
+      intentId: normalizedId,
       operation: metadata.operation,
       mode: metadata.mode,
       outcome: expectedOutcome,
@@ -288,6 +293,7 @@ export function createTranslationIntentClient(storage: () => Storage) {
       }
       const records = parsed.map(parseMetadata);
       const identities = new Set<string>();
+      const pendingAdds: Array<[string, TranslationIntentEntry]> = [];
       for (const record of records) {
         const metadata = Object.freeze(record);
         const key = reference(metadata);
@@ -301,19 +307,28 @@ export function createTranslationIntentClient(storage: () => Storage) {
         )
           throw new Error("Recovery identity changed.");
         if (!existing)
-          entries.set(key, {
-            metadata,
-            status: "UNKNOWN",
-            absent: false,
-            error: null,
-            canRetry: false,
-            canRefresh: false,
-            needsAuthority: false,
-            canRecheck: false,
-          });
+          pendingAdds.push([
+            key,
+            {
+              metadata,
+              status: "UNKNOWN",
+              absent: false,
+              error: null,
+              canRetry: false,
+              canRefresh: false,
+              needsAuthority: false,
+              canRecheck: false,
+            },
+          ]);
       }
+      // Validate and persist atomically before mutating in-memory `entries` so a
+      // corrupt/duplicate record or quota failure never leaks partial entries.
       // A storage retry cannot erase an unresolved in-memory fence.
-      persist([...entries.values()].map((entry) => entry.metadata));
+      persist([
+        ...[...entries.values()].map((entry) => entry.metadata),
+        ...pendingAdds.map(([, entry]) => entry.metadata),
+      ]);
+      for (const [key, entry] of pendingAdds) entries.set(key, entry);
       publish({ ready: true, storageError: false });
     } catch {
       publish({ storageError: true });

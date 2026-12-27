@@ -26,20 +26,23 @@ export function walkErrorChain(
   visitor: (node: object) => boolean,
   options?: DatabaseErrorWalkerOptions,
 ): boolean {
-  const maxDepth = options?.maxDepth ?? DEFAULT_MAX_DEPTH;
-  const visited = new Set<object>();
+  const rawMaxDepth = options?.maxDepth;
+  const maxDepth =
+    typeof rawMaxDepth === "number" && Number.isFinite(rawMaxDepth)
+      ? rawMaxDepth
+      : DEFAULT_MAX_DEPTH;
+  const minVisitedDepth = new Map<object, number>();
 
   function visit(value: unknown, depth: number): boolean {
-    if (
-      depth > maxDepth ||
-      !value ||
-      typeof value !== "object" ||
-      visited.has(value)
-    ) {
+    if (depth > maxDepth || !value || typeof value !== "object") {
       return false;
     }
-    visited.add(value);
-    if (visitor(value)) return true;
+    const prevDepth = minVisitedDepth.get(value);
+    if (prevDepth !== undefined && prevDepth <= depth) {
+      return false;
+    }
+    minVisitedDepth.set(value, depth);
+    if (prevDepth === undefined && visitor(value)) return true;
 
     const record = value as {
       cause?: unknown;

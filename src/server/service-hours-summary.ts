@@ -1,6 +1,6 @@
 import { Prisma } from "../../generated/prisma";
 import type { Quarter } from "~/lib/period";
-import { cleanServiceHoursSum } from "~/lib/service-hours";
+import { cleanServiceHoursSum, sumServiceHours } from "~/lib/service-hours";
 import {
   summarizeBlockAttendance,
   summarizeTutorSessionBlocks,
@@ -53,7 +53,8 @@ export async function aggregateSessionBlocksSql(
           ORDER BY
             COALESCE(s."mergeGroupId", s.id),
             st."tuteeId",
-            (s."mergeGroupId" IS NULL OR s."mergeGroupId" = s.id) DESC
+            (s."mergeGroupId" IS NULL OR s."mergeGroupId" = s.id) DESC,
+            s.id ASC
         )
         SELECT
           status,
@@ -153,15 +154,14 @@ export async function serviceHoursSummary(
     sessionSummary = summarizeTutorSessionBlocks(sessionRows);
     attendanceCounts = summarizeBlockAttendance(attendanceRows);
   }
-  const punishBy = new Map<string, number>();
-  const extraBy = new Map<string, number>();
+  const punishBy = new Map<string, number[]>();
+  const extraBy = new Map<string, number[]>();
   const adjustmentCounts = new Map<string, number>();
   for (const adjustment of adjustments) {
     const target = adjustment.type === "PUNISHMENT" ? punishBy : extraBy;
-    target.set(
-      adjustment.tutorId,
-      (target.get(adjustment.tutorId) ?? 0) + (adjustment._sum.amount ?? 0),
-    );
+    const amounts = target.get(adjustment.tutorId) ?? [];
+    amounts.push(adjustment._sum.amount ?? 0);
+    target.set(adjustment.tutorId, amounts);
     adjustmentCounts.set(
       adjustment.tutorId,
       (adjustmentCounts.get(adjustment.tutorId) ?? 0) + adjustment._count._all,
@@ -171,8 +171,8 @@ export async function serviceHoursSummary(
   const rows = tutors.map((tutor) => {
     const stats = sessionSummary.get(tutor.id);
     const earned = cleanServiceHoursSum(stats?.earned ?? 0);
-    const punishments = cleanServiceHoursSum(punishBy.get(tutor.id) ?? 0);
-    const extras = cleanServiceHoursSum(extraBy.get(tutor.id) ?? 0);
+    const punishments = sumServiceHours(punishBy.get(tutor.id) ?? []);
+    const extras = sumServiceHours(extraBy.get(tutor.id) ?? []);
     return {
       tutorId: tutor.id,
       englishName: tutor.englishName,
@@ -180,7 +180,7 @@ export async function serviceHoursSummary(
       earned,
       extras,
       punishments,
-      total: cleanServiceHoursSum(earned - punishments + extras),
+      total: sumServiceHours([earned, -punishments, extras]),
       sessions: stats?.sessions ?? 0,
       // Net zero can still contain attendance, offsetting adjustments or a
       // retained zero-valued adjustment. Evidence counts drive activity filters.
@@ -193,22 +193,12 @@ export async function serviceHoursSummary(
     excused: attendanceCounts.get("EXCUSED_ABSENT") ?? 0,
     unexcused: attendanceCounts.get("UNEXCUSED_ABSENT") ?? 0,
   };
-  const rawHours = rows.reduce(
-    (totals, row) => ({
-      earned: totals.earned + row.earned,
-      extras: totals.extras + row.extras,
-      punishments: totals.punishments + row.punishments,
-      total: totals.total + row.total,
-      sessions: totals.sessions + row.sessions,
-    }),
-    { earned: 0, extras: 0, punishments: 0, total: 0, sessions: 0 },
-  );
   const hours = {
-    earned: cleanServiceHoursSum(rawHours.earned),
-    extras: cleanServiceHoursSum(rawHours.extras),
-    punishments: cleanServiceHoursSum(rawHours.punishments),
-    total: cleanServiceHoursSum(rawHours.total),
-    sessions: rawHours.sessions,
+    earned: sumServiceHours(rows.map((row) => row.earned)),
+    extras: sumServiceHours(rows.map((row) => row.extras)),
+    punishments: sumServiceHours(rows.map((row) => row.punishments)),
+    total: sumServiceHours(rows.map((row) => row.total)),
+    sessions: rows.reduce((sum, row) => sum + row.sessions, 0),
   };
   return { rows, totals: { ...hours, ...attendanceTotals } };
 }

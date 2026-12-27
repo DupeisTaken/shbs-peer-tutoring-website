@@ -13,18 +13,19 @@ export function requesterLabels(
   const byId = new Map(users.map((user) => [user.id, user]));
   const rows = requests.map((request) => {
     const user = byId.get(request.requesterId);
+    const recordedName = nonempty(request.requesterName);
     const name =
       nonempty(user?.name) ??
       nonempty(user?.username) ??
       nonempty(user?.email) ??
-      (request.requesterName !== request.requesterId
-        ? request.requesterName
+      (recordedName && recordedName !== request.requesterId.trim()
+        ? recordedName
         : "Former team member");
     return {
       id: request.requesterId,
       name,
-      email: user?.email,
-      username: user?.username,
+      email: nonempty(user?.email),
+      username: nonempty(user?.username),
     };
   });
   return rows
@@ -35,5 +36,5 @@ export function requesterLabels(
           ? `${row.name} (${row.email ?? row.username ?? "former account"})`
           : row.name,
     }))
-    .sort((a, b) => a.label.localeCompare(b.label));
+    .sort((a, b) => a.label.localeCompare(b.label) || a.id.localeCompare(b.id));
 }

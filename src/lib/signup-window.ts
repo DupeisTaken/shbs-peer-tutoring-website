@@ -21,10 +21,9 @@ export function signupCountdown(
   opensAt: Date | string,
   now: Date | number = new Date(),
 ): CountdownParts {
-  let remainingSeconds = Math.max(
-    0,
-    Math.ceil((new Date(opensAt).getTime() - new Date(now).getTime()) / 1_000),
-  );
+  const diffMs = new Date(opensAt).getTime() - new Date(now).getTime();
+  let remainingSeconds =
+    Number.isFinite(diffMs) && diffMs > 0 ? Math.ceil(diffMs / 1_000) : 0;
   const days = Math.floor(remainingSeconds / 86_400);
   remainingSeconds %= 86_400;
   const hours = Math.floor(remainingSeconds / 3_600);

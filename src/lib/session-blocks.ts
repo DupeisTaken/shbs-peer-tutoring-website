@@ -65,16 +65,17 @@ export function consolidateSessionBlocks<T extends SessionBlockRow>(
 
   const consolidated: T[] = [];
   for (const group of groups.values()) {
-    const primary = group.find(isPrimaryBlockSession) ?? group[0]!;
-    if (group.length === 1) {
+    const ordered = [...group].sort(
+      (a, b) =>
+        Number(isPrimaryBlockSession(b)) - Number(isPrimaryBlockSession(a)) ||
+        compareCodepoints(a.id, b.id),
+    );
+    const primary = ordered[0]!;
+    if (ordered.length === 1) {
       consolidated.push(primary);
       continue;
     }
 
-    const ordered = [
-      primary,
-      ...group.filter((row) => row.id !== primary.id),
-    ];
     const shCount = ordered.reduce((sum, row) => sum + row.shCount, 0);
 
     const next: Record<string, unknown> = {
@@ -111,9 +112,10 @@ export function consolidateSessionBlocks<T extends SessionBlockRow>(
   consolidated.sort((a, b) => {
     const dateDiff = b.date.getTime() - a.date.getTime();
     if (dateDiff !== 0) return dateDiff;
-    if (a.createdAt && b.createdAt) {
-      const createdDiff = b.createdAt.getTime() - a.createdAt.getTime();
-      if (createdDiff !== 0) return createdDiff;
+    const aCreated = a.createdAt ? a.createdAt.getTime() : -Infinity;
+    const bCreated = b.createdAt ? b.createdAt.getTime() : -Infinity;
+    if (aCreated !== bCreated) {
+      return bCreated - aCreated;
     }
     return a.id.localeCompare(b.id);
   });

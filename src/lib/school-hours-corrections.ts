@@ -14,7 +14,7 @@ export function schoolHoursPriorEditions(
   },
   revision: number,
 ): SchoolHoursPriorEdition[] {
-  if (revision < 2) return [];
+  if (!Number.isInteger(revision) || revision < 2) return [];
   if (row.priorEditions?.length)
     return [...row.priorEditions].sort((a, b) => a.revision - b.revision);
   return row.previousEditionAmount === null

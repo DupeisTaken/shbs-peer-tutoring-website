@@ -71,6 +71,7 @@ export function measurePillMetrics(
   const labelWidth = Math.min(
     maxLabelWidth,
     Math.max(
+      0,
       ...lines.map((line) =>
         [...line].reduce(
           (sum, character) => sum + characterWidth(character, fontSize),

@@ -183,17 +183,28 @@ const statuses: Readonly<Record<string, string>> = {
   GRADUATED: "已毕业",
   TRANSFERRED: "已转学",
 };
+const cardReviewOutcomes: Readonly<Record<string, string>> = {
+  pending: "待审核",
+  valid: "有效",
+  invalid: "无效",
+  approved: "已批准",
+  rejected: "已拒绝",
+  upheld: "维持",
+  overturned: "已撤销",
+};
 export function checkpointEvidenceText(
   message: string,
   locale: string,
 ): string {
   if (!locale.toLowerCase().startsWith("zh")) return message;
-  if (chinese[message]) return chinese[message];
+  if (Object.hasOwn(chinese, message)) return chinese[message]!;
   let match = /^Restore (TUTOR|TUTEE) (.+) lifecycle to ([A-Z_]+)\.$/.exec(
     message,
   );
-  if (match)
-    return `将${match[1] === "TUTOR" ? "辅导伙伴" : "学习伙伴"} ${match[2]} 的参与状态恢复为${statuses[match[3]!] ?? match[3]}。`;
+  if (match) {
+    const status = match[3]!;
+    return `将${match[1] === "TUTOR" ? "辅导伙伴" : "学习伙伴"} ${match[2]} 的参与状态恢复为${Object.hasOwn(statuses, status) ? statuses[status] : status}。`;
+  }
   match =
     /^Create (\d+) owner-review draft\(s\); restoration awaits their ordinary fresh submissions\.$/.exec(
       message,
@@ -201,8 +212,10 @@ export function checkpointEvidenceText(
   if (match)
     return `创建 ${match[1]} 份本人审核草稿；恢复仍等待通过正常流程重新提交。`;
   match = /^Record a new ([a-z_]+) review of this card\.$/.exec(message);
-  if (match)
-    return `为此纪律卡新增审核记录，结果为 ${({ pending: "待审核", valid: "有效", invalid: "无效", approved: "已批准", rejected: "已拒绝", upheld: "维持", overturned: "已撤销" } as Record<string, string>)[match[1]!] ?? match[1]}。`;
+  if (match) {
+    const outcome = match[1]!;
+    return `为此纪律卡新增审核记录，结果为 ${Object.hasOwn(cardReviewOutcomes, outcome) ? cardReviewOutcomes[outcome] : outcome}。`;
+  }
   match = /^Missing recovery coverage: (.+)\.$/.exec(message);
   if (match) return `缺少恢复覆盖：${match[1]}。`;
   match = /^Unsupported refresh descendant: (.+)\.$/.exec(message);

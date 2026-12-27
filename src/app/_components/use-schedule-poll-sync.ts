@@ -242,7 +242,7 @@ export function useSchedulePollSync({
 
   const url = buildFingerprintUrl({
     role,
-    includeRecurringSchedule,
+    includeRecurringSchedule: effectiveIncludeRecurring,
     includeInterviews,
     includeMeetings,
   });
@@ -449,9 +449,11 @@ export function useSchedulePollSync({
       }
       const now = Date.now();
       // If a sibling tab broadcast a fresh fingerprint within the active window, skip our own HTTP poll.
+      // Never suppress polls if the wall clock jumped backward behind `lastPollAtRef.current`.
       if (
         !force &&
         lastPollAtRef.current > 0 &&
+        now >= lastPollAtRef.current &&
         now - lastPollAtRef.current < SCHEDULE_POLL_FINGERPRINT_INTERVAL_MS * 0.8
       ) {
         const nextDelay = scheduleNext();
@@ -976,12 +978,14 @@ export function useSchedulePollSync({
         sseReconnecting = false;
         return;
       }
-      lastActivityAtRef.current = Date.now();
+      const now = Date.now();
+      lastActivityAtRef.current = now;
       idleStepRef.current = 0;
       startSseIfLeader();
       if (
         needsCatchUpPoll ||
-        Date.now() - lastPollAtRef.current >= SCHEDULE_POLL_FINGERPRINT_INTERVAL_MS
+        now < lastPollAtRef.current ||
+        now - lastPollAtRef.current >= SCHEDULE_POLL_FINGERPRINT_INTERVAL_MS
       ) {
         if (!inFlight) {
           void pollNow(true);

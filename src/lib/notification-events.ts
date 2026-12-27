@@ -192,7 +192,7 @@ export function notificationEvent(
     Number.isSafeInteger(data.count) &&
     data.count >= 0
   )
-    context.count = data.count;
+    context.count = data.count === 0 ? 0 : data.count;
   if (
     [
       "interview_scheduled",
@@ -229,6 +229,16 @@ type Translate = (
   key: CopyKey,
   values?: Record<string, string | number>,
 ) => string;
+function safeIntlLocale(locale: string): string {
+  const normalized = locale.trim().replace(/_/g, "-");
+  if (!normalized) return "en";
+  try {
+    return Intl.getCanonicalLocales(normalized)[0] ?? "en";
+  } catch {
+    return "en";
+  }
+}
+
 /** One semantic formatter powers both surfaces. Instant and timezone are recorded together;
  * recurring assignments never acquire an invented calendar date or next-session promise. */
 export function formatNotificationEvent(
@@ -239,18 +249,19 @@ export function formatNotificationEvent(
 ) {
   if (!isNotificationEvent(event)) return null;
   const { context } = notificationEvent(event, input);
+  const intlLocale = safeIntlLocale(locale);
   let time = "";
   let date = "";
   let schedule = "";
   if (typeof context.schoolDate === "string") {
     // A calendar date is a label, not an instant to shift through the recipient zone.
-    date = new Intl.DateTimeFormat(locale, {
+    date = new Intl.DateTimeFormat(intlLocale, {
       dateStyle: "full",
       timeZone: "UTC",
     }).format(new Date(`${context.schoolDate}T12:00:00Z`));
     schedule = context.isSchoolDay
       ? t("schoolCalendarScheduleFollows", {
-          weekday: new Intl.DateTimeFormat(locale, {
+          weekday: new Intl.DateTimeFormat(intlLocale, {
             weekday: "long",
             timeZone: "UTC",
           }).format(
@@ -263,7 +274,7 @@ export function formatNotificationEvent(
     typeof context.startsAt === "string" &&
     typeof context.timeZone === "string"
   ) {
-    time = `${new Intl.DateTimeFormat(locale, { dateStyle: "long", timeStyle: "short", timeZone: context.timeZone }).format(new Date(context.startsAt))} (${context.timeZone})`;
+    time = `${new Intl.DateTimeFormat(intlLocale, { dateStyle: "long", timeStyle: "short", timeZone: context.timeZone }).format(new Date(context.startsAt))} (${context.timeZone})`;
   }
   const bodyKey: CopyKey =
     context.count === undefined && event === "attendance_cards_pending"

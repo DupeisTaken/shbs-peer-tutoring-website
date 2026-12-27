@@ -154,39 +154,37 @@ export function renderEmail(input: {
   const unsubscribeLabel = explicitUnsubscribeLabel?.length
     ? explicitUnsubscribeLabel
     : chrome.unsubscribe;
-  if (unsubscribeUrl !== undefined) {
-    let unsubscribe: URL;
-    try {
-      unsubscribe = new URL(unsubscribeUrl);
-    } catch {
-      throw new Error(
-        "Email unsubscribe links require an absolute HTTP(S) URL without credentials.",
-      );
-    }
+  const assertSafeHttpUrl = (rawUrl: string, errorMessage: string) => {
     if (
-      !/^https?:$/.test(unsubscribe.protocol) ||
-      unsubscribe.username ||
-      unsubscribe.password
-    )
-      throw new Error(
-        "Email unsubscribe links require an absolute HTTP(S) URL without credentials.",
-      );
-  }
-  if (action && !/^https?:\/\//.test(action.url))
-    throw new Error("Email actions require an HTTP(S) URL.");
-  if (iconUrl !== undefined) {
-    let icon: URL;
-    try {
-      icon = new URL(iconUrl);
-    } catch {
-      throw new Error(
-        "Email icons require an absolute HTTP(S) URL without credentials.",
-      );
+      rawUrl !== rawUrl.trim() ||
+      /[\u0000-\u001f\u007f-\u009f]/.test(rawUrl) ||
+      !/^https?:\/\//i.test(rawUrl)
+    ) {
+      throw new Error(errorMessage);
     }
-    if (!/^https?:$/.test(icon.protocol) || icon.username || icon.password)
-      throw new Error(
-        "Email icons require an absolute HTTP(S) URL without credentials.",
-      );
+    let parsed: URL;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      throw new Error(errorMessage);
+    }
+    if (!/^https?:$/.test(parsed.protocol) || parsed.username || parsed.password)
+      throw new Error(errorMessage);
+  };
+  if (unsubscribeUrl !== undefined) {
+    assertSafeHttpUrl(
+      unsubscribeUrl,
+      "Email unsubscribe links require an absolute HTTP(S) URL without credentials.",
+    );
+  }
+  if (action) {
+    assertSafeHttpUrl(action.url, "Email actions require an HTTP(S) URL.");
+  }
+  if (iconUrl !== undefined) {
+    assertSafeHttpUrl(
+      iconUrl,
+      "Email icons require an absolute HTTP(S) URL without credentials.",
+    );
   }
   const bodyContent =
     presentation.blocks !== undefined

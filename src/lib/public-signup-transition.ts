@@ -141,16 +141,17 @@ export function publicSignupView(
       next.refresh.state === "FAILED")
   )
     return { ...target, state: "needsReview" };
-  if (
-    !next.enabled ||
-    (next.closesAt && now >= new Date(next.closesAt).getTime())
-  )
+  if (!next.enabled) return { ...target, state: "unavailable" };
+  const closing = next.closesAt ? new Date(next.closesAt).getTime() : null;
+  if (closing !== null && !Number.isFinite(closing))
+    return { ...target, state: "needsReview" };
+  if (closing !== null && now >= closing)
     return { ...target, state: "unavailable" };
   if (!next.opensAt) return { ...target, state: "awaitingSchedule" };
   const opening = new Date(next.opensAt).getTime();
   if (!Number.isFinite(opening))
     return { ...target, opensAt: null, state: "needsReview" };
-  if (next.closesAt && opening >= new Date(next.closesAt).getTime())
+  if (closing !== null && opening >= closing)
     return { ...target, state: "needsReview" };
   const executeAt =
     next.refresh?.state === "SCHEDULED"

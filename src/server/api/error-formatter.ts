@@ -22,8 +22,11 @@ export function humanizeValidationIssue(raw: string): string {
   ) {
     return "Invalid selection";
   }
-  if (/^Invalid string: must match pattern\b/i.test(message)) {
+  if (/^Invalid string:/i.test(message)) {
     return "Invalid format";
+  }
+  if (/^Unrecognized keys?:/i.test(message)) {
+    return "Invalid input";
   }
   if (/^Invalid ISO datetime$/i.test(message)) {
     return "Enter a valid date and time";
@@ -62,7 +65,7 @@ export function humanizeValidationIssue(raw: string): string {
     return `Select at most ${tooBigArray[1]} items`;
   }
   const tooSmallNumber =
-    /^Too small: expected number to be (>=|>)([+-]?\d+(?:\.\d+)?)$/i.exec(
+    /^Too small: expected (?:number|int|integer) to be (>=|>)([+-]?\d+(?:\.\d+)?)$/i.exec(
       message,
     );
   if (tooSmallNumber) {
@@ -71,13 +74,16 @@ export function humanizeValidationIssue(raw: string): string {
       : `Enter a value of at least ${tooSmallNumber[2]}`;
   }
   const tooBigNumber =
-    /^Too big: expected number to be (<=|<)([+-]?\d+(?:\.\d+)?)$/i.exec(
+    /^Too big: expected (?:number|int|integer) to be (<=|<)([+-]?\d+(?:\.\d+)?)$/i.exec(
       message,
     );
   if (tooBigNumber) {
     return tooBigNumber[1] === "<"
       ? `Enter a value less than ${tooBigNumber[2]}`
       : `Enter a value of at most ${tooBigNumber[2]}`;
+  }
+  if (/^Too (?:small|big): expected (?:number|int|integer) to be\b/i.test(message)) {
+    return "Enter a valid number";
   }
   const invalidExpected =
     /^Invalid input: expected ([^,]+)(?:, received (.+))?$/i.exec(message);
@@ -136,7 +142,6 @@ export function formatTRPCErrorShape<
   TShape extends { message: string; data: object },
 >(shape: TShape, error: { code?: string; cause?: unknown }) {
   const zodError = error.cause instanceof ZodError ? error.cause : null;
-  const summary = zodError ? validationSummary(zodError) : null;
   const serializationConflict =
     error.code === "INTERNAL_SERVER_ERROR" &&
     isSerializationOrSnapshotConflict(error.cause);
@@ -144,6 +149,13 @@ export function formatTRPCErrorShape<
     !serializationConflict &&
     error.code === "INTERNAL_SERVER_ERROR" &&
     env.NODE_ENV === "production";
+  const exposeZodError = zodError !== null && !redactInternal;
+  const summary = exposeZodError ? validationSummary(zodError) : null;
+  const baseData = redactInternal
+    ? (Object.fromEntries(
+        Object.entries(shape.data).filter(([key]) => key !== "stack"),
+      ) as TShape["data"])
+    : shape.data;
   return {
     ...shape,
     ...(serializationConflict &&
@@ -156,7 +168,7 @@ export function formatTRPCErrorShape<
         ? "An unexpected error occurred."
         : (summary ?? shape.message),
     data: {
-      ...shape.data,
+      ...baseData,
       ...(serializationConflict
         ? {
             code: "CONFLICT",
@@ -165,7 +177,7 @@ export function formatTRPCErrorShape<
         : {}),
       approvalId:
         error.cause instanceof ApprovalQueued ? error.cause.approvalId : null,
-      zodError: zodError ? zodError.flatten() : null,
+      zodError: exposeZodError ? zodError.flatten() : null,
       validationSummary: summary,
       retryAfterSeconds:
         error.cause instanceof SignupRetry

@@ -3,6 +3,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type PointerEvent,
@@ -85,6 +86,11 @@ export function useCustomScrollThumb<T extends HTMLElement = HTMLDivElement>({
     thumbHeight: null,
     thumbTransform: null,
   });
+
+  const onMetricsRef = useRef(onMetrics);
+  useLayoutEffect(() => {
+    onMetricsRef.current = onMetrics;
+  }, [onMetrics]);
 
   const [edges, setEdges] = useState<ScrollEdgeState>(EMPTY_EDGES);
   const [scrolling, setScrolling] = useState(false);
@@ -183,7 +189,7 @@ export function useCustomScrollThumb<T extends HTMLElement = HTMLDivElement>({
       }
     }
 
-    onMetrics?.({ scrollTop, scrollHeight, clientHeight });
+    onMetricsRef.current?.({ scrollTop, scrollHeight, clientHeight });
 
     setEdges((prev) => {
       if (
@@ -195,7 +201,7 @@ export function useCustomScrollThumb<T extends HTMLElement = HTMLDivElement>({
       }
       return { hasOverflow, canScrollUp, canScrollDown };
     });
-  }, [minThumbPx, onMetrics, railInsetPx, topInsetRef]);
+  }, [minThumbPx, railInsetPx, topInsetRef]);
 
   useEffect(() => {
     const el = scrollRef.current;

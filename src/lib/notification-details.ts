@@ -63,7 +63,9 @@ export function formatNotificationInApp(
   return {
     title: copy?.title ?? stored.title,
     body: detail
-      ? detail[locale.split("-")[0] === "zh" ? "zh" : "en"]
+      ? detail[
+          locale.trim().toLowerCase().split(/[-_]/)[0] === "zh" ? "zh" : "en"
+        ]
       : (storedBody ?? copy?.body ?? ""),
     time: copy?.time ?? "",
     action: copy?.action ?? "",

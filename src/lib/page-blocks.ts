@@ -22,7 +22,7 @@ export const MAX_LOCALIZED_LABEL_LENGTH = 500;
 export const MAX_LOCALIZED_CAPTION_LENGTH = 1_000;
 export const MAX_COLUMN_LEAVES = 20;
 
-const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
+const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/;
 
 /** Allow ONLY root-relative paths (`/foo`, rejecting `//evil` and `/\evil`) or parsed
  *  `https:`, `http:`, or `mailto:` URLs. Rejects `javascript:`, `data:`, `vbscript:`, etc. */
@@ -37,15 +37,26 @@ export function isSafeBlockHref(href: string): boolean {
     return false;
   }
   if (trimmed.startsWith("/")) {
-    return /^\/(?![/\\])/.test(trimmed);
+    if (!/^\/(?![/\\])/.test(trimmed) || trimmed.includes("\\")) return false;
+    try {
+      const normalized = new URL(trimmed, "https://internal.invalid");
+      return (
+        normalized.origin === "https://internal.invalid" &&
+        !normalized.pathname.startsWith("//")
+      );
+    } catch {
+      return false;
+    }
   }
   try {
     const parsed = new URL(trimmed);
-    return (
-      parsed.protocol === "https:" ||
-      parsed.protocol === "http:" ||
-      parsed.protocol === "mailto:"
-    );
+    if (parsed.protocol === "mailto:") return true;
+    if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+      return (
+        /^https?:\/\//i.test(trimmed) && !parsed.username && !parsed.password
+      );
+    }
+    return false;
   } catch {
     return false;
   }

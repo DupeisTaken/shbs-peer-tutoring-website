@@ -11,7 +11,10 @@ import { reviewCollection } from "./approval-review-collections";
 import { pageTitleReference } from "./page-title-reference";
 
 const record = (value: unknown): ReviewRecord | undefined =>
-  value !== null && typeof value === "object" && !Array.isArray(value)
+  value !== null &&
+  typeof value === "object" &&
+  !Array.isArray(value) &&
+  !(value instanceof Date)
     ? (value as ReviewRecord)
     : undefined;
 const rows = (value: unknown) =>
@@ -218,7 +221,11 @@ export function approvalPresentation(
     const settings = record(evidence.programSettings);
     const forms = record(settings?.signupFields);
     const form =
-      typeof input.form === "string" ? record(forms?.[input.form]) : undefined;
+      typeof input.form === "string" &&
+      forms &&
+      Object.hasOwn(forms, input.form)
+        ? record(forms[input.form])
+        : undefined;
     const hasBefore =
       typeof input.field === "string" &&
       !!form &&

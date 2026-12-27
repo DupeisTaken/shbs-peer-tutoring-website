@@ -56,14 +56,30 @@ export function signupRequestGroup(
     : "matching";
 }
 
+function priorityTimestamp(row: {
+  submittedAt: Date;
+  priorityAt?: Date | null;
+}): number | null {
+  const time = new Date(row.priorityAt ?? row.submittedAt).getTime();
+  return Number.isFinite(time) ? time : null;
+}
+
 /** Combine intake sources without changing their original submission priority,
  * honoring explicit priority resets (e.g. reopening a dropped subject). */
 export function bySignupPriority<
   T extends { id: string; submittedAt: Date; priorityAt?: Date | null },
 >(rows: T[]): T[] {
-  return [...rows].sort(
-    (a, b) =>
-      +new Date(a.priorityAt ?? a.submittedAt) -
-        +new Date(b.priorityAt ?? b.submittedAt) || a.id.localeCompare(b.id),
-  );
+  return [...rows].sort((a, b) => {
+    const aTime = priorityTimestamp(a);
+    const bTime = priorityTimestamp(b);
+    const timeOrder =
+      aTime === null
+        ? bTime === null
+          ? 0
+          : 1
+        : bTime === null
+          ? -1
+          : aTime - bTime;
+    return timeOrder || a.id.localeCompare(b.id);
+  });
 }

@@ -13,7 +13,7 @@ export const courseImportInput = z
                 z
                   .object({
                     baseName: z.string().trim().min(1).max(160),
-                    level: z.string().trim().min(1).nullable(),
+                    level: z.string().trim().min(1).max(120).nullable(),
                   })
                   .strict(),
               )
@@ -59,6 +59,8 @@ export const courseImportInput = z
 export const MAX_IMPORT_BYTES = 1024 * 1024;
 
 export function parseCourseImport(text: string) {
+  if (new TextEncoder().encode(text).length > MAX_IMPORT_BYTES)
+    throw new Error("Import file must be at most 1 MiB.");
   // BOMs are common in files saved from Windows editors.
   const value: unknown = JSON.parse(text.replace(/^\uFEFF/, ""));
   const result = courseImportInput.safeParse(value);

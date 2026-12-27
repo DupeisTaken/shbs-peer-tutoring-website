@@ -5,7 +5,10 @@ import {
 
 type RecordValue = Record<string, unknown>;
 const record = (value: unknown): RecordValue | undefined =>
-  value !== null && typeof value === "object" && !Array.isArray(value)
+  value !== null &&
+  typeof value === "object" &&
+  !Array.isArray(value) &&
+  !(value instanceof Date)
     ? (value as RecordValue)
     : undefined;
 type Side = { present: boolean; value: unknown };

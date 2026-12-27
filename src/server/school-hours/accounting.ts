@@ -27,15 +27,20 @@ export const zeroSchoolHoursComponents = (): SchoolHoursComponents => ({
   crew: 0,
 });
 
+// Match PostingDecimal's 700-digit precision (without mutating Prisma.Decimal
+// globally) so stored decimal sums/differences remain exact and order-invariant
+// across the full finite JS-number range, including 100 + 1/60 - 100.
+const AccountingDecimal = Prisma.Decimal.clone({ precision: 700 });
+
 // Stored decimal values are authoritative. Decimal arithmetic prevents source
 // order/reconciliation from inventing binary floating-point correction hours.
 export const sumSchoolHoursDecimal = (...values: number[]) =>
   values
-    .reduce((total, value) => total.plus(value), new Prisma.Decimal(0))
+    .reduce((total, value) => total.plus(value), new AccountingDecimal(0))
     .toNumber();
 
 export const minusSchoolHoursDecimal = (left: number, right: number) =>
-  new Prisma.Decimal(left).minus(right).toNumber();
+  new AccountingDecimal(left).minus(right).toNumber();
 
 export type SchoolHoursBlocker = {
   code: string;
@@ -407,6 +412,10 @@ export function foldSchoolHoursPreviousPeople(params: {
   blockers: SchoolHoursBlocker[];
 } {
   const previous = new Map<string, SchoolHoursBaselinePerson>();
+  const componentTotals = new Map<
+    string,
+    Record<SchoolHoursComponentKey, InstanceType<typeof AccountingDecimal>>
+  >();
   const observedKeySets = new Map<string, Set<string>>();
   const blockers: SchoolHoursBlocker[] = [];
   const activeEntries = [
@@ -441,11 +450,9 @@ export function foldSchoolHoursPreviousPeople(params: {
     keySet.add(normalizedKey);
     const old = previous.get(id);
     if (old) {
+      const totals = componentTotals.get(id)!;
       for (const key of SCHOOL_HOURS_KEYS)
-        old.components[key] = sumSchoolHoursDecimal(
-          old.components[key],
-          person.components[key],
-        );
+        totals[key] = totals[key].plus(person.components[key]);
       old.carryHours = sumSchoolHoursCarry([old.carryHours, person.carryHours]);
       for (const uid of person.provenanceUserIds)
         if (!old.provenanceUserIds.includes(uid))
@@ -454,15 +461,27 @@ export function foldSchoolHoursPreviousPeople(params: {
         if (!old.provenanceTutorIds.includes(tid))
           old.provenanceTutorIds.push(tid);
     } else {
+      componentTotals.set(id, {
+        earned: new AccountingDecimal(person.components.earned),
+        extras: new AccountingDecimal(person.components.extras),
+        deductions: new AccountingDecimal(person.components.deductions),
+        crew: new AccountingDecimal(person.components.crew),
+      });
       previous.set(id, {
         ...person,
         beneficiaryId: id,
         schoolAccountKey: normalizedKey,
         components: { ...person.components },
-        provenanceUserIds: [...person.provenanceUserIds],
-        provenanceTutorIds: [...person.provenanceTutorIds],
+        provenanceUserIds: [...new Set(person.provenanceUserIds)],
+        provenanceTutorIds: [...new Set(person.provenanceTutorIds)],
       });
     }
+  }
+
+  for (const [id, person] of previous.entries()) {
+    const totals = componentTotals.get(id)!;
+    for (const key of SCHOOL_HOURS_KEYS)
+      person.components[key] = totals[key].toNumber();
   }
 
   const reconciliationsByBeneficiary = new Map<
@@ -597,10 +616,10 @@ export function detectSchoolHoursIdentityCollapseConflict(params: {
   for (const targetId of resolvedTargets) {
     const existing = folded.previous.get(targetId);
     if (!existing) continue;
-    const conflicting = folded.conflictingKeysByBeneficiary.get(targetId);
-    beneficiaryKeys[targetId] = conflicting?.length
-      ? conflicting
-      : [existing.schoolAccountKey];
+    const observed = folded.observedKeysByBeneficiary.get(targetId) ?? [];
+    beneficiaryKeys[targetId] = [
+      ...new Set([...observed, existing.schoolAccountKey]),
+    ].sort();
     populatedTargets.push(targetId);
   }
   if (populatedTargets.length <= 1) return null;

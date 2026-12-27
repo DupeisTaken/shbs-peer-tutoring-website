@@ -49,7 +49,10 @@ export function reviewCollection(
       const id: unknown =
         typeof item === "string"
           ? item
-          : item && typeof item === "object" && !Array.isArray(item)
+          : item &&
+              typeof item === "object" &&
+              !Array.isArray(item) &&
+              Object.hasOwn(item, identity)
             ? (item as Record<string, unknown>)[identity]
             : undefined;
       if (typeof id !== "string" || !id || rows.has(id)) return null;
@@ -67,7 +70,9 @@ export function reviewCollection(
       typeof before !== "object" ||
       typeof requested !== "object" ||
       Array.isArray(before) ||
-      Array.isArray(requested)
+      Array.isArray(requested) ||
+      before instanceof Date ||
+      requested instanceof Date
     )
       return !recordedEvidenceDiff(before, requested).size;
     const a = before as Record<string, unknown>,

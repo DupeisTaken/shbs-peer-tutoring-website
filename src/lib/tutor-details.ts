@@ -40,6 +40,7 @@ export function tutorSubjectGroups(
       (a.level?.id ?? "").localeCompare(b.level?.id ?? "") ||
       a.id.localeCompare(b.id),
   );
+  const orderIndex = new Map(ordered.map((subject, idx) => [subject.id, idx]));
   const rows = ordered.map((subject) => ({
     id: subject.id,
     name: subject.name,
@@ -50,6 +51,12 @@ export function tutorSubjectGroups(
     approval: sources.get(subject.id) ?? null,
     inheritedFrom: [...(approved.get(subject.id) ?? [])]
       .filter((id) => id !== subject.id)
+      .sort(
+        (a, b) =>
+          (orderIndex.get(a) ?? Number.POSITIVE_INFINITY) -
+            (orderIndex.get(b) ?? Number.POSITIVE_INFINITY) ||
+          (a < b ? -1 : a > b ? 1 : 0),
+      )
       .map((id) => ({ id, name: names.get(id) ?? id })),
     willing: intentions.get(subject.id) ?? null,
     groupId: subject.group?.id ?? subject.id,

@@ -174,7 +174,10 @@ export function viewFields<T extends Record<string, ViewValue>>(fields: {
     const source = value as Record<string, unknown>;
     const result: Record<string, ViewValue> = {};
     for (const key of Object.keys(fields) as (keyof T & string)[]) {
-      const parsed = fields[key](source[key]);
+      const raw = Object.prototype.hasOwnProperty.call(source, key)
+        ? source[key]
+        : undefined;
+      const parsed = fields[key](raw);
       if (parsed === undefined) return;
       result[key] = parsed;
     }

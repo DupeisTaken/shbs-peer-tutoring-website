@@ -11,7 +11,10 @@ export function recordedEvidenceDiff(
 ): ReadonlyMap<string, RecordedEvidenceChange> {
   const changes = new Map<string, RecordedEvidenceChange>();
   const object = (value: unknown): value is Record<string, unknown> =>
-    value !== null && typeof value === "object" && !Array.isArray(value);
+    value !== null &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    !(value instanceof Date);
   const childPath = (path: string, key: string) =>
     `${path}/${key.replaceAll("~", "~0").replaceAll("/", "~1")}`;
   const walk = (
@@ -26,6 +29,11 @@ export function recordedEvidenceDiff(
       return;
     }
     if (Object.is(left, right)) return;
+    if (left instanceof Date && right instanceof Date) {
+      if (!Object.is(left.getTime(), right.getTime()))
+        changes.set(path, "changed");
+      return;
+    }
     if (Array.isArray(left) && Array.isArray(right)) {
       for (let index = 0; index < Math.max(left.length, right.length); index++)
         walk(

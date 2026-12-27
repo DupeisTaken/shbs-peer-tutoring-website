@@ -38,6 +38,18 @@ export const currentAcademicInput = academicFields
     schoolYear: z.string().nullable().optional(),
     expectedSchoolYear: z.string().nullable().optional(),
     expectedProfileVersion: z.number().int().nonnegative(),
+  })
+  .superRefine((value, ctx) => {
+    if (value.status === "REPORTED" && value.gradeLevel === null)
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "A reported grade needs a numeric grade level.",
+      });
+    if (value.status !== "REPORTED" && value.gradeLevel !== null)
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Only a reported grade may have a numeric grade.",
+      });
   });
 export type AcademicRecord = {
   status: "REPORTED" | "UNKNOWN" | "GRADUATED" | "NOT_APPLICABLE";

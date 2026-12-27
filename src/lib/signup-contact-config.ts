@@ -104,30 +104,39 @@ export function tuteeContactConfig(
       contactSample: "",
     };
   }
-  const versionRaw = raw.version;
+  const versionRaw = Object.hasOwn(raw, "version") ? raw.version : undefined;
   const version =
     typeof versionRaw === "number" &&
-    Number.isInteger(versionRaw) &&
+    Number.isSafeInteger(versionRaw) &&
     versionRaw >= 0
-      ? versionRaw
+      ? versionRaw === 0
+        ? 0
+        : versionRaw
       : 0;
+  const rawMethods = Object.hasOwn(raw, "methods") ? raw.methods : undefined;
+  const rawPhoneSample = Object.hasOwn(raw, "phoneSample")
+    ? raw.phoneSample
+    : undefined;
+  const rawContactSample = Object.hasOwn(raw, "contactSample")
+    ? raw.contactSample
+    : undefined;
   const parsed = tuteeContactConfigInputSchema.safeParse({
-    methods: raw.methods,
-    phoneSample: typeof raw.phoneSample === "string" ? raw.phoneSample : "",
+    methods: rawMethods,
+    phoneSample: typeof rawPhoneSample === "string" ? rawPhoneSample : "",
     contactSample:
-      typeof raw.contactSample === "string" ? raw.contactSample : "",
+      typeof rawContactSample === "string" ? rawContactSample : "",
   });
   if (!parsed.success) {
     return {
       version,
       methods: DEFAULT_TUTEE_CONTACT_METHODS.map((m) => ({ ...m })),
       phoneSample:
-        typeof raw.phoneSample === "string"
-          ? raw.phoneSample.trim().slice(0, 80)
+        typeof rawPhoneSample === "string"
+          ? rawPhoneSample.trim().slice(0, 80)
           : "",
       contactSample:
-        typeof raw.contactSample === "string"
-          ? raw.contactSample.trim().slice(0, 160)
+        typeof rawContactSample === "string"
+          ? rawContactSample.trim().slice(0, 160)
           : "",
     };
   }
@@ -170,12 +179,24 @@ export function resolveContactMethods(
 }
 
 function matchesLabelPrefix(trimmed: string, label: string): string | null {
-  const normalizedLabel = label.trim().toLowerCase();
+  const cleanLabel = label.trim();
+  const normalizedLabel = cleanLabel.toLowerCase();
   if (!normalizedLabel) return null;
   const normalized = trimmed.toLowerCase();
   if (normalized === normalizedLabel) return "";
   if (!normalized.startsWith(normalizedLabel)) return null;
-  const rest = trimmed.slice(label.trim().length);
+  let cutIndex = cleanLabel.length;
+  if (trimmed.slice(0, cutIndex).toLowerCase() !== normalizedLabel) {
+    let folded = "";
+    cutIndex = 0;
+    for (const ch of trimmed) {
+      folded += ch.toLowerCase();
+      cutIndex += ch.length;
+      if (folded.length >= normalizedLabel.length) break;
+    }
+    if (folded !== normalizedLabel) return null;
+  }
+  const rest = trimmed.slice(cutIndex);
   const sep = /^(?:\s*(?:[:：,，-]|—)\s*|\s+)/.exec(rest);
   if (!sep) return null;
   return rest.slice(sep[0].length).trim();

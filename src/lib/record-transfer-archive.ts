@@ -1,5 +1,4 @@
 import {
-  strFromU8,
   strToU8,
   Unzip,
   UnzipInflate,
@@ -16,12 +15,20 @@ import {
 
 const MAX_ARCHIVE_FILES = 60;
 const STREAM_CHUNK_BYTES = 16 * 1024;
+// Preserve any leading UTF-8 BOM verbatim so recordCsv() payloads round-trip losslessly.
+const utf8Decoder = new TextDecoder("utf-8", { ignoreBOM: true });
 
 export function createRecordArchive(files: TransferFile[]) {
-  const entries: Record<string, Uint8Array> = {
-    "README.txt": strToU8(TRANSFER_README),
-  };
-  for (const file of files) entries[file.name] = strToU8(file.text);
+  const entries = Object.create(null) as Record<string, Uint8Array>;
+  const seen = new Set<string>();
+  entries["README.txt"] = strToU8(TRANSFER_README);
+  for (const file of files) {
+    if (!/^[A-Za-z]+\.csv$/.test(file.name) || seen.has(file.name)) {
+      throw new Error("ZIP contains an unsupported or duplicate filename.");
+    }
+    seen.add(file.name);
+    entries[file.name] = strToU8(file.text);
+  }
   return zipSync(entries, { level: 1 });
 }
 
@@ -112,7 +119,7 @@ export function readRecordArchive(bytes: Uint8Array): TransferFile[] {
           merged.set(part, offset);
           offset += part.byteLength;
         }
-        files.push({ name: file.name, text: strFromU8(merged) });
+        files.push({ name: file.name, text: utf8Decoder.decode(merged) });
       }
     };
     try {

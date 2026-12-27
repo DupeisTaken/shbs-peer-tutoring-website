@@ -292,10 +292,14 @@ const comparable = new Set([
   "subjectAvailability.setWillingness",
 ]);
 
+const INVALID_DATE = Symbol("InvalidDate");
+
 function equal(a: unknown, b: unknown): boolean {
   // JSON evidence stores dates as strings. Object key order is not a change; array order is.
-  if (a instanceof Date) a = a.toISOString();
-  if (b instanceof Date) b = b.toISOString();
+  if (a instanceof Date)
+    a = Number.isFinite(a.getTime()) ? a.toISOString() : INVALID_DATE;
+  if (b instanceof Date)
+    b = Number.isFinite(b.getTime()) ? b.toISOString() : INVALID_DATE;
   if (a === b) return true;
   if (Array.isArray(a) && Array.isArray(b))
     return a.length === b.length && a.every((value, i) => equal(value, b[i]));
@@ -335,10 +339,20 @@ export function approvalReview(
       .filter((item): item is ReviewRecord => !!item);
     return rows.length ? [{ table, rows }] : [];
   });
-  const table = APPROVAL_OPERATIONS[operation];
+  const table = Object.hasOwn(APPROVAL_OPERATIONS, operation)
+    ? APPROVAL_OPERATIONS[operation]
+    : undefined;
+  const aliasedTable =
+    table !== undefined && Object.hasOwn(tableAliases, table)
+      ? tableAliases[table]
+      : undefined;
   const primaryRows =
-    groups.find((group) => group.table === table)?.rows ??
-    groups.find((group) => group.table === tableAliases[table ?? ""])?.rows ??
+    (table !== undefined
+      ? groups.find((group) => group.table === table)?.rows
+      : undefined) ??
+    (aliasedTable !== undefined
+      ? groups.find((group) => group.table === aliasedTable)?.rows
+      : undefined) ??
     [];
   const target = Object.entries(input).find(([key]) => targetKeys.has(key));
   // Match the primary table and exact ID/compound key. Related records are context only.

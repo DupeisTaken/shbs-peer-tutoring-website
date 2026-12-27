@@ -200,17 +200,22 @@ export function eligibleExtraPairingDefaultDate(input: {
     return null;
   }
   const latestStartToday = (() => {
-    try {
-      return plannedWindow(
-        { date: input.today, startMin: 1395, online: true },
-        input.timeZone,
-      ).startsAt;
-    } catch {
-      return programDayStart(addPlanningDays(input.today, 1), input.timeZone);
+    for (let startMin = 1395; startMin >= 0; startMin--) {
+      try {
+        return plannedWindow(
+          { date: input.today, startMin, online: true },
+          input.timeZone,
+        ).startsAt;
+      } catch {
+        // DST spring-forward/fall-back near 23:15–00:00 (e.g. America/Santiago,
+        // Africa/Cairo, America/Godthab) invalidates startMin 1395; scan down to
+        // the true latest schedulable 45-minute window on `today`.
+      }
     }
+    return null;
   })();
   const earliestDate =
-    latestStartToday.getTime() > input.now.getTime()
+    latestStartToday !== null && latestStartToday.getTime() > input.now.getTime()
       ? input.today
       : addPlanningDays(input.today, 1);
   if (input.termEndDate && earliestDate > input.termEndDate) return null;

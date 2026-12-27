@@ -17,6 +17,7 @@ export function Pager({
   disabled?: boolean;
 }) {
   const t = useTranslations("workflows");
+  const safePage = Number.isFinite(page) ? Math.max(0, Math.trunc(page)) : 0;
   return (
     <nav
       aria-label={label ?? t("pagination")}
@@ -25,18 +26,18 @@ export function Pager({
       {/* APIs expose only a next-page signal; never imply an unknown total. */}
       <Button
         size="compact"
-        disabled={disabled || !page}
-        onClick={() => setPage(page - 1)}
+        disabled={disabled || safePage <= 0}
+        onClick={() => setPage(Math.max(0, safePage - 1))}
       >
         {t("previous")}
       </Button>
       <span role="status" className="muted text-sm">
-        {t("page", { page: page + 1 })}
+        {t("page", { page: safePage + 1 })}
       </span>
       <Button
         size="compact"
         disabled={disabled || !more}
-        onClick={() => setPage(page + 1)}
+        onClick={() => setPage(safePage + 1)}
       >
         {t("next")}
       </Button>

@@ -234,6 +234,9 @@ export function editNotificationCategoryBatch(
         choice.emailEnabled,
       );
     }
+    // Keep the running view updated so later entries for the same category in
+    // one batch compose over earlier ones rather than comparing against stale state.
+    displayedByCategory.set(choice.category, choice);
   }
   return next;
 }
