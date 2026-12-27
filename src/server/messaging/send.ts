@@ -19,6 +19,7 @@ import { lockActivePlanningUsers } from "~/server/session-planning/source-locks"
 import {
   inTransaction,
   lockEntity,
+  lockEntityShared,
   type DomainDb,
   type TransactionDb,
 } from "~/server/transactions";
@@ -103,7 +104,7 @@ async function lockMessageSendParticipants(
     ...involvedUserIds.map((uid) => `message-restriction:${uid}`),
   ].sort();
   for (const key of advisoryLockKeys) {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtextextended(${key}, 0))`;
+    await lockEntityShared(tx, key);
   }
   await tx.$queryRaw`
     SELECT scope FROM "MessagePermission"
@@ -612,6 +613,16 @@ export async function markDirectMessageRead(
   messageId: string,
 ) {
   return withHistoryReadMutation(db, actor, async (tx) => {
+    const currentUser = await tx.user.findUnique({
+      where: { id: actor.userId },
+      select: { suspendedAt: true },
+    });
+    if (!currentUser || currentUser.suspendedAt) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: "Your account is suspended.",
+      });
+    }
     await tx.directMessage.updateMany({
       where: {
         id: messageId,

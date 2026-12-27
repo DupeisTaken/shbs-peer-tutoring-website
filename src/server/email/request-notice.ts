@@ -58,7 +58,10 @@ export async function lockRequestNoticeSource(
       tx,
       row ?? { id: source.id, email: missingEmail! },
     );
-  } else await lockLegacySignupReview(tx, source.id);
+  } else {
+    await lockUsernameNamespace(tx);
+    await lockLegacySignupReview(tx, source.id);
+  }
 }
 export async function assertRequestNoticeManager(
   tx: TransactionDb,

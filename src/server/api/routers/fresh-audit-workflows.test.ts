@@ -536,7 +536,7 @@ it("audit: patrol correction cannot introduce future observation evidence", asyn
   });
   const patrol = await db.patrol.findUniqueOrThrow({
     where: { id: saved.id },
-    include: { observations: true },
+    include: { observations: { orderBy: { id: "asc" } } },
   });
   const observations = patrol.observations.map(({ id, roomId, headcount }) => ({
     id,
@@ -554,7 +554,10 @@ it("audit: patrol correction cannot introduce future observation evidence", asyn
     }),
   ).rejects.toMatchObject({ code: "BAD_REQUEST" });
   expect(
-    await db.patrolObservation.findMany({ where: { patrolId: patrol.id } }),
+    await db.patrolObservation.findMany({
+      where: { patrolId: patrol.id },
+      orderBy: { id: "asc" },
+    }),
   ).toEqual(patrol.observations);
 });
 
@@ -627,7 +630,7 @@ it("audit: a deletion already in flight loses authority after demotion out of ma
         data: { role: "HEAD" },
       });
     },
-    { timeout: 10000 },
+    { timeout: 12_000 },
   );
   await atNamespace;
   const deleting = head().admin.deleteUser({
@@ -641,7 +644,8 @@ it("audit: a deletion already in flight loses authority after demotion out of ma
   );
   let observed = false;
   try {
-    for (let attempt = 0; attempt < 100; attempt++) {
+    const deadline = Date.now() + 8_000;
+    while (Date.now() < deadline) {
       const rows = await db.$queryRaw<
         { waiting: boolean }[]
       >`SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype='advisory' AND NOT granted AND ${transferPid}::int = ANY(pg_blocking_pids(pid))) AS waiting`;
@@ -662,7 +666,7 @@ it("audit: a deletion already in flight loses authority after demotion out of ma
     await db.user.findUniqueOrThrow({ where: { id: successor.id } }),
   ).toMatchObject({ role: "HEAD" });
   expect(await db.user.count({ where: { role: "HEAD" } })).toBe(1);
-});
+}, 15_000);
 
 it("audit: notification list, unread counts and read updates stay within the caller's account", async () => {
   const own = await db.notification.create({

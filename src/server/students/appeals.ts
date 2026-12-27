@@ -206,6 +206,28 @@ export function decideCardAppeal(
   },
 ) {
   return inTransaction(db, async (tx) => {
+    const readActor = () =>
+      tx.user.findUnique({
+        where: { id: actorUserId },
+        select: {
+          name: true,
+          username: true,
+          role: true,
+          suspendedAt: true,
+          mergedIntoId: true,
+          recoveryVoidedAt: true,
+        },
+      });
+    const isActiveAdminActor = (
+      candidate: Awaited<ReturnType<typeof readActor>>,
+    ): candidate is NonNullable<Awaited<ReturnType<typeof readActor>>> =>
+      Boolean(
+        candidate &&
+          ["HEAD", "ADMIN"].includes(candidate.role) &&
+          !candidate.suspendedAt &&
+          !candidate.mergedIntoId &&
+          !candidate.recoveryVoidedAt,
+      );
     // Recovery and ordinary card review take the period fence before card
     // rows. Appeal decisions must not hold a card while waiting for it.
     await lockEntity(tx, "program:period");
@@ -213,6 +235,12 @@ export function decideCardAppeal(
     // syncPunishmentRemoval -> captureCheckpoint cannot invert lock order or
     // upgrade the acting reviewer from FOR SHARE to FOR UPDATE.
     await lockUsernameNamespace(tx);
+    // Verify caller admin authority BEFORE querying studentAppeal so revoked or
+    // non-admin callers cannot probe appeal existence or acquire target locks.
+    const precheckActor = await readActor();
+    if (!isActiveAdminActor(precheckActor)) {
+      throw new TRPCError({ code: "FORBIDDEN" });
+    }
     const findAppeal = async (id: string) => {
       if (typeof tx.studentAppeal?.findUnique === "function") {
         return tx.studentAppeal.findUnique({ where: { id } });
@@ -254,25 +282,8 @@ export function decideCardAppeal(
         await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR SHARE`;
       }
     }
-    const actor = await tx.user.findUnique({
-      where: { id: actorUserId },
-      select: {
-        name: true,
-        username: true,
-        role: true,
-        suspendedAt: true,
-        mergedIntoId: true,
-        recoveryVoidedAt: true,
-      },
-    });
-    if (
-      !actor ||
-      !["HEAD", "ADMIN"].includes(actor.role) ||
-      actor.suspendedAt ||
-      actor.mergedIntoId ||
-      actor.recoveryVoidedAt
-    )
-      throw new TRPCError({ code: "FORBIDDEN" });
+    const actor = await readActor();
+    if (!isActiveAdminActor(actor)) throw new TRPCError({ code: "FORBIDDEN" });
     await assertFeatureEnabled(tx, "DISCIPLINE");
     if (!appeal) {
       throw new TRPCError({
@@ -306,9 +317,14 @@ export function decideCardAppeal(
         message: "This appeal was already reviewed. Refresh the page.",
       });
     }
-    const before = await tx.disciplinaryCard.findUnique({
-      where: { id: liveAppeal.cardId },
-    });
+    const before =
+      typeof tx.disciplinaryCard?.findUnique === "function"
+        ? await tx.disciplinaryCard.findUnique({
+            where: { id: liveAppeal.cardId },
+          })
+        : await tx.disciplinaryCard.findUniqueOrThrow({
+            where: { id: liveAppeal.cardId },
+          });
     if (!before) {
       throw new TRPCError({
         code: "NOT_FOUND",

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { Component, type ReactNode } from "react";
+import { renderToString } from "react-dom/server";
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
@@ -8,11 +9,34 @@ import zh from "../../../messages/zh.json";
 import { ResetPasswordForm } from "./reset-password-form";
 import type { ResetState } from "./actions";
 
-const mocks = vi.hoisted(() => ({
-  action: vi.fn<(...args: unknown[]) => Promise<ResetState>>(),
-}));
+const mocks = vi.hoisted(() => {
+  const action = vi.fn<(...args: unknown[]) => Promise<ResetState>>();
+  const attachFormAction = <T extends (...args: unknown[]) => unknown>(
+    fn: T,
+  ): T =>
+    Object.assign(fn, {
+      $$FORM_ACTION: (prefix: string) => {
+        const data = new FormData();
+        data.append(`$ACTION_ID_${prefix}synthetic_reset`, "");
+        return {
+          name: `$ACTION_ID_${prefix}synthetic_reset`,
+          action: "",
+          encType: "multipart/form-data",
+          method: "POST",
+          data,
+        };
+      },
+      bind(thisArg: unknown, ...boundArgs: unknown[]) {
+        return attachFormAction(
+          Function.prototype.bind.call(fn, thisArg, ...boundArgs) as T,
+        );
+      },
+    });
+  const serverRef = attachFormAction((...args: unknown[]) => action(...args));
+  return { action, serverRef };
+});
 vi.mock("./actions", () => ({
-  resetPasswordAction: (...args: unknown[]) => mocks.action(...args),
+  resetPasswordAction: mocks.serverRef,
 }));
 
 afterEach(cleanup);
@@ -136,8 +160,73 @@ it.each([
     expect(password.value).toBe("StrongPass123!");
     expect(confirm.value).toBe("StrongPass123!");
     expect(submit.disabled).toBe(false);
+    expect(mocks.action).toHaveBeenCalledTimes(1);
+
+    // Retrying after a client network error passes undefined (not { clientNetworkError: true }) as prevState.
+    mocks.action.mockResolvedValueOnce({
+      ok: true,
+      username: "reset-user",
+      email: "reset@example.test",
+    });
+    fireEvent.submit(submit.closest("form")!);
+    await screen.findByText(messages.auth.reset.success);
+    expect(mocks.action).toHaveBeenCalledTimes(2);
+    expect(mocks.action.mock.calls[1]?.[0]).toBeUndefined();
   },
 );
+
+it("blocks rapid double-submits while pending and recovers from synchronous throws", async () => {
+  mocks.action.mockReset();
+  let resolveInFlight!: (value: ResetState) => void;
+  mocks.action.mockImplementationOnce(
+    () =>
+      new Promise<ResetState>((resolve) => {
+        resolveInFlight = resolve;
+      }),
+  );
+  render(
+    <NextIntlClientProvider locale="en" messages={en}>
+      <ResetPasswordForm token="synthetic-token" />
+    </NextIntlClientProvider>,
+  );
+  const password = screen.getByLabelText<HTMLInputElement>(
+    new RegExp(`^${en.auth.reset.fields.newPassword}`),
+  );
+  const confirm = screen.getByLabelText<HTMLInputElement>(
+    en.auth.reset.fields.confirmPassword,
+  );
+  const submit = screen.getByRole<HTMLButtonElement>("button", {
+    name: en.auth.reset.submit,
+  });
+  const form = submit.closest("form")!;
+  fireEvent.change(password, { target: { value: "StrongPass123!" } });
+  fireEvent.change(confirm, { target: { value: "StrongPass123!" } });
+
+  // Two synchronous submits invoke the server action exactly once.
+  fireEvent.submit(form);
+  fireEvent.submit(form);
+  expect(mocks.action).toHaveBeenCalledTimes(1);
+  expect(submit.disabled).toBe(true);
+
+  resolveInFlight({ error: "raw", code: "rate-limited" });
+  await waitFor(() => {
+    expect(screen.getByRole("alert").textContent).toBe(
+      en.auth.reset.errors.rateLimited,
+    );
+    expect(submit.disabled).toBe(false);
+  });
+
+  // Synchronous throw resets pending state cleanly and renders network recovery alert.
+  mocks.action.mockImplementationOnce(() => {
+    throw new Error("sync transport boom");
+  });
+  fireEvent.submit(form);
+  await waitFor(() => {
+    expect(screen.getByRole("alert").textContent).toBe(en.errorRecovery.network);
+    expect(submit.disabled).toBe(false);
+  });
+  expect(mocks.action).toHaveBeenCalledTimes(2);
+});
 
 it("rethrows Next.js redirect errors from resetPasswordAction", async () => {
   const redirectErr = Object.assign(new Error("NEXT_REDIRECT"), {
@@ -170,4 +259,15 @@ it("rethrows Next.js redirect errors from resetPasswordAction", async () => {
   } finally {
     consoleError.mockRestore();
   }
+});
+
+it("preserves React Server Action hidden $ACTION fields during SSR for progressive enhancement and recovery acceptance", () => {
+  const html = renderToString(
+    <NextIntlClientProvider locale="en" messages={en}>
+      <ResetPasswordForm token="synthetic-token" />
+    </NextIntlClientProvider>,
+  );
+  expect(html).toContain('name="token"');
+  expect(html).toMatch(/name="\$ACTION_ID_[^"]*synthetic_reset"/);
+  expect(html).toContain('name="$ACTION_KEY"');
 });

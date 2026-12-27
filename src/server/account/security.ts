@@ -41,7 +41,7 @@ export async function requestSecurityStepUpCode(
       message: "Too many attempts. Try again later.",
     });
   }
-  const user = await db.user.findUniqueOrThrow({
+  const user = await db.user.findUnique({
     where: { id: userId },
     select: {
       passwordHash: true,
@@ -50,6 +50,12 @@ export async function requestSecurityStepUpCode(
       twoFactorEnabled: true,
     },
   });
+  if (!user) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: "Account not found.",
+    });
+  }
   if (user.mustChangePassword === true || user.emailVerifiedAt === null) {
     throw new TRPCError({
       code: "FORBIDDEN",
@@ -84,10 +90,32 @@ export async function getAccountSuspension(db: DomainDb, userId: string) {
   return inTransaction(
     db,
     async (tx) => {
-      const user = await tx.user.findUniqueOrThrow({
-        where: { id: userId },
-        select: { suspendedAt: true, suspendedReason: true },
-      });
+      let user: { suspendedAt: Date | null; suspendedReason: string | null } | null;
+      try {
+        user = await tx.user.findUniqueOrThrow({
+          where: { id: userId },
+          select: { suspendedAt: true, suspendedReason: true },
+        });
+      } catch (err) {
+        if (
+          typeof err === "object" &&
+          err !== null &&
+          "code" in err &&
+          (err as { code?: unknown }).code === "P2025"
+        ) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Account not found.",
+          });
+        }
+        throw err;
+      }
+      if (!user) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "Account not found.",
+        });
+      }
       if (!user.suspendedAt) {
         return {
           suspended: false,
@@ -136,7 +164,7 @@ export async function submitAccountAppeal(
   await lockUsernameNamespace(db);
   await lockEntity(db, "program:leadership");
   await lockAccountProfile(db, userId);
-  const user = await db.user.findUniqueOrThrow({
+  const user = await db.user.findUnique({
     where: { id: userId },
     select: {
       suspendedAt: true,
@@ -145,6 +173,12 @@ export async function submitAccountAppeal(
       recoveryVoidedAt: true,
     },
   });
+  if (!user) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: "Account not found.",
+    });
+  }
   if (user.mergedIntoId || user.recoveryVoidedAt)
     throw new TRPCError({
       code: "UNAUTHORIZED",
@@ -199,7 +233,7 @@ export async function setAccountTwoFactorEnabled(
   const result = await inTransaction(db, async (tx) => {
     await lockEntity(tx, "program:period");
     await lockAccountProfile(tx, userId);
-    const user = await tx.user.findUniqueOrThrow({
+    const user = await tx.user.findUnique({
       where: { id: userId },
       select: {
         passwordHash: true,
@@ -211,6 +245,12 @@ export async function setAccountTwoFactorEnabled(
         mustChangePassword: true,
       },
     });
+    if (!user) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: "Account not found.",
+      });
+    }
     if (user.mergedIntoId || user.recoveryVoidedAt) {
       throw new TRPCError({ code: "UNAUTHORIZED" });
     }
@@ -337,7 +377,7 @@ export async function setAccountTwoFactorEnabled(
 export function revokeAllAccountSessions(db: DomainDb, userId: string) {
   return inTransaction(db, async (tx) => {
     await lockAccountProfile(tx, userId);
-    const user = await tx.user.findUniqueOrThrow({
+    const user = await tx.user.findUnique({
       where: { id: userId },
       select: {
         id: true,
@@ -348,6 +388,12 @@ export function revokeAllAccountSessions(db: DomainDb, userId: string) {
         recoveryVoidedAt: true,
       },
     });
+    if (!user) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: "Account not found.",
+      });
+    }
     if (user.mergedIntoId || user.recoveryVoidedAt) {
       throw new TRPCError({ code: "UNAUTHORIZED" });
     }

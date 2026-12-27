@@ -17,8 +17,8 @@ import {
 
 export const ADMIN_CLIENT_TIMEOUTS = {
   connectionTimeoutMillis: 10_000,
-  statement_timeout: 30_000,
-  lock_timeout: 10_000,
+  statement_timeout: 90_000,
+  lock_timeout: 15_000,
 } as const;
 
 const ALLOWED_ADMIN_QUERY_PARAMS = new Set(["sslmode"]);

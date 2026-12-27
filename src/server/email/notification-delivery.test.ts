@@ -1393,6 +1393,31 @@ it("excludes revoked, inactive, departed, suspended, merged, and voided accounts
   const unlinkedTutorId = `${prefix}-tutor-unlinked-active`;
   const survivorUserId = `${prefix}-user-survivor`;
   try {
+    await resetTestDatabase(db);
+    await db.programSettings.upsert({
+      where: { id: "program" },
+      create: { id: "program", emailNotificationsEnabled: true },
+      update: {
+        emailNotificationsEnabled: true,
+        timeZone: "Asia/Shanghai",
+        notificationLocks: {},
+        sessionResponseWindowHours:
+          DEFAULT_PROGRAM_TIMING_SETTINGS.sessionResponseWindowHours,
+        meetingExcuseCutoffMinutes:
+          DEFAULT_PROGRAM_TIMING_SETTINGS.meetingExcuseCutoffMinutes,
+      },
+    });
+    await db.user.create({
+      data: {
+        id: uid,
+        email: "email192@example.test",
+        role: "ADMIN",
+        emailVerifiedAt: new Date(),
+        emailInfo: true,
+        emailMessages: true,
+        emailSecondaryRecipients: true,
+      },
+    });
     await db.user.create({
       data: {
         id: survivorUserId,
@@ -1641,7 +1666,7 @@ it("excludes revoked, inactive, departed, suspended, merged, and voided accounts
   } finally {
     await resetTestDatabase(db);
   }
-});
+}, 20_000);
 
 it.each(["en", "zh"] as const)(
   "flows configured ProgramTimingSettings into %s weekly schedule email delivery (#1349)",

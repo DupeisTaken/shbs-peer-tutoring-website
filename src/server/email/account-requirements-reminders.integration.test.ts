@@ -280,7 +280,7 @@ it("queues once per week on Monday 12:00, deduplicates repeat sweeps, and sends 
   ]);
 
   // Freeze system time to Monday 12:15 Asia/Shanghai while draining the outbox
-  vi.useFakeTimers();
+  vi.useFakeTimers({ toFake: ["Date"] });
   try {
     vi.setSystemTime(new Date("2026-12-14T04:15:00.000Z"));
     const delivered = await deliverNotifications(10);

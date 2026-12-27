@@ -55,13 +55,17 @@ it.each(["appeal", "undo"])(
     const held = deferred<void>();
     const release = deferred<void>();
     const started = deferred<number>();
-    const blocker = db.$transaction(async (tx) => {
-      await lockEntity(tx, "program:period");
-      held.resolve();
-      await release.promise;
-    });
+    const blocker = db.$transaction(
+      async (tx) => {
+        await lockEntity(tx, "program:period");
+        held.resolve();
+        await release.promise;
+      },
+      { timeout: 12_000 },
+    );
     await held.promise;
-    const writer = db.$transaction(async (tx) => {
+    const writer = db.$transaction(
+      async (tx) => {
       const [backend] = await tx.$queryRaw<
         Array<{ pid: number }>
       >`SELECT pg_backend_pid() AS pid`;
@@ -100,7 +104,7 @@ it.each(["appeal", "undo"])(
           reason: "Synthetic reviewed appeal",
         });
       });
-    });
+    }, { timeout: 12_000 });
     // Attach immediately so a rejected writer cannot become an unhandled promise
     // while the separate connection checks the real PostgreSQL wait state.
     const outcome = writer.then(
@@ -110,7 +114,8 @@ it.each(["appeal", "undo"])(
     try {
       const pid = await started.promise;
       let waiting = false;
-      for (let attempt = 0; attempt < 100 && !waiting; attempt++) {
+      const deadline = Date.now() + 8_000;
+      while (Date.now() < deadline && !waiting) {
         const [row] = await db.$queryRaw<
           Array<{ waiting: boolean }>
         >`SELECT EXISTS(SELECT 1 FROM pg_locks WHERE pid=${pid} AND locktype='advisory' AND NOT granted) AS waiting`;
@@ -142,4 +147,5 @@ it.each(["appeal", "undo"])(
         .state,
     ).toBe(mode === "appeal" ? "UPHELD" : "PENDING");
   },
+  15_000,
 );

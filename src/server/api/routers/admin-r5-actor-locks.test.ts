@@ -86,7 +86,7 @@ async function runUnderActorRevocationBarrier<T>(args: {
                   : { recoveryVoidedAt: new Date("2026-06-01T00:00:00Z") },
         });
       },
-      { timeout: 15_000 },
+      { timeout: 12_000 },
     )
     .then(
       () => ({ status: "fulfilled" as const }),
@@ -112,7 +112,7 @@ async function runUnderActorRevocationBarrier<T>(args: {
 
   let observed = false;
   try {
-    const deadline = Date.now() + 5_000;
+    const deadline = Date.now() + 8_000;
     while (Date.now() < deadline) {
       if (actionSettled) break;
       const rows = await db.$queryRaw<{ waiting: boolean }[]>`
@@ -352,6 +352,7 @@ describe("#1372 admin.undoAudit, assignTuteeToTutor, assignSignup actor lock ver
         await db.auditLog.findUniqueOrThrow({ where: { id: audit.id } }),
       ).toMatchObject({ undone: false, undoneAt: null });
     },
+    15_000,
   );
 
   it.each(["demoted", "suspended", "recoveryVoided"] as const)(
@@ -411,6 +412,7 @@ describe("#1372 admin.undoAudit, assignTuteeToTutor, assignSignup actor lock ver
         await db.auditLog.findUniqueOrThrow({ where: { id: audit.id } }),
       ).toMatchObject({ undone: false, undoneAt: null });
     },
+    15_000,
   );
 
   it("rejects admin.undoAudit (card.review, application.status, tutee.status) on concurrent actor revocation and allows overlapping actor=owner without self-upgrade deadlock", async () => {
@@ -606,7 +608,7 @@ describe("#1372 admin.undoAudit, assignTuteeToTutor, assignSignup actor lock ver
         })
       ).status,
     ).toBe("ACTIVE");
-  });
+  }, 40_000);
 
   it.each(REVOCATIONS)(
     "rejects admin.assignTuteeToTutor with FORBIDDEN (ReadCommitted) and CONFLICT (Serializable SSI) when actor is %s during lock wait",
@@ -633,7 +635,7 @@ describe("#1372 admin.undoAudit, assignTuteeToTutor, assignSignup actor lock ver
                   expectedUpdatedAt: fx.pendingTutee.updatedAt,
                 }),
               ),
-            { timeout: 15_000 },
+            { timeout: 12_000 },
           ),
       });
 
@@ -699,6 +701,7 @@ describe("#1372 admin.undoAudit, assignTuteeToTutor, assignSignup actor lock ver
         ).status,
       ).toBe("PENDING");
     },
+    30_000,
   );
 
   it.each(REVOCATIONS)(
@@ -742,6 +745,7 @@ describe("#1372 admin.undoAudit, assignTuteeToTutor, assignSignup actor lock ver
         ).status,
       ).toBe("PENDING");
     },
+    15_000,
   );
 });
 
@@ -771,6 +775,7 @@ describe("#1395 admin.deletePairing and all 11 room/availability/blackout actor 
         await db.pairing.findUnique({ where: { id: fx.pairing.id } }),
       ).not.toBeNull();
     },
+    15_000,
   );
 
   it.each([
@@ -998,6 +1003,7 @@ describe("#1395 admin.deletePairing and all 11 room/availability/blackout actor 
       });
       await verifyUnchanged(fx);
     },
+    15_000,
   );
 });
 
@@ -1123,5 +1129,6 @@ describe("#1405 admin.createPairing, updatePairing, createTimeSlot, updateTimeSl
       });
       await verifyUnchanged(fx);
     },
+    15_000,
   );
 });

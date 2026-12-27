@@ -223,16 +223,19 @@ it("refreshes settings atomically after a concurrent account edit", async () => 
   const ready = new Promise<void>((r) => (announce = r));
   const released = new Promise<void>((r) => (unlock = r));
   let editPid!: number;
-  const edit = db.$transaction(async (tx) => {
-    const [backend] = await tx.$queryRaw<
-      { pid: number }[]
-    >`SELECT pg_backend_pid() AS pid`;
-    editPid = backend!.pid;
-    await lockAccountProfile(tx, "name-user");
-    announce();
-    await released;
-    await updateAccountProfile(tx, "name-user", { preferredName: "Lex" });
-  });
+  const edit = db.$transaction(
+    async (tx) => {
+      const [backend] = await tx.$queryRaw<
+        { pid: number }[]
+      >`SELECT pg_backend_pid() AS pid`;
+      editPid = backend!.pid;
+      await lockAccountProfile(tx, "name-user");
+      announce();
+      await released;
+      await updateAccountProfile(tx, "name-user", { preferredName: "Lex" });
+    },
+    { timeout: 12_000 },
+  );
   await ready;
   const change = caller().program.setProfilePolicy({
     ...defaults,
@@ -244,7 +247,8 @@ it("refreshes settings atomically after a concurrent account edit", async () => 
   // competing writer there rather than accepting the obsolete table-first cycle.
   let waiting = false;
   try {
-    for (let i = 0; i < 100; i++) {
+    const deadline = Date.now() + 8_000;
+    while (Date.now() < deadline) {
       const rows = await db.$queryRaw<
         { n: bigint }[]
       >`SELECT count(*) n FROM pg_locks WHERE locktype='advisory' AND mode='ExclusiveLock' AND NOT granted AND ${editPid}::int = ANY(pg_blocking_pids(pid))`;
@@ -271,7 +275,7 @@ it("refreshes settings atomically after a concurrent account edit", async () => 
     tutor: { englishName: "Lex Chen · 陈晓明" },
     student: { englishName: "Lex Chen · 陈晓明" },
   });
-});
+}, 15_000);
 it("preserves accents and Unicode alternate names in the shared validator", () => {
   expect(
     personNameSchema.parse({

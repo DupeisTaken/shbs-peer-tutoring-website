@@ -37,6 +37,7 @@ vi.mock("~/server/transactions", async (importOriginal) => {
 import {
   assertRequestNoticeManager,
   currentRequestNotice,
+  lockRequestNoticeSource,
   requestNoticeLocale,
   retryRequestNotice,
 } from "./request-notice";
@@ -377,5 +378,17 @@ describe("request-notice and request-appeal guards (#1092)", () => {
     expect(
       await currentRequestNotice(activeTx as unknown as DomainDb, row),
     ).toEqual({ current: true, verified: false });
+  });
+
+  it("acquires lockUsernameNamespace before lockLegacySignupReview for kind === 'signup'", async () => {
+    const tx = makeTx();
+    await lockRequestNoticeSource(tx as unknown as TransactionDb, {
+      kind: "signup",
+      id: "tutee-1",
+    });
+    expect(callOrder).toEqual([
+      "lockUsernameNamespace",
+      "lockLegacySignupReview",
+    ]);
   });
 });

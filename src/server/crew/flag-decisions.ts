@@ -273,6 +273,7 @@ export async function decideSessionFlag(
             quarter: true,
             month: true,
             date: true,
+            updatedAt: true,
             pairing: {
               select: { subject: true, startMin: true, endMin: true },
             },
@@ -318,10 +319,27 @@ export async function decideSessionFlag(
     // auto-marked null, restore the session's computed service hours on the primary row,
     // issue any withheld AUTO RED absence cards under canonical locks, and run crew
     // patrol reconciliation so the approved entry is checked against patrol headcounts.
+    const primaryId = flag.session.mergeGroupId ?? flag.session.id;
     let restoredHours: number | null = null;
     let remainingBlockHold = false;
+    let touchedPrimarySession = false;
+    const nextPrimaryUpdatedAt = async () => {
+      const primarySession =
+        primaryId === flag.session.id
+          ? flag.session
+          : typeof tx.session?.findUnique === "function"
+            ? await tx.session.findUnique({
+                where: { id: primaryId },
+                select: { updatedAt: true },
+              })
+            : null;
+      const prevUpdatedAtMs =
+        primarySession?.updatedAt instanceof Date
+          ? primarySession.updatedAt.getTime()
+          : 0;
+      return new Date(Math.max(Date.now(), prevUpdatedAtMs + 1));
+    };
     if (isSubmissionWarning && input.action === "DISMISS") {
-      const primaryId = flag.session.mergeGroupId ?? flag.session.id;
       const blockSessionWhere = {
         OR: [{ id: primaryId }, { mergeGroupId: primaryId }],
       };
@@ -366,8 +384,10 @@ export async function decideSessionFlag(
           data: {
             shFactor: restored.shFactor,
             shCount: restored.shCount,
+            updatedAt: await nextPrimaryUpdatedAt(),
           },
         });
+        touchedPrimarySession = true;
         restoredHours = restored.shCount;
 
         const features = await getFeatures(tx);
@@ -470,6 +490,23 @@ export async function decideSessionFlag(
 
         await syncSessionFlag(tx, primaryId);
       }
+    }
+
+    // Touch primary Session.updatedAt whenever this decision did not already update
+    // the primary session row so concurrent corrections.correctAttendance carrying
+    // a stale expectedUpdatedAt rejects cleanly with CONFLICT instead of wiping
+    // a freshly PENALIZED/WARNED/ESCALATED flag or its ServiceHourAdjustment.
+    // Skip when dismissing a submission warning while another sibling still holds
+    // credit, matching the withheld-credit contract (no primary session write).
+    if (
+      !touchedPrimarySession &&
+      !(isSubmissionWarning && input.action === "DISMISS" && remainingBlockHold) &&
+      typeof tx.session?.update === "function"
+    ) {
+      await tx.session.update({
+        where: { id: primaryId },
+        data: { updatedAt: await nextPrimaryUpdatedAt() },
+      });
     }
 
     if (input.action === "PENALIZE") {

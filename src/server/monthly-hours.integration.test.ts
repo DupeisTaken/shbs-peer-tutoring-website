@@ -128,32 +128,36 @@ beforeEach(async () => {
 });
 
 afterAll(async () => {
-  await cleanReports();
-  await db.auditLog.deleteMany({
-    where: { userId: { in: [actorId, recipientId] } },
-  });
-  await db.user.deleteMany({ where: { id: { in: [actorId, recipientId] } } });
-  if (previousSchedule)
-    await db.monthlyHoursSchedule.update({
-      where: { id: "program" },
-      data: previousSchedule,
+  try {
+    await cleanReports();
+    await db.auditLog.deleteMany({
+      where: { userId: { in: [actorId, recipientId] } },
     });
-  else await db.monthlyHoursSchedule.deleteMany({ where: { id: "program" } });
-  if (previousSettings)
-    await db.programSettings.update({
-      where: { id: "program" },
-      data: {
-        emailNotificationsEnabled: previousSettings.emailNotificationsEnabled,
-      },
-    });
-  else await db.programSettings.deleteMany({ where: { id: "program" } });
-  if (previousFeature)
-    await db.programFeature.update({
-      where: { key: "SERVICE_HOURS" },
-      data: previousFeature,
-    });
-  else await db.programFeature.deleteMany({ where: { key: "SERVICE_HOURS" } });
-  vi.unstubAllEnvs();
+    await db.user.deleteMany({ where: { id: { in: [actorId, recipientId] } } });
+    if (previousSchedule)
+      await db.monthlyHoursSchedule.update({
+        where: { id: "program" },
+        data: previousSchedule,
+      });
+    else await db.monthlyHoursSchedule.deleteMany({ where: { id: "program" } });
+    if (previousSettings)
+      await db.programSettings.update({
+        where: { id: "program" },
+        data: {
+          emailNotificationsEnabled: previousSettings.emailNotificationsEnabled,
+        },
+      });
+    else await db.programSettings.deleteMany({ where: { id: "program" } });
+    if (previousFeature)
+      await db.programFeature.update({
+        where: { key: "SERVICE_HOURS" },
+        data: previousFeature,
+      });
+    else await db.programFeature.deleteMany({ where: { key: "SERVICE_HOURS" } });
+  } finally {
+    vi.unstubAllEnvs();
+    await db.$disconnect();
+  }
 });
 
 const defaultSnapshot = (targetMonth = month): MonthlyHoursSnapshot => ({

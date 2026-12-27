@@ -1,6 +1,7 @@
 import { afterAll, beforeEach, expect, it } from "vitest";
 import { db } from "~/server/db";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import { resetTestDatabase } from "~/test/db-reset";
 import { queueEventReminders, validateEventReminder } from "./event-reminders";
 
 const prefix = "reminder-integration-";
@@ -15,49 +16,9 @@ const start = new Date("2096-10-29T07:30:00.000Z");
 const now = new Date(start.getTime() - 3_600_000);
 const schoolDate = "2096-10-29";
 
-async function cleanup() {
-  await db.interviewAssignment.deleteMany({
-    where: { applicationId: { startsWith: prefix } },
-  });
-  await db.tutorApplication.deleteMany({
-    where: { id: { startsWith: prefix } },
-  });
-  await db.sessionTutee.deleteMany({
-    where: { session: { id: { startsWith: prefix } } },
-  });
-  await db.session.deleteMany({ where: { id: { startsWith: prefix } } });
-  await db.emailDelivery.deleteMany({
-    where: { userId: { startsWith: prefix } },
-  });
-  await db.policyAcceptance.deleteMany({
-    where: { userId: { startsWith: prefix } },
-  });
-  await db.pairingTutee.deleteMany({
-    where: { pairingId: { startsWith: prefix } },
-  });
-  await db.pairing.deleteMany({ where: { id: { startsWith: prefix } } });
-  await db.pairingGroup.deleteMany({ where: { id: { startsWith: prefix } } });
-  await db.meetingAttendance.deleteMany({
-    where: { meetingId: { startsWith: prefix } },
-  });
-  await db.tutorMeeting.deleteMany({ where: { id: { startsWith: prefix } } });
-  await db.studentProfileOwnership.deleteMany({
-    where: { userId: { startsWith: prefix } },
-  });
-  await db.user.deleteMany({ where: { id: { startsWith: prefix } } });
-  await db.tutee.deleteMany({ where: { id: { startsWith: prefix } } });
-  await db.tutor.deleteMany({ where: { id: { startsWith: prefix } } });
-  await db.scheduledProgramRefresh.deleteMany({
-    where: { sourceTermId: termId },
-  });
-  await db.term.deleteMany({ where: { id: termId } });
-  await db.schoolCalendarDay.deleteMany({ where: { date: schoolDate } });
-  await db.programCalendarDay.deleteMany({ where: { date: schoolDate } });
-}
-
 beforeEach(async () => {
   assertIsolatedTestDatabase(process.env.DATABASE_URL);
-  await cleanup();
+  await resetTestDatabase(db);
   for (const key of ["MEETINGS", "INTERVIEWS"] as const) {
     await db.programFeature.upsert({
       where: { key },
@@ -117,7 +78,7 @@ beforeEach(async () => {
 afterAll(async () => {
   try {
     assertIsolatedTestDatabase(process.env.DATABASE_URL);
-    await cleanup();
+    await resetTestDatabase(db);
   } finally {
     await db.$disconnect();
   }

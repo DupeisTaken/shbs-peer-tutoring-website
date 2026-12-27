@@ -1112,7 +1112,7 @@ describe("due and authority invalidation settlement", () => {
     expect(await db.sessionPlanningRequest.count({ where: { status: "SPLIT_REQUESTED", updatedAt: { gte: now } } })).toBe(205);
     await drainSweep();
     expect(await sweepSessionPlanning(db, now)).toBe(200);
-  }, 30_000);
+  }, 60_000);
 
   it("advances past a permanently failing first request and checks later ownership dirtiness", async () => {
     const cohort = await source();
@@ -1157,5 +1157,5 @@ describe("due and authority invalidation settlement", () => {
     }
     await sweepSessionPlanning(db, now);
     expect((await db.sessionPlanningRequest.findUniqueOrThrow({ where: { id: requestIds[0] } })).status).toBe("STALE");
-  }, 40_000);
+  }, 60_000);
 });

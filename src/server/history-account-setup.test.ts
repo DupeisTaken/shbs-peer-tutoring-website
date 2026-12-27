@@ -177,20 +177,26 @@ it.each(["en", "zh"] as const)("keeps the selected %s history proof language on 
   expect(message.text).toContain(locale === "zh" ? "15 分钟内有效" : "15 minutes");
   expect(message.text).toContain(locale === "zh" ? "不会加入当前项目" : "does not enroll you in the current program");
   expect(message.text).not.toContain(locale === "zh" ? "Enter this code" : "输入此验证码");
-  await db.tuteeHistoryInvitation.update({ where: { tuteeId: "past" }, data: { setupCodeExpiresAt: new Date(Date.now() + 1000) } });
+  await db.tuteeHistoryInvitation.update({ where: { tuteeId: "past" }, data: { setupCodeExpiresAt: new Date(Date.now() + 60_000) } });
   await startHistoryAccount(db, { token, email }, locale === "zh" ? "en" : "zh");
   expect(mail.send.mock.lastCall![0].presentation?.locale).toBe(locale);
   expect((await db.tuteeHistoryInvitation.findUniqueOrThrow({ where: { tuteeId: "past" } })).emailLocale).toBe(locale);
 });
 async function evidence() {
   return {
-    tutor: await db.tutor.findMany(),
-    tutee: await db.tutee.findMany(),
-    sessions: await db.session.findMany(),
-    attendance: await db.sessionTutee.findMany(),
-    meetings: await db.tutorMeeting.findMany(),
-    meetingAttendance: await db.meetingAttendance.findMany(),
-    adjustments: await db.serviceHourAdjustment.findMany(),
+    tutor: await db.tutor.findMany({ orderBy: { id: "asc" } }),
+    tutee: await db.tutee.findMany({ orderBy: { id: "asc" } }),
+    sessions: await db.session.findMany({ orderBy: { id: "asc" } }),
+    attendance: await db.sessionTutee.findMany({
+      orderBy: [{ sessionId: "asc" }, { tuteeId: "asc" }],
+    }),
+    meetings: await db.tutorMeeting.findMany({ orderBy: { id: "asc" } }),
+    meetingAttendance: await db.meetingAttendance.findMany({
+      orderBy: { id: "asc" },
+    }),
+    adjustments: await db.serviceHourAdjustment.findMany({
+      orderBy: { id: "asc" },
+    }),
   };
 }
 async function verifiedSetup() {

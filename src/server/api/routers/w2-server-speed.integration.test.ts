@@ -1,5 +1,5 @@
 import type { Session } from "next-auth";
-import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("~/server/auth", () => ({ auth: async () => null }));
 
@@ -47,6 +47,8 @@ const callerFor = (session: Session) =>
   createCaller({ db, session, headers: new Headers() });
 
 beforeEach(async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-10-15T12:00:00.000Z"));
   await resetTestDatabase(db);
   await db.user.createMany({
     data: [
@@ -75,8 +77,16 @@ beforeEach(async () => {
   });
 });
 
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 afterAll(async () => {
-  await db.$disconnect();
+  try {
+    vi.useRealTimers();
+  } finally {
+    await db.$disconnect();
+  }
 });
 
 describe("Workstream 2 admin server-speed read models (PostgreSQL)", () => {

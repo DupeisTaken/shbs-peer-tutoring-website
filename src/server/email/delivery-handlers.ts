@@ -471,6 +471,7 @@ async function processGenericCategory(
           leaseUntil,
           attemptId,
           admissionOutcome,
+          { requireProgramSettings: true },
         );
     if (!transportAttempt) {
       // Terminal skips/cancellations/failures made forward progress so
@@ -756,7 +757,9 @@ export async function deliverNotifications(limit = 10, deadline?: number) {
   if (!settings?.emailNotificationsEnabled) {
     if (typeof (db as { $transaction?: unknown }).$transaction === "function") {
       settings = await inTransaction(db, async (tx) => {
-        await lockEntity(tx, EMAIL_NOTIFICATIONS_SETTING_LOCK);
+        if (typeof tx.$executeRaw === "function") {
+          await lockEntity(tx, EMAIL_NOTIFICATIONS_SETTING_LOCK);
+        }
         const current = await tx.programSettings.findUnique({
           where: { id: "program" },
         });

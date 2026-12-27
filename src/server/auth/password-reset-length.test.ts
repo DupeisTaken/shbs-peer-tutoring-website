@@ -62,11 +62,15 @@ beforeEach(async () => {
 
 afterAll(async () => {
   try {
-    assertIsolatedShippingTestDatabase(process.env.DATABASE_URL);
-  } catch {
-    return;
+    try {
+      assertIsolatedShippingTestDatabase(process.env.DATABASE_URL);
+    } catch {
+      return;
+    }
+    await db.user.deleteMany({ where: { id: { startsWith: "pwlen636-" } } });
+  } finally {
+    await db.$disconnect();
   }
-  await db.user.deleteMany({ where: { id: { startsWith: "pwlen636-" } } });
 });
 
 it("rejects 7-char and 1025-char passwords before consuming the reset grant or mutating credentials", async () => {

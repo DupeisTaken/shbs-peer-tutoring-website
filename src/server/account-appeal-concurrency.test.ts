@@ -89,22 +89,26 @@ beforeEach(async () => {
 
 afterAll(async () => {
   try {
-    assertIsolatedShippingTestDatabase(process.env.DATABASE_URL);
-  } catch {
-    return;
-  }
-  const users = await db.user.findMany({
-    where: { id: { startsWith: "appeal641-" } },
-    select: { id: true },
-  });
-  const ids = users.map((u) => u.id);
-  if (ids.length) {
-    await db.notification.deleteMany({ where: { userId: { in: ids } } });
-    await db.approvalRequest.deleteMany({
-      where: { requesterId: { in: ids } },
+    try {
+      assertIsolatedShippingTestDatabase(process.env.DATABASE_URL);
+    } catch {
+      return;
+    }
+    const users = await db.user.findMany({
+      where: { id: { startsWith: "appeal641-" } },
+      select: { id: true },
     });
-    await db.accountAppeal.deleteMany({ where: { userId: { in: ids } } });
-    await db.user.deleteMany({ where: { id: { in: ids } } });
+    const ids = users.map((u) => u.id);
+    if (ids.length) {
+      await db.notification.deleteMany({ where: { userId: { in: ids } } });
+      await db.approvalRequest.deleteMany({
+        where: { requesterId: { in: ids } },
+      });
+      await db.accountAppeal.deleteMany({ where: { userId: { in: ids } } });
+      await db.user.deleteMany({ where: { id: { in: ids } } });
+    }
+  } finally {
+    await db.$disconnect();
   }
 });
 

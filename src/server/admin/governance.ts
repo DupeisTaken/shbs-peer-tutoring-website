@@ -96,6 +96,7 @@ export async function setUserRole(
           tuteeMember: true,
           canTranslate: true,
           crewStatus: true,
+          schoolDeparture: { select: { reason: true } },
         },
       }),
     );
@@ -130,10 +131,19 @@ export async function setUserRole(
         message:
           "Viewer cannot be combined with any other badge or participant identity.",
       });
-    if (input.role === "TUTOR" && !target.tutorId)
+    if (
+      input.role === "TUTOR" &&
+      (!target.tutorId ||
+        target.tutorAccessRevoked ||
+        Boolean(target.schoolDeparture?.reason))
+    )
       throw new TRPCError({
         code: "BAD_REQUEST",
-        message: "Assign tutor membership in Edit Profile.",
+        message: !target.tutorId
+          ? "Assign tutor membership in Edit Profile."
+          : target.tutorAccessRevoked
+            ? "Restore tutor access before assigning the Tutor role."
+            : "School departure is confirmed. Record return before assigning the Tutor role.",
       });
     await ensureNameFallbackForRole(tx, target.id, input.role, {
       skipLock: true,

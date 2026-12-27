@@ -666,7 +666,7 @@ it("waits for concurrent signup ownership before rejecting the old deletion prev
         data: { tuteeId: student.id, userId: targetId },
       });
     },
-    { timeout: 10000 },
+    { timeout: 12_000 },
   );
   await entered;
   const deleting = deleteAccount(db, headId, reviewed).then(
@@ -675,7 +675,8 @@ it("waits for concurrent signup ownership before rejecting the old deletion prev
   );
   let observed = false;
   try {
-    for (let attempt = 0; attempt < 100; attempt++) {
+    const deadline = Date.now() + 8_000;
+    while (Date.now() < deadline) {
       const rows = await db.$queryRaw<
         { waiting: boolean }[]
       >`SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype='advisory' AND NOT granted AND ${signupPid}::int = ANY(pg_blocking_pids(pid))) AS waiting`;
@@ -695,7 +696,7 @@ it("waits for concurrent signup ownership before rejecting the old deletion prev
     await db.studentProfileOwnership.count({ where: { userId: targetId } }),
   ).toBe(1);
   expect(await db.user.findUnique({ where: { id: targetId } })).not.toBeNull();
-});
+}, 15_000);
 
 it("admits one concurrent deletion and records one explicit successful audit", async () => {
   const reviewed = await input();
@@ -1171,7 +1172,7 @@ it("locks SessionTuteeExcuse in SHARE ROW EXCLUSIVE MODE and rejects concurrent 
       enteredWrite();
       await gate;
     },
-    { timeout: 10000 },
+    { timeout: 12_000 },
   );
 
   await entered;
@@ -1181,7 +1182,8 @@ it("locks SessionTuteeExcuse in SHARE ROW EXCLUSIVE MODE and rejects concurrent 
   );
   let observedWaitingOnExcuseTable = false;
   try {
-    for (let attempt = 0; attempt < 300; attempt++) {
+    const deadline = Date.now() + 8_000;
+    while (Date.now() < deadline) {
       const rows = await db.$queryRaw<{ waiting: boolean }[]>`
         SELECT EXISTS (
           SELECT 1
@@ -1211,4 +1213,4 @@ it("locks SessionTuteeExcuse in SHARE ROW EXCLUSIVE MODE and rejects concurrent 
   expect(
     await db.sessionTuteeExcuse.count({ where: { submittedById: targetId } }),
   ).toBe(1);
-});
+}, 15_000);

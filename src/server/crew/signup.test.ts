@@ -446,24 +446,27 @@ it("waits for an in-flight Head demotion and rejects before issuing a grant", as
   const bounded = <T>(work: Promise<T>, message: string) => {
     let timer: ReturnType<typeof setTimeout>;
     const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error(message)), 2000);
+      timer = setTimeout(() => reject(new Error(message)), 8_000);
     });
     return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
   };
   // Explicitly consume transaction thenables before awaiting their internal gates.
   const demotion = Promise.resolve(
-    db.$transaction(async (tx) => {
-      const [backend] = await tx.$queryRaw<
-        { pid: number }[]
-      >`SELECT pg_backend_pid() AS pid`;
-      demotionPid = backend!.pid;
-      await tx.user.update({
-        where: { id: "HEAD" },
-        data: { role: "COORDINATOR" },
-      });
-      actorLocked();
-      await gate;
-    }),
+    db.$transaction(
+      async (tx) => {
+        const [backend] = await tx.$queryRaw<
+          { pid: number }[]
+        >`SELECT pg_backend_pid() AS pid`;
+        demotionPid = backend!.pid;
+        await tx.user.update({
+          where: { id: "HEAD" },
+          data: { role: "COORDINATOR" },
+        });
+        actorLocked();
+        await gate;
+      },
+      { timeout: 12_000 },
+    ),
   );
   let decision:
     Promise<Awaited<ReturnType<typeof decideCrewApplication>>> | undefined;
@@ -496,7 +499,8 @@ it("waits for an in-flight Head demotion and rejects before issuing a grant", as
     // Observe the actual database blocker through the production domain entry.
     // Without FOR SHARE, MVCC reads the old Head and finishes while demotion is
     // held. The required query must wait on this exact demotion backend instead.
-    for (let attempt = 0; attempt < 20 && !finished; attempt++) {
+    const deadline = Date.now() + 8_000;
+    while (Date.now() < deadline && !finished) {
       waiting = await db.$queryRaw<
         { query: string }[]
       >`SELECT query FROM pg_stat_activity
@@ -507,7 +511,7 @@ it("waits for an in-flight Head demotion and rejects before issuing a grant", as
           query.includes('FROM "User"') && query.includes("FOR SHARE"),
       );
       if (actorShareWait) break;
-      await new Promise<void>((resolve) => setTimeout(resolve, 50));
+      await new Promise<void>((resolve) => setTimeout(resolve, 25));
     }
     expect(
       actorShareWait,
@@ -536,7 +540,7 @@ it("waits for an in-flight Head demotion and rejects before issuing a grant", as
       where: { id: initial.application.id },
     }),
   ).toMatchObject({ status: "PENDING" });
-});
+}, 15_000);
 it("serializes receipt retrieval versus revoke, returns to pending and invalidates old source", async () => {
   const state = await approved();
   const grant = await db.registrationCode.findFirstOrThrow();

@@ -275,10 +275,16 @@ export async function updateProfile(
     const email = input.email.trim().toLowerCase();
     // Never query other users' emails here: email changes belong to the verified account
     // email flow, and probing other rows would create an unthrottled enumeration oracle.
-    const current = await db.user.findUniqueOrThrow({
+    const current = await db.user.findUnique({
       where: { id: userId },
       select: { email: true },
     });
+    if (!current) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: "This action requires a tutor account.",
+      });
+    }
     if (email !== current.email.trim().toLowerCase())
       throw new TRPCError({
         code: "BAD_REQUEST",
@@ -296,10 +302,16 @@ export async function updateProfile(
       : null;
   }
   if (input.gradeLevel !== undefined) {
-    const current = await db.tutor.findUniqueOrThrow({
+    const current = await db.tutor.findUnique({
       where: { id: tutorId },
       select: { gradeLevel: true },
     });
+    if (!current) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: "Tutor profile not found.",
+      });
+    }
     if (input.gradeLevel !== current.gradeLevel)
       throw new TRPCError({
         code: "BAD_REQUEST",
@@ -313,9 +325,34 @@ export async function updateProfile(
     input.preferredName !== undefined
   ) {
     await inTransaction(db, async (tx) => {
-      await lockUsernameNamespace(tx);
       await lockAccountProfile(tx, userId);
-      // Re-verify confirmed SchoolDeparture under lock to prevent concurrent TOCTOU writes.
+      // Re-verify live DB authority and confirmed SchoolDeparture under lock to prevent
+      // cross-user post-transfer, post-revocation, and post-departure TOCTOU writes.
+      const liveUser = await tx.user.findUnique({
+        where: { id: userId },
+        select: {
+          role: true,
+          tutorId: true,
+          tutorAccessRevoked: true,
+          suspendedAt: true,
+          mergedIntoId: true,
+          recoveryVoidedAt: true,
+        },
+      });
+      if (
+        !liveUser ||
+        liveUser.mergedIntoId ||
+        liveUser.recoveryVoidedAt ||
+        liveUser.suspendedAt ||
+        liveUser.role === "VIEWER" ||
+        liveUser.tutorAccessRevoked ||
+        liveUser.tutorId !== tutorId
+      ) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "This action requires a tutor account.",
+        });
+      }
       const departure = await tx.schoolDeparture.findUnique({
         where: { userId },
         select: { reason: true },
@@ -327,17 +364,24 @@ export async function updateProfile(
             "School departure is confirmed. Ask Head to review your return before participating.",
         });
       }
-      await tx.tutor.update({
-        where: { id: tutorId },
-        data: tutorData,
-      });
-      await updateAccountProfile(tx, userId, {
-        firstName: input.firstName,
-        lastName: input.lastName,
-        preferredName: input.preferredName,
-        expectedProfileVersion: input.expectedProfileVersion,
-        alternativeNames: input.alternativeNames,
-      });
+      if (Object.keys(tutorData).length > 0) {
+        await tx.tutor.update({
+          where: { id: tutorId },
+          data: tutorData,
+        });
+      }
+      await updateAccountProfile(
+        tx,
+        userId,
+        {
+          firstName: input.firstName,
+          lastName: input.lastName,
+          preferredName: input.preferredName,
+          expectedProfileVersion: input.expectedProfileVersion,
+          alternativeNames: input.alternativeNames,
+        },
+        { skipLock: true },
+      );
     });
   }
   return { ok: true };
@@ -478,12 +522,14 @@ export function requestOptOut(
   db: DomainDb,
   tutorId: string,
   input: z.infer<typeof statusRequestReasonInput>,
+  actorUserId?: string,
 ) {
   return requestMembership(
     db,
     { kind: "tutor", id: tutorId },
     "OPT_OUT",
     input.reason,
+    actorUserId,
   );
 }
 
@@ -495,12 +541,14 @@ export function requestReentry(
   db: DomainDb,
   tutorId: string,
   input: z.infer<typeof statusRequestReasonInput>,
+  actorUserId?: string,
 ) {
   return requestMembership(
     db,
     { kind: "tutor", id: tutorId },
     "REENTRY",
     input.reason,
+    actorUserId,
   );
 }
 
@@ -509,8 +557,14 @@ export function recallStatusRequest(
   db: DomainDb,
   tutorId: string,
   input: z.infer<typeof recallStatusRequestInput>,
+  actorUserId?: string,
 ) {
-  return recallMembership(db, { kind: "tutor", id: tutorId }, input.requestId);
+  return recallMembership(
+    db,
+    { kind: "tutor", id: tutorId },
+    input.requestId,
+    actorUserId,
+  );
 }
 
 /**
@@ -555,10 +609,16 @@ export async function activateAccount(
       });
     }
     if (input.available) await lockPolicy(tx, "tutor-policy");
-    const tutor = await tx.tutor.findUniqueOrThrow({
+    const tutor = await tx.tutor.findUnique({
       where: { id: tutorId },
       select: { status: true, englishName: true },
     });
+    if (!tutor) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: "Tutor profile not found.",
+      });
+    }
     if (tutor.status !== "PENDING") {
       throw new TRPCError({
         code: "BAD_REQUEST",

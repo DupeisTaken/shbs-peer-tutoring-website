@@ -1,11 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, beforeEach, expect, it, vi } from "vitest";
 import type { EmailMessage } from "~/server/email/sender";
 import type * as DatabaseModule from "~/server/db";
-import type {
-  MonthlyHoursSchedule,
-  ProgramSettings,
-} from "../../generated/prisma";
 
 const fixture = vi.hoisted(() => ({
   prefix: "monthly-hours-dispatch-",
@@ -65,6 +61,7 @@ vi.mock("~/server/db", async (importOriginal) => {
 
 import { db } from "~/server/db";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import { resetTestDatabase } from "~/test/db-reset";
 import { deliverNotifications } from "~/server/email/notification-delivery";
 import { createUnsubscribeToken } from "~/server/email/unsubscribe-token";
 import {
@@ -75,47 +72,11 @@ import {
 import { getMonthlyHoursReport, monthlyHoursCategory } from "./monthly-hours";
 
 assertIsolatedTestDatabase(process.env.DATABASE_URL);
-let savedSchedule: MonthlyHoursSchedule | null;
-let savedSettings: ProgramSettings | null;
-let savedFeature: { enabled: boolean; pendingEnabled: boolean | null } | null;
 const mailbox = (id: string) => `${id}@example.test`;
 
-async function removeOwnedReports() {
-  const reports = await db.monthlyHoursReport.findMany({
-    where: { generatedById: fixture.actorId },
-    select: { id: true },
-  });
-  const ids = reports.map((report) => report.id);
-  await db.emailDelivery.deleteMany({
-    where: {
-      OR: [
-        { monthlyHoursReportId: { in: ids } },
-        { userId: { in: [fixture.actorId, fixture.recipientId] } },
-      ],
-    },
-  });
-  await db.auditLog.deleteMany({
-    where: {
-      OR: [
-        { userId: { in: [fixture.actorId, fixture.recipientId] } },
-        { entity: "MonthlyHoursReport", entityId: { in: ids } },
-      ],
-    },
-  });
-  await db.monthlyHoursReport.deleteMany({ where: { id: { in: ids } } });
-}
-
-beforeAll(async () => {
-  savedSchedule = await db.monthlyHoursSchedule.findUnique({
-    where: { id: "program" },
-  });
-  savedSettings = await db.programSettings.findUnique({
-    where: { id: "program" },
-  });
-  savedFeature = await db.programFeature.findUnique({
-    where: { key: "SERVICE_HOURS" },
-    select: { enabled: true, pendingEnabled: true },
-  });
+beforeEach(async () => {
+  await resetTestDatabase(db);
+  fixture.send.mockReset().mockResolvedValue(undefined);
   vi.stubEnv("AUTH_URL", "https://reports.example.test");
   vi.stubEnv("AUTH_SECRET", "synthetic-monthly-dispatch-test-secret");
   await db.user.createMany({
@@ -128,11 +89,6 @@ beforeAll(async () => {
       emailInfo: true,
     })),
   });
-});
-
-beforeEach(async () => {
-  await removeOwnedReports();
-  fixture.send.mockReset().mockResolvedValue(undefined);
   await db.programSettings.upsert({
     where: { id: "program" },
     create: { id: "program", emailNotificationsEnabled: true },
@@ -142,10 +98,6 @@ beforeEach(async () => {
     where: { key: "SERVICE_HOURS" },
     create: { key: "SERVICE_HOURS", enabled: true },
     update: { enabled: true },
-  });
-  await db.user.updateMany({
-    where: { id: { in: [fixture.actorId, fixture.recipientId] } },
-    data: { emailInfo: true },
   });
   await db.monthlyHoursSchedule.upsert({
     where: { id: "program" },
@@ -174,31 +126,12 @@ beforeEach(async () => {
 });
 
 afterAll(async () => {
-  await removeOwnedReports();
-  await db.user.deleteMany({
-    where: { id: { in: [fixture.actorId, fixture.recipientId] } },
-  });
-  if (savedSchedule)
-    await db.monthlyHoursSchedule.update({
-      where: { id: "program" },
-      data: savedSchedule,
-    });
-  else await db.monthlyHoursSchedule.delete({ where: { id: "program" } });
-  if (savedSettings)
-    await db.programSettings.update({
-      where: { id: "program" },
-      data: {
-        emailNotificationsEnabled: savedSettings.emailNotificationsEnabled,
-      },
-    });
-  else await db.programSettings.delete({ where: { id: "program" } });
-  if (savedFeature)
-    await db.programFeature.update({
-      where: { key: "SERVICE_HOURS" },
-      data: savedFeature,
-    });
-  else await db.programFeature.delete({ where: { key: "SERVICE_HOURS" } });
-  vi.unstubAllEnvs();
+  try {
+    await resetTestDatabase(db);
+  } finally {
+    vi.unstubAllEnvs();
+    await db.$disconnect();
+  }
 });
 
 async function seedLegacyReport() {

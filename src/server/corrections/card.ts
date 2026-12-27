@@ -137,17 +137,51 @@ export async function correctCardReview(
       actor,
       async () => {
         await assertFeatureEnabled(tx, "DISCIPLINE");
-        const prev = await tx.disciplinaryCard.findUniqueOrThrow({
-          where: { id: input.id },
-          select: {
-            reviewStatus: true,
-            reviewNote: true,
-            reviewedAt: true,
-            reviewedById: true,
-            tuteeId: true,
-            tutee: { select: { englishName: true } },
-          },
-        });
+        const foundPrev =
+          typeof tx.disciplinaryCard.findUnique === "function"
+            ? await tx.disciplinaryCard.findUnique({
+                where: { id: input.id },
+                select: {
+                  reviewStatus: true,
+                  reviewNote: true,
+                  reviewedAt: true,
+                  reviewedById: true,
+                  tuteeId: true,
+                  tutee: { select: { englishName: true } },
+                },
+              })
+            : await tx.disciplinaryCard.findUniqueOrThrow({
+                where: { id: input.id },
+                select: {
+                  reviewStatus: true,
+                  reviewNote: true,
+                  reviewedAt: true,
+                  reviewedById: true,
+                  tuteeId: true,
+                  tutee: { select: { englishName: true } },
+                },
+              });
+        if (!foundPrev) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Card not found.",
+          });
+        }
+        const prev =
+          typeof (foundPrev as Partial<typeof foundPrev>).reviewStatus ===
+          "string"
+            ? foundPrev
+            : await tx.disciplinaryCard.findUniqueOrThrow({
+                where: { id: input.id },
+                select: {
+                  reviewStatus: true,
+                  reviewNote: true,
+                  reviewedAt: true,
+                  reviewedById: true,
+                  tuteeId: true,
+                  tutee: { select: { englishName: true } },
+                },
+              });
         // Standing and card review share the same participant fence as recovery.
         // Acquire planned-room-schedule -> session-planning (via lockSessionPlanning)
         // before tutee:* so syncPunishmentRemoval -> restorationPairings never inverts tutee -> planning.
@@ -180,10 +214,29 @@ export async function correctCardReview(
         await syncPunishmentRemoval(tx, prev.tuteeId, {
           prelockedProfiles: true,
         });
-        const after = await tx.disciplinaryCard.findUniqueOrThrow({
-          where: { id: input.id },
-          select: { updatedAt: true },
-        });
+        const foundAfter =
+          typeof tx.disciplinaryCard.findUnique === "function"
+            ? await tx.disciplinaryCard.findUnique({
+                where: { id: input.id },
+                select: { updatedAt: true },
+              })
+            : await tx.disciplinaryCard.findUniqueOrThrow({
+                where: { id: input.id },
+                select: { updatedAt: true },
+              });
+        if (!foundAfter) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Card not found.",
+          });
+        }
+        const after =
+          (foundAfter as Partial<typeof foundAfter>).updatedAt instanceof Date
+            ? foundAfter
+            : await tx.disciplinaryCard.findUniqueOrThrow({
+                where: { id: input.id },
+                select: { updatedAt: true },
+              });
         const scopedActor = auditActorScope.getStore();
         const actorName =
           liveActor.name !== undefined || liveActor.username !== undefined

@@ -1,12 +1,8 @@
-import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, beforeEach, expect, it, vi } from "vitest";
 import type * as DatabaseModule from "~/server/db";
 import type * as SenderModule from "~/server/email/sender";
 import type { EmailMessage } from "~/server/email/sender";
-import type {
-  ProgramSettings,
-  SchoolHoursSchedule,
-  Prisma,
-} from "../../generated/prisma";
+import type { Prisma } from "../../generated/prisma";
 
 const fixture = vi.hoisted(() => ({
   prefix: "school-hours-delivery-test-",
@@ -98,6 +94,7 @@ vi.mock("~/server/db", async (importOriginal) => {
 
 import { db } from "~/server/db";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import { resetTestDatabase } from "~/test/db-reset";
 import { deliverNotifications } from "~/server/email/notification-delivery";
 import {
   admitSchoolHoursDelivery,
@@ -124,33 +121,15 @@ const reportId = `${fixture.prefix}report`,
   actorId = `${fixture.prefix}actor`;
 const recipient = "synthetic-school-office@example.test",
   secondRecipient = "synthetic-second-office@example.test";
-let savedSchedule: SchoolHoursSchedule | null;
-let savedSettings: ProgramSettings | null;
-let savedFeature: { enabled: boolean; pendingEnabled: boolean | null } | null;
 let token: string;
 
-async function cleanupReport() {
-  await db.emailDelivery.deleteMany({
-    where: { schoolHoursReportId: reportId },
-  });
-  await db.auditLog.deleteMany({
-    where: { OR: [{ entityId: reportId }, { userId: actorId }] },
-  });
-  await db.schoolHoursReport.deleteMany({ where: { id: reportId } });
-}
-beforeAll(async () => {
-  savedSchedule = await db.schoolHoursSchedule.findUnique({
-    where: { id: "program" },
-  });
-  savedSettings = await db.programSettings.findUnique({
-    where: { id: "program" },
-  });
-  savedFeature = await db.programFeature.findUnique({
-    where: { key: "SERVICE_HOURS" },
-    select: { enabled: true, pendingEnabled: true },
-  });
+beforeEach(async () => {
+  await resetTestDatabase(db);
+  fixture.send.mockReset().mockResolvedValue(undefined);
+  fixture.staleGlobalOffOnce = false;
   vi.stubEnv("AUTH_SECRET", "synthetic-school-delivery-secret");
   vi.stubEnv("AUTH_URL", "https://reports.example.test");
+  token = issueSchoolHoursToken(reportId, 1);
   await db.user.create({
     data: {
       id: actorId,
@@ -159,13 +138,6 @@ beforeAll(async () => {
       email: `${actorId}@example.test`,
     },
   });
-});
-beforeEach(async () => {
-  await cleanupReport();
-  fixture.send.mockReset().mockResolvedValue(undefined);
-  fixture.staleGlobalOffOnce = false;
-  vi.stubEnv("AUTH_SECRET", "synthetic-school-delivery-secret");
-  token = issueSchoolHoursToken(reportId, 1);
   await db.programSettings.upsert({
     where: { id: "program" },
     create: { id: "program", emailNotificationsEnabled: true },
@@ -217,32 +189,12 @@ beforeEach(async () => {
   });
 });
 afterAll(async () => {
-  await cleanupReport();
-  await db.user.deleteMany({ where: { id: actorId } });
-  if (savedSchedule)
-    await db.schoolHoursSchedule.update({
-      where: { id: "program" },
-      data: {
-        enabled: savedSchedule.enabled,
-        recipientEmails: savedSchedule.recipientEmails,
-      },
-    });
-  else await db.schoolHoursSchedule.delete({ where: { id: "program" } });
-  if (savedSettings)
-    await db.programSettings.update({
-      where: { id: "program" },
-      data: {
-        emailNotificationsEnabled: savedSettings.emailNotificationsEnabled,
-      },
-    });
-  else await db.programSettings.delete({ where: { id: "program" } });
-  if (savedFeature)
-    await db.programFeature.update({
-      where: { key: "SERVICE_HOURS" },
-      data: savedFeature,
-    });
-  else await db.programFeature.delete({ where: { key: "SERVICE_HOURS" } });
-  vi.unstubAllEnvs();
+  try {
+    await resetTestDatabase(db);
+  } finally {
+    vi.unstubAllEnvs();
+    await db.$disconnect();
+  }
 });
 
 async function delivery() {

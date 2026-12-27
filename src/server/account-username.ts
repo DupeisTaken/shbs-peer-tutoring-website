@@ -34,7 +34,7 @@ export async function updateAccountUsername(database: DomainDb, actorId: string,
     });
     if (!actor || !["ADMIN", "HEAD"].includes(actor.role) || actor.suspendedAt || actor.mergedIntoId || actor.recoveryVoidedAt)
       throw new TRPCError({ code: "FORBIDDEN", message: "Only Admin or Head may edit usernames." });
-    const current = await tx.user.findUniqueOrThrow({
+    const current = await tx.user.findUnique({
       where: { id: input.userId },
       select: {
         id: true,
@@ -47,6 +47,12 @@ export async function updateAccountUsername(database: DomainDb, actorId: string,
         suspendedAt: true,
       },
     });
+    if (!current) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: "Account not found.",
+      });
+    }
     assertCanMutateTargetUser({
       actorRole: actor.role,
       targetRole: current.role,
@@ -71,7 +77,18 @@ export async function updateAccountUsername(database: DomainDb, actorId: string,
     ]);
     if (userClash || tutorClash)
       throw new TRPCError({ code: "CONFLICT", message: "That username is already taken." });
-    const tutor = current.tutorId ? await tx.tutor.findUniqueOrThrow({ where: { id: current.tutorId }, select: { id: true, username: true } }) : null;
+    const tutor = current.tutorId
+      ? await tx.tutor.findUnique({
+          where: { id: current.tutorId },
+          select: { id: true, username: true },
+        })
+      : null;
+    if (current.tutorId && !tutor) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: "Tutor profile not found.",
+      });
+    }
     if (current.username === username && (!tutor || tutor.username === username)) {
       return {
         id: current.id,

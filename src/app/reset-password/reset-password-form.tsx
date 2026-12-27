@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useActionState, useState } from "react";
+import { useActionState, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import {
   FieldError,
@@ -20,25 +20,28 @@ type ClientResetState = ResetState | { ok?: false; clientNetworkError: true };
 export function ResetPasswordForm({ token }: { token: string }) {
   const t = useTranslations();
   const validationText = useTranslations("formValidation");
-  const [state, formAction, pending] = useActionState<
-    ClientResetState,
-    FormData
-  >(async (prevState, formData) => {
-    const serverPrev: ResetState =
-      prevState && "clientNetworkError" in prevState ? undefined : prevState;
-    try {
-      return await resetPasswordAction(serverPrev, formData);
-    } catch (error) {
-      if (isNextRedirectError(error)) throw error;
-      return { clientNetworkError: true };
-    }
-  }, undefined);
+  // Keep resetPasswordAction bound directly to useActionState so Next.js SSR
+  // emits the hidden $ACTION_* server-reference fields for progressive
+  // enhancement and recovery acceptance verification.
+  const [actionState, formAction, actionPending] = useActionState(
+    resetPasswordAction,
+    undefined,
+  );
+  const [clientState, setClientState] = useState<ClientResetState>(undefined);
+  const [clientPending, setClientPending] = useState(false);
+  const [clientSubmitted, setClientSubmitted] = useState(false);
+  const [redirectError, setRedirectError] = useState<Error | null>(null);
+  const submittingRef = useRef(false);
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const { containerRef, attempted, markAttempted } =
     useFormValidation<HTMLFormElement>();
+  const state: ClientResetState = clientSubmitted ? clientState : actionState;
+  const pending = actionPending || clientPending;
   const passwordTooShort = password.length < NEW_PASSWORD_MIN_LENGTH;
   const confirmInvalid = !confirm || password !== confirm;
+
+  if (redirectError) throw redirectError;
 
   if (state?.ok) {
     return (
@@ -67,14 +70,40 @@ export function ResetPasswordForm({ token }: { token: string }) {
       noValidate
       action={formAction}
       onSubmit={(event) => {
-        if (pending) {
-          event.preventDefault();
+        event.preventDefault();
+        if (pending || submittingRef.current) {
           return;
         }
         if (passwordTooShort || confirmInvalid) {
-          event.preventDefault();
           markAttempted();
+          return;
         }
+        const formData = new FormData(event.currentTarget);
+        const serverPrev: ResetState =
+          state && "clientNetworkError" in state ? undefined : state;
+        submittingRef.current = true;
+        setClientPending(true);
+        void (async () => {
+          try {
+            const next = await resetPasswordAction(serverPrev, formData);
+            setClientSubmitted(true);
+            setClientState(next);
+          } catch (error: unknown) {
+            if (isNextRedirectError(error)) {
+              setRedirectError(
+                error instanceof Error
+                  ? error
+                  : Object.assign(new Error("NEXT_REDIRECT"), error),
+              );
+              return;
+            }
+            setClientSubmitted(true);
+            setClientState({ clientNetworkError: true });
+          } finally {
+            submittingRef.current = false;
+            setClientPending(false);
+          }
+        })();
       }}
       className="flex w-full flex-col gap-4"
     >

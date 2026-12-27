@@ -6,6 +6,7 @@ import {
   informationCategories,
   isCategoryPermittedForUser,
   notificationCategories,
+  notificationEventCategories,
   notificationLockCategories,
   notificationLockFor,
   type NotificationCategory,
@@ -315,15 +316,16 @@ export async function saveNotificationPreferences(
       });
     }
 
-    const disabled = pendingCategoryWrites
-      .filter((row) => row.disabledEmail)
-      .map((row) => row.category);
-    if (disabled.length)
+    if (
+      user.emailSecondaryRecipients &&
+      input.emailSecondaryRecipients === false
+    ) {
       await tx.emailDelivery.updateMany({
         where: {
           userId: user.id,
           status: "PENDING",
-          preferenceTopic: { in: disabled },
+          category: { not: "security" },
+          recipient: { not: user.email },
         },
         data: {
           status: "SKIPPED",
@@ -331,6 +333,88 @@ export async function saveNotificationPreferences(
           leaseUntil: null,
         },
       });
+    }
+
+    const disabled = pendingCategoryWrites
+      .filter((row) => row.disabledEmail)
+      .map((row) => row.category);
+    if (disabled.length) {
+      const disabledSet = new Set(disabled);
+      const lockedSet = new Set(
+        notificationLockCategories(settings?.notificationLocks)
+          .filter((row) => row.emailLocked)
+          .map((row) => row.category),
+      );
+      const legacyCategories: string[] = [];
+      if (disabledSet.has("messages")) legacyCategories.push("messages");
+      if (disabledSet.has("reviews")) legacyCategories.push("review");
+      if (disabledSet.has("reminders")) legacyCategories.push("reminder");
+      const updatedPreferences = [
+        ...user.notificationPreferences.filter(
+          (pref) =>
+            !pendingCategoryWrites.some(
+              (write) => write.category === pref.category,
+            ),
+        ),
+        ...pendingCategoryWrites.map(
+          ({ category, badgeEnabled, emailEnabled }) => ({
+            category,
+            badgeEnabled,
+            emailEnabled,
+          }),
+        ),
+      ];
+      const allInfoDisabled =
+        informationCategories.some((category) => disabledSet.has(category)) &&
+        !informationCategories.some((category) => lockedSet.has(category)) &&
+        informationCategories.every(
+          (category) =>
+            !effectiveNotificationPreference(
+              user,
+              category,
+              updatedPreferences,
+              settings?.notificationLocks,
+            ).emailEnabled,
+        );
+      if (allInfoDisabled) {
+        legacyCategories.push("info", "information");
+      }
+      const disabledInfoEvents = !allInfoDisabled
+        ? Object.entries(notificationEventCategories)
+            .filter(
+              ([, category]) =>
+                informationCategories.includes(category) &&
+                disabledSet.has(category),
+            )
+            .map(([event]) => event)
+        : [];
+      await tx.emailDelivery.updateMany({
+        where: {
+          userId: user.id,
+          status: "PENDING",
+          OR: [
+            { preferenceTopic: { in: disabled } },
+            ...(legacyCategories.length
+              ? [{ preferenceTopic: null, category: { in: legacyCategories } }]
+              : []),
+            ...(disabledInfoEvents.length
+              ? [
+                  {
+                    preferenceTopic: null,
+                    category: { in: ["info", "information"] },
+                    event: { in: disabledInfoEvents },
+                  },
+                ]
+              : []),
+          ],
+        },
+        data: {
+          status: "SKIPPED",
+          completedAt: new Date(),
+          leaseUntil: null,
+        },
+      });
+    }
     return { ok: true };
   });
 }
@@ -572,6 +656,24 @@ export async function saveEmailPreferences(
           leaseUntil: null,
         },
       });
+    if (
+      current.emailSecondaryRecipients &&
+      input.emailSecondaryRecipients === false
+    ) {
+      await tx.emailDelivery.updateMany({
+        where: {
+          userId,
+          status: "PENDING",
+          category: { not: "security" },
+          recipient: { not: current.email },
+        },
+        data: {
+          status: "SKIPPED",
+          completedAt: new Date(),
+          leaseUntil: null,
+        },
+      });
+    }
     return { ok: true };
   });
 }

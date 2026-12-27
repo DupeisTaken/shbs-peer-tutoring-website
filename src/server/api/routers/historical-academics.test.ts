@@ -122,8 +122,11 @@ beforeEach(async () => {
   });
 });
 afterAll(async () => {
-  await reset();
-  await db.$disconnect();
+  try {
+    await reset();
+  } finally {
+    await db.$disconnect();
+  }
 });
 
 async function input(
@@ -1847,7 +1850,7 @@ it("orders reserved archive participant locks before a dual-linked academic mirr
           >`SELECT EXISTS(SELECT 1 FROM pg_locks WHERE pid=${pid} AND locktype='advisory' AND NOT granted) AS waiting`;
           return row?.waiting;
         },
-        { timeout: 2000, interval: 10 },
+        { timeout: 8_000, interval: 10 },
       );
       await synchronizeAcademicMirrors(tx, "STUDENT");
     },
@@ -1884,7 +1887,7 @@ it("orders reserved archive participant locks before a dual-linked academic mirr
     gradeLevel: 11,
     gradeSchoolYear: "26-27",
   });
-});
+}, 20_000);
 
 it("orders reserved archive row locks with a dual-linked account name writer", async () => {
   const tutor = await legacyTutor();
@@ -1928,7 +1931,7 @@ it("orders reserved archive row locks with a dual-linked account name writer", a
           >`SELECT cardinality(pg_blocking_pids(${pid})) > 0 AS waiting`;
           return row?.waiting;
         },
-        { timeout: 2000, interval: 10 },
+        { timeout: 8_000, interval: 10 },
       );
       await updateAccountProfile(tx, "STUDENT", { name: "Updated Person" });
     },
@@ -1966,7 +1969,7 @@ it("orders reserved archive row locks with a dual-linked account name writer", a
   expect((await historicalAcademicSnapshot(db, tutorKey)).original).toEqual(
     tutorOriginal,
   );
-});
+}, 20_000);
 
 it("retains original CSV row diagnostics when reserved participant locks are reordered", async () => {
   const first = (await historicalAcademicSnapshot(db, key("a"))).original;

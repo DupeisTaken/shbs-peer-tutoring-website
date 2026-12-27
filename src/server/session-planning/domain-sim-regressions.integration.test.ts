@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { plannedWindow } from "~/lib/session-planning";
 import { db } from "~/server/db";
+import { unwrapDatabaseClient } from "~/server/db-scope";
 import { currentPolicy } from "~/server/policy-acceptance";
 import { saveProgramCalendar } from "~/server/program/calendar";
 import { writeProgramTimeZone } from "~/server/program/settings-writers";
@@ -377,6 +378,28 @@ describe("Domain 1 real-DB regression suite", () => {
         scheduleEvents.push(payload);
       });
 
+      const rawRoot = unwrapDatabaseClient(db) as {
+        $executeRawUnsafe: (
+          query: string,
+          ...values: unknown[]
+        ) => Promise<unknown>;
+      };
+      const originalExecuteRawUnsafe = rawRoot.$executeRawUnsafe;
+      const pendingPublishes: Promise<unknown>[] = [];
+      const executeSpy = vi
+        .spyOn(rawRoot, "$executeRawUnsafe")
+        .mockImplementation((query: string, ...values: unknown[]) => {
+          const promise = originalExecuteRawUnsafe.call(
+            rawRoot,
+            query,
+            ...values,
+          );
+          if (query.includes("pg_notify")) {
+            pendingPublishes.push(promise);
+          }
+          return promise;
+        });
+
       try {
         vi.stubEnv("VITEST", "");
         vi.stubEnv("NODE_ENV", "production");
@@ -393,13 +416,22 @@ describe("Domain 1 real-DB regression suite", () => {
           },
           w.head.id,
         );
-        await new Promise((resolve) => setTimeout(resolve, 150));
+        await vi.waitFor(
+          () => {
+            expect(scheduleEvents.length).toBeGreaterThan(0);
+            expect(pendingPublishes.length).toBeGreaterThan(0);
+          },
+          { timeout: 5_000, interval: 15 },
+        );
+        await Promise.allSettled(pendingPublishes);
+        await Promise.resolve();
 
         expect(getPgListenerStatus().publishErrors).toBe(beforeErrors);
         expect(scheduleEvents.length).toBeGreaterThan(0);
 
         // Outer rollback after nested ensureSessionPlanningWindow savepoint must emit ZERO notifications.
         scheduleEvents.length = 0;
+        pendingPublishes.length = 0;
         await expect(
           inTransaction(db, async (tx) => {
             await ensureSessionPlanningWindow(tx, simNow, {
@@ -409,11 +441,13 @@ describe("Domain 1 real-DB regression suite", () => {
             throw new Error("FORCE_OUTER_ROLLBACK");
           }),
         ).rejects.toThrow("FORCE_OUTER_ROLLBACK");
-        await new Promise((resolve) => setTimeout(resolve, 100));
+        await new Promise<void>((resolve) => setImmediate(resolve));
 
+        expect(pendingPublishes).toEqual([]);
         expect(scheduleEvents).toEqual([]);
         expect(getPgListenerStatus().publishErrors).toBe(beforeErrors);
       } finally {
+        executeSpy.mockRestore();
         unsub();
       }
     },
