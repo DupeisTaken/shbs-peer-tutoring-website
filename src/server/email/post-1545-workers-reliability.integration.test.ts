@@ -541,7 +541,10 @@ describe("Post-#1545 worker & email reliability regressions (F4-01..F4-08)", () 
       inspectRecoveryDeliveryEffects(tx, { actionId }),
     );
     expect(inventory.coverage).toBe("COMPLETE");
-    expect(inventory.effects[0]?.disposition).toBe("PENDING");
+    const emailEffect = inventory.effects.find(
+      (effect) => effect.deliveryId === delivery.id,
+    );
+    expect(emailEffect?.disposition).toBe("PENDING");
   });
 
   it("F4-05: disabled-backlog skip acquires email-notifications-setting lock and never skips newly enabled PENDING optional emails", async () => {

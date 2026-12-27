@@ -270,6 +270,7 @@ it("does not render an eligible entry when the restriction cannot be read", asyn
 it("binds the period and restriction in a consistent read snapshot without the writer barrier", async () => {
   await StudentPage({ searchParams: Promise.resolve({}) });
   expect(mocks.transaction).toHaveBeenCalledWith(expect.any(Function), {
+    maxWait: 10000,
     timeout: 20000,
     isolationLevel: "RepeatableRead",
   });
