@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { plannedWindow } from "~/lib/session-planning";
 import { db } from "~/server/db";
 import { currentPolicy } from "~/server/policy-acceptance";
@@ -28,6 +28,14 @@ afterEach(() => {
   resetNotifyBusForTest();
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
+});
+
+afterAll(async () => {
+  try {
+    await resetTestDatabase(db);
+  } finally {
+    await db.$disconnect();
+  }
 });
 
 async function seedWorld(opts: {

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import type { PrismaClient } from "../../generated/prisma";
 import { db } from "~/server/db";
 import { scopedDatabase } from "~/server/db-scope";
@@ -17,6 +17,14 @@ afterEach(() => {
   resetNotifyBusForTest();
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
+});
+
+afterAll(async () => {
+  try {
+    await resetTestDatabase(db);
+  } finally {
+    await db.$disconnect();
+  }
 });
 
 describe("db-scope nested savepoint pg_notify coalescing", () => {

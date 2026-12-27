@@ -1743,8 +1743,8 @@ export async function submitAttendance(
       }
 
       // When review warnings triggered (>= 5 min, non-held warnings, or any overlap),
-      // create a PENDING SessionFlag (expected: -2 for overlapping holds, -1 otherwise;
-      // observed: -1) with hours held at 0 and notify both admins and the submitting tutor.
+      // create a PENDING SessionFlag (expected: -1; observed: -2 for overlapping holds,
+      // -1 otherwise) with hours held at 0 and notify both admins and the submitting tutor.
       if (triggerReview) {
         const codes = [...warnings];
         const formatReason = (
@@ -1769,10 +1769,11 @@ export async function submitAttendance(
           data: {
             sessionId: primaryId,
             tutorId,
-            // -2 marks an overlapping submission hold structurally so custom admin
-            // decisionNotes (on PENALIZE/WARN/ESCALATE) cannot erase overlap status.
-            expected: overlappingReviewHold ? -2 : -1,
-            observed: -1,
+            // observed: -2 marks an overlapping submission hold structurally so custom
+            // admin decisionNotes (on PENALIZE/WARN/ESCALATE) cannot erase overlap status
+            // while keeping expected: -1 compatible with all submission-warning contracts.
+            expected: -1,
+            observed: overlappingReviewHold ? -2 : -1,
             decisionNote: `Attendance review warnings: ${enReasons}.`,
           },
         });

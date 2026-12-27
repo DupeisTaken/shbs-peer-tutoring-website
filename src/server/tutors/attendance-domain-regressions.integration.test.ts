@@ -355,7 +355,11 @@ afterEach(() => {
 
 afterAll(async () => {
   setFeaturesCacheEnabledForTest(false);
-  await db.$disconnect();
+  try {
+    await resetTestDatabase(db);
+  } finally {
+    await db.$disconnect();
+  }
 });
 
 describe("Domain 2 real-DB PostgreSQL regression suite", () => {
@@ -495,7 +499,8 @@ describe("Domain 2 real-DB PostgreSQL regression suite", () => {
       // While held: 0 hours, PENDING sentinel flag, excuse STILL PENDING_TUTOR, 0 auto-excuse cards, D STILL ACTIVE.
       expect(submitted.shCount).toBe(0);
       expect(flag.state).toBe("PENDING");
-      expect(flag.expected).toBe(-2);
+      expect(flag.expected).toBe(-1);
+      expect(flag.observed).toBe(-2);
       expect(flag.decisionNote).toContain("overlaps");
 
       const excuseWhileHeld = await db.sessionTuteeExcuse.findUniqueOrThrow({
@@ -707,7 +712,8 @@ describe("Domain 2 real-DB PostgreSQL regression suite", () => {
       const overlapFlag = await db.sessionFlag.findFirstOrThrow({
         where: { session: { planningCohortId: cExc.cohort.id } },
       });
-      expect(overlapFlag.expected).toBe(-2);
+      expect(overlapFlag.expected).toBe(-1);
+      expect(overlapFlag.observed).toBe(-2);
 
       // Admin PENALIZEs with a custom note that does NOT contain "overlaps"
       await w.admin.admin.decideSessionFlag({

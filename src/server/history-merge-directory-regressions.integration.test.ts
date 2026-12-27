@@ -69,7 +69,11 @@ describe("Domain 3 merge-chain, history-ownership, and directory regressions (Po
   });
 
   afterAll(async () => {
-    await db.$disconnect();
+    try {
+      await resetTestDatabase(db);
+    } finally {
+      await db.$disconnect();
+    }
   });
 
   it("resolves 3-hop X -> Y -> Z retired StudentProfileOwnership and TutorProfileOwnership across ownership, portal, directory, and tutee roster", async () => {
