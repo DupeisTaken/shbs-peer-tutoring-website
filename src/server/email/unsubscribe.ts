@@ -1,5 +1,6 @@
 import { db } from "~/server/db";
 import { lockAccountProfile } from "~/server/account-profile";
+import { lockUsernameNamespace } from "~/server/auth/username-namespace";
 import { inTransaction, lockEntity, type DomainDb } from "~/server/transactions";
 import { verifyUnsubscribeToken } from "./unsubscribe-token";
 import {
@@ -284,7 +285,9 @@ export async function unsubscribeFromEmail(
   const id = verifyUnsubscribeToken(token);
   if (!id) return { status: "invalid" };
   return inTransaction<UnsubscribeResult>(client, async (tx) => {
-    // Match personal preference writers before taking the account-ownership lock.
+    // Match canonical lock order (username-namespace -> email-notifications-setting
+    // -> account-profile) shared with program email settings and preference writers.
+    await lockUsernameNamespace(tx);
     await lockEntity(tx, "email-notifications-setting");
     const initial = await tx.emailDelivery.findUnique({
       where: { id },

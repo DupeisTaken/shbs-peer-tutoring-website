@@ -2877,8 +2877,12 @@ describe("Cluster 5: Discipline card escalation (8561a93ce)", () => {
               true,
             );
             expect(disciplineEnabled).toBe(true);
-            expect(cohortExcuseId).not.toBeNull();
-            expect(alreadyAwardedForCohortExcuse).toBe(false);
+            // Retroactive admin EXCUSED_ABSENT corrections without a SessionTuteeExcuse row
+            // (cohortExcuseId === null) still evaluate the excuse-milestone red card when
+            // not already awarded.
+            if (cohortExcuseId !== null) {
+              expect(alreadyAwardedForCohortExcuse).toBe(false);
+            }
             expect(threshold).toBeGreaterThan(0);
             expect(
               Math.floor((otherEffectiveExcusedCount + 1) / threshold),

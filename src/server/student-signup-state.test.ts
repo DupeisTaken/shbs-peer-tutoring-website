@@ -130,6 +130,7 @@ it("lockedOwnedSignup follows canonical lock order (period -> account-profile ->
       findUnique: vi.fn(async () => actor),
       findUniqueOrThrow: vi.fn(async () => actor),
     },
+    retiredHistoryOwnership: { findMany: vi.fn(async () => []) },
     studentProfileOwnership: { findMany: vi.fn(async () => [{ tuteeId: "tutee-1" }]) },
   } as unknown as TransactionDb;
   lockMocks.lockAccountProfile.mockImplementation(async (_t: unknown, uid: string) => {
@@ -648,9 +649,14 @@ it("editStudentSignupAnswers and lockedOwnedSignup reject nonexistent, foreign, 
           return foreignRow;
         }),
       },
+      retiredHistoryOwnership: { findMany: vi.fn(async () => []) },
       studentProfileOwnership: {
-        findMany: vi.fn(async ({ where }: { where: { userId: string } }) =>
-          where.userId === "attacker" ? [{ tuteeId: "tutee-attacker" }] : [],
+        findMany: vi.fn(
+          async ({ where }: { where: { userId: string | { in: string[] } } }) => {
+            const ids =
+              typeof where.userId === "string" ? [where.userId] : where.userId.in;
+            return ids.includes("attacker") ? [{ tuteeId: "tutee-attacker" }] : [];
+          },
         ),
       },
     } as unknown as TransactionDb;
@@ -794,6 +800,7 @@ it("editStudentSignupAnswers rejects non-management edits when the linked tutee 
     studentSurvey: {
       findUnique: vi.fn(async () => row),
     },
+    retiredHistoryOwnership: { findMany: vi.fn(async () => []) },
     studentProfileOwnership: {
       findMany: vi.fn(async () => [{ tuteeId: "tutee-inactive" }]),
     },

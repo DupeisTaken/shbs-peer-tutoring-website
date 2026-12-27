@@ -53,6 +53,7 @@ function fixture() {
       findMany: vi.fn().mockResolvedValue([{ id: "admin", role: "ADMIN" }]),
     },
     schoolDeparture: { findUnique: vi.fn().mockResolvedValue(null) },
+    retiredHistoryOwnership: { findMany: vi.fn().mockResolvedValue([]) },
     studentProfileOwnership: { findMany: vi.fn().mockResolvedValue([]) },
     term: { findFirst: vi.fn().mockResolvedValue({ id: "current", name: "Autumn 2026" }) },
     tutee: {

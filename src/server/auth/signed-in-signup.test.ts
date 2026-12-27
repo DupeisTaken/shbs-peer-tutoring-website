@@ -374,6 +374,9 @@ describe("getSignedInCrewStatus departure and participation gating (#1301)", () 
       tutee: {
         findMany: vi.fn().mockResolvedValue([]),
       },
+      retiredHistoryOwnership: {
+        findMany: vi.fn().mockResolvedValue([]),
+      },
       studentProfileOwnership: {
         findMany: vi.fn().mockResolvedValue([]),
       },

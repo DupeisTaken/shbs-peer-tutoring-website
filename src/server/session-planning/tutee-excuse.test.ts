@@ -798,6 +798,9 @@ describe("tutee-excuse server reconciliation, source currency, and double-award 
           })),
           findMany: vi.fn(async () => []),
         },
+        retiredHistoryOwnership: {
+          findMany: vi.fn(async () => []),
+        },
         studentProfileOwnership: {
           findMany: vi.fn(async () => []),
         },

@@ -1058,18 +1058,24 @@ export async function resolveApprovalProfileLockIds(
           tutees: refBlockTutees,
           overlappingReviewHold: false,
         }).sort();
-        if (candidateAbsentIds.length > 0) {
+        const candidateExcusedIds = refBlockTutees
+          .filter((row) => row.status === "EXCUSED_ABSENT")
+          .map((row) => row.tuteeId);
+        const candidateDisciplineIds = [
+          ...new Set([...candidateAbsentIds, ...candidateExcusedIds]),
+        ].sort();
+        if (candidateDisciplineIds.length > 0) {
           const executionByRaw =
             typeof tx.participantConsolidation?.findMany === "function"
               ? await executionParticipantIdsBatch(
                   tx,
                   "TUTEE",
-                  candidateAbsentIds,
+                  candidateDisciplineIds,
                 )
               : null;
           const resolvedExecutionIds: string[] = [];
           if (executionByRaw) {
-            for (const tuteeId of candidateAbsentIds) {
+            for (const tuteeId of candidateDisciplineIds) {
               resolvedExecutionIds.push(
                 executionByRaw.get(tuteeId) ?? tuteeId,
               );
@@ -1077,14 +1083,14 @@ export async function resolveApprovalProfileLockIds(
           } else if (
             typeof tx.participantConsolidation?.findUnique === "function"
           ) {
-            for (const tuteeId of candidateAbsentIds) {
+            for (const tuteeId of candidateDisciplineIds) {
               resolvedExecutionIds.push(
                 await executionParticipantId(tx, "TUTEE", tuteeId),
               );
             }
           }
           const lockTuteeIds = [
-            ...new Set([...candidateAbsentIds, ...resolvedExecutionIds]),
+            ...new Set([...candidateDisciplineIds, ...resolvedExecutionIds]),
           ].sort();
           for (const tuteeId of lockTuteeIds) {
             resolvedProfileIds.push(

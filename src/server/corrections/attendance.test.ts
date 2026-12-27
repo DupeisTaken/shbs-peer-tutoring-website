@@ -119,6 +119,9 @@ type SessionFixture = {
   ratingUnderstanding: number | null;
   ratingBehavior: number | null;
   ratingProgress: number | null;
+  durationMin?: number;
+  shFactor?: number;
+  shCount?: number;
   updatedAt: Date;
   tutees: {
     tuteeId: string;
@@ -975,7 +978,7 @@ describe("correctAttendance excuse auto-red-card reconciliation (#1362)", () => 
       tx,
       {
         tuteeId: "tutee-1",
-        revokedExcuseId: null,
+        revokedExcuseId: "session:sess-1",
         reason: "Attendance correction: Actually attended",
         now: expect.any(Date) as Date,
         excludeCohortId: undefined,
@@ -1078,7 +1081,7 @@ describe("correctAttendance excuse auto-red-card reconciliation (#1362)", () => 
     expect(reconcileExcuseAutoRedCardOnRevocationMock).not.toHaveBeenCalled();
   });
 
-  it("skips maybeAwardExcuseRedCard when DISCIPLINE is disabled, when editing comments on an already EXCUSED_ABSENT session, or when no cohort excuse row exists", async () => {
+  it("skips maybeAwardExcuseRedCard when DISCIPLINE is disabled or editing comments on an already EXCUSED_ABSENT session, and evaluates it with excuseId:null + sessionId when no cohort excuse row exists", async () => {
     // 1. DISCIPLINE disabled
     getFeaturesMock.mockResolvedValue({
       DISCIPLINE: false,
@@ -1183,7 +1186,7 @@ describe("correctAttendance excuse auto-red-card reconciliation (#1362)", () => 
     expect(reconcileExcuseAutoRedCardOnRevocationMock).not.toHaveBeenCalled();
     expect(maybeAwardExcuseRedCardMock).not.toHaveBeenCalled();
 
-    // 3. No cohort excuse row
+    // 3. No cohort excuse row (both cohort session without excuse row and non-cohort session)
     vi.clearAllMocks();
     const h3 = makeHarness([session1], undefined, { cohortExcuse: null });
     await correctAttendance(
@@ -1215,7 +1218,133 @@ describe("correctAttendance excuse auto-red-card reconciliation (#1362)", () => 
       },
       { id: "admin-1" },
     );
-    expect(maybeAwardExcuseRedCardMock).not.toHaveBeenCalled();
+    expect(maybeAwardExcuseRedCardMock).toHaveBeenCalledWith(h3.tx, {
+      excuseId: null,
+      cohortId: "cohort-3",
+      sessionId: "sess-1",
+      excludeBlockKey: undefined,
+      tuteeId: "tutee-1",
+      subjectLabel: "Tutoring",
+      now: expect.any(Date) as Date,
+      deferRemovalSync: true,
+    });
+
+    // 4. Non-cohort session (planningCohortId: null) passes excludeBlockKey
+    vi.clearAllMocks();
+    const legacySession = makeSessionFixture({
+      planningCohortId: null,
+      tutees: [
+        {
+          tuteeId: "tutee-1",
+          status: "PRESENT",
+          absenceReason: null,
+          tutee: { englishName: "Alice Tutee" },
+        },
+      ],
+    });
+    const h4 = makeHarness([legacySession]);
+    await correctAttendance(
+      h4.db,
+      {
+        id: "sess-1",
+        expectedUpdatedAt,
+        reason: "Retroactive excuse on non-cohort session",
+        date: baseDate,
+        startMin: 900,
+        endMin: 960,
+        tutorStatus: "PRESENT",
+        tutorAbsentReason: null,
+        comments: null,
+        online: false,
+        actualRoomId: "room-1",
+        ratingPreparedness: null,
+        ratingParticipation: null,
+        ratingUnderstanding: null,
+        ratingBehavior: null,
+        ratingProgress: null,
+        tutees: [
+          {
+            tuteeId: "tutee-1",
+            status: "EXCUSED_ABSENT",
+            absenceReason: "Doctor note",
+          },
+        ],
+      },
+      { id: "admin-1" },
+    );
+    expect(maybeAwardExcuseRedCardMock).toHaveBeenCalledWith(h4.tx, {
+      excuseId: null,
+      cohortId: null,
+      sessionId: "sess-1",
+      excludeBlockKey: "block:sess-1",
+      tuteeId: "tutee-1",
+      subjectLabel: "Tutoring",
+      now: expect.any(Date) as Date,
+      deferRemovalSync: true,
+    });
+  });
+
+  it("preserves stored durationMin, shFactor, and shCount on comment-only edits of 00:00–00:00 no-show sessions even if pairing fallback duration changed", async () => {
+    const noShowSession = makeSessionFixture({
+      startMin: 0,
+      endMin: 0,
+      durationMin: 0,
+      shFactor: 1,
+      shCount: 1,
+      timeSlot: null,
+      planningCohort: null,
+      pairing: { startMin: 930, endMin: 1005, subject: "Chemistry" }, // later resized to 75m (1.5h)
+      tutees: [
+        {
+          tuteeId: "tutee-1",
+          status: "UNEXCUSED_ABSENT",
+          absenceReason: null,
+          tutee: { englishName: "Alice Tutee" },
+        },
+      ],
+    });
+    const { db, tx } = makeHarness([noShowSession]);
+
+    await correctAttendance(
+      db,
+      {
+        id: "sess-1",
+        expectedUpdatedAt,
+        reason: "Fix typo in comment only",
+        date: baseDate,
+        startMin: 0,
+        endMin: 0,
+        tutorStatus: "PRESENT",
+        tutorAbsentReason: null,
+        comments: "Fixed typo.",
+        online: false,
+        actualRoomId: "room-1",
+        ratingPreparedness: null,
+        ratingParticipation: null,
+        ratingUnderstanding: null,
+        ratingBehavior: null,
+        ratingProgress: null,
+        tutees: [
+          {
+            tuteeId: "tutee-1",
+            status: "UNEXCUSED_ABSENT",
+            absenceReason: null,
+          },
+        ],
+      },
+      { id: "admin-1" },
+    );
+
+    const updateArg = (
+      tx.session.update.mock.calls[0] as unknown[] | undefined
+    )?.[0] as
+      | { data: { durationMin: number; shFactor: number; shCount: number } }
+      | undefined;
+    expect(updateArg?.data).toMatchObject({
+      durationMin: 0,
+      shFactor: 1,
+      shCount: 1,
+    });
   });
 
   it("projects a deferred absence once and preserves manual invalidation across siblings", () => {

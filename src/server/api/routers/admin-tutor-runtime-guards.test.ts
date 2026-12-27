@@ -457,7 +457,7 @@ describe("Bug 1: overlapping <5-minute attendance always triggers review and hol
     expect(flagCall?.data).toMatchObject({
       sessionId: "sess-overlap-1",
       expected: -1,
-      observed: -1,
+      observed: -2,
     });
     expect(disciplinaryCardCreateMany).not.toHaveBeenCalled();
   });

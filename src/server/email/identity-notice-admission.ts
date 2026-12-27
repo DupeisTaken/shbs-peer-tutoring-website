@@ -143,6 +143,11 @@ export async function admitReminderNotice(
         priorAttemptId,
         {
           ...identityGuard,
+          async withheld(client, row) {
+            const isWithheld = await identityGuard.withheld(client, row);
+            if (isWithheld && outcome) outcome.terminal = true;
+            return isWithheld;
+          },
           async prepare(client, deliveryId) {
             const row = await client.emailDelivery.findUnique({
               where: { id: deliveryId },

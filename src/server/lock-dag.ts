@@ -9,6 +9,8 @@ export type CanonicalLockNode =
   | "USERNAME_NAMESPACE"
   | "PROGRAM_LEADERSHIP"
   | "TRANSLATION_DESTINATIONS"
+  | "EMAIL_NOTIFICATIONS_SETTING"
+  | "SECONDARY_EMAIL_BINDING_SETTING"
   | "ACCOUNT_PROFILE"
   | "POLICY"
   | "COURSE_CATALOGUE"
@@ -155,6 +157,10 @@ export function classifyLockNode(key: string): CanonicalLockNode | null {
   if (key === "identity:username-namespace") return "USERNAME_NAMESPACE";
   if (key === "program:leadership") return "PROGRAM_LEADERSHIP";
   if (key === "translation:destinations") return "TRANSLATION_DESTINATIONS";
+  if (key === "email-notifications-setting")
+    return "EMAIL_NOTIFICATIONS_SETTING";
+  if (key === "secondary-email-binding-setting")
+    return "SECONDARY_EMAIL_BINDING_SETTING";
   if (key.startsWith("account-profile:")) return "ACCOUNT_PROFILE";
   if (key.startsWith("policy:")) return "POLICY";
   if (key === "course-catalogue") return "COURSE_CATALOGUE";
@@ -194,6 +200,8 @@ export function classifySortedLockFamily(
 const POST_NAMESPACE_NODES: ReadonlySet<CanonicalLockNode> = new Set([
   "PROGRAM_LEADERSHIP",
   "TRANSLATION_DESTINATIONS",
+  "EMAIL_NOTIFICATIONS_SETTING",
+  "SECONDARY_EMAIL_BINDING_SETTING",
   "ACCOUNT_PROFILE",
   "POLICY",
   "COURSE_CATALOGUE",
@@ -208,7 +216,8 @@ const POST_NAMESPACE_NODES: ReadonlySet<CanonicalLockNode> = new Set([
  * operation-specific exceptions such as late `account-profile:*` after
  * `course-catalogue`/`session-planning` in `student-continuation.ts` unconstrained):
  * - `ATTENDANCE_BARRIER` ≺ `PROGRAM_PERIOD` ≺ `USERNAME_NAMESPACE` ≺ all post-namespace canonical locks
- * - `PROGRAM_LEADERSHIP` ≺ `ACCOUNT_PROFILE` and `TRANSLATION_DESTINATIONS` ≺ `ACCOUNT_PROFILE`
+ * - `PROGRAM_LEADERSHIP`, `TRANSLATION_DESTINATIONS`, `EMAIL_NOTIFICATIONS_SETTING`,
+ *   and `SECONDARY_EMAIL_BINDING_SETTING` ≺ `ACCOUNT_PROFILE`
  * - `COURSE_CATALOGUE` ≺ `PLANNED_ROOM_SCHEDULE` ≺ `SESSION_PLANNING`
  */
 export function mustPrecede(
@@ -225,7 +234,9 @@ export function mustPrecede(
   }
   if (
     earlier === "PROGRAM_LEADERSHIP" ||
-    earlier === "TRANSLATION_DESTINATIONS"
+    earlier === "TRANSLATION_DESTINATIONS" ||
+    earlier === "EMAIL_NOTIFICATIONS_SETTING" ||
+    earlier === "SECONDARY_EMAIL_BINDING_SETTING"
   ) {
     return later === "ACCOUNT_PROFILE";
   }

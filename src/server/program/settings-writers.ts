@@ -398,6 +398,7 @@ export async function writeEmailNotifications(
       create: { id: "program", emailNotificationsEnabled: input.enabled },
       update: { emailNotificationsEnabled: input.enabled },
     });
+    const now = new Date();
     // Drop only optional backlog on disable; mandatory security alerts must still be delivered.
     if (!input.enabled) {
       await tx.emailDelivery.updateMany({
@@ -407,17 +408,43 @@ export async function writeEmailNotifications(
             notIn: ["security", "request_service", "school_hours"],
           },
         },
-        data: { status: "SKIPPED", completedAt: new Date() },
+        data: { status: "SKIPPED", completedAt: now, leaseUntil: null },
       });
       // Issued school instructions retain their baseline and receipt. Mail
-      // availability may block delivery, but must not discard that evidence.
+      // availability blocks immediate/already-due deliveries, while future-scheduled
+      // recipient reminders remain PENDING to be evaluated at their actual due time.
       await tx.emailDelivery.updateMany({
-        where: { status: "PENDING", category: "school_hours" },
+        where: {
+          status: "PENDING",
+          category: "school_hours",
+          OR: [
+            { schoolHoursScheduledFor: null },
+            { schoolHoursScheduledFor: { lte: now } },
+          ],
+        },
         data: {
           status: "BLOCKED",
-          completedAt: new Date(),
+          completedAt: now,
           leaseUntil: null,
           lastError: "EMAIL_OFF",
+        },
+      });
+    } else {
+      // Unblock any future-scheduled school_hours recipient reminders that were
+      // previously marked BLOCKED (EMAIL_OFF) before their scheduled due time.
+      await tx.emailDelivery.updateMany({
+        where: {
+          status: "BLOCKED",
+          category: "school_hours",
+          lastError: "EMAIL_OFF",
+          schoolHoursReminderSourceId: { not: null },
+          schoolHoursScheduledFor: { gt: now },
+        },
+        data: {
+          status: "PENDING",
+          completedAt: null,
+          leaseUntil: null,
+          lastError: null,
         },
       });
     }

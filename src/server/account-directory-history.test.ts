@@ -94,3 +94,27 @@ it("rejects malformed mapping authority over a still-live source", async () => {
   const result = await groupDirectoryRows(db, rows, sources);
   expect(result.find((row) => row.userId === "C")!.directoryMembers[0]!.searchTerms).not.toContain("Current D");
 });
+
+it("resolves cross-Person retained tutor sources to their live owner without leaking to stale Person groups", async () => {
+  const { db, rows, sources, mappings } = fixture();
+  // Both tA and tB still carry stale personId = "pD", even though B was reassigned to C.
+  const crossSources: TutorDirectorySource[] = sources.map((source) => ({
+    ...source,
+    personId: "pD",
+  }));
+  const result = await groupDirectoryRows(db, rows, crossSources);
+  expect(
+    result.find((row) => row.userId === "D")!.tutorDestinations.map((d) => d.tutorId),
+  ).toEqual(["tA"]);
+  expect(
+    result.find((row) => row.userId === "C")!.tutorDestinations.map((d) => d.tutorId),
+  ).toEqual(["tB"]);
+
+  // Quarantining B must withhold tB from every group even when stale personId = "pD".
+  mappings[1]!.state = "QUARANTINED";
+  mappings[1]!.readerUserId = null;
+  const quarantined = await groupDirectoryRows(db, rows, crossSources);
+  for (const row of quarantined) {
+    expect(row.tutorDestinations.map((d) => d.tutorId)).not.toContain("tB");
+  }
+});

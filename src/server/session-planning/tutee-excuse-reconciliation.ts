@@ -1,6 +1,8 @@
+import { holdsSubmissionCredit } from "~/lib/attendance-submission";
 import {
   countEffectiveExcusedAbsenceKeys,
   isEffectiveTuteeExcuse,
+  parseExcuseAutoRedCardReason,
   selectAutoExcuseCardsToInvalidateOnRevocation,
   type AutoExcuseCardSnapshot,
   type TuteeExcuseCountRecord,
@@ -36,6 +38,20 @@ async function resolveParticipantExecutionTuteeId(
     tx,
     "TUTEE",
     pinned?.tuteeId ?? participant.tuteeId,
+  );
+}
+
+function isHeldOverlappingSubmissionFlag(flag: {
+  state: string;
+  expected: number;
+  observed: number;
+  decisionNote?: string | null;
+}): boolean {
+  return (
+    holdsSubmissionCredit(flag) &&
+    (flag.observed === -2 ||
+      (typeof flag.decisionNote === "string" &&
+        flag.decisionNote.includes("overlaps")))
   );
 }
 
@@ -122,6 +138,14 @@ export async function countTuteeEffectiveExcusedAbsences(
                 mergeGroupId: true,
                 planningCohortId: true,
                 tutorStatus: true,
+                flags: {
+                  select: {
+                    state: true,
+                    expected: true,
+                    observed: true,
+                    decisionNote: true,
+                  },
+                },
               },
             },
           },
@@ -182,10 +206,65 @@ export async function countTuteeEffectiveExcusedAbsences(
       kind: "EXCUSED",
     });
   }
+  const heldBlockIds = new Set<string>();
+  const heldOverlapBlockIds = new Set<string>();
+  const primaryIdsToCheck = new Set<string>();
   for (const row of sessions) {
+    const blockId = row.session.mergeGroupId ?? row.session.id;
+    const sessionFlags = (
+      row.session as {
+        flags?: readonly {
+          state: string;
+          expected: number;
+          observed: number;
+          decisionNote?: string | null;
+        }[];
+      }
+    ).flags;
+    if (sessionFlags?.some(holdsSubmissionCredit)) {
+      heldBlockIds.add(blockId);
+    }
+    if (sessionFlags?.some(isHeldOverlappingSubmissionFlag)) {
+      heldOverlapBlockIds.add(blockId);
+    }
+    if (
+      !heldOverlapBlockIds.has(blockId) &&
+      row.session.mergeGroupId &&
+      row.session.mergeGroupId !== row.session.id
+    ) {
+      primaryIdsToCheck.add(row.session.mergeGroupId);
+    }
+  }
+  const uncheckedPrimaryIds = [...primaryIdsToCheck];
+  if (
+    uncheckedPrimaryIds.length > 0 &&
+    typeof tx.sessionFlag?.findMany === "function"
+  ) {
+    const primaryFlags = await tx.sessionFlag.findMany({
+      where: { sessionId: { in: uncheckedPrimaryIds } },
+      select: {
+        sessionId: true,
+        state: true,
+        expected: true,
+        observed: true,
+        decisionNote: true,
+      },
+    });
+    for (const flag of primaryFlags) {
+      if (holdsSubmissionCredit(flag)) {
+        heldBlockIds.add(flag.sessionId);
+      }
+      if (isHeldOverlappingSubmissionFlag(flag)) {
+        heldOverlapBlockIds.add(flag.sessionId);
+      }
+    }
+  }
+  for (const row of sessions) {
+    const blockId = row.session.mergeGroupId ?? row.session.id;
+    if (heldOverlapBlockIds.has(blockId)) continue;
     const key = row.session.planningCohortId
       ? `cohort:${row.session.planningCohortId}`
-      : `block:${row.session.mergeGroupId ?? row.session.id}`;
+      : `block:${blockId}`;
     if (options?.excludeBlockKey && key === options.excludeBlockKey) continue;
     if (
       row.session.tutorStatus === "TUTOR_ABSENT" ||
@@ -193,6 +272,11 @@ export async function countTuteeEffectiveExcusedAbsences(
     ) {
       records.push({ key, kind: "OVERRIDDEN" });
     } else {
+      // A held submission-warning session (PENDING, WARNED, PENALIZED, ESCALATED)
+      // must not independently credit an EXCUSED_ABSENT before admin approval:
+      // already-approved excuses are counted via `excuses`, while deferred
+      // PENDING_TUTOR excuses remain unapproved until hold dismissal.
+      if (heldBlockIds.has(blockId)) continue;
       records.push({ key, kind: "EXCUSED" });
     }
   }
@@ -225,7 +309,12 @@ export async function reconcileExcuseAutoRedCardOnRevocation(
   if (typeof tx.disciplinaryCard?.findMany !== "function") return 0;
   const timing = await getProgramTimingSettings(tx);
   const threshold = timing.tuteeExcusedAbsencesPerRedCard;
-  if (threshold <= 0 && !params.revokedExcuseId) return 0;
+  const fallbackRevokedKey =
+    params.revokedExcuseId ??
+    (params.excludeBlockKey?.startsWith("block:")
+      ? `session:${params.excludeBlockKey.slice("block:".length)}`
+      : null);
+  if (threshold <= 0 && !fallbackRevokedKey) return 0;
 
   const canonicalTuteeId = await executionParticipantId(
     tx,
@@ -234,59 +323,144 @@ export async function reconcileExcuseAutoRedCardOnRevocation(
   );
   const tuteeIds = await executionSourceIds(tx, "TUTEE", canonicalTuteeId);
 
-  const [remainingExcusedCount, validAutoCards, staffReviewedValidCards] =
-    await Promise.all([
-      countTuteeEffectiveExcusedAbsences(tx, tuteeIds, {
-        excludeCohortId: params.excludeCohortId,
-        excludeBlockKey: params.excludeBlockKey,
-        now: params.now,
-        refreshSchedules: params.refreshSchedules,
-        filterCurrentPlanIds: params.filterCurrentPlanIds,
-      }),
-      tx.disciplinaryCard.findMany({
-        where: {
-          tuteeId: { in: tuteeIds },
-          source: "AUTO",
-          color: "RED",
-          reviewStatus: "VALID",
-          reviewedById: null,
-          excuseId: { not: null },
-        },
-        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-        select: {
-          id: true,
-          excuseId: true,
-          reviewStatus: true,
-          reviewedById: true,
-          reason: true,
-          createdAt: true,
-        },
-      }),
-      tx.disciplinaryCard.findMany({
-        where: {
-          tuteeId: { in: tuteeIds },
-          source: "AUTO",
-          color: "RED",
-          reviewStatus: "VALID",
-          reviewedById: { not: null },
-          excuseId: { not: null },
-        },
-        select: {
-          reason: true,
-        },
-      }),
-    ]);
+  const [
+    remainingExcusedCount,
+    excuseLinkedValidAutoCards,
+    correctionValidAutoCards,
+    excuseLinkedStaffReviewedValidCards,
+    correctionStaffReviewedValidCards,
+  ] = await Promise.all([
+    countTuteeEffectiveExcusedAbsences(tx, tuteeIds, {
+      excludeCohortId: params.excludeCohortId,
+      excludeBlockKey: params.excludeBlockKey,
+      now: params.now,
+      refreshSchedules: params.refreshSchedules,
+      filterCurrentPlanIds: params.filterCurrentPlanIds,
+    }),
+    tx.disciplinaryCard.findMany({
+      where: {
+        tuteeId: { in: tuteeIds },
+        source: "AUTO",
+        color: "RED",
+        reviewStatus: "VALID",
+        reviewedById: null,
+        excuseId: { not: null },
+      },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      select: {
+        id: true,
+        excuseId: true,
+        sessionId: true,
+        reviewStatus: true,
+        reviewedById: true,
+        reason: true,
+        createdAt: true,
+      },
+    }),
+    tx.disciplinaryCard.findMany({
+      where: {
+        tuteeId: { in: tuteeIds },
+        source: "AUTO",
+        color: "RED",
+        reviewStatus: "VALID",
+        reviewedById: null,
+        excuseId: null,
+        reason: { startsWith: "Reached " },
+      },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      select: {
+        id: true,
+        excuseId: true,
+        sessionId: true,
+        reviewStatus: true,
+        reviewedById: true,
+        reason: true,
+        createdAt: true,
+      },
+    }),
+    tx.disciplinaryCard.findMany({
+      where: {
+        tuteeId: { in: tuteeIds },
+        source: "AUTO",
+        color: "RED",
+        reviewStatus: "VALID",
+        reviewedById: { not: null },
+        excuseId: { not: null },
+      },
+      select: {
+        id: true,
+        excuseId: true,
+        reason: true,
+      },
+    }),
+    tx.disciplinaryCard.findMany({
+      where: {
+        tuteeId: { in: tuteeIds },
+        source: "AUTO",
+        color: "RED",
+        reviewStatus: "VALID",
+        reviewedById: { not: null },
+        excuseId: null,
+        reason: { startsWith: "Reached " },
+      },
+      select: {
+        id: true,
+        excuseId: true,
+        reason: true,
+      },
+    }),
+  ]);
 
   // Defense-in-depth (#1426): treat any historical VALID auto-excuse card with a
   // staff-REJECTED StudentAppeal as staff-reviewed even when `reviewedById` is null,
   // excluding it from revocation and counting it in `staffReviewedValidCards` for
   // milestone slot accounting.
+  const validAutoCardMap = new Map<
+    string,
+    (typeof excuseLinkedValidAutoCards)[number]
+  >();
+  for (const card of excuseLinkedValidAutoCards) {
+    if (typeof card.excuseId === "string") {
+      validAutoCardMap.set(card.id, card);
+    }
+  }
+  for (const card of correctionValidAutoCards) {
+    if (
+      card.excuseId == null &&
+      parseExcuseAutoRedCardReason(card.reason) !== null &&
+      !validAutoCardMap.has(card.id)
+    ) {
+      validAutoCardMap.set(card.id, card);
+    }
+  }
+  const matchingValidAutoCards = [...validAutoCardMap.values()].sort(
+    (a, b) =>
+      b.createdAt.getTime() - a.createdAt.getTime() ||
+      b.id.localeCompare(a.id),
+  );
+  const staffReviewedById = new Map<string, { reason: string | null }>();
+  for (const card of excuseLinkedStaffReviewedValidCards) {
+    const key = card.id ?? `exc:${staffReviewedById.size}`;
+    staffReviewedById.set(key, { reason: card.reason });
+  }
+  for (const card of correctionStaffReviewedValidCards) {
+    if (
+      card.excuseId == null &&
+      parseExcuseAutoRedCardReason(card.reason) !== null
+    ) {
+      const key = card.id ?? `corr:${staffReviewedById.size}`;
+      if (!staffReviewedById.has(key)) {
+        staffReviewedById.set(key, { reason: card.reason });
+      }
+    }
+  }
+  const matchingStaffReviewedValidCards = [...staffReviewedById.values()];
   const rejectedAppeals =
-    validAutoCards.length > 0 &&
+    matchingValidAutoCards.length > 0 &&
     typeof tx.studentAppeal?.findMany === "function"
       ? await tx.studentAppeal.findMany({
           where: {
-            cardId: { in: validAutoCards.map((c) => c.id) },
+            cardId: { in: matchingValidAutoCards.map((c) => c.id) },
             state: "REJECTED",
           },
           select: {
@@ -300,15 +474,21 @@ export async function reconcileExcuseAutoRedCardOnRevocation(
   const effectiveStaffReviewedValidCards: Pick<
     AutoExcuseCardSnapshot,
     "reason"
-  >[] = [...staffReviewedValidCards];
-  for (const card of validAutoCards) {
-    if (typeof card.excuseId !== "string") continue;
+  >[] = matchingStaffReviewedValidCards.map((card) => ({
+    reason: card.reason,
+  }));
+  for (const card of matchingValidAutoCards) {
     if (rejectedAppealCardIds.has(card.id)) {
       effectiveStaffReviewedValidCards.push({ reason: card.reason });
     } else {
       unreviewedValidAutoCards.push({
-        ...card,
-        excuseId: card.excuseId,
+        id: card.id,
+        excuseId:
+          card.excuseId ?? (card.sessionId ? `session:${card.sessionId}` : ""),
+        reviewStatus: card.reviewStatus,
+        reviewedById: card.reviewedById,
+        reason: card.reason,
+        createdAt: card.createdAt,
         hasRejectedAppeal: false,
       });
     }
@@ -319,7 +499,7 @@ export async function reconcileExcuseAutoRedCardOnRevocation(
     threshold,
     validAutoExcuseCards: unreviewedValidAutoCards,
     staffReviewedValidCards: effectiveStaffReviewedValidCards,
-    revokedExcuseId: params.revokedExcuseId,
+    revokedExcuseId: fallbackRevokedKey,
   });
 
   if (idsToInvalidate.length === 0) return 0;

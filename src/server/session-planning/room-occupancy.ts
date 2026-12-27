@@ -342,19 +342,34 @@ export async function datedUnavailableRooms(
   const scheduledRefresh = refreshSchedules.get(schedule.termId);
   const applies = (date: string, start: number, end: number) => {
     const day = calendarSnapshot.resolve(date);
-    return (
-      day.isSchoolDay &&
-      !isRegularTutoringPaused(date, tutoringPauses) &&
-      day.effectiveTimetableWeekday === schedule.dayOfWeek &&
-      start < schedule.startMin + 45 &&
-      end > schedule.startMin &&
-      (!schedule.effectiveFrom || date >= schedule.effectiveFrom) &&
-      (!term.startDate ||
-        date >= (termStart ??= storedCalendarDateKey(term.startDate))) &&
-      (!term.endDate ||
-        date <= (termEnd ??= storedCalendarDateKey(term.endDate))) &&
-      (scheduledRefresh?.state !== "SCHEDULED" || !sessionRefreshSuppressed(plannedWindow({ date, startMin: schedule.startMin, online: false }, timeZone), scheduledRefresh, now))
-    );
+    if (
+      !(
+        day.isSchoolDay &&
+        !isRegularTutoringPaused(date, tutoringPauses) &&
+        day.effectiveTimetableWeekday === schedule.dayOfWeek &&
+        start < schedule.startMin + 45 &&
+        end > schedule.startMin &&
+        (!schedule.effectiveFrom || date >= schedule.effectiveFrom) &&
+        (!term.startDate ||
+          date >= (termStart ??= storedCalendarDateKey(term.startDate))) &&
+        (!term.endDate ||
+          date <= (termEnd ??= storedCalendarDateKey(term.endDate)))
+      )
+    )
+      return false;
+    if (scheduledRefresh?.state !== "SCHEDULED") return true;
+    try {
+      return !sessionRefreshSuppressed(
+        plannedWindow(
+          { date, startMin: schedule.startMin, online: false },
+          timeZone,
+        ),
+        scheduledRefresh,
+        now,
+      );
+    } catch {
+      return false;
+    }
   };
   const blocked = new Set<string>();
   const ordinaryCandidates: (typeof cohorts)[number][] = [];
