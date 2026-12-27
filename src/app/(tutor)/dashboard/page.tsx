@@ -160,7 +160,8 @@ export default async function TutorDashboard() {
                   )}
                 </div>
                 <p className="mt-1.5 text-4xl leading-none font-bold tracking-tight [overflow-wrap:anywhere] text-slate-900 tabular-nums">
-                  {formatMonthlyHours(total.total)} <span>h</span>
+                  {formatMonthlyHours(total.total)}{" "}
+                  <span>{t("common.hourUnit")}</span>
                 </p>
                 {/* Separate terms wrap independently without changing the server's total. */}
                 <ul className="mt-2.5 flex flex-wrap justify-end gap-x-4 gap-y-1 border-t border-slate-100 pt-2 text-sm leading-5 text-slate-600 tabular-nums">

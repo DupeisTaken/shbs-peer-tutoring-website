@@ -359,7 +359,12 @@ export default function LandingAdminPage({
                     rel="noopener noreferrer"
                     className="btn-secondary btn-sm shrink-0"
                   >
-                    {t("admin.landing.preview.button")} ↗
+                    {t("admin.landing.preview.button")}{" "}
+                    <span aria-hidden="true">↗</span>
+                    <span className="sr-only">
+                      {" "}
+                      ({t("common.opensInNewTab")})
+                    </span>
                   </a>
                 </div>
 

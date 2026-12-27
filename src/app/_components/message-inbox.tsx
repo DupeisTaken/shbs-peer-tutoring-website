@@ -16,7 +16,11 @@ import {
 import { useFormatter, useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
 import { MAX_MESSAGE_RECIPIENTS, type MessageGroup } from "~/lib/messaging";
-import { localizeAccountError } from "~/lib/account-error-message";
+import { localizeClientError } from "~/lib/account-error-message";
+import {
+  formatClientError,
+  type ClientErrorLike,
+} from "~/lib/client-error-message";
 import { trpcProcedureKey, trpcQueryKey } from "~/lib/trpc-query-key";
 import { useSafeLocale } from "./use-safe-locale";
 import { Pager } from "./ui/pager";
@@ -676,6 +680,15 @@ export function MessageInbox({
   const recovery = useTranslations("participantRecovery");
   const roleLabel = useTranslations("admin.users.roles");
   const validationText = useTranslations("formValidation");
+  const errorRecovery = useTranslations("errorRecovery");
+  const formatError = (err: ClientErrorLike) =>
+    localizeClientError(
+      err,
+      locale,
+      formatClientError(err, (key) =>
+        errorRecovery(key.replace(/^errorRecovery\./, "")),
+      ),
+    );
   const { containerRef, attempted, markAttempted, resetValidation } =
     useFormValidation<HTMLFormElement>();
   const queryClient = useContext(QueryClientContext);
@@ -1230,7 +1243,7 @@ export function MessageInbox({
           announcement="alert"
           onDismiss={() => send.reset?.()}
         >
-          {localizeAccountError(send.error.message, locale)}
+          {formatError(send.error)}
         </StatusToast>
       )}
       {read.error && (
@@ -1239,7 +1252,7 @@ export function MessageInbox({
           announcement="alert"
           onDismiss={() => read.reset?.()}
         >
-          {localizeAccountError(read.error.message, locale)}
+          {formatError(read.error)}
         </StatusToast>
       )}
     </>
@@ -1330,7 +1343,7 @@ export function MessageInbox({
           {inbox.error && (
             <StatePanel
               kind="error"
-              title={localizeAccountError(inbox.error.message, locale)}
+              title={formatError(inbox.error)}
               action={
                 <Button size="compact" onClick={() => void inbox.refetch()}>
                   {m("retry")}
@@ -1489,7 +1502,7 @@ export function MessageInbox({
               kind={
                 permission.error.data?.code === "FORBIDDEN" ? "denied" : "error"
               }
-              title={localizeAccountError(permission.error.message, locale)}
+              title={formatError(permission.error)}
               action={
                 <Button onClick={() => void permission.refetch()}>
                   {m("retry")}
@@ -1641,7 +1654,7 @@ export function MessageInbox({
             </FieldError>
             {contacts.error && (
               <div role="alert" className="space-y-2">
-                <p>{localizeAccountError(contacts.error.message, locale)}</p>
+                <p>{formatError(contacts.error)}</p>
                 <Button size="compact" onClick={() => void contacts.refetch()}>
                   {m("retry")}
                 </Button>

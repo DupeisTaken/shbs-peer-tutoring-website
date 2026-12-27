@@ -11,7 +11,10 @@ import {
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
 import { StatusToast } from "~/app/_components/ui/top-toast";
 import { useSessionAccessDenied } from "~/app/_components/session-view-state";
+import { useSafeLocale } from "~/app/_components/use-safe-locale";
 import { useServerBoundaryClock } from "~/app/_components/use-server-clock";
+import { localizeClientError } from "~/lib/account-error-message";
+import { formatClientError } from "~/lib/client-error-message";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import {
   MEETING_EXCUSE_CUTOFF_MINUTES,
@@ -177,6 +180,7 @@ export function meetingClockBoundaries(list: readonly MeetingRecord[]) {
 export function useTutorMeetingController() {
   const programFormat = useFormatter();
   const t = useTranslations();
+  const locale = useSafeLocale();
   const utils = api.useUtils();
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [openId, setOpenId] = useState<string | null>(null);
@@ -334,6 +338,7 @@ export function useTutorMeetingController() {
                   ) : m.excused ? (
                     canExcuse ? (
                       <button
+                        type="button"
                         className="btn-secondary btn-sm"
                         disabled={blocked}
                         onClick={() => {
@@ -407,6 +412,7 @@ export function useTutorMeetingController() {
                     </div>
                   ) : (
                     <button
+                      type="button"
                       className="btn-secondary btn-sm"
                       disabled={blocked}
                       onClick={() => {
@@ -439,7 +445,11 @@ export function useTutorMeetingController() {
           announcement="alert"
           onDismiss={clearFeedback}
         >
-          {feedback.error.message}
+          {localizeClientError(
+            feedback.error,
+            locale,
+            formatClientError(feedback.error, (key) => t(key)),
+          )}
         </StatusToast>
       )}
       {feedback?.isSuccess && !syncFailed && (

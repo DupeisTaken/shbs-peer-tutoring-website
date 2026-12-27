@@ -797,7 +797,7 @@ it("wires TUTOR_ABSENT FieldError via aria-describedby and disables selects whil
     expect(absentReason.getAttribute("aria-invalid")).toBe("true"),
   );
   const errId = absentReason.getAttribute("aria-describedby");
-  expect(errId).toBe("attendance-tutor-absent-error");
+  expect(errId).toMatch(/-tutor-absent-error$/);
   expect(document.getElementById(errId!)?.closest("label")).toBeNull();
   expect(document.getElementById(errId!)?.textContent).toBe(
     "tutor.attendance.errors.absenceReason",

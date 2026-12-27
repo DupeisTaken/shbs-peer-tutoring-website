@@ -13,8 +13,14 @@ import { trpcProcedureKey, trpcQueryKey } from "~/lib/trpc-query-key";
 import { useSessionAccessDenied } from "~/app/_components/session-view-state";
 import { useLocale, useTranslations } from "next-intl";
 import { api, type RouterOutputs } from "~/trpc/react";
-import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
-import { formatClientError } from "~/lib/client-error-message";
+import {
+  localizeAccountErrorOrFallback,
+  localizeClientError,
+} from "~/lib/account-error-message";
+import {
+  formatClientError,
+  type ClientErrorLike,
+} from "~/lib/client-error-message";
 import {
   FieldError,
   useFormValidation,
@@ -204,6 +210,7 @@ function SubjectLevelRow({
       {!readOnly && (
         <div className="flex flex-wrap gap-2">
           <button
+            type="button"
             className="btn-secondary min-h-11 lg:min-h-9"
             aria-label={t("moveUp", { name: level.name })}
             disabled={writesBlocked || index === 0 || reorderPending}
@@ -212,6 +219,7 @@ function SubjectLevelRow({
             ↑
           </button>
           <button
+            type="button"
             className="btn-secondary min-h-11 lg:min-h-9"
             aria-label={t("moveDown", { name: level.name })}
             disabled={
@@ -222,6 +230,7 @@ function SubjectLevelRow({
             ↓
           </button>
           <button
+            type="button"
             className="btn-danger min-h-11 lg:min-h-9"
             disabled={writesBlocked || reviewBlocked}
             onClick={onRemove}
@@ -907,13 +916,21 @@ export default function SubjectsPage() {
       ? [createLevel.error]
       : []),
   ];
+  const importMutationError =
+    (importSubjects.error && !queuedApprovalId(importSubjects.error)
+      ? importSubjects.error
+      : undefined) ??
+    (importGroups.error && !queuedApprovalId(importGroups.error)
+      ? importGroups.error
+      : undefined);
   const importFailure =
     importError ??
-    (!queuedApprovalId(importSubjects.error)
-      ? importSubjects.error?.message
-      : undefined) ??
-    (!queuedApprovalId(importGroups.error)
-      ? importGroups.error?.message
+    (importMutationError
+      ? localizeClientError(
+          importMutationError,
+          locale,
+          formatClientError(importMutationError, (key) => allT(key)),
+        )
       : undefined);
   return (
     <div className="space-y-6">
@@ -935,7 +952,13 @@ export default function SubjectsPage() {
             </Button>
           }
         >
-          {readFailure?.message}
+          {readFailure
+            ? localizeClientError(
+                readFailure,
+                locale,
+                formatClientError(readFailure, (key) => allT(key)),
+              )
+            : null}
         </StatePanel>
       ) : (
         <QueryFeedback
@@ -1159,6 +1182,7 @@ export default function SubjectsPage() {
               </h2>
               {!readOnly && (
                 <button
+                  type="button"
                   className="btn-primary min-h-11 lg:min-h-9"
                   disabled={writesBlocked}
                   onClick={() => setEditing("new")}
@@ -1201,6 +1225,7 @@ export default function SubjectsPage() {
                   {!readOnly && (
                     <div className="flex gap-2">
                       <button
+                        type="button"
                         className="btn-secondary min-h-11 lg:min-h-9"
                         aria-label={t("moveUp", { name: group.name })}
                         disabled={
@@ -1211,6 +1236,7 @@ export default function SubjectsPage() {
                         ↑
                       </button>
                       <button
+                        type="button"
                         className="btn-secondary min-h-11 lg:min-h-9"
                         aria-label={t("moveDown", { name: group.name })}
                         disabled={
@@ -1223,6 +1249,7 @@ export default function SubjectsPage() {
                         ↓
                       </button>
                       <button
+                        type="button"
                         className="btn-secondary min-h-11 lg:min-h-9"
                         disabled={writesBlocked}
                         onClick={() => setEditing(group.id)}
@@ -1290,8 +1317,12 @@ export default function SubjectsPage() {
                     setReadingImport(true);
                     let submitted = false;
                     try {
-                      if (file.size > MAX_IMPORT_BYTES)
-                        throw new Error(t("importTooLarge"));
+                      if (file.size > MAX_IMPORT_BYTES) {
+                        setImportError(
+                          t("importInvalid", { detail: t("importTooLarge") }),
+                        );
+                        return;
+                      }
                       const text = await file.text();
                       if (!availability.current) return;
                       if (file.name.toLowerCase().endsWith(".json")) {
@@ -1316,7 +1347,12 @@ export default function SubjectsPage() {
                             name: name!,
                             level: level ?? undefined,
                           }));
-                        if (!rows.length) throw new Error(t("importEmpty"));
+                        if (!rows.length) {
+                          setImportError(
+                            t("importInvalid", { detail: t("importEmpty") }),
+                          );
+                          return;
+                        }
                         const input = { subjects: rows };
                         if (isQueued("importSubjects", input)) return;
                         admittedIntent.current = catalogueIntent(
@@ -1325,14 +1361,26 @@ export default function SubjectsPage() {
                         );
                         importSubjects.mutate(input);
                         submitted = true;
-                      } else throw new Error(t("importFileType"));
+                      } else {
+                        setImportError(
+                          t("importInvalid", { detail: t("importFileType") }),
+                        );
+                        return;
+                      }
                     } catch (error) {
+                      const clientError: ClientErrorLike =
+                        typeof error === "string"
+                          ? { message: error }
+                          : typeof error === "object" && error !== null
+                            ? error
+                            : undefined;
                       setImportError(
                         t("importInvalid", {
-                          detail:
-                            error instanceof Error
-                              ? error.message
-                              : String(error),
+                          detail: localizeClientError(
+                            clientError,
+                            locale,
+                            errorRecovery("badRequest"),
+                          ),
                         }),
                       );
                     } finally {

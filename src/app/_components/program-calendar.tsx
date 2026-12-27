@@ -469,16 +469,14 @@ export function ProgramCalendarSettings() {
         <SummaryTable sortable label={t("combinedTitle")}>
           <thead>
             <tr>
-              <th className="whitespace-nowrap [&_.table-sort-button]:whitespace-nowrap">
+              <th scope="col" className="whitespace-nowrap [&_.table-sort-button]:whitespace-nowrap">
                 {t("date")}
               </th>
-              <th className="whitespace-nowrap [&_.table-sort-button]:whitespace-nowrap">
-                {t("schedulingEffect")}
+              <th scope="col">{t("schedulingEffect")}</th>
+              <th scope="col">{t("reasonOrNote")}</th>
+              <th scope="col" className="table-actions-heading">
+                {t("actions")}
               </th>
-              <th className="whitespace-nowrap [&_.table-sort-button]:whitespace-nowrap">
-                {t("reasonOrNote")}
-              </th>
-              <th className="table-actions-heading">{t("actions")}</th>
             </tr>
           </thead>
           <tbody>
@@ -504,7 +502,7 @@ export function ProgramCalendarSettings() {
                       </span>
                     </td>
                     <td
-                      className="whitespace-nowrap text-sm"
+                      className="text-sm"
                       data-sort-value={t("holidayEffect")}
                     >
                       {t("holidayEffect")}
@@ -666,7 +664,7 @@ export function ProgramCalendarSettings() {
                     <CalendarRange date={day.date} endDate={day.endDate} />
                   </td>
                   <td
-                    className="whitespace-nowrap text-sm"
+                    className="text-sm"
                     data-sort-value={effectLabel}
                   >
                     {effectLabel}

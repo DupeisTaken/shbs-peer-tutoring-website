@@ -496,7 +496,7 @@ it("reviews all eligible reservations independently of the shortage filter and c
   );
   const review = openBulkReview();
   expect(
-    review.getByText(en.roomAllocation.autoAssignCount.replace("{count}", "3")),
+    review.getByText(enT("roomAllocation.autoAssignCount", { count: 3 })),
   ).toBeTruthy();
   const reservations = review.getAllByRole("listitem");
   expect(reservations).toHaveLength(3);
@@ -653,10 +653,11 @@ it("reports bulk outcome and retries only reads after an accepted write fails to
   );
   expect(
     review.getByText(
-      en.roomAllocation.autoAssignResult
-        .replace("{assigned}", "1")
-        .replace("{unassigned}", "1")
-        .replace("{total}", "2"),
+      enT("roomAllocation.autoAssignResult", {
+        assigned: 1,
+        unassigned: 1,
+        total: 2,
+      }),
     ),
   ).toBeTruthy();
   expect(

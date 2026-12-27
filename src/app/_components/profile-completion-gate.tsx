@@ -208,7 +208,10 @@ export function ProfileCompletionGate({
     return (
       <>
         {completedToastNode}
-        <aside className="mx-auto mt-4 w-[calc(100%-2rem)] max-w-5xl">
+        <aside
+          aria-label={t("title")}
+          className="mx-auto mt-4 w-[calc(100%-2rem)] max-w-5xl"
+        >
           <InlineNotice
             tone="warning"
             announcement="status"

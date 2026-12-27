@@ -262,15 +262,15 @@ export function SchoolHoursBaselineEditor({
       </p>
       <SummaryTable
         label={t("baselineTitle")}
-        className="min-w-[44rem] [&_th]:whitespace-nowrap"
+        className="min-w-[44rem]"
       >
         <thead>
           <tr>
-            <th>{t("individual")}</th>
-            <th className="text-right">{t("sourceTutoring")}</th>
-            <th className="text-right">{t("sourceCrew")}</th>
-            <th>{t("reviewState")}</th>
-            <th className="table-actions-heading">{t("details")}</th>
+            <th scope="col">{t("individual")}</th>
+            <th scope="col" className="text-right">{t("sourceTutoring")}</th>
+            <th scope="col" className="text-right">{t("sourceCrew")}</th>
+            <th scope="col">{t("reviewState")}</th>
+            <th scope="col" className="table-actions-heading">{t("details")}</th>
           </tr>
         </thead>
         <tbody>

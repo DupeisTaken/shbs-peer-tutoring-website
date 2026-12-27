@@ -556,7 +556,7 @@ export default function TutorsPage() {
               <SortHeader sort={sort} sortKey="status">
                 {t("admin.tutors.colStatus")}
               </SortHeader>
-              <th className="table-actions-heading">
+              <th scope="col" className="table-actions-heading">
                 {t("tablePatterns.actions")}
               </th>
             </tr>

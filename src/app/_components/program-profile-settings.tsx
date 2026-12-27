@@ -233,8 +233,15 @@ export function ProfilePolicyEditor({
           >
             <p className="muted text-xs font-medium">{t("displayPreview")}</p>
             <p className="mt-1 font-semibold text-slate-900">
-              {usePreferredNames ? "Alex Chen" : "Alexander Chen"}
-              {showAlternateNames ? " · 陈晓明" : ""}
+              <span lang="en">
+                {usePreferredNames ? "Alex Chen" : "Alexander Chen"}
+              </span>
+              {showAlternateNames ? (
+                <>
+                  {" · "}
+                  <span lang="zh">陈晓明</span>
+                </>
+              ) : null}
             </p>
           </div>
           <p className="muted text-sm">{t("latinRule")}</p>

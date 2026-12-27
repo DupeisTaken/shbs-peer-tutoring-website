@@ -525,8 +525,8 @@ function CombinedPersonDetails({
         <SummaryTable label={t("usersDirectory.groupLogins")}>
           <thead>
             <tr>
-              <th>{t("usersDirectory.groupLogins")}</th>
-              <th>{t("tablePatterns.actions")}</th>
+              <th scope="col">{t("usersDirectory.groupLogins")}</th>
+              <th scope="col">{t("tablePatterns.actions")}</th>
             </tr>
           </thead>
           <tbody>
@@ -551,9 +551,9 @@ function CombinedPersonDetails({
       <SummaryTable label={t("usersDirectory.groupRecords")}>
         <thead>
           <tr>
-            <th>{t("usersDirectory.groupRecords")}</th>
-            <th>{t("usersDirectory.lifecycle")}</th>
-            <th>{t("tablePatterns.actions")}</th>
+            <th scope="col">{t("usersDirectory.groupRecords")}</th>
+            <th scope="col">{t("usersDirectory.lifecycle")}</th>
+            <th scope="col">{t("tablePatterns.actions")}</th>
           </tr>
         </thead>
         <tbody>
@@ -644,7 +644,7 @@ function ProfileRecords({ profiles }: { profiles: Profile[] }) {
           <tr>
             <th>{t("admin.users.columns.user")}</th>
             <th>{t("usersDirectory.lifecycle")}</th>
-            <th className="table-actions-heading">
+            <th scope="col" className="table-actions-heading">
               {t("tablePatterns.actions")}
             </th>
           </tr>

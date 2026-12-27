@@ -190,7 +190,9 @@ function ReportReader({ id }: { id: string }) {
               {t("downloadCsv")}
             </Button>
             {downloadError && (
-              <InlineNotice tone="error">{t("csvFailed")}</InlineNotice>
+              <InlineNotice tone="error" announcement="alert">
+                {t("csvFailed")}
+              </InlineNotice>
             )}
             <MonthlyHoursSnapshot rows={data.rows} totals={data.totals} />
           </section>

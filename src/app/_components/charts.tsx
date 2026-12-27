@@ -61,7 +61,7 @@ export function BarList({
         const body = (
           <>
             <div className="flex items-baseline justify-between gap-3">
-              <span className="truncate text-sm text-slate-700 group-hover:text-slate-900">
+              <span className="leading-snug break-words text-sm text-slate-700 group-hover:text-slate-900">
                 {it.label}
               </span>
               <span className="shrink-0 text-sm font-semibold text-slate-900 tabular-nums">

@@ -134,7 +134,9 @@ export function PageCard({
               rel="noopener noreferrer"
               className="link text-xs"
             >
-              {t("admin.landing.sections.viewPage")} ↗
+              {t("admin.landing.sections.viewPage")}{" "}
+              <span aria-hidden="true">↗</span>
+              <span className="sr-only"> ({t("common.opensInNewTab")})</span>
             </a>
             <button
               type="button"

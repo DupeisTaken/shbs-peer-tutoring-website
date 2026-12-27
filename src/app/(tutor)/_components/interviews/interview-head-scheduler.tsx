@@ -121,6 +121,7 @@ export function HeadScheduler({
         }}
       />
       <button
+        type="button"
         className="btn-primary btn-sm min-h-11 lg:min-h-10"
         disabled={save.isPending || reloading}
         onClick={() => {
@@ -152,6 +153,7 @@ export function HeadScheduler({
           : t("tutor.interviews.setTime")}
       </button>
       <button
+        type="button"
         className="btn-secondary btn-sm min-h-11 lg:min-h-10"
         disabled={save.isPending || reloading}
         onClick={() => {

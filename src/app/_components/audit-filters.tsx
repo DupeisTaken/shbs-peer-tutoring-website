@@ -193,10 +193,8 @@ export function AuditFilters({
             },
             draft,
           );
-        } catch (error) {
-          setInputError(
-            error instanceof Error ? error.message : "Invalid date",
-          );
+        } catch {
+          setInputError(t("invalidDate"));
         }
       }}
     >
@@ -217,7 +215,11 @@ export function AuditFilters({
           />
         </div>
       )}
-      {inputError && <p role="alert">{inputError}</p>}
+      {inputError && (
+        <p role="alert" className="text-sm text-red-700 sm:col-span-2 xl:col-span-4">
+          {inputError}
+        </p>
+      )}
       {selects.map((select) => (
         <label key={select.key}>
           <span className="label">{t(select.label)}</span>

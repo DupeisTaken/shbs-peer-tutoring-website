@@ -1,10 +1,13 @@
 "use client";
 
 import { useId, useMemo, useState, type ReactNode } from "react";
-import { useFormatter, useLocale, useTranslations } from "next-intl";
+import { useFormatter, useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
+import { localizeClientError } from "~/lib/account-error-message";
+import { formatClientError } from "~/lib/client-error-message";
 import { formatWeekday, hmToMin, minToHm } from "~/lib/time";
 import { DisclosureIcon } from "~/app/_components/icons";
+import { useSafeLocale } from "~/app/_components/use-safe-locale";
 import type { useActionReview } from "~/app/_components/ui/action-review";
 import {
   groupRoomBlocksByDay,
@@ -53,9 +56,10 @@ export function RoomCard({
   review: ReturnType<typeof useActionReview>;
   orderControls?: ReactNode;
 }) {
+  const rootT = useTranslations();
   const t = useTranslations("admin.rooms");
   const format = useFormatter();
-  const locale = useLocale();
+  const locale = useSafeLocale();
   const regionId = useId();
   const [open, setOpen] = useState(false);
   const [viewMode, setViewMode] = useState<"reason" | "day">("reason");
@@ -110,7 +114,14 @@ export function RoomCard({
     setFeedback(
       error.data?.approvalId
         ? { message: t("queued"), requestId: error.data.approvalId }
-        : { message: error.message, error: true },
+        : {
+            message: localizeClientError(
+              error,
+              locale,
+              formatClientError(error, (key) => rootT(key)),
+            ),
+            error: true,
+          },
     );
   const onSuccess = async () => {
     setDraft(null);

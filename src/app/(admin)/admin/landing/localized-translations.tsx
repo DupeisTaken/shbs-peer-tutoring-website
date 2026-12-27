@@ -4,9 +4,15 @@ import { useId, useMemo, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 
 import { FieldError, useFormValidation } from "~/app/_components/ui/form-validation";
+import { useSafeLocale } from "~/app/_components/use-safe-locale";
 import { useUnsavedChangesGuard } from "~/app/_components/use-unsaved-changes-guard";
 import { Markdown } from "~/app/_components/markdown";
+import {
+  localizeClientError,
+  type LocalizableClientError,
+} from "~/lib/account-error-message";
 import { queuedApprovalId } from "~/lib/approval-outcome";
+import { formatClientError } from "~/lib/client-error-message";
 import { api } from "~/trpc/react";
 import {
   useLandingReview,
@@ -39,7 +45,7 @@ export function LocalizedTranslations({
   readOnly: boolean;
   onSave: (locale: string, title: string, body: string) => void;
   saving: boolean;
-  saveError: string | undefined;
+  saveError: LocalizableClientError;
   onRemove: (locale: string) => Promise<unknown>;
   onRemoved: () => Promise<unknown>;
   removing: boolean;
@@ -212,9 +218,10 @@ function LocalizedBodyEditor({
   readOnly: boolean;
   onSave: (locale: string, title: string, body: string) => void;
   saving: boolean;
-  saveError: string | undefined;
+  saveError: LocalizableClientError;
 }) {
   const t = useTranslations();
+  const uiLocale = useSafeLocale();
   const validationText = useTranslations("formValidation");
   const fieldId = useId();
   const { formRef, attempted, markAttempted, resetValidation } =
@@ -340,7 +347,16 @@ function LocalizedBodyEditor({
           <div className="flex flex-wrap items-center gap-3 sm:ms-auto">
             {saveError && (
               <span role="alert" className="text-xs text-red-600">
-                {saveError}
+                {localizeClientError(
+                  saveError,
+                  uiLocale,
+                  formatClientError(
+                    typeof saveError === "string"
+                      ? { message: saveError }
+                      : saveError,
+                    (key) => t(key),
+                  ),
+                )}
               </span>
             )}
             <button

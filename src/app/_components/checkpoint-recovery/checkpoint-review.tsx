@@ -324,7 +324,7 @@ export function CheckpointReview({
         <FieldError id={`${reasonId}-error`}>
           {reasonAttempted && reason.trim().length < 5
             ? reason.trim()
-              ? validationText("minCharacters", { count: 5 })
+              ? validationText("minCharacters", { min: 5 })
               : validationText("enterReason")
             : null}
         </FieldError>

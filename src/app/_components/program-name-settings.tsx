@@ -70,9 +70,9 @@ export function ProgramNameSettings() {
       <SummaryTable sortable label={t("title")}>
         <thead>
           <tr>
-            <th>{t("accountType")}</th>
-            <th>{t("summary")}</th>
-            <th className="table-actions-heading">{t("actions")}</th>
+            <th scope="col">{t("accountType")}</th>
+            <th scope="col">{t("summary")}</th>
+            <th scope="col" className="table-actions-heading">{t("actions")}</th>
           </tr>
         </thead>
         <tbody>

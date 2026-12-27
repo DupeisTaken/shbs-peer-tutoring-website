@@ -401,6 +401,7 @@ function RequestCard({
           title={t("review.reviewDetails")}
           defaultOpen={pending || explicitRequest}
           busy={busy || confirming || !!overrideReview}
+          headingAs={embedded ? "h6" : "h3"}
         >
           <ApprovalReviewDetails
             operation={request.operation}
@@ -433,9 +434,9 @@ function RequestCard({
               className="space-y-3 border-t border-slate-100 pt-4"
             >
               {embedded ? (
-                <h6 className="text-sm font-semibold text-slate-800">
+                <p className="text-sm font-semibold text-slate-800">
                   {t("review.yourDecision")}
-                </h6>
+                </p>
               ) : (
                 <h3 className="text-sm font-semibold text-slate-800">
                   {t("review.yourDecision")}
@@ -519,6 +520,7 @@ function RequestCard({
               )}
               <div className="flex flex-wrap gap-2">
                 <button
+                  type="button"
                   className="btn-primary min-h-11 lg:min-h-10"
                   disabled={busy}
                   onClick={() => {
@@ -585,6 +587,7 @@ function RequestCard({
           )}
           {pending && canCancel && (
             <button
+              type="button"
               className="btn-secondary min-h-11 lg:min-h-10"
               disabled={busy}
               onClick={submitCancel}
@@ -1216,7 +1219,7 @@ function ApprovalQueue({
           label={t("status")}
           summary={
             queue.data ? (
-              <p className="muted text-sm">
+              <p role="status" className="muted text-sm">
                 {t("count", { count: queue.data.total })}
               </p>
             ) : undefined
@@ -1374,6 +1377,7 @@ function ApprovalQueue({
       {!requestId && queue.data && (queue.data.total > 25 || page > 0) && (
         <div className="flex gap-2">
           <button
+            type="button"
             className="btn-secondary"
             disabled={page === 0 || queue.isFetching}
             onClick={() => navigateList({ page: page - 1 })}
@@ -1381,6 +1385,7 @@ function ApprovalQueue({
             {t("previous")}
           </button>
           <button
+            type="button"
             className="btn-secondary"
             disabled={(page + 1) * 25 >= queue.data.total || queue.isFetching}
             onClick={() => navigateList({ page: page + 1 })}

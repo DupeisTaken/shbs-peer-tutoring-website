@@ -117,7 +117,11 @@ function LegacyStudentRegistration({
     return (
       <section className="card space-y-4 p-6">
         <p role="alert">{t("loadFailed")}</p>
-        <button className="btn-primary" onClick={() => void request.refetch()}>
+        <button
+          type="button"
+          className="btn-primary"
+          onClick={() => void request.refetch()}
+        >
           {t("retry")}
         </button>
       </section>

@@ -555,8 +555,12 @@ it.each(
       }),
     );
     dialog = within(screen.getByRole("dialog"));
+    const compactHours = messages.common.hoursCompact.replace(
+      "{hours}",
+      displayed,
+    );
     expect(
-      dialog.getByText(`${adjustment.month} · ${typeLabel} · ${displayed} h`),
+      dialog.getByText(`${adjustment.month} · ${typeLabel} · ${compactHours}`),
     ).toBeTruthy();
     fireEvent.click(
       dialog.getByRole("button", { name: messages.common.cancel }),
@@ -726,7 +730,7 @@ it.each([
     const headings = within(table).getAllByRole("columnheader");
     for (const heading of headings) {
       expect(layoutFor(heading).get("overflow-wrap")).toBe("normal");
-      expect(layoutFor(heading).get("word-break")).toBe("keep-all");
+      expect(layoutFor(heading).get("word-break")).toBe("normal");
     }
     const name = within(table).getByText(state.rows[0]!.tutor.englishName);
     expect(layoutFor(name).get("overflow-wrap")).toBe("anywhere");

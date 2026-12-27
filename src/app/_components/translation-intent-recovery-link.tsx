@@ -43,7 +43,10 @@ export function TranslationIntentRecoveryLink({
     return null;
 
   return (
-    <aside className="mx-auto w-full max-w-7xl px-4 pt-3 lg:px-6">
+    <aside
+      aria-label={t("title")}
+      className="mx-auto w-full max-w-7xl px-4 pt-3 lg:px-6"
+    >
       {/* A native link cannot prefetch a destination or receipt on hover. */}
       <a
         href="/localization"

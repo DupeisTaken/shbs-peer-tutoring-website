@@ -242,24 +242,24 @@
     "excusePastCountLabel": "Past Excused Absences",
     "excusePastCountHelp": "Total excused absences on your record.",
     "punishmentRecordLabel": "Punishment Record",
-    "punishmentRecordCounts": "{red} red, {yellow} yellow",
+    "punishmentRecordCounts": "{red, number} red, {yellow, number} yellow",
     "punishmentEffectiveReds": "{effective} of {limit} effective red cards before removal",
-    "punishmentPendingCounts": "Pending review: {red} red, {yellow} yellow",
+    "punishmentPendingCounts": "Pending review: {red, number} red, {yellow, number} yellow",
     "punishmentHistoryHeading": "Disciplinary Cards",
     "punishmentRecordEmpty": "No disciplinary cards on record.",
     "excuseCardStatusValid": "Valid",
     "excuseCardStatusPending": "Pending review",
-    "excuseWillAwardRedNow": "This excuse will issue a red card (1 every {threshold} excused absences). Reschedule if you can.",
-    "excuseWillAwardRedIfApproved": "If your tutor approves this late excuse, you will be issued a red card (1 every {threshold} excused absences).",
-    "excuseWillRemoveNow": "This excuse will issue a red card (1 every {threshold} excused absences) and bring you to 2 effective red cards, removing you from active tutoring.",
-    "excuseWillRemoveIfApproved": "If your tutor approves this late excuse, you will be issued a red card (1 every {threshold} excused absences) and reach 2 effective red cards, removing you from active tutoring.",
+    "excuseWillAwardRedNow": "This excuse will issue a red card (1 every {threshold, plural, one {excused absence} other {# excused absences}}). Reschedule if you can.",
+    "excuseWillAwardRedIfApproved": "If your tutor approves this late excuse, you will be issued a red card (1 every {threshold, plural, one {excused absence} other {# excused absences}}).",
+    "excuseWillRemoveNow": "This excuse will issue a red card (1 every {threshold, plural, one {excused absence} other {# excused absences}}) and bring you to 2 effective red cards, removing you from active tutoring.",
+    "excuseWillRemoveIfApproved": "If your tutor approves this late excuse, you will be issued a red card (1 every {threshold, plural, one {excused absence} other {# excused absences}}) and reach 2 effective red cards, removing you from active tutoring.",
     "excuseRescheduleSuggestion": "Can you meet at another time? Reschedule with your tutor if you can.",
     "excuseRescheduleUnavailable": "Rescheduling is only available before the session starts.",
     "excuseSavedWithRedCard": "Absence excused. An automatic red card was issued for reaching the excused-absence limit.",
     "excuseSavedWithRemoval": "Absence excused. An automatic red card was issued and your active tutoring enrollment was removed at 2 effective red cards.",
     "excuseBack": "Back",
     "excuseUntilNextRed": "{count, plural, one {# absence} other {# absences}} until your next red card.",
-    "excuseWillAwardRedIfApprovedReschedule": "If your tutor approves this late excuse, you will be issued a red card (1 every {threshold} excused absences). Reschedule if you can.",
+    "excuseWillAwardRedIfApprovedReschedule": "If your tutor approves this late excuse, you will be issued a red card (1 every {threshold, plural, one {excused absence} other {# excused absences}}). Reschedule if you can.",
     "excuseAfterMoreWillAwardRed": "After this excuse, {count, plural, one {# more excused absence} other {# more excused absences}} will issue a red card. Reschedule if you can.",
     "excuseAfterMoreWillAwardRedIfApproved": "If this late excuse is approved, {count, plural, one {# more excused absence} other {# more excused absences}} will issue a red card. Reschedule if you can.",
     "excuseAfterMoreWillAwardRedAfterStart": "If this late excuse is approved, {count, plural, one {# more excused absence} other {# more excused absences}} will issue a red card.",
@@ -530,7 +530,7 @@
     "edit": "Edit details",
     "editTitle": "{tutor} · {subject}",
     "refreshFailed": "The change was saved. Refresh the subject records before making another change.",
-    "summaryLine": "{qualified} qualified · {willing} willing · {unwilling} unwilling · {unknown} not set"
+    "summaryLine": "{qualified, number} qualified · {willing} willing · {unwilling} unwilling · {unknown} not set"
   },
   "messaging": {
     "privacyTitle": "Private Messages",
@@ -639,7 +639,10 @@
     "expandAll": "Expand All",
     "loading": "Loading…",
     "retry": "Try again",
-    "skipToContent": "Skip to main content"
+    "skipToContent": "Skip to main content",
+    "hoursCompact": "{hours} h",
+    "hourUnit": "h",
+    "opensInNewTab": "opens in a new tab"
   },
   "auth": {
     "signinTitle": "Sign In",
@@ -925,8 +928,8 @@
       "galleryTutee": "Tutee",
       "galleryPairing": "Pairing",
       "signupEdit": {
-        "title": "Before Overriding Student Signup Answers",
-        "normal": "Students normally update their own details, availability, and unassigned subjects in the Tutee workspace, and use schedule-conflict review or withdrawal for assigned changes.",
+        "title": "Before Overriding Tutee Signup Answers",
+        "normal": "Tutees normally update their own details, availability, and unassigned subjects in the Tutee workspace, and use schedule-conflict review or withdrawal for assigned changes.",
         "risk": "Direct staff editing is a last-resort override. Changing or removing an assigned subject releases that current assignment and cannot be undone automatically."
       },
       "hourAdjustment": {
@@ -1205,7 +1208,8 @@
           "status": "Status",
           "sh": "SH"
         },
-        "empty": "No submissions yet."
+        "empty": "No submissions yet.",
+        "shDetail": "Service hours: {hours}"
       },
       "hours": {
         "unit": "Service Hours",
@@ -1323,7 +1327,7 @@
       "activityNone": "No records",
       "searchLabel": "Search tutor names",
       "resetFilters": "Reset filters",
-      "resultCount": "{count} of {total} tutors",
+      "resultCount": "{count} of {total, plural, one {# tutor} other {# tutors}}",
       "programTotals": "Selected-Period Program Totals",
       "programTotalsHelp": "All tutors, including inactive tutors; roster filters do not change these totals.",
       "filteredSubtotal": "{count, plural, one {Filtered Subtotal · # Tutor} other {Filtered Subtotal · # Tutors}}",
@@ -1837,12 +1841,12 @@
       "selectedSlotsOption": "Only selected time slots",
       "allSlotsAllowed": "All time slots",
       "allowedSlotCount": "{count, plural, one {# available time slot} other {# available time slots}}",
-      "selectedSlotsSummary": "{selected} of {total} time slots selected",
+      "selectedSlotsSummary": "{selected} of {total, plural, one {# time slot} other {# time slots}} selected",
       "selectAllSlots": "Select all",
       "clearAllSlots": "Clear all",
       "noCatalogSlots": "No active time slots in the catalog yet.",
       "saveAvailability": "Save available slots",
-      "openSlotSummary": "{open} of {total} slots open",
+      "openSlotSummary": "{open} of {total, plural, one {# slot} other {# slots}} open",
       "slotBlockedBadge": "Blocked",
       "slotBlockedWithReason": "Blocked · {reason}",
       "filteredByBlocksHint": "{count, plural, one {# slot is grayed out because it overlaps a blocked period.} other {# slots are grayed out because they overlap blocked periods.}}",
@@ -1867,13 +1871,13 @@
       "weekdaysMonFri": "Mon–Fri",
       "selectRoomsAndDays": "Choose at least one room and one day.",
       "bulkSavePeriod": "Save for {rooms, plural, one {# room} other {# rooms}}",
-      "allRoomsScope": "All {count} rooms",
-      "someRoomsScope": "{count} rooms",
-      "removeSharedRule": "Remove from {count} rooms",
-      "requestRemoveSharedRule": "Request removal ({count} rooms)",
-      "confirmRemoveSharedTitle": "Remove “{reason}” from {count} Rooms?",
-      "confirmRemoveSharedDescription": "This removes {periods, plural, one {# recurring blocked period} other {# recurring blocked periods}} across {rooms} rooms and makes those times available for booking.",
-      "confirmRequestRemoveSharedDescription": "This submits a removal request for {periods, plural, one {# recurring blocked period} other {# recurring blocked periods}} across {rooms} rooms. Live room availability remains unchanged until approved.",
+      "allRoomsScope": "All {count, plural, one {# room} other {# rooms}}",
+      "someRoomsScope": "{count, plural, one {# room} other {# rooms}}",
+      "removeSharedRule": "Remove from {count, plural, one {# room} other {# rooms}}",
+      "requestRemoveSharedRule": "Request removal ({count, plural, one {# room} other {# rooms}})",
+      "confirmRemoveSharedTitle": "Remove “{reason}” from {count, plural, one {# Room} other {# Rooms}}?",
+      "confirmRemoveSharedDescription": "This removes {periods, plural, one {# recurring blocked period} other {# recurring blocked periods}} across {rooms, plural, one {# room} other {# rooms}} and makes those times available for booking.",
+      "confirmRequestRemoveSharedDescription": "This submits a removal request for {periods, plural, one {# recurring blocked period} other {# recurring blocked periods}} across {rooms, plural, one {# room} other {# rooms}}. Live room availability remains unchanged until approved.",
       "bulkEditTitle": "Edit Shared Blocked Period",
       "editSharedRule": "Edit",
       "editSharedPeriods": "Edit periods ({count})",
@@ -1901,13 +1905,13 @@
       "import": {
         "importing": "Importing…",
         "upload": "Upload CSV",
-        "result": "Imported {created} of {received} (duplicates skipped).",
+        "result": "Imported {created, number} of {received} (duplicates skipped).",
         "empty": "No subject rows found in that file.",
         "formatPrefix": "CSV format: one subject per line as",
         "formatSuffix": "(level matched by name; a header row is optional)."
       },
       "batch": {
-        "selected": "{count} Selected",
+        "selected": "{count, number} Selected",
         "setLevel": "Set Level",
         "activate": "Activate",
         "deactivate": "Deactivate",
@@ -1937,7 +1941,7 @@
         "unpin": "Unpin",
         "deactivate": "Deactivate",
         "reactivate": "Reactivate",
-        "dismissed": "{count} Dismissed",
+        "dismissed": "{count, number} Dismissed",
         "confirmDelete": "Delete This Announcement?",
         "delete": "Delete"
       },
@@ -1970,13 +1974,13 @@
         "search": "Find a tutor",
         "overrideHelp": "Include adds a tutor regardless of filters. Exclude removes them. Search only narrows this list, not the recipients.",
         "selected": "Selected",
-        "tutees": "{count} active tutees",
+        "tutees": "{count, plural, one {# active tutee} other {# active tutees}}",
         "overrideFor": "Recipient selection for {name}",
         "notSelected": "Not selected",
         "auto": "Follow filters",
         "include": "Include",
         "exclude": "Exclude",
-        "frozenCount": "Published to {count} tutors · fixed recipient list",
+        "frozenCount": "Published to {count, plural, one {# tutor} other {# tutors}} · fixed recipient list",
         "legacy": "Existing broadcast · visible to all tutors",
         "status": {
           "ACTIVE": "Active",
@@ -2119,7 +2123,7 @@
         "allTypes": "All request types",
         "subject": "Requested subject",
         "allSubjects": "All requested subjects",
-        "count": "{count} of {total} applications",
+        "count": "{count} of {total, plural, one {# application} other {# applications}}",
         "reset": "Reset filters",
         "noMatches": "No applications match these filters. Try another search or reset the filters.",
         "completion": "Interview completion",
@@ -2338,7 +2342,11 @@
       },
       "hoursCaption": "Total = earned + extras − penalties.",
       "attendanceCaption": "Present / excused / unexcused = tutee attendance across sessions.",
-      "crewCaption": "Patrols and attendance flags"
+      "crewCaption": "Patrols and attendance flags",
+      "q1": "Quarter 1",
+      "q2": "Quarter 2",
+      "q3": "Quarter 3",
+      "q4": "Quarter 4"
     },
     "crew": {
       "title": "Crew Roster",
@@ -2648,7 +2656,14 @@
           "addBlock": "Add to column…",
           "addBlockLabel": "Add to column"
         },
-        "addBlockLabel": "Add block"
+        "addBlockLabel": "Add block",
+        "presetDefaults": {
+          "ctaHeading": "## Ready to Get Started?",
+          "ctaButton": "Request a Tutor",
+          "cardOne": "**Card One**\n\nA short description.",
+          "cardTwo": "**Card Two**\n\nA short description.",
+          "cardThree": "**Card Three**\n\nA short description."
+        }
       },
       "pages": {
         "new": {
@@ -2864,8 +2879,8 @@
       "ratings": "Self Evaluation",
       "rating": {
         "ratingPreparedness": "How well did I prepare for the session?",
-        "ratingParticipation": "How engaged were the students during the session?",
-        "ratingUnderstanding": "How well did students understand the key points?",
+        "ratingParticipation": "How engaged were the tutees during the session?",
+        "ratingUnderstanding": "How well did tutees understand the key points?",
         "ratingBehavior": "How well did I manage the classroom environment?",
         "ratingProgress": "How clear were my explanations and instructions?"
       },
@@ -3427,7 +3442,7 @@
     "saved": "Saved",
     "loading": "Loading…",
     "empty": "No strings match your search.",
-    "count": "Showing {shown} of {total} strings.",
+    "count": "Showing {shown} of {total, plural, one {# string} other {# strings}}.",
     "tooMany": "Showing the first {max}. Use search to narrow down.",
     "keysLabel": "keys",
     "expandAll": "Expand All",
@@ -3561,7 +3576,7 @@
     "room": "Room",
     "none": "None",
     "ratingPreparedness": "Preparedness",
-    "ratingParticipation": "Student Engagement",
+    "ratingParticipation": "Tutee Participation",
     "ratingUnderstanding": "Understanding",
     "ratingBehavior": "Classroom Management",
     "ratingProgress": "Clarity of Explanations",
@@ -4041,7 +4056,7 @@
     "dropSubjectAction": "Drop Subject…",
     "dropSubjectAria": "Drop {subject}",
     "subjectDropTitle": "Drop {subject}",
-    "subjectDropConsequences": "Only {subject} ends; your other subject stays active. Sessions continue until approved. Once approved, {subject} stays locked for {days} days. After {days} days, you can reopen or change it yourself, which resets your matching priority to then.",
+    "subjectDropConsequences": "{days, plural, =0 {Only {subject} ends; your other subject stays active. Sessions continue until approved. Once approved, you can reopen or change it yourself right away, which resets your matching priority to then.} one {Only {subject} ends; your other subject stays active. Sessions continue until approved. Once approved, {subject} stays locked for # day. After # day, you can reopen or change it yourself, which resets your matching priority to then.} other {Only {subject} ends; your other subject stays active. Sessions continue until approved. Once approved, {subject} stays locked for # days. After # days, you can reopen or change it yourself, which resets your matching priority to then.}}",
     "subjectDropPending": "Drop pending review",
     "subjectDropSubmitted": "Request to drop {subject} submitted.",
     "droppedSubjectsHeading": "Dropped Subjects",
@@ -4057,7 +4072,7 @@
     "reopenSubjectConsequences": "Reopening {subject} returns it to matching and resets your queue priority to now (losing original signup priority). Your other active assignment stays unchanged.",
     "reopenSubjectSubmitted": "{subject} reopened; matching priority reset to now.",
     "subjectActionSavedRefresh": "Saved, but the page could not refresh. Try refreshing.",
-    "approveSubjectDropConsequences": "Releases only this subject pairing while keeping the tutee’s other subject active. Locks this choice for {days} days; reopening or changing it afterward resets matching priority.",
+    "approveSubjectDropConsequences": "{days, plural, =0 {Releases only this subject pairing while keeping the tutee’s other subject active. Reopening or changing this choice afterward resets matching priority.} one {Releases only this subject pairing while keeping the tutee’s other subject active. Locks this choice for # day; reopening or changing it afterward resets matching priority.} other {Releases only this subject pairing while keeping the tutee’s other subject active. Locks this choice for # days; reopening or changing it afterward resets matching priority.}}",
     "priorityResetBadge": "Priority reset",
     "priorityReset": "Matching priority (reopened): {time}",
     "changeSubjectAction": "Change subject…"
@@ -4301,7 +4316,7 @@
         "prefix": "Level prefix",
         "qualified": "Subject qualification approved",
         "ratingBehavior": "Classroom management rating",
-        "ratingParticipation": "Student engagement rating",
+        "ratingParticipation": "Tutee participation rating",
         "ratingPreparedness": "Preparedness rating",
         "ratingProgress": "Clarity of explanations rating",
         "ratingUnderstanding": "Understanding rating",
@@ -4596,7 +4611,7 @@
       "decisionRequestHelp": "Approve runs the proposed action above. Decline cancels this proposal without changing anything. A short note is required.",
       "confirmPassword": "Confirm your account password",
       "noPending": "No pending override",
-      "collectionCounts": "{changed} changed · {added} added · {removed} removed · {unchanged} unchanged rows",
+      "collectionCounts": "{changed} changed · {added} added · {removed} removed · {unchanged, plural, one {# unchanged row} other {# unchanged rows}}",
       "collectionState": {
         "added": "Added",
         "removed": "Removed",
@@ -4642,7 +4657,7 @@
     "requestAdmin": "Request Admin Approval",
     "reviewerNoticesRefresh": "Refresh reviewer notifications",
     "reviewerNoticesPending": "Refreshing reviewer notifications…",
-    "reviewerNoticesResult": "Sent {created} missing reviewer notifications across {pending} pending requests.",
+    "reviewerNoticesResult": "Sent {created, plural, one {# missing reviewer notification} other {# missing reviewer notifications}} across {pending, plural, one {# pending request} other {# pending requests}}.",
     "reviewerNoticesFailed": "Reviewer notifications could not be refreshed. Please retry."
   },
   "auditEventDetails": {
@@ -5083,7 +5098,7 @@
         "quarter": "Program period",
         "rank": "Management role",
         "ratingBehavior": "Classroom management rating",
-        "ratingParticipation": "Student engagement rating",
+        "ratingParticipation": "Tutee participation rating",
         "ratingPreparedness": "Preparedness rating",
         "ratingProgress": "Clarity of explanations rating",
         "ratingUnderstanding": "Understanding rating",
@@ -5573,7 +5588,7 @@
       "fieldsChanged": "Changed {fields}",
       "fullRecord": "Entire record",
       "recordedPath": "Recorded path: {path}",
-      "moreFields": "{count} more fields",
+      "moreFields": "{count, plural, one {# more field} other {# more fields}}",
       "outcome": "Recorded outcome",
       "fieldsAdded": "Added {fields}",
       "fieldsRemoved": "Removed {fields}",
@@ -5620,7 +5635,8 @@
     "loadingReads": "Loading audit history and filter choices…",
     "loadFailed": "Could not load audit history or filter choices.",
     "refreshFailed": "Could not refresh audit history or filter choices. Your unfinished filters are retained.",
-    "accessDenied": "You no longer have access to audit history."
+    "accessDenied": "You no longer have access to audit history.",
+    "invalidDate": "Enter a valid date."
   },
   "userMultiFilters": {
     "all": "All",
@@ -5631,7 +5647,7 @@
     "clear": "Clear filters",
     "noRole": "No account role",
     "noTutor": "No linked tutor",
-    "count": "Showing {count} of {total} users",
+    "count": "Showing {count} of {total, plural, one {# user} other {# users}}",
     "resetFilter": "Reset",
     "removeFilter": "Remove {label}",
     "selectedCount": "{count} selected"
@@ -5710,7 +5726,7 @@
     "requestStatus": {
       "pendingVerification": "Awaiting email verification",
       "awaitingAssignment": "Awaiting tutor assignment",
-      "partialAssignment": "{assigned} of {total} subjects assigned",
+      "partialAssignment": "{assigned, number} of {total, plural, one {# subject} other {# subjects}} assigned",
       "assigned": "Tutor assigned"
     },
     "whatHappensNext": {
@@ -6086,12 +6102,12 @@
     "import": "Import Subjects",
     "importHelp": "Import subject groups as JSON (up to 500 offerings, 1 MB) or CSV (name,level). Exact duplicates are skipped; edit conflicts manually.",
     "csvFile": "CSV file",
-    "importResult": "Created {created} of {received} rows.",
+    "importResult": "Created {created} of {received, plural, one {# row} other {# rows}}.",
     "granted": "Recorded eligibility",
     "grantCount": "{count, plural, one {# recorded subject} other {# recorded subjects}}",
     "importFile": "JSON or CSV file",
     "importExample": "Download JSON example",
-    "groupImportResult": "Created {created} of {received} groups; skipped {skipped} unchanged groups.",
+    "groupImportResult": "Created {created} of {received, plural, one {# group} other {# groups}}; skipped {skipped} unchanged.",
     "importTooLarge": "Choose a file smaller than 1 MB.",
     "importEmpty": "The file contains no subjects.",
     "importFileType": "Choose a .json or .csv file.",
@@ -6145,7 +6161,7 @@
     "active": "Active",
     "inactive": "Inactive",
     "clearFilters": "Clear filters",
-    "count": "{count} of {total} subjects",
+    "count": "{count} of {total, plural, one {# subject} other {# subjects}}",
     "selectAll": "Select all visible",
     "selected": "{count} selected · {hidden} hidden",
     "clearSelection": "Clear selection",
@@ -6554,7 +6570,8 @@
     "unverified": "Unverified",
     "invalid": "Invalid",
     "emptyUnverified": "No unverified tutee records to show.",
-    "emptyInvalid": "No invalid tutee records to show."
+    "emptyInvalid": "No invalid tutee records to show.",
+    "supportNoticeLabel": "History Support"
   },
   "schoolDeparture": {
     "reportTransfer": "I have transferred away",
@@ -6651,7 +6668,7 @@
     "download": "Download correction CSV",
     "upload": "Upload correction CSV",
     "previewCsv": "Preview CSV",
-    "csvReady": "{count} CSV rows ready for preview",
+    "csvReady": "{count, plural, one {# CSV row ready for preview} other {# CSV rows ready for preview}}",
     "websiteTitle": "Correct on Screen",
     "participantType": "Participant records",
     "TUTEE": "Tutees",
@@ -6695,7 +6712,7 @@
     "apply": "Apply entire batch",
     "propose": "Submit entire batch for approval",
     "working": "Working…",
-    "saved": "Saved {count} historical corrections.",
+    "saved": "Saved {count, plural, one {# historical correction} other {# historical corrections}}.",
     "queued": "Submitted for approval. Live records are unchanged; your draft is retained.",
     "refreshFailed": "Corrections were saved, but refreshing failed. Use Refresh records; do not submit the batch again.",
     "failed": "Could not complete this correction.",
@@ -6763,7 +6780,7 @@
     "pathwaysExisting": "Existing accounts sign in to request roles or accept policies; admins edit memberships in Edit Profile. Use Forgot Password on Sign In for access recovery.",
     "pathwaysHistory": "Link past records inside Edit Profile, or use Combine Accounts (admin-reviewed) to merge two user accounts.",
     "visibility": "Unverified accounts and history-only records are hidden by default. Use the toggles or status filters to show them.",
-    "count": "{count} of {total} records shown · {hidden} hidden by filters",
+    "count": "{count} of {total, plural, one {# record} other {# records}} shown · {hidden} hidden by filters",
     "login": "Login",
     "memberships": "Permissions and Memberships",
     "attached": "Attached Participant Profiles",
@@ -7007,7 +7024,7 @@
     "statusOn": "Currently on",
     "statusOff": "Already off",
     "statusRequired": "Required",
-    "selectedSummary": "{selected} of {total} active optional categories selected to stop",
+    "selectedSummary": "{selected} of {total, plural, one {# active optional category} other {# active optional categories}} selected to stop",
     "selectAll": "Select all active",
     "clearSelection": "Clear selection",
     "confirmSelected": "Unsubscribe from {count} categories",
@@ -7040,7 +7057,7 @@
     "placeholder": "Name, username or email",
     "clear": "Clear search",
     "noMatches": "No people match this search.",
-    "results": "{count} of {total} people"
+    "results": "{count} of {total, plural, one {# person} other {# people}}"
   },
   "saveBoundary": {
     "blur": "Changes save when you leave this field.",
@@ -7849,8 +7866,8 @@
     "scheduleLabel": "Recurring time",
     "combined": "Combined pairing",
     "roster": "Tutees",
-    "combinedRoster": "Combined Student Roster",
-    "memberDetails": "Subject assignments and student actions",
+    "combinedRoster": "Combined Tutee Roster",
+    "memberDetails": "Subject assignments and tutee actions",
     "record": "Record group attendance",
     "individualAttendance": "Record one subject separately",
     "accessDenied": "Your tutoring access changed. Reload to verify access before editing groups.",
@@ -7903,7 +7920,7 @@
     "readOnly": "This account currently has read-only access to its assignment preference.",
     "reached": "Preferred maximum reached ({count}/{maximum}). Staff may still assign under the existing rules.",
     "over": "Current workload ({count}) exceeds the preferred maximum ({maximum}). Existing assignments remain in place.",
-    "proposedOver": "This assignment would result in {proposed} sessions, above the tutor’s preference of {maximum}. Continue with the assignment?",
+    "proposedOver": "This assignment would result in {proposed, plural, one {# session} other {# sessions}}, above the tutor’s preference of {maximum}. Continue with the assignment?",
     "conflict": "The saved preference or participation state changed. Your draft is retained. Reload the saved preference before saving a new version.",
     "saveFailed": "Could not save the preference. Your draft is retained; try Save again.",
     "refreshFailed": "Saved, but the page could not refresh. Try refreshing again.",
@@ -7920,8 +7937,8 @@
     "summaryLegend": "- Awaiting schedule / no room needed · x Unassigned",
     "autoAssignAll": "Auto Assign All Unassigned Sessions",
     "autoAssignHelp": "Automatically assigns free rooms to all scheduled pairings that still need one. Existing rooms, fixed rooms, and no-room choices stay unchanged.",
-    "autoAssignCount": "Review {count} unassigned reservations across all pairings, regardless of the current filter.",
-    "autoAssignResult": "Checked {total} reservations: {assigned} assigned, {unassigned} still need a room.",
+    "autoAssignCount": "Review {count, plural, one {# unassigned reservation} other {# unassigned reservations}} across all pairings, regardless of the current filter.",
+    "autoAssignResult": "Checked {total, plural, one {# reservation} other {# reservations}}: {assigned} assigned, {unassigned, plural, one {# still needs a room} other {# still need a room}}.",
     "autoAssignLimit": "This action supports up to 500 pairing records at once. Use individual room controls for this larger list.",
     "modeLabel": "Room assignment",
     "mode": {
@@ -8169,7 +8186,7 @@
     "preview": "Review combination",
     "review": "Review Identity and Access",
     "result": "Reviewed Result",
-    "counts": "{users} account records · {tutors} tutor records · {tutees} tutee enrollments",
+    "counts": "{users, plural, one {# account record} other {# account records}} · {tutors, plural, one {# tutor record} other {# tutor records}} · {tutees, plural, one {# tutee enrollment} other {# tutee enrollments}}",
     "resultLogin": "Selected primary login: {email}",
     "resultNoLogin": "The combined person will have no login. No account or credentials will be created.",
     "headAuthority": "Admin or Head confirmation is required for this combination.",
@@ -8195,7 +8212,7 @@
     "checkOutcome": "Check recorded outcome",
     "notRecordedYet": "No completed receipt was found yet. You can check again or retry this exact reviewed operation; the same confirmation cannot be applied twice.",
     "retryExact": "Retry this reviewed operation",
-    "combinedRecords": "{count} combined records",
+    "combinedRecords": "{count, plural, one {# combined record} other {# combined records}}",
     "reviewRequired": "Identity review required",
     "cannotRetire": "Other logins cannot be safely retired yet. Uncheck retirement and review again to combine identity while retaining these conflicts for later review.",
     "status": {
@@ -8228,9 +8245,9 @@
     "sourcePeriods": "Original periods",
     "sourceEvidence": "Preserved evidence",
     "sourcePeriodUnknown": "No original period recorded",
-    "sourceUserEvidence": "{policyAcceptances} policy records · {patrols} patrols",
-    "sourceTutorEvidence": "{lessons} lessons · {meetings} meeting records · {amendments} hour adjustments",
-    "sourceTuteeEvidence": "{lessons} lesson attendance records"
+    "sourceUserEvidence": "{policyAcceptances, plural, one {# policy record} other {# policy records}} · {patrols, plural, one {# patrol} other {# patrols}}",
+    "sourceTutorEvidence": "{lessons, plural, one {# lesson} other {# lessons}} · {meetings, plural, one {# meeting record} other {# meeting records}} · {amendments, plural, one {# hour adjustment} other {# hour adjustments}}",
+    "sourceTuteeEvidence": "{lessons, plural, one {# lesson attendance record} other {# lesson attendance records}}"
   },
   "codes": {
     "invitationLabel": "Invitation code",
@@ -9074,7 +9091,7 @@
     "save": "Save schedule",
     "requestSave": "Request schedule change",
     "saveReview": "Review the schedule and selected staff before saving. This does not send a report.",
-    "scheduleSummary": "Day {day} at {time} ({zone}) · {count} selected accounts",
+    "scheduleSummary": "Day {day} at {time} ({zone}) · {count, plural, one {# selected account} other {# selected accounts}}",
     "stale": "The schedule changed after this draft was opened. Reload the current schedule before saving.",
     "reload": "Reload schedule",
     "previewTitle": "Preview and Generate",
@@ -9191,7 +9208,7 @@
     "affectedPeople": "{count} Affected Individuals",
     "baselineBatchHelp": "Mark each checked person as reviewed in their details. Save a reviewed batch while other drafts remain.",
     "baselineSelectedCount": "{count, plural, one {# individual selected for this review} other {# individuals selected for this review}}",
-    "archivedSources": "{count} imported historical records stay in history and are excluded from school-report changes. Review current sources separately.",
+    "archivedSources": "{count, plural, one {# imported historical record stays in history and is excluded} other {# imported historical records stay in history and are excluded}} from school-report changes. Review current sources separately.",
     "mappingHelp": "Check each person's school account. Resolve uncertain identity or ownership before issuing; never match accounts by name alone.",
     "resolveMapping": "Resolve account",
     "mappingReviewHelp": "Choose the school account for future reports. Previously reported hours and carry stay the same.",
@@ -9208,7 +9225,7 @@
     "alreadyReported": "Already reported to school",
     "sourceEvidence": "Current source evidence",
     "schoolAccount": "School account identifier",
-    "sourceCount": "{count} source records",
+    "sourceCount": "{count, plural, one {# source record} other {# source records}}",
     "personAcknowledgement": "I checked this person's school-account mapping and already-reported values.",
     "adminReviewRequired": "Admin or Head must confirm opening balances.",
     "baselineReason": "Reason and evidence for opening balances",
@@ -9229,7 +9246,7 @@
     "includeStatistics": "Include collapsed optional program statistics",
     "invalidSchedule": "Check the timezone and dates. Each override must stay within its labelled month and use a valid, unambiguous local time.",
     "saveHelp": "Review school recipients and send dates. Saving configuration does not issue a report.",
-    "recipientCount": "{count} school recipients",
+    "recipientCount": "{count, plural, one {# school recipient} other {# school recipients}}",
     "stale": "Configuration changed after this draft opened. Reload before saving.",
     "previewTitle": "Preview and Issue",
     "previewHelp": "Preview each individual's unreported change. The month labels this issue; it does not filter away older eligible records. Preview sends nothing and does not advance the baseline.",
@@ -9239,7 +9256,7 @@
     "confirmIssue": "Confirm issue and queue email",
     "issueHelp": "Finalizes this month's school report and emails the selected recipients. Downloading or resending will not double-count hours.",
     "issued": "Report issued. Delivery receipts do not confirm school posting.",
-    "issueReview": "{month} · revision {revision} · {count} individual instructions",
+    "issueReview": "{month} · revision {revision} · {count, plural, one {# individual instruction} other {# individual instructions}}",
     "nextSend": "Next send",
     "issuedState": "Issued",
     "individual": "Individual",
@@ -9262,7 +9279,7 @@
     "monthDifference": "Informational month difference",
     "editionCorrection": "This edition's correction",
     "statistics": "Optional Program Statistics",
-    "statisticsValue": "{count} individuals · combined change {hours} hours",
+    "statisticsValue": "{count, plural, one {# individual} other {# individuals}} · combined change {hours} hours",
     "statisticsHelp": "Summary of individual rows only. Do not apply this program total to anyone's account or count it again.",
     "noChanges": "No individual changes in this edition.",
     "previewOnly": "Preview only: no baseline advancement or email. Preview report links are disabled.",
@@ -9389,7 +9406,17 @@
     "observedEmailHelp": "Delivery status: {status}. Started, sent or uncertain copies retain their original evidence and cannot be recalled.",
     "originalSourceRestrictionHelp": "Original source suspension and departure restrictions remain effective. Review an original departure record here, then reload the history review after any factual correction.",
     "reviewOriginalDeparture": "Review original departure for {name}",
-    "pendingEmailConflict": "The stored recipient will lose access to this notification. Quarantine its pending email copy before confirming."
+    "pendingEmailConflict": "The stored recipient will lose access to this notification. Quarantine its pending email copy before confirming.",
+    "deliveryStatus": {
+      "PENDING": "Pending",
+      "SENDING": "Sending",
+      "SENT": "Sent",
+      "FAILED": "Failed",
+      "CANCELLED": "Cancelled",
+      "SUPERSEDED": "Superseded",
+      "UNCERTAIN": "Uncertain",
+      "UNKNOWN": "Unknown"
+    }
   },
   "personParticipationTransfer": {
     "title": "Merge Active Participation",
@@ -9599,7 +9626,7 @@
   "profileCompletion": {
     "title": "Complete Required Information",
     "description": "Your account is missing required details. Fill in every section below before continuing.",
-    "progress": "{ready} of {total} required items ready",
+    "progress": "{ready} of {total, plural, one {# required item} other {# required items}} ready",
     "allReady": "All required items ready",
     "sectionRequired": "Required",
     "sectionReady": "Ready",
@@ -9679,8 +9706,8 @@
   },
   "requestAccount": {
     "title": "{name} · Account & History",
-    "newStudent": "New student",
-    "returningStudent": "Returning student",
+    "newStudent": "New tutee",
+    "returningStudent": "Returning tutee",
     "suspended": "Suspended",
     "accountStatus": {
       "registered": "Account registered",
@@ -9694,7 +9721,7 @@
     "sessionTotals": "{total, plural, one {# session} other {# sessions}} ({present} present)",
     "noSessionsYet": "No sessions yet",
     "priorTermsCount": "{count, plural, one {# prior term} other {# prior terms}}",
-    "unlinkedAwaitingHint": "This account will link once the student completes email confirmation.",
+    "unlinkedAwaitingHint": "This account will link once the tutee completes email confirmation.",
     "unlinkedLegacyHint": "This signup is not linked to a registered account yet.",
     "otherRoles": "Also active as: {roles}",
     "currentPairingsLabel": "Current pairings",
@@ -9811,5 +9838,10 @@
     "semesterHelp": "Define the final day of {period} independently of semester refreshes. Add Extra Session and new session scheduling are only available on or before this date, and changing it never triggers or cancels a refresh.",
     "semesterClearedDate": "Cleared the semester end date.",
     "semesterExtraCutoffHint": "Sessions and Add Extra Session stay available through this date, including during multi-week school breaks while the semester continues."
+  },
+  "interviewPanel": {
+    "picker": {
+      "panelGroupLabel": "Interview Panel and Chair Selection"
+    }
   }
 }

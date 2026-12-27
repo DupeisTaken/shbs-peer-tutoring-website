@@ -13,11 +13,14 @@ import { useTranslations } from "next-intl";
 
 import { Button } from "~/app/_components/ui/button";
 import { FormActions, StatePanel } from "~/app/_components/ui/patterns";
+import { useSafeLocale } from "~/app/_components/use-safe-locale";
 import { useUnsavedChangesGuard } from "~/app/_components/use-unsaved-changes-guard";
 import {
   useSessionAccessDenied,
   useSessionViewState,
 } from "~/app/_components/session-view-state";
+import { localizeClientError } from "~/lib/account-error-message";
+import { formatClientError } from "~/lib/client-error-message";
 import { viewEnum } from "~/lib/session-view-state";
 import { trpcQueryKey } from "~/lib/trpc-query-key";
 import {
@@ -62,6 +65,7 @@ function LayoutEditorSession({
   contentOnly = false,
 }: LayoutEditorProps) {
   const t = useTranslations();
+  const uiLocale = useSafeLocale();
   const addBlockId = useId();
   const languages = api.i18n.languages.useQuery();
   const layout = api.home.layout.useQuery({ owner });
@@ -212,12 +216,20 @@ function LayoutEditorSession({
           </Button>
         }
       >
-        {layout.error.message}
+        {localizeClientError(
+          layout.error,
+          uiLocale,
+          formatClientError(layout.error, (key) => t(key)),
+        )}
       </StatePanel>
     );
   }
   if (layout.isLoading || blocks === undefined) {
-    return <p className="muted text-sm">{t("admin.landing.loading")}</p>;
+    return (
+      <p role="status" className="muted text-sm">
+        {t("admin.landing.loading")}
+      </p>
+    );
   }
 
   const fetchFreshLayout = () =>
@@ -372,7 +384,20 @@ function LayoutEditorSession({
     } else if (value.startsWith("columns:")) {
       append(makeColumnsBlock(Number(value.slice(8))));
     } else if (value.startsWith("preset:")) {
-      append(makePreset(value.slice(7)));
+      append(
+        makePreset(
+          value.slice(7),
+          locale,
+          {
+            ctaHeading: t("admin.landing.layout.presetDefaults.ctaHeading"),
+            ctaButton: t("admin.landing.layout.presetDefaults.ctaButton"),
+            cardOne: t("admin.landing.layout.presetDefaults.cardOne"),
+            cardTwo: t("admin.landing.layout.presetDefaults.cardTwo"),
+            cardThree: t("admin.landing.layout.presetDefaults.cardThree"),
+          },
+          uiLocale,
+        ),
+      );
     }
   };
 

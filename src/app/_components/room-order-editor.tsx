@@ -12,6 +12,9 @@ import { Button } from "./ui/button";
 import { FormActions, InlineNotice } from "./ui/patterns";
 import { StatusToast } from "./ui/top-toast";
 import { queuedApprovalId } from "~/lib/approval-outcome";
+import { localizeClientError } from "~/lib/account-error-message";
+import { formatClientError } from "~/lib/client-error-message";
+import { useSafeLocale } from "./use-safe-locale";
 
 type RoomIdentity = { id: string; name: string };
 
@@ -31,6 +34,8 @@ export function RoomOrderEditor<Room extends RoomIdentity>({
 }) {
   const t = useTranslations("roomOrder");
   const approvals = useTranslations("approvals");
+  const errorRecovery = useTranslations("errorRecovery");
+  const locale = useSafeLocale();
   const [ids, setIds] = useState(() => rooms.map((room) => room.id));
   const [expectedIds, setExpectedIds] = useState(ids);
   const [readPending, setReadPending] = useState(false);
@@ -217,7 +222,13 @@ export function RoomOrderEditor<Room extends RoomIdentity>({
       )}
       {save.error && !save.error.data?.approvalId && (
         <StatusToast tone="error" announcement="alert">
-          {save.error.message}
+          {localizeClientError(
+            save.error,
+            locale,
+            formatClientError(save.error, (key) =>
+              errorRecovery(key.replace(/^errorRecovery\./, "")),
+            ),
+          )}
         </StatusToast>
       )}
       {(readFailed || reloadError) && (

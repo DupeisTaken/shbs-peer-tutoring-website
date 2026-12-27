@@ -639,7 +639,10 @@
     "expandAll": "모두 펼치기",
     "loading": "불러오는 중…",
     "retry": "다시 시도",
-    "skipToContent": "본문으로 건너뛰기"
+    "skipToContent": "본문으로 건너뛰기",
+    "hoursCompact": "{hours}시간",
+    "hourUnit": "시간",
+    "opensInNewTab": "새 탭에서 열림"
   },
   "auth": {
     "signinTitle": "로그인",
@@ -1205,7 +1208,8 @@
           "status": "상태",
           "sh": "봉사 시간"
         },
-        "empty": "아직 제출된 내용이 없습니다."
+        "empty": "아직 제출된 내용이 없습니다.",
+        "shDetail": "봉사 시간: {hours}"
       },
       "hours": {
         "unit": "봉사 시간",
@@ -2338,7 +2342,11 @@
       },
       "hoursCaption": "합계 = 획득 + 추가 − 감점.",
       "attendanceCaption": "출석 / 사유결석 / 무단결석 = 세션별 학생 출석.",
-      "crewCaption": "순찰 및 출석 플래그"
+      "crewCaption": "순찰 및 출석 플래그",
+      "q1": "1분기",
+      "q2": "2분기",
+      "q3": "3분기",
+      "q4": "4분기"
     },
     "crew": {
       "title": "순찰조 명단",
@@ -2648,7 +2656,14 @@
           "addBlock": "단에 추가…",
           "addBlockLabel": "단에 추가"
         },
-        "addBlockLabel": "블록 추가"
+        "addBlockLabel": "블록 추가",
+        "presetDefaults": {
+          "ctaHeading": "## 시작할 준비가 되셨나요?",
+          "ctaButton": "튜터 신청하기",
+          "cardOne": "**카드 1**\n\n간단한 설명입니다.",
+          "cardTwo": "**카드 2**\n\n간단한 설명입니다.",
+          "cardThree": "**카드 3**\n\n간단한 설명입니다."
+        }
       },
       "pages": {
         "new": {
@@ -4041,7 +4056,7 @@
     "dropSubjectAction": "과목 포기…",
     "dropSubjectAria": "{subject} 포기",
     "subjectDropTitle": "{subject} 포기",
-    "subjectDropConsequences": "{subject}만 종료되며 다른 과목은 활성 상태로 유지됩니다. 승인될 때까지 수업은 계속됩니다. 승인되면 {subject}은(는) {days}일 동안 잠깁니다. {days}일 후에는 직접 다시 열거나 변경할 수 있으며, 이때 매칭 우선순위가 그 시점으로 초기화됩니다.",
+    "subjectDropConsequences": "{days, plural, =0 {{subject}만 종료되며 다른 과목은 활성 상태로 유지됩니다. 승인될 때까지 수업은 계속됩니다. 승인되면 즉시 직접 다시 열거나 변경할 수 있으며, 이때 매칭 우선순위가 그 시점으로 초기화됩니다.} other {{subject}만 종료되며 다른 과목은 활성 상태로 유지됩니다. 승인될 때까지 수업은 계속됩니다. 승인되면 {subject}은(는) #일 동안 잠깁니다. #일 후에는 직접 다시 열거나 변경할 수 있으며, 이때 매칭 우선순위가 그 시점으로 초기화됩니다.}}",
     "subjectDropPending": "과목 포기 검토 대기 중",
     "subjectDropSubmitted": "{subject} 포기 요청이 제출되었습니다.",
     "droppedSubjectsHeading": "포기한 과목",
@@ -4057,7 +4072,7 @@
     "reopenSubjectConsequences": "{subject}을(를) 다시 열면 매칭 대기로 돌아가며 대기열 우선순위가 현재 시각으로 초기화됩니다(최초 신청 우선순위 상실). 다른 활성 배정은 변경되지 않습니다.",
     "reopenSubjectSubmitted": "{subject}이(가) 다시 열렸습니다. 매칭 우선순위가 현재 시각으로 초기화되었습니다.",
     "subjectActionSavedRefresh": "저장되었지만 페이지를 새로고침할 수 없습니다. 새로고침을 시도하세요.",
-    "approveSubjectDropConsequences": "학생의 다른 과목은 활성 상태로 유지하고 이 과목의 매칭만 해제합니다. 이 선택은 {days}일 동안 잠기며, 이후 다시 열거나 변경하면 매칭 우선순위가 초기화됩니다.",
+    "approveSubjectDropConsequences": "{days, plural, =0 {학생의 다른 과목은 활성 상태로 유지하고 이 과목의 매칭만 해제합니다. 이후 다시 열거나 변경하면 매칭 우선순위가 초기화됩니다.} other {학생의 다른 과목은 활성 상태로 유지하고 이 과목의 매칭만 해제합니다. 이 선택은 #일 동안 잠기며, 이후 다시 열거나 변경하면 매칭 우선순위가 초기화됩니다.}}",
     "priorityResetBadge": "우선순위 초기화됨",
     "priorityReset": "매칭 우선순위(다시 열림): {time}",
     "changeSubjectAction": "과목 변경…"
@@ -5620,7 +5635,8 @@
     "loadingReads": "감사 이력과 필터 옵션을 불러오는 중…",
     "loadFailed": "감사 이력 또는 필터 옵션을 불러오지 못했습니다.",
     "refreshFailed": "감사 이력 또는 필터 옵션을 새로고침하지 못했습니다. 적용하지 않은 필터는 유지됩니다.",
-    "accessDenied": "더 이상 감사 이력에 접근할 수 없습니다."
+    "accessDenied": "더 이상 감사 이력에 접근할 수 없습니다.",
+    "invalidDate": "올바른 날짜를 입력하세요."
   },
   "userMultiFilters": {
     "all": "전체",
@@ -6554,7 +6570,8 @@
     "unverified": "미인증",
     "invalid": "무효",
     "emptyUnverified": "표시할 미인증 튜티 기록이 없습니다.",
-    "emptyInvalid": "표시할 무효 튜티 기록이 없습니다."
+    "emptyInvalid": "표시할 무효 튜티 기록이 없습니다.",
+    "supportNoticeLabel": "이력 지원"
   },
   "schoolDeparture": {
     "reportTransfer": "다른 학교로 전학했습니다",
@@ -9389,7 +9406,17 @@
     "observedEmailHelp": "전송 상태: {status}. 시작되었거나 전송되었거나 불확실한 사본은 원본 증거를 유지하며 철회할 수 없습니다.",
     "originalSourceRestrictionHelp": "원본 계정의 정지 및 학적 변동 제한은 계속 유효합니다. 여기에서 원본 학적 변동 기록을 검토하고 사실 정정 후 이력 검토를 다시 불러오세요.",
     "reviewOriginalDeparture": "{name}의 원본 학적 변동 검토",
-    "pendingEmailConflict": "저장된 수신자가 이 알림에 대한 접근 권한을 잃게 됩니다. 확인하기 전에 대기 중인 이메일 사본을 격리하세요."
+    "pendingEmailConflict": "저장된 수신자가 이 알림에 대한 접근 권한을 잃게 됩니다. 확인하기 전에 대기 중인 이메일 사본을 격리하세요.",
+    "deliveryStatus": {
+      "PENDING": "대기 중",
+      "SENDING": "전송 중",
+      "SENT": "전송됨",
+      "FAILED": "전송 실패",
+      "CANCELLED": "취소됨",
+      "SUPERSEDED": "대체됨",
+      "UNCERTAIN": "불확실",
+      "UNKNOWN": "알 수 없음"
+    }
   },
   "personParticipationTransfer": {
     "title": "활성 참여 통합",
@@ -9811,5 +9838,10 @@
     "semesterHelp": "학기 새로 고침과 별도로 {period}의 마지막 날을 설정합니다. 추가 세션 및 새 일정 예약은 이 날짜 이전까지만 가능하며 변경해도 새로 고침이 실행되거나 취소되지 않습니다.",
     "semesterClearedDate": "학기 종료일을 지웠습니다.",
     "semesterExtraCutoffHint": "이 날짜까지는 학기 중 여러 주간의 방학 기간을 포함해 세션과 추가 세션 등록이 가능합니다."
+  },
+  "interviewPanel": {
+    "picker": {
+      "panelGroupLabel": "면접 패널 및 진행자 선택"
+    }
   }
 }

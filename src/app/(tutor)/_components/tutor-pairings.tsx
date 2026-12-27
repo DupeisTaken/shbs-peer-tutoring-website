@@ -24,7 +24,10 @@ import { StatusToast } from "~/app/_components/ui/top-toast";
 import { RoomAllocationStatus } from "~/app/_components/room-allocation-status";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
-import { useLocale, useTranslations } from "next-intl";
+import { useTranslations } from "next-intl";
+import { useSafeLocale } from "~/app/_components/use-safe-locale";
+import { localizeClientError } from "~/lib/account-error-message";
+import { formatClientError } from "~/lib/client-error-message";
 
 import { api } from "~/trpc/react";
 import { formatWeekday, minToHm } from "~/lib/time";
@@ -53,7 +56,7 @@ function formatCalendarDate(date: string, locale: string) {
  */
 export function TutorPairings({ active = true }: { active?: boolean }) {
   const t = useTranslations();
-  const locale = useLocale();
+  const locale = useSafeLocale();
   const a = useTranslations("roomAllocation");
   const { confirm, dialog } = useDialog();
   const utils = api.useUtils();
@@ -900,6 +903,7 @@ export function TutorPairings({ active = true }: { active?: boolean }) {
         <div role="alert" className="space-y-2 text-sm text-red-700">
           <p>{t("tutor.tasks.loadError")}</p>
           <button
+            type="button"
             className="btn-secondary btn-sm"
             onClick={() => {
               for (const query of [
@@ -1087,7 +1091,11 @@ export function TutorPairings({ active = true }: { active?: boolean }) {
             setSlot.reset?.();
           }}
         >
-          {feedback.error.message}
+          {localizeClientError(
+            feedback.error,
+            locale,
+            formatClientError(feedback.error, (key) => t(key)),
+          )}
         </StatusToast>
       )}
     </div>

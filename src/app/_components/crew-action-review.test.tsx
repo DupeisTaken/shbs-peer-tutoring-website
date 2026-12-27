@@ -356,7 +356,11 @@ it.each(["en", "zh"])(
     showRoster(true, locale);
     const row = screen.getByText("Synthetic crew member").closest("tr")!;
     expect(within(row).getByRole("cell", { name: "0" })).toBeTruthy();
-    expect(within(row).getByRole("cell", { name: "0 h" })).toBeTruthy();
+    expect(
+      within(row).getByRole("cell", {
+        name: locale === "zh" ? "0 小时" : "0 h",
+      }),
+    ).toBeTruthy();
   },
 );
 

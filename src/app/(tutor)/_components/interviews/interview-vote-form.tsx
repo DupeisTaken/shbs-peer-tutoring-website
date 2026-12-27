@@ -124,7 +124,9 @@ export function VoteForm({
       )}
       <div className="flex flex-wrap items-center gap-2">
         <button
+          type="button"
           className={`btn-sm min-h-11 lg:min-h-8 ${myVote?.accept === true || pendingChoice === true ? "btn-primary" : "btn-secondary"}`}
+          aria-pressed={myVote?.accept === true}
           aria-busy={pendingChoice === true || undefined}
           disabled={blocked}
           onClick={() => submitVote(true)}
@@ -132,7 +134,9 @@ export function VoteForm({
           <span aria-hidden="true">👍</span> {t("tutor.interviews.accept")}
         </button>
         <button
+          type="button"
           className={`btn-sm min-h-11 lg:min-h-8 ${myVote?.accept === false || pendingChoice === false ? "btn-primary" : "btn-secondary"}`}
+          aria-pressed={myVote?.accept === false}
           aria-busy={pendingChoice === false || undefined}
           disabled={blocked}
           onClick={() => submitVote(false)}

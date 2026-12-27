@@ -615,7 +615,9 @@ function retained(
         alert.textContent?.includes(
           operation === "link"
             ? labels.tuteeHistory.HISTORY_STALE
-            : operation === "academic" || operation === "departure"
+            : operation === "academic" ||
+                operation === "departure" ||
+                operation === "membership"
               ? labels === zh
                 ? labels.errorRecovery.generic
                 : failureText

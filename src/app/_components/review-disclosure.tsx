@@ -10,18 +10,21 @@ export function ReviewDisclosure({
   children,
   defaultOpen = true,
   busy = false,
+  headingAs = "h3",
 }: {
   title: string;
   children: ReactNode;
   defaultOpen?: boolean;
   busy?: boolean;
+  headingAs?: "h3" | "h4" | "h5" | "h6";
 }) {
   const id = useId();
   const t = useTranslations("approvals.review");
   const [open, setOpen] = useState(defaultOpen);
+  const Heading = headingAs;
   return (
     <section className="min-w-0 border-t border-slate-200 pt-2">
-      <h3>
+      <Heading>
         <button
           type="button"
           aria-expanded={open}
@@ -37,7 +40,7 @@ export function ReviewDisclosure({
             {t(open ? "collapse" : "expand")}
           </span>
         </button>
-      </h3>
+      </Heading>
       <div id={id} hidden={!open} className="space-y-4 pt-3">
         {children}
       </div>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useId, useRef } from "react";
 import { useTranslations } from "next-intl";
 import { minToHm } from "~/lib/time";
 import { DisclosureIcon } from "~/app/_components/icons";
@@ -74,6 +74,7 @@ export function RoomBlocksSection({
 }) {
   const t = useTranslations("admin.rooms");
   const validationText = useTranslations("formValidation");
+  const listIdPrefix = useId();
   const draftDaySelectRef = useRef<HTMLSelectElement>(null);
   const {
     formRef: periodFormRef,
@@ -165,11 +166,12 @@ export function RoomBlocksSection({
         </p>
       ) : viewMode === "reason" ? (
         <ul className="divide-y divide-slate-200 rounded-lg border border-slate-200">
-          {reasonGroups.map((group) => {
+          {reasonGroups.map((group, groupIndex) => {
             const label = group.reason ?? t("noReason");
             const isSingle = group.blocks.length === 1;
             const singleBlock = isSingle ? group.blocks[0]! : null;
             const isGroupOpen = !!expandedGroups[group.key];
+            const groupListId = `${listIdPrefix}-group-${groupIndex}`;
             return (
               <li key={group.key} className="px-3.5 py-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -197,6 +199,7 @@ export function RoomBlocksSection({
                       type="button"
                       className={`btn-secondary btn-sm gap-1.5 ${COMPACT_CLASS}`}
                       aria-expanded={isGroupOpen}
+                      aria-controls={isGroupOpen ? groupListId : undefined}
                       onClick={() => onToggleGroup(group.key)}
                     >
                       <DisclosureIcon open={isGroupOpen} />
@@ -210,7 +213,10 @@ export function RoomBlocksSection({
                 </div>
 
                 {!isSingle && isGroupOpen && !readOnly && (
-                  <ul className="mt-2.5 grid gap-1.5 border-t border-slate-100 pt-2.5 sm:grid-cols-2">
+                  <ul
+                    id={groupListId}
+                    className="mt-2.5 grid gap-1.5 border-t border-slate-100 pt-2.5 sm:grid-cols-2"
+                  >
                     {group.blocks.map((block) => (
                       <li
                         key={block.id}

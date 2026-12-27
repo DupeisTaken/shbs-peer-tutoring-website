@@ -507,7 +507,7 @@ const PairingsSummaryTable = memo(function PairingsSummaryTable({
                           ];
                           return (
                             <section className="space-y-3 rounded-lg border border-slate-200 p-3">
-                              <h3 className="font-semibold break-all">
+                              <h3 className="font-semibold [overflow-wrap:anywhere]">
                                 {t("pairingGroups.reference", {
                                   id: groupEntry.groupId!,
                                 })}

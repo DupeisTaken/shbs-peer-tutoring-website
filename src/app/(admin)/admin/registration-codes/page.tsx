@@ -34,11 +34,14 @@ import {
 import { focusVisibleContext } from "~/app/_components/focus-visible-context";
 import { DisclosureIcon } from "~/app/_components/icons";
 import { useReadOnly } from "~/app/_components/read-only";
+import { useSafeLocale } from "~/app/_components/use-safe-locale";
 import { FilterToolbar, StatePanel } from "~/app/_components/ui/patterns";
 import { StatusToast } from "~/app/_components/ui/top-toast";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
 import { Button, ChoiceButton } from "~/app/_components/ui/button";
 import { useActionReview } from "~/app/_components/ui/action-review";
+import { localizeClientError } from "~/lib/account-error-message";
+import { formatClientError } from "~/lib/client-error-message";
 import {
   invalidateAndReport,
   type InvalidationTarget,
@@ -75,6 +78,7 @@ function matchesCodeFilter(status: string, filter: CodeFilter) {
 export default function RegistrationCodesPage() {
   const programFormat = useFormatter();
   const t = useTranslations();
+  const locale = useSafeLocale();
   const readOnly = useReadOnly();
   const utils = api.useUtils();
   const fieldId = useId();
@@ -525,7 +529,11 @@ export default function RegistrationCodesPage() {
           announcement="alert"
           onDismiss={() => issue.reset?.()}
         >
-          {issue.error.message}
+          {localizeClientError(
+            issue.error,
+            locale,
+            formatClientError(issue.error, (key) => t(key)),
+          )}
         </StatusToast>
       )}
 
@@ -708,7 +716,7 @@ export default function RegistrationCodesPage() {
                       )}
                     </p>
                     {c.email && (
-                      <p className="mt-1 text-xs break-all text-slate-500">
+                      <p className="mt-1 text-xs [overflow-wrap:anywhere] text-slate-500">
                         {t("admin.registrationCodes.boundEmail", {
                           email: c.email,
                         })}
@@ -760,6 +768,7 @@ export default function RegistrationCodesPage() {
                   )}
                   {!readOnly && status === "active" && (
                     <button
+                      type="button"
                       className="btn-danger btn-sm"
                       onClick={() =>
                         review.open({

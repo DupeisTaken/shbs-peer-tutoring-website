@@ -199,10 +199,10 @@ export function SavedCheckpointsSection({
           <SummaryTable label={t("saved")}>
             <thead>
               <tr>
-                <th>{t("domain")}</th>
-                <th>{t("source")}</th>
-                <th>{t("capturedAt")}</th>
-                <th>{t("actions")}</th>
+                <th scope="col">{t("domain")}</th>
+                <th scope="col">{t("source")}</th>
+                <th scope="col">{t("capturedAt")}</th>
+                <th scope="col">{t("actions")}</th>
               </tr>
             </thead>
             <tbody>

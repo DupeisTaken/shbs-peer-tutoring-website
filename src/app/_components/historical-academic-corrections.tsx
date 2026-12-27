@@ -26,6 +26,8 @@ import { InlineNotice } from "./ui/patterns";
 import { Button } from "./ui/button";
 import { useUnsavedChangesGuard } from "./use-unsaved-changes-guard";
 import { useSessionAccessDenied, useSessionPageScroll, useSessionViewState } from "./session-view-state";
+import { useSafeLocale } from "./use-safe-locale";
+import { localizeClientError } from "~/lib/account-error-message";
 import { viewEnum, viewPage, viewSearch } from "~/lib/session-view-state";
 
 type AcademicRow =
@@ -44,6 +46,7 @@ export function HistoricalAcademicCorrections({
 }) {
   const t = useTranslations("historicalAcademics");
   const common = useTranslations("common");
+  const locale = useSafeLocale();
   const utils = api.useUtils();
   const [accessDenied, setAccessDenied] = useState(false);
   const scope = initialSearch ? `participant:${initialSearch}` : "all";
@@ -285,7 +288,8 @@ export function HistoricalAcademicCorrections({
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
-  if (denied) return <p role="alert">{list.error?.message ?? t("failed")}</p>;
+  if (denied)
+    return <p role="alert">{localizeClientError(list.error, locale, t("failed"))}</p>;
   return (
     <div className="max-w-6xl space-y-6">
       <header>
@@ -338,6 +342,7 @@ export function HistoricalAcademicCorrections({
         <p className="muted text-sm">{t("csvHelp")}</p>
         <div className="grid gap-3 sm:flex sm:flex-wrap sm:items-end">
           <button
+            type="button"
             className="btn-secondary min-h-11 lg:min-h-10"
             // Do not export the cached version while a deliberate refresh is pending.
             disabled={
@@ -382,6 +387,7 @@ export function HistoricalAcademicCorrections({
             )}
           </div>
           <button
+            type="button"
             className="btn-primary min-h-11 lg:min-h-10"
             disabled={busy || !csv}
             onClick={() =>
@@ -403,6 +409,7 @@ export function HistoricalAcademicCorrections({
             {t("websiteTitle")}
           </h2>
           <button
+            type="button"
             className="btn-secondary min-h-11 lg:min-h-10"
             disabled={busy || list.isFetching}
             onClick={() => {
@@ -522,6 +529,7 @@ export function HistoricalAcademicCorrections({
         )}
         <div className="flex items-center gap-3">
           <button
+            type="button"
             className="btn-secondary min-h-11 lg:min-h-8 lg:py-0"
             disabled={busy || page === 0}
             onClick={() => setPage((value) => value - 1)}
@@ -530,6 +538,7 @@ export function HistoricalAcademicCorrections({
           </button>
           <span>{t("page", { page: page + 1 })}</span>
           <button
+            type="button"
             className="btn-secondary min-h-11 lg:min-h-8 lg:py-0"
             disabled={busy || !list.data?.hasNext}
             onClick={() => setPage((value) => value + 1)}
@@ -632,6 +641,7 @@ export function HistoricalAcademicCorrections({
       )}
       {dirty && (
         <button
+          type="button"
           className="btn-secondary min-h-11 lg:min-h-10"
           disabled={busy}
           onClick={() => setClearOpen(true)}
@@ -654,12 +664,14 @@ export function HistoricalAcademicCorrections({
           <p>{t("clearConfirm")}</p>
           <div className="mt-4 flex flex-wrap gap-3">
             <button
+              type="button"
               className="btn-secondary min-h-11 lg:min-h-10"
               onClick={() => setClearOpen(false)}
             >
               {t("keep")}
             </button>
             <button
+              type="button"
               className="btn-danger min-h-11 lg:min-h-10"
               onClick={() => {
                 setDrafts({});
@@ -741,6 +753,7 @@ function HistoricalCorrectionReviewDialog({
       <div>
         <ReviewCountdown id={delay.descriptionId} remaining={delay.remaining} />
         <button
+          type="button"
           className="btn-danger min-h-11 lg:min-h-10"
           disabled={!acknowledged || pending || delay.remaining > 0}
           aria-describedby={
@@ -825,6 +838,7 @@ function HistoricalCorrectionAudit({
       </ol>
       <div className="mt-4 flex gap-3">
         <button
+          type="button"
           className="btn-secondary min-h-11 lg:min-h-8 lg:py-0"
           disabled={page === 0}
           onClick={() => setPage((value) => value - 1)}
@@ -832,6 +846,7 @@ function HistoricalCorrectionAudit({
           {t("previous")}
         </button>
         <button
+          type="button"
           className="btn-secondary min-h-11 lg:min-h-8 lg:py-0"
           disabled={!audit.data?.hasNext}
           onClick={() => setPage((value) => value + 1)}

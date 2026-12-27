@@ -203,7 +203,13 @@ function HistoryClaimController({ token, invitationId }: HistoryClaimProps) {
           <p>{t("sessionCount", { count: data.sessions })}</p>
           {!!data.sources?.length && (
             <SummaryTable label={exact("exactSources")}>
-              <thead><tr><th>{records("record")}</th><th>{records("type")}</th><th>{records("reference")}</th></tr></thead>
+              <thead>
+                <tr>
+                  <th scope="col">{records("record")}</th>
+                  <th scope="col">{records("type")}</th>
+                  <th scope="col">{records("reference")}</th>
+                </tr>
+              </thead>
               <tbody>{data.sources.map((source) => (
                 <tr key={`${source.kind}:${source.id}`}>
                   <td>{source.name}</td><td>{records(`kind.${source.kind}`)}</td><td className="text-xs break-all">{source.id}</td>
@@ -222,6 +228,7 @@ function HistoryClaimController({ token, invitationId }: HistoryClaimProps) {
             {t("claimConfirm")}
           </label>
           <button
+            type="button"
             className="btn-primary min-h-11"
             disabled={!confirmed || readBlocked || claim.isPending}
             onClick={() => {

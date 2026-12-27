@@ -180,7 +180,9 @@ function ContentLocaleEditor({
   return (
     <div className="space-y-5">
       {content.isLoading && (
-        <p className="muted text-sm">{t("admin.landing.loading")}</p>
+        <p role="status" className="muted text-sm">
+          {t("admin.landing.loading")}
+        </p>
       )}
       {!content.isLoading && content.error && (
         <StatePanel

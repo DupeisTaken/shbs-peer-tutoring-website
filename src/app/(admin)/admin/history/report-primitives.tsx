@@ -191,7 +191,7 @@ export function ReportTable({
       <div className="report-section-head flex flex-wrap items-center justify-between gap-2">
         <h3 className="section-title">{title}</h3>
         {canExport && (
-          <button className="no-print link text-sm" onClick={onCsv}>
+          <button type="button" className="no-print link text-sm" onClick={onCsv}>
             {csvLabel}
           </button>
         )}
@@ -203,12 +203,15 @@ export function ReportTable({
               {head.map((h, i) => (
                 <th
                   key={h}
+                  scope="col"
                   className={`${numericFrom != null && i >= numericFrom ? "text-right" : ""} ${detailColumns.includes(i) ? "print-only" : ""}`}
                 >
                   {h}
                 </th>
               ))}
-              <th className="table-actions-heading">{t("actions")}</th>
+              <th scope="col" className="table-actions-heading">
+                {t("actions")}
+              </th>
             </tr>
           </thead>
           <tbody>

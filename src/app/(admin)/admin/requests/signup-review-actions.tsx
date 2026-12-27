@@ -184,6 +184,7 @@ function SignupReviewAction({
       {needsRefresh && (
         <InlineNotice
           tone="success"
+          announcement="status"
           action={
             <Button disabled={working} onClick={() => void recover()}>
               {t("retryRefresh")}

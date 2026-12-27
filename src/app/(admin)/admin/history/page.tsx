@@ -240,10 +240,10 @@ export default function ReportsPage() {
               {/* Quarter scopes hidden when the program runs on semesters. */}
               {features !== undefined && features.QUARTER_SYSTEM !== false && (
                 <>
-                  <option value="Q1">Q1</option>
-                  <option value="Q2">Q2</option>
-                  <option value="Q3">Q3</option>
-                  <option value="Q4">Q4</option>
+                  <option value="Q1">{t("admin.reports.q1")}</option>
+                  <option value="Q2">{t("admin.reports.q2")}</option>
+                  <option value="Q3">{t("admin.reports.q3")}</option>
+                  <option value="Q4">{t("admin.reports.q4")}</option>
                 </>
               )}
             </select>
@@ -276,6 +276,7 @@ export default function ReportsPage() {
 
         <div className="flex flex-wrap gap-2">
           <button
+            type="button"
             className="btn-primary btn-sm"
             onClick={() => window.print()}
             disabled={!r}

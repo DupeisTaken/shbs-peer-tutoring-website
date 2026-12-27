@@ -152,7 +152,7 @@ export function WorkloadPreferenceRecipe() {
           onClose={() => setReviewing(false)}
         >
           <p>
-            {t("proposedOver", { count, proposed: count + 1, maximum: saved })}
+            {t("proposedOver", { proposed: count + 1, maximum: saved })}
           </p>
           <div className="mt-5 flex flex-wrap gap-3">
             <Button onClick={() => setReviewing(false)}>{t("cancel")}</Button>

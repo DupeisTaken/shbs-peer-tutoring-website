@@ -8,6 +8,9 @@ import { TableAction } from "~/app/_components/ui/summary-table";
 import { StatusToast } from "~/app/_components/ui/top-toast";
 import { useDialogBusy } from "~/app/_components/ui/modal";
 import { useDialog } from "~/app/_components/confirm-dialog";
+import { useSafeLocale } from "~/app/_components/use-safe-locale";
+import { localizeClientError } from "~/lib/account-error-message";
+import { formatClientError } from "~/lib/client-error-message";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
 import { StudentScheduleAction } from "./student-schedule-action";
@@ -42,6 +45,7 @@ export function PairingTuteeDetails(props: Props) {
   const { name, subject, pairingId, tuteeId, row, pendingRequest, active } =
     props;
   const t = useTranslations();
+  const locale = useSafeLocale();
   const format = useFormatter();
   const { confirm, dialog } = useDialog();
   const utils = api.useUtils();
@@ -124,7 +128,11 @@ export function PairingTuteeDetails(props: Props) {
           announcement="alert"
           onDismiss={clearFeedback}
         >
-          {feedback.error.message}
+          {localizeClientError(
+            feedback.error,
+            locale,
+            formatClientError(feedback.error, (key) => t(key)),
+          )}
         </StatusToast>
       )}
       {feedback?.isSuccess && (

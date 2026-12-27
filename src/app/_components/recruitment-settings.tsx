@@ -9,7 +9,13 @@ import { programDateTimeInput, parseProgramDateTime } from "~/lib/program-time";
 import { programTimeZoneInputLabel } from "~/lib/program-time-zone-label";
 import type { RecruitmentAudience, RecruitmentWindow } from "~/lib/recruitment";
 import { DEFAULT_TIME_ZONE } from "~/i18n/config";
+import {
+  localizeClientError,
+  type LocalizableClientError,
+} from "~/lib/account-error-message";
+import { formatClientError } from "~/lib/client-error-message";
 import { useProgramWriteAdmission } from "./program-write-admission";
+import { useSafeLocale } from "./use-safe-locale";
 
 /** Separate editors prevent saving one audience from overwriting the other's schedule. */
 export function RecruitmentSettings(props: {
@@ -20,6 +26,7 @@ export function RecruitmentSettings(props: {
   canApply?: boolean;
 }) {
   const zone = useTimeZone() ?? DEFAULT_TIME_ZONE;
+  const locale = useSafeLocale();
   const t = useTranslations("admin.program.signupWindow");
   const common = useTranslations("profilePolicy");
   const utils = api.useUtils();
@@ -57,7 +64,11 @@ export function RecruitmentSettings(props: {
             setSaved(false);
           } catch (error) {
             setReloadError(
-              error instanceof Error ? error.message : common("loadFailed"),
+              localizeClientError(
+                error as LocalizableClientError,
+                locale,
+                common("loadFailed"),
+              ),
             );
           } finally {
             setReloading(false);
@@ -106,6 +117,8 @@ function Editor({
   const t = useTranslations("recruitment");
   const approvals = useTranslations("approvals");
   const common = useTranslations("profilePolicy");
+  const commonT = useTranslations("common");
+  const errorRecovery = useTranslations("errorRecovery");
   const locale = useLocale();
   const admission = useProgramWriteAdmission(canEdit);
   const utils = api.useUtils();
@@ -168,7 +181,13 @@ function Editor({
               previewUrl: previewUrl.trim() || null,
             });
           } catch (err) {
-            setError(err instanceof Error ? err.message : t("invalidOrder"));
+            setError(
+              localizeClientError(
+                err as LocalizableClientError,
+                locale,
+                t("invalidOrder"),
+              ),
+            );
           }
         }}
       >
@@ -258,7 +277,16 @@ function Editor({
         )}
         {(error || (save.error && !save.error.data?.approvalId)) && (
           <StatusToast tone="error" announcement="alert">
-            {error || save.error?.message}
+            {error ||
+              (save.error
+                ? localizeClientError(
+                    save.error,
+                    locale,
+                    formatClientError(save.error, (key) =>
+                      errorRecovery(key.replace(/^errorRecovery\./, "")),
+                    ),
+                  )
+                : null)}
           </StatusToast>
         )}
         <FormActions>
@@ -285,9 +313,10 @@ function Editor({
           className="link ml-4 inline-flex min-h-11 items-center"
           href={audience === "tutor" ? "/tutor" : "/tutee"}
           target="_blank"
-          rel="noreferrer"
+          rel="noopener noreferrer"
         >
           {t("view")}
+          <span className="sr-only"> ({commonT("opensInNewTab")})</span>
         </a>
       </form>
     </section>

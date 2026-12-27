@@ -209,7 +209,10 @@ function mount(locale: "en" | "zh" = "en") {
 it.each(["en", "zh"] as const)(
   "retains complete long hour totals with their signs and units (%s)",
   async (locale) => {
-    const copy = (locale === "zh" ? zh : en).admin.reports;
+    const catalog = locale === "zh" ? zh : en;
+    const copy = catalog.admin.reports;
+    const compactHours = (hours: string) =>
+      catalog.common.hoursCompact.replace("{hours}", hours);
     const hours = {
       earned: 67.5,
       extras: 10.333333333333334,
@@ -223,10 +226,10 @@ it.each(["en", "zh"] as const)(
     mount(locale);
     await screen.findByRole("table", { name: copy.sections.perTutor });
     for (const [label, value] of [
-      [copy.stat.total, "76.58333333333334 h"],
-      [copy.stat.earned, "67.5 h"],
-      [copy.stat.extras, "+10.333333333333334 h"],
-      [copy.stat.penalties, "−1.25 h"],
+      [copy.stat.total, compactHours("76.58333333333334")],
+      [copy.stat.earned, compactHours("67.5")],
+      [copy.stat.extras, compactHours("+10.333333333333334")],
+      [copy.stat.penalties, compactHours("−1.25")],
     ] as const) {
       expect(
         screen.getByText(label, { selector: "p" }).nextElementSibling
@@ -242,6 +245,8 @@ it.each(["en", "zh"] as const)(
   async (locale) => {
     const catalog = locale === "zh" ? zh : en;
     const copy = catalog.admin.reports;
+    const compactHours = (hours: string) =>
+      catalog.common.hoursCompact.replace("{hours}", hours);
     remote.report.mockResolvedValue(preciseReport);
     mount(locale);
     const table = await screen.findByRole("table", {
@@ -249,10 +254,10 @@ it.each(["en", "zh"] as const)(
     });
 
     for (const [label, value] of [
-      [copy.stat.total, "-0.25 h"],
-      [copy.stat.earned, "0.25 h"],
-      [copy.stat.extras, "+0.75 h"],
-      [copy.stat.penalties, "−1.25 h"],
+      [copy.stat.total, compactHours("-0.25")],
+      [copy.stat.earned, compactHours("0.25")],
+      [copy.stat.extras, compactHours("+0.75")],
+      [copy.stat.penalties, compactHours("−1.25")],
     ] as const) {
       expect(
         screen.getByText(label, { selector: "p" }).nextElementSibling
@@ -616,7 +621,7 @@ it("localizes enum columns and CSV exports across detailed and full report table
     [
       expect.any(String),
       "Tutee A",
-      "RED",
+      en.disciplineIndicators.redCard,
       en.admin.cards.auto,
       en.admin.cards.reviewStatus.PENDING,
       "System",

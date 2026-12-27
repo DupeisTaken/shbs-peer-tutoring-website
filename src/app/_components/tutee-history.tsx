@@ -134,7 +134,7 @@ export function TuteeHistoryContent({
         <div className="space-y-5">
           <div>
             <h3 className="text-lg font-semibold">{data.record.name}</h3>
-            <p className="muted text-xs break-all">
+            <p className="muted text-xs [overflow-wrap:anywhere]">
               {t("recordId", { id: data.record.id })}
             </p>
             <p className="muted text-sm">
@@ -185,14 +185,17 @@ export function TuteeHistoryContent({
             {t("sessionCount", { count: data.count })}
           </p>
           <ScrollTable label={t("details")} hint={t("scrollHint")}>
-            <table className="data-table min-w-[38rem]">
+            <table
+              aria-label={t("details")}
+              className="data-table min-w-[38rem]"
+            >
               <thead>
                 <tr>
-                  <th>{t("date")}</th>
-                  <th>{t("period")}</th>
-                  <th>{t("subject")}</th>
-                  <th>{t("tutor")}</th>
-                  <th>{t("attendance")}</th>
+                  <th scope="col">{t("date")}</th>
+                  <th scope="col">{t("period")}</th>
+                  <th scope="col">{t("subject")}</th>
+                  <th scope="col">{t("tutor")}</th>
+                  <th scope="col">{t("attendance")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -223,6 +226,7 @@ export function TuteeHistoryContent({
           </ScrollTable>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <button
+              type="button"
               className="btn-secondary min-h-11 lg:min-h-9"
               disabled={page === 0 || query.isFetching}
               onClick={() => setPage((p) => p - 1)}
@@ -236,6 +240,7 @@ export function TuteeHistoryContent({
               })}
             </span>
             <button
+              type="button"
               className="btn-secondary min-h-11 lg:min-h-9"
               disabled={(page + 1) * 50 >= data.count || query.isFetching}
               onClick={() => setPage((p) => p + 1)}
@@ -544,7 +549,7 @@ export function TuteeHistoryLinkForm({
       {linkSyncing && <p role="status">{t("loading")}</p>}
       <div>
         <p className="font-semibold">{row.englishName}</p>
-        <p className="muted text-xs break-all">
+        <p className="muted text-xs [overflow-wrap:anywhere]">
           {t("recordId", { id: row.id })}
         </p>
         <p className="muted mt-1 text-sm">{t("linkHelp")}</p>
@@ -631,6 +636,7 @@ export function TuteeHistoryLinkForm({
             </label>
           )}
           <button
+            type="button"
             className="btn-secondary min-h-11 lg:min-h-9"
             disabled={!userId || pending}
             onClick={async () => {
@@ -706,6 +712,7 @@ export function TuteeHistoryLinkForm({
                     {t("confirmIdentity")}
                   </label>
                   <button
+                    type="button"
                     className="btn-primary min-h-11 lg:min-h-10"
                     disabled={
                       pending ||
@@ -800,7 +807,7 @@ export function TuteeHistoryLinkForm({
           )}
           {activeInvitation && (
             <div className="space-y-2 rounded-lg bg-slate-50 p-3 text-sm">
-              <p className="break-all">
+              <p className="[overflow-wrap:anywhere]">
                 {t("invitationRecipient", { email: activeInvitation.email })}
               </p>
               <p>
@@ -825,7 +832,7 @@ export function TuteeHistoryLinkForm({
               announcement="status"
             >
               <p className="font-medium">{t(`invitation_${attempt.status}`)}</p>
-              <p className="mt-1 break-all">
+              <p className="mt-1 [overflow-wrap:anywhere]">
                 {t("invitationAttemptRecipient", { email: attempt.email })}
               </p>
             </InlineNotice>

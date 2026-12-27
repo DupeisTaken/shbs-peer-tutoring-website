@@ -1,6 +1,7 @@
 "use client";
 import { RoomAllocationStatus } from "~/app/_components/room-allocation-status";
-import { localizeAccountError } from "~/lib/account-error-message";
+import { localizeClientError } from "~/lib/account-error-message";
+import { formatClientError } from "~/lib/client-error-message";
 import { pairingScheduleText } from "~/lib/pairing-schedule";
 import { formText } from "~/lib/form-values";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
@@ -58,6 +59,7 @@ export function StudentPortal({
   const locale = useLocale();
   const t = useTranslations("workflows");
   const recovery = useTranslations("participantRecovery");
+  const errorRecovery = useTranslations("errorRecovery");
   const cardStatus = useTranslations("admin.cards.reviewStatus");
   const cardColor = useTranslations("tutor.attendance");
   const portal = useTranslations("tuteePortal");
@@ -245,7 +247,13 @@ export function StudentPortal({
           announcement="alert"
           onDismiss={() => appeal.reset?.()}
         >
-          {localizeAccountError(appeal.error.message, locale)}
+          {localizeClientError(
+            appeal.error,
+            locale,
+            formatClientError(appeal.error, (key) =>
+              errorRecovery(key.replace(/^errorRecovery\./, "")),
+            ),
+          )}
         </StatusToast>
       )}
       {appealingCard && (
@@ -555,6 +563,7 @@ export function StudentPortal({
                   )}
                   {card.reviewStatus !== "INVALID" && (
                     <button
+                      type="button"
                       className="btn-secondary mt-3"
                       disabled={
                         readBlocked || appeal.isPending || !canAppeal
@@ -651,6 +660,7 @@ function FeedbackForm({
 }) {
   const t = useTranslations("workflows");
   const validation = useTranslations("formValidation");
+  const errorRecovery = useTranslations("errorRecovery");
   const locale = useLocale();
   const utils = api.useUtils();
   const fieldId = useId();
@@ -797,7 +807,13 @@ function FeedbackForm({
             announcement="alert"
             onDismiss={() => save.reset?.()}
           >
-            {localizeAccountError(save.error.message, locale)}
+            {localizeClientError(
+              save.error,
+              locale,
+              formatClientError(save.error, (key) =>
+                errorRecovery(key.replace(/^errorRecovery\./, "")),
+              ),
+            )}
           </StatusToast>
         )}
       </form>

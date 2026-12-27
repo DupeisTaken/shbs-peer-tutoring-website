@@ -258,5 +258,9 @@ it.each(["en", "zh"] as const)("reviews pending copies without forwarding and pr
   expect(within(selects[0]!).getByRole("option", { name: copy.action.QUARANTINE })).toBeTruthy();
   expect(within(selects[1]!).getAllByRole("option")).toHaveLength(1);
   expect(screen.getByText(copy.pendingEmailHelp)).toBeTruthy();
-  expect(screen.getByText(copy.observedEmailHelp.replace("{status}", "SENT"))).toBeTruthy();
+  expect(
+    screen.getByText(
+      copy.observedEmailHelp.replace("{status}", copy.deliveryStatus.SENT),
+    ),
+  ).toBeTruthy();
 });

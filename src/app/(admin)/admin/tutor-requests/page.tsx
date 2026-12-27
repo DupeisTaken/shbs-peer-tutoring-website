@@ -282,6 +282,7 @@ export default function TutorRequestsPage() {
           </p>
           <div className="mt-2 flex gap-2">
             <button
+              type="button"
               className="btn-danger btn-sm"
               onClick={() => {
                 const key = `requeue:${requeue.tutorId}`;
@@ -348,6 +349,7 @@ export default function TutorRequestsPage() {
               {t("admin.tutorRequests.requeueConfirm")}
             </button>
             <button
+              type="button"
               className="btn-secondary btn-sm"
               onClick={() => setRequeue(null)}
             >
@@ -394,6 +396,7 @@ export default function TutorRequestsPage() {
             {!readOnly && (
               <div className="flex gap-2">
                 <button
+                  type="button"
                   className="btn-primary btn-sm"
                   disabled={
                     readBlocked ||
@@ -411,6 +414,7 @@ export default function TutorRequestsPage() {
                   {t("admin.tutorRequests.approve")}
                 </button>
                 <button
+                  type="button"
                   className="btn-danger btn-sm"
                   disabled={
                     readBlocked || review.busy || review.blocked(req.id)

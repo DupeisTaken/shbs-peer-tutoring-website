@@ -33,7 +33,11 @@ import { MembershipEditor } from "./membership-editor";
 import { TutorMembershipSection } from "./tutor-membership-section";
 import { CrewMembershipSection } from "./crew-membership-section";
 import { useSafeLocale } from "./use-safe-locale";
-import { localizeAccountError } from "~/lib/account-error-message";
+import {
+  localizeAccountErrorOrFallback,
+  localizeClientError,
+} from "~/lib/account-error-message";
+import { formatClientError } from "~/lib/client-error-message";
 import { useSessionPageScroll } from "./session-view-state";
 import { SchoolDepartureAction } from "~/app/_components/school-departure";
 import { AcademicPanel } from "./academic-profile";
@@ -1001,6 +1005,7 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
           <div className="flex flex-wrap items-center gap-3 border-t border-slate-100 pt-4">
             {!sentTo ? (
               <button
+                type="button"
                 className="btn-primary control-standard"
                 disabled={
                   email2fa
@@ -1020,6 +1025,7 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
             ) : (
               <>
                 <button
+                  type="button"
                   className="btn-primary control-standard"
                   disabled={changePassword.isPending}
                   onClick={submitPassword}
@@ -1071,13 +1077,25 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
             }}
           >
             {pwError
-              ? localizeAccountError(pwError, locale)
-              : changePassword.error?.message
-                ? localizeAccountError(changePassword.error.message, locale)
+              ? localizeAccountErrorOrFallback(
+                  pwError,
+                  locale,
+                  formatClientError({ message: pwError }, t),
+                )
+              : changePassword.error
+                ? localizeClientError(
+                    changePassword.error,
+                    locale,
+                    formatClientError(changePassword.error, t),
+                  )
                 : requestCode.error?.data?.emailDeliveryFailed
                   ? t("account.password.deliveryFailed")
-                  : requestCode.error?.message
-                    ? localizeAccountError(requestCode.error.message, locale)
+                  : requestCode.error
+                    ? localizeClientError(
+                        requestCode.error,
+                        locale,
+                        formatClientError(requestCode.error, t),
+                      )
                     : null}
           </StatusToast>
         )}

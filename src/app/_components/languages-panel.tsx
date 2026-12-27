@@ -381,7 +381,13 @@ export function LanguagesPanel({
             className="flex flex-col gap-2 py-3 last:pb-0 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between"
           >
             <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <span className="font-medium text-slate-800">{l.label}</span>
+              <span
+                className="font-medium text-slate-800"
+                lang={l.code}
+                translate="no"
+              >
+                {l.label}
+              </span>
               <code className="text-xs text-slate-600">{l.code}</code>
               {l.builtIn && (
                 <span className="badge-slate">{t("localization.builtIn")}</span>

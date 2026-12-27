@@ -7,10 +7,7 @@ import { localizedLegacySignupDeclineError } from "~/lib/legacy-signup-decline-e
 import { localizedPatrolCorrectionError } from "~/lib/patrol-correction-error";
 import { localizedStaleRecordError } from "~/lib/stale-record-error";
 import { errorRecoveryKey } from "~/lib/client-error-message";
-import {
-  localizeAccountError,
-  localizeClientError,
-} from "~/lib/account-error-message";
+import { localizeClientError } from "~/lib/account-error-message";
 import { ProfilePolicyError } from "./profile-policy-error";
 import { TranslationReviewError } from "./translation-review-error";
 import { useSafeLocale } from "./use-safe-locale";
@@ -191,7 +188,7 @@ export function SaveNotifications({
           ];
         return profilePolicy.has(key) ? profilePolicy(key) : null;
       }
-      return localizeAccountError(message, locale);
+      return null;
     }
     const genericFallback = errorRecovery("generic");
     const localized = localizeClientError(message, locale, genericFallback);

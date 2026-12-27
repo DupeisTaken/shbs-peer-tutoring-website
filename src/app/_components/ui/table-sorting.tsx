@@ -12,6 +12,7 @@ type CellProps = {
   children?: ReactNode;
   className?: string;
   colSpan?: number;
+  scope?: "col" | "row" | "colgroup" | "rowgroup";
   "data-sort-value"?: string | number;
   "data-sortable"?: boolean;
 };
@@ -105,6 +106,10 @@ export function sortTableChildren(
                 >
                   {column.props.children}
                 </SortHeader>
+              ) : column.type === "th" ? (
+                cloneElement(column, {
+                  scope: column.props.scope ?? "col",
+                })
               ) : (
                 column
               ),

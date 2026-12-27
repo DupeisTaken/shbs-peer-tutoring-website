@@ -117,7 +117,7 @@ export default async function HelpStepScreenshotPage({
           href={`/help/${article.slug}#step-${stepNumber}`}
           className="link inline-flex min-h-11 items-center"
         >
-          ← {copy.back}
+          <span aria-hidden="true">←</span> {copy.back}
         </Link>
         <p className="text-sm text-slate-600">
           {article.title[locale]} · {stepNumber}

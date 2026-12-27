@@ -9,10 +9,18 @@ import { Modal } from "./ui/modal";
 import { InlineNotice } from "./ui/patterns";
 import { StatusToast } from "./ui/top-toast";
 import { QueryFeedback } from "./ui/query-feedback";
+import { useSafeLocale } from "./use-safe-locale";
+import {
+  localizeClientError,
+  type LocalizableClientError,
+} from "~/lib/account-error-message";
+import { errorRecoveryKey } from "~/lib/client-error-message";
 
 /** The bearer URL is displayed only for this opening, never stored in navigation state. */
 export function SessionCalendarSubscription() {
   const t = useTranslations("sessionPlanning");
+  const errorRecovery = useTranslations("errorRecovery");
+  const locale = useSafeLocale();
   const id = useId();
   const [open, setOpen] = useState(false);
   const status = api.sessionPlanning.calendarStatus.useQuery(undefined, {
@@ -54,7 +62,16 @@ export function SessionCalendarSubscription() {
       setReview(null);
       await refresh();
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : t("loadFailed"));
+      setError(
+        localizeClientError(
+          failure as LocalizableClientError,
+          locale,
+          errorRecoveryKey(failure as LocalizableClientError) ===
+            "errorRecovery.network"
+            ? errorRecovery("network")
+            : t("loadFailed"),
+        ),
+      );
     } finally {
       admission.current = false;
       setWorking(false);

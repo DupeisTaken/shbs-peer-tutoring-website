@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { useFormatter, useLocale, useTranslations } from "next-intl";
 import Link from "next/link";
 import type {
@@ -103,6 +103,7 @@ function RecoveryPlan({
   const validationText = useTranslations("formValidation");
   const format = useFormatter();
   const locale = useLocale();
+  const reasonId = useId();
   const {
     formRef: reasonContainerRef,
     attempted: reasonAttempted,
@@ -344,8 +345,8 @@ function RecoveryPlan({
         <SummaryTable label={t("events")}>
           <thead>
             <tr>
-              <th>{t("event")}</th>
-              <th>{t("when")}</th>
+              <th scope="col">{t("event")}</th>
+              <th scope="col">{t("when")}</th>
             </tr>
           </thead>
           <tbody>
@@ -406,7 +407,12 @@ function RecoveryPlan({
         <div className="space-y-2">
           <h3 className="font-medium">{t("operatorTitle")}</h3>
           <p>{t("operatorHelp")}</p>
-          <pre className="overflow-x-auto rounded bg-slate-50 p-3 text-xs">
+          <pre
+            tabIndex={0}
+            role="region"
+            aria-label={t("operatorTitle")}
+            className="overflow-x-auto rounded bg-slate-50 p-3 text-xs focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:outline-hidden"
+          >
             {inspectCommand}
           </pre>
           <div className="flex flex-wrap gap-2">
@@ -477,11 +483,11 @@ function RecoveryPlan({
       )}
       {eligible && (
         <div ref={reasonContainerRef} className="space-y-2">
-          <label className="block font-medium" htmlFor="recovery-reason">
+          <label className="block font-medium" htmlFor={reasonId}>
             {t("reason")}
           </label>
           <textarea
-            id="recovery-reason"
+            id={reasonId}
             className="input min-h-24 w-full"
             value={reason}
             disabled={apply.isPending}
@@ -491,8 +497,8 @@ function RecoveryPlan({
             }
             aria-describedby={
               reasonAttempted && reason.trim().length < 5
-                ? "recovery-reason-help recovery-reason-error"
-                : "recovery-reason-help"
+                ? `${reasonId}-help ${reasonId}-error`
+                : `${reasonId}-help`
             }
             onChange={(event) => {
               setReason(event.target.value);
@@ -500,14 +506,14 @@ function RecoveryPlan({
               setFailed(false);
             }}
           />
-          <FieldError id="recovery-reason-error">
+          <FieldError id={`${reasonId}-error`}>
             {reasonAttempted && reason.trim().length < 5
               ? reason.trim()
-                ? validationText("minCharacters", { count: 5 })
+                ? validationText("minCharacters", { min: 5 })
                 : validationText("enterReason")
               : null}
           </FieldError>
-          <p id="recovery-reason-help" className="muted">
+          <p id={`${reasonId}-help`} className="muted">
             {t("reasonHelp")}
           </p>
           <Button
@@ -564,6 +570,7 @@ export function AdmissionRecovery({
   const interventions = useTranslations("admin.interventions");
   const validationText = useTranslations("formValidation");
   const format = useFormatter();
+  const actionInputId = useId();
   const {
     formRef: lookupFormRef,
     attempted: lookupAttempted,
@@ -703,11 +710,11 @@ export function AdmissionRecovery({
               setActionId(lookup.trim());
             }}
           >
-            <label className="block font-medium" htmlFor="recovery-action">
+            <label className="block font-medium" htmlFor={actionInputId}>
               {t("actionId")}
             </label>
             <input
-              id="recovery-action"
+              id={actionInputId}
               className="input w-full font-mono text-base lg:text-xs"
               value={lookup}
               maxLength={200}
@@ -716,17 +723,17 @@ export function AdmissionRecovery({
               }
               aria-describedby={
                 lookupAttempted && !lookup.trim()
-                  ? "recovery-action-help recovery-action-error"
-                  : "recovery-action-help"
+                  ? `${actionInputId}-help ${actionInputId}-error`
+                  : `${actionInputId}-help`
               }
               onChange={(event) => setLookup(event.target.value)}
             />
-            <FieldError id="recovery-action-error">
+            <FieldError id={`${actionInputId}-error`}>
               {lookupAttempted && !lookup.trim()
                 ? validationText("requiredField")
                 : null}
             </FieldError>
-            <p id="recovery-action-help" className="muted">
+            <p id={`${actionInputId}-help`} className="muted">
               {t("actionIdHelp")}
             </p>
             <Button type="submit" size="compact">
@@ -749,9 +756,9 @@ export function AdmissionRecovery({
             <SummaryTable label={t("roots")}>
               <thead>
                 <tr>
-                  <th>{t("source")}</th>
-                  <th>{t("when")}</th>
-                  <th className="table-actions-heading">{t("actions")}</th>
+                  <th scope="col">{t("source")}</th>
+                  <th scope="col">{t("when")}</th>
+                  <th scope="col" className="table-actions-heading">{t("actions")}</th>
                 </tr>
               </thead>
               <tbody>

@@ -13,6 +13,7 @@ import en from "../../../messages/en.json";
 import zh from "../../../messages/zh.json";
 import { AccountUsernameEditor } from "./account-username-editor";
 import { ProfileDialog } from "./profile-dialog";
+import { localizeClientError } from "~/lib/account-error-message";
 import { createTestQueryClient } from "~/test/query-client";
 const mocks = vi.hoisted(() => ({
   mutate: vi.fn(),
@@ -329,8 +330,15 @@ it.each(["en", "zh"] as const)(
       reject(new Error("Read failed"));
     });
     expect(input.value).toBe("drafthead");
-    expect(screen.getByText("Profile changed")).toBeTruthy();
-    expect(screen.getByText("Read failed")).toBeTruthy();
+    const expectedConflict = localizeClientError(
+      { message: "Profile changed", data: { code: "CONFLICT" } },
+      locale,
+      labels.errorRecovery.conflict,
+    );
+    const expectedReadError =
+      locale === "en" ? "Read failed" : labels.uiPatterns.loadFailed;
+    expect(screen.getByText(expectedConflict)).toBeTruthy();
+    expect(screen.getByText(expectedReadError)).toBeTruthy();
     expect(mocks.reset).not.toHaveBeenCalled();
     fireEvent.submit(form);
     fireEvent.submit(form);
@@ -376,7 +384,7 @@ it.each(["en", "zh"] as const)(
       fireEvent.click(reload);
     });
     expect(input.value).toBe("righthead");
-    expect(screen.queryByText("Read failed")).toBeNull();
+    expect(screen.queryByText(expectedReadError)).toBeNull();
     expect(mocks.reset).toHaveBeenCalledOnce();
     fireEvent.submit(form);
     expect(mocks.mutate).toHaveBeenLastCalledWith({

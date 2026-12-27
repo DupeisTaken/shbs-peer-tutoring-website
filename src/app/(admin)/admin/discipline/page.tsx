@@ -456,10 +456,10 @@ export default function CardsPage() {
           <SummaryTable label={t("admin.cards.pendingReview")}>
             <thead>
               <tr>
-                <th>{t("admin.cards.table.tutee")}</th>
-                <th>{t("admin.cards.table.card")}</th>
-                <th>{t("admin.cards.table.status")}</th>
-                <th className="table-actions-heading">
+                <th scope="col">{t("admin.cards.table.tutee")}</th>
+                <th scope="col">{t("admin.cards.table.card")}</th>
+                <th scope="col">{t("admin.cards.table.status")}</th>
+                <th scope="col" className="table-actions-heading">
                   {t("tablePatterns.actions")}
                 </th>
               </tr>
@@ -525,7 +525,7 @@ export default function CardsPage() {
                 <th>{t("admin.cards.table.tutee")}</th>
                 <th>{t("admin.cards.table.card")}</th>
                 <th>{t("admin.cards.table.status")}</th>
-                <th className="table-actions-heading">
+                <th scope="col" className="table-actions-heading">
                   {t("tablePatterns.actions")}
                 </th>
               </tr>
@@ -632,12 +632,12 @@ export default function CardsPage() {
             <SummaryTable label={t("admin.cards.historyHeading")}>
               <thead>
                 <tr>
-                  <th>{t("admin.cards.table.date")}</th>
-                  <th>{t("admin.cards.table.tutee")}</th>
-                  <th>{t("admin.cards.table.card")}</th>
-                  <th>{t("admin.cards.table.source")}</th>
-                  <th>{t("admin.cards.table.status")}</th>
-                  <th className="table-actions-heading">
+                  <th scope="col">{t("admin.cards.table.date")}</th>
+                  <th scope="col">{t("admin.cards.table.tutee")}</th>
+                  <th scope="col">{t("admin.cards.table.card")}</th>
+                  <th scope="col">{t("admin.cards.table.source")}</th>
+                  <th scope="col">{t("admin.cards.table.status")}</th>
+                  <th scope="col" className="table-actions-heading">
                     {t("tablePatterns.actions")}
                   </th>
                 </tr>

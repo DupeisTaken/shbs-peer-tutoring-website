@@ -25,7 +25,13 @@ import { Button } from "~/app/_components/ui/button";
 import { DisclosureSection } from "~/app/_components/ui/disclosure-section";
 import { InlineNotice, StatePanel } from "~/app/_components/ui/patterns";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
+import { useSafeLocale } from "~/app/_components/use-safe-locale";
+import { localizeClientError } from "~/lib/account-error-message";
 import { queuedApprovalId } from "~/lib/approval-outcome";
+import {
+  formatClientError,
+  type ClientErrorLike,
+} from "~/lib/client-error-message";
 import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 import type { RouterOutputs } from "~/trpc/react";
 import { PairingEditorForm, PairingSaveNotices } from "./pairing-editor-form";
@@ -44,7 +50,25 @@ import { usePairingsData } from "./use-pairings-data";
 export default function PairingsPage() {
   const t = useTranslations();
   const a = useTranslations("roomAllocation");
+  const locale = useSafeLocale();
   const sort = useSort();
+
+  const localizeWriteError = useCallback(
+    (error: unknown) => {
+      const clientError: ClientErrorLike =
+        typeof error === "string"
+          ? { message: error }
+          : typeof error === "object" && error !== null
+            ? error
+            : undefined;
+      return localizeClientError(
+        clientError,
+        locale,
+        formatClientError(clientError, (key) => t(key)),
+      );
+    },
+    [locale, t],
+  );
 
   const readOnly = useReadOnly();
   const workloadText = useTranslations("tutorWorkload");
@@ -192,12 +216,15 @@ export default function PairingsPage() {
     try {
       const result = await pairings.refetch({ throwOnError: true });
       const row = result.data?.find((p) => p.id === form.id);
-      if (!row) throw new Error(a("readFailed"));
+      if (!row) {
+        setWriteError(a("readFailed"));
+        return;
+      }
       setForm(loadPairingForm(row));
       setWriteError(undefined);
       admitted.current = false;
     } catch (error) {
-      setWriteError(error instanceof Error ? error.message : String(error));
+      setWriteError(localizeWriteError(error));
     } finally {
       setWorking(false);
     }
@@ -282,7 +309,7 @@ export default function PairingsPage() {
         setConfirming(false);
         await refresh();
       } else {
-        setWriteError(error instanceof Error ? error.message : String(error));
+        setWriteError(localizeWriteError(error));
         admitted.current = false;
         throw error; // Timed review may retry the same failed write; accepted outcomes never replay.
       }

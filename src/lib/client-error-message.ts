@@ -9,11 +9,14 @@ import {
  * Feature-specific domain errors (e.g., validation rules or conflict prompts with custom
  * recovery flows) still take precedence when a caller handles them explicitly.
  */
-export type ClientErrorLike = {
-  name?: string | null;
-  message?: string | null;
-  data?: { code?: string | null } | null;
-} | null | undefined;
+export type ClientErrorLike =
+  | {
+      name?: string | null;
+      message?: string | null;
+      data?: { code?: string | null } | null;
+    }
+  | null
+  | undefined;
 
 const CODE_KEYS = {
   UNAUTHORIZED: "errorRecovery.unauthorized",
@@ -29,14 +32,15 @@ const CODE_KEYS = {
 
 export type KnownErrorCode = keyof typeof CODE_KEYS;
 
-export function errorRecoveryKey(error: ClientErrorLike): string {
-  const code = error?.data?.code;
+export function errorRecoveryKey(error: ClientErrorLike | string): string {
+  const obj = typeof error === "string" ? { message: error } : error;
+  const code = obj?.data?.code;
   if (code && Object.hasOwn(CODE_KEYS, code)) {
     return CODE_KEYS[code as KnownErrorCode];
   }
-  const msg = error?.message ?? "";
+  const msg = obj?.message ?? "";
   if (
-    error?.name === "AbortError" ||
+    obj?.name === "AbortError" ||
     isTransportNetworkMessage(msg) ||
     isAbortErrorMessage(msg)
   ) {
@@ -46,7 +50,7 @@ export function errorRecoveryKey(error: ClientErrorLike): string {
 }
 
 export function formatClientError(
-  error: ClientErrorLike,
+  error: ClientErrorLike | string,
   t: (key: string) => string,
 ): string {
   return t(errorRecoveryKey(error));

@@ -124,7 +124,7 @@ export function ShareCard({
           </p>
         ) : (
           <>
-            <p className="mt-3 text-sm break-all text-slate-700">
+            <p className="mt-3 text-sm [overflow-wrap:anywhere] text-slate-700">
               {t("admin.registrationCodes.share.enterAt", { url: registerUrl })}
             </p>
             <p className="text-accent-700 mt-1 text-xs font-medium">

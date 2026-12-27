@@ -9,6 +9,7 @@ import {
   useSessionViewState,
 } from "./session-view-state";
 import { viewEnum, viewSearch } from "~/lib/session-view-state";
+import { useSafeLocale } from "./use-safe-locale";
 
 type Subject = {
   id: string;
@@ -57,6 +58,7 @@ export function CourseCatalogueTable({
   const t = useTranslations("courseCatalogue");
   const table = useTranslations("tablePatterns");
   const validationText = useTranslations("formValidation");
+  const locale = useSafeLocale();
   const {
     formRef: batchFormRef,
     attempted: batchAttempted,
@@ -118,10 +120,18 @@ export function CourseCatalogueTable({
     batchAttempted &&
     batchLevel === "keep" &&
     batchStatus === "keep";
-  const query = search.trim().toLocaleLowerCase();
+  const bcp47Locale = locale.replaceAll("_", "-");
+  const lower = (text: string) => {
+    try {
+      return text.toLocaleLowerCase(bcp47Locale);
+    } catch {
+      return text.toLowerCase();
+    }
+  };
+  const query = lower(search.trim());
   const visible = subjects.filter(
     (subject) =>
-      subject.name.toLocaleLowerCase().includes(query) &&
+      lower(subject.name).includes(query) &&
       (level === "all" ||
         (level === "none"
           ? subject.levelId === null
@@ -365,14 +375,16 @@ export function CourseCatalogueTable({
         <thead>
           <tr>
             {!readOnly && (
-              <th data-sortable={false}>
+              <th scope="col" data-sortable={false}>
                 <span className="sr-only">{t("selectAll")}</span>
               </th>
             )}
-            <th>{t("name")}</th>
-            <th>{t("level")}</th>
-            <th>{t("status")}</th>
-            <th className="table-actions-heading">{table("actions")}</th>
+            <th scope="col">{t("name")}</th>
+            <th scope="col">{t("level")}</th>
+            <th scope="col">{t("status")}</th>
+            <th scope="col" className="table-actions-heading">
+              {table("actions")}
+            </th>
           </tr>
         </thead>
         <tbody>

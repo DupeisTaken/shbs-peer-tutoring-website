@@ -32,6 +32,7 @@ import {
 import {
   useContext,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -50,6 +51,11 @@ import { settleRefreshes } from "~/lib/settle-refreshes";
 import { GRADUATED_GRADE } from "~/lib/academics";
 import { CombineRecords } from "./combine-records";
 import { DisclosureSection } from "./ui/disclosure-section";
+import { useSafeLocale } from "./use-safe-locale";
+import {
+  localizeClientError,
+  type LocalizableClientError,
+} from "~/lib/account-error-message";
 
 /** Profile correction stays separate from assignment/removal, while the version protects both. */
 export function TuteeEditor({
@@ -99,6 +105,8 @@ function TuteeProfileForm({
   const [refreshFailed, setRefreshFailed] = useState(false);
   const committed = useRef(false);
   const common = useTranslations();
+  const locale = useSafeLocale();
+  const emailErrorId = useId();
   const t = useTranslations("profileCorrection");
   const history = useTranslations("tuteeHistory");
   const profileText = useTranslations("accountProfile");
@@ -195,9 +203,11 @@ function TuteeProfileForm({
     } catch (error) {
       if (afterSave) setRefreshFailed(true);
       setReloadError(
-        error instanceof Error
-          ? error.message
-          : common("uiPatterns.loadFailed"),
+        localizeClientError(
+          error as LocalizableClientError,
+          locale,
+          common("uiPatterns.loadFailed"),
+        ),
       );
       return false;
     } finally {
@@ -521,7 +531,7 @@ function TuteeProfileForm({
                         }
                         aria-describedby={
                           validationAttempted && emailInvalid
-                            ? "tutee-editor-email-error"
+                            ? emailErrorId
                             : undefined
                         }
                       />
@@ -531,7 +541,7 @@ function TuteeProfileForm({
                         </span>
                       )}
                     </label>
-                    <FieldError id="tutee-editor-email-error">
+                    <FieldError id={emailErrorId}>
                       {validationAttempted && emailInvalid
                         ? common("formValidation.enterValidEmail")
                         : null}

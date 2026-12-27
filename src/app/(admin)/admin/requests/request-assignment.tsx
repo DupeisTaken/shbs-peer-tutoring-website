@@ -321,6 +321,7 @@ export function Assignment({
       {needsRefresh && (
         <InlineNotice
           tone="success"
+          announcement="status"
           action={
             <Button disabled={working} onClick={() => void recover()}>
               {editing("retryRefresh")}

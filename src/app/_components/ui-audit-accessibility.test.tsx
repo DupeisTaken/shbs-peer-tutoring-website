@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { useState } from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -10,7 +11,11 @@ import { resolveBranding } from "~/lib/branding-config";
 import { NavLink } from "./nav-link";
 import { ThemeSwitcher } from "./theme-switcher";
 import { WorkspaceHeader } from "./workspace-header";
+import { ActionMenu } from "./ui/action-menu";
+import { DisclosureSection } from "./ui/disclosure-section";
+import { Modal } from "./ui/modal";
 import { InlineNotice } from "./ui/patterns";
+import { NotificationViewport, StatusToast } from "./ui/top-toast";
 import RouteError from "../error";
 
 const navState = vi.hoisted(() => ({ pathname: "/admin/users" }));
@@ -145,4 +150,151 @@ describe("shared accessibility fixes (#843, #844, #845)", () => {
       expect(reset).toHaveBeenCalledOnce();
     },
   );
+
+  it.each([
+    ["en", en, "Dismiss notification"],
+    ["zh", zh, "关闭通知"],
+  ] as const)(
+    "renders StatusToast live-region roles and localized dismiss labels inside NotificationViewport (%s)",
+    (locale, messages, expectedDismissLabel) => {
+      const onDismissSuccess = vi.fn();
+      const onDismissError = vi.fn();
+      render(
+        <NextIntlClientProvider
+          locale={locale}
+          messages={messages}
+          timeZone="Asia/Shanghai"
+        >
+          <NotificationViewport>
+            <StatusToast
+              tone="success"
+              autoDismiss={false}
+              onDismiss={onDismissSuccess}
+            >
+              Saved changes
+            </StatusToast>
+            <StatusToast
+              tone="error"
+              autoDismiss={false}
+              onDismiss={onDismissError}
+            >
+              Could not save
+            </StatusToast>
+          </NotificationViewport>
+        </NextIntlClientProvider>,
+      );
+
+      const statusToast = screen.getByRole("status");
+      expect(statusToast.textContent).toContain("Saved changes");
+      expect(statusToast.getAttribute("aria-live")).not.toBe("assertive");
+
+      const alertToast = screen.getByRole("alert");
+      expect(alertToast.textContent).toContain("Could not save");
+      expect(alertToast.getAttribute("aria-live")).not.toBe("polite");
+
+      const dismissButtons = screen.getAllByRole("button", {
+        name: expectedDismissLabel,
+      });
+      expect(dismissButtons).toHaveLength(2);
+      fireEvent.click(dismissButtons[0]!);
+      expect(onDismissSuccess).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("exposes an accessible dialog name on Modal, closes on Escape, and restores focus to the opener", () => {
+    function ModalHarness() {
+      const [open, setOpen] = useState(false);
+      return (
+        <div>
+          <button type="button" onClick={() => setOpen(true)}>
+            Open confirmation
+          </button>
+          {open && (
+            <Modal
+              title="Confirm archive"
+              description="Archive this entry from the active list."
+              onClose={() => setOpen(false)}
+              footer={
+                <button
+                  type="button"
+                  data-dialog-autofocus
+                  onClick={() => setOpen(false)}
+                >
+                  Cancel
+                </button>
+              }
+            />
+          )}
+        </div>
+      );
+    }
+
+    render(
+      <NextIntlClientProvider locale="en" messages={en} timeZone="Asia/Shanghai">
+        <ModalHarness />
+      </NextIntlClientProvider>,
+    );
+
+    const opener = screen.getByRole("button", { name: "Open confirmation" });
+    opener.focus();
+    fireEvent.click(opener);
+
+    const dialog = screen.getByRole("dialog", { name: "Confirm archive" });
+    const labelledBy = dialog.getAttribute("aria-labelledby");
+    expect(labelledBy).toBeTruthy();
+    expect(document.getElementById(labelledBy!)?.textContent).toBe(
+      "Confirm archive",
+    );
+
+    expect(fireEvent.keyDown(dialog, { key: "Escape" })).toBe(true);
+    fireEvent(dialog, new Event("cancel", { cancelable: true }));
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(opener);
+  });
+
+  it("exposes native DisclosureSection toggling and ActionMenu aria-expanded / aria-controls linkage", () => {
+    render(
+      <div>
+        <DisclosureSection title="Advanced details" lifetime="lazy">
+          <p>Hidden details content</p>
+        </DisclosureSection>
+        <ActionMenu
+          label="More"
+          ariaLabel="More row actions"
+          items={[{ id: "inspect", label: "Inspect entry", onSelect: vi.fn() }]}
+        />
+      </div>,
+    );
+
+    const summary = screen.getByText("Advanced details");
+    const details = summary.closest("details")!;
+    expect(details.open).toBe(false);
+    expect(screen.queryByText("Hidden details content")).toBeNull();
+
+    details.open = true;
+    fireEvent(details, new Event("toggle"));
+    expect(details.open).toBe(true);
+    expect(screen.getByText("Hidden details content")).toBeTruthy();
+
+    details.open = false;
+    fireEvent(details, new Event("toggle"));
+    expect(details.open).toBe(false);
+    expect(screen.queryByText("Hidden details content")).toBeNull();
+
+    const trigger = screen.getByRole("button", { name: "More row actions" });
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(trigger.getAttribute("aria-controls")).toBeNull();
+
+    fireEvent.click(trigger);
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    const controlledId = trigger.getAttribute("aria-controls");
+    expect(controlledId).toBeTruthy();
+    const menu = screen.getByRole("menu", { name: "More row actions" });
+    expect(menu.id).toBe(controlledId);
+
+    fireEvent.keyDown(menu, { key: "Escape" });
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(trigger);
+  });
 });

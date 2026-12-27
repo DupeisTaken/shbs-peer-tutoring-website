@@ -14,7 +14,7 @@ import {
   useFormValidation,
 } from "~/app/_components/ui/form-validation";
 import { StatusToast } from "~/app/_components/ui/top-toast";
-import { useFormatter, useLocale, useTranslations } from "next-intl";
+import { useFormatter, useTranslations } from "next-intl";
 import {
   useCallback,
   useEffect,
@@ -42,8 +42,15 @@ import { api } from "~/trpc/react";
 import { Markdown } from "~/app/_components/markdown";
 import { DisclosureIcon } from "~/app/_components/icons";
 import { useReadOnly } from "~/app/_components/read-only";
+import { useSafeLocale } from "~/app/_components/use-safe-locale";
 import { useActionReview } from "~/app/_components/ui/action-review";
+import { localeDirection } from "~/i18n/config";
+import { localizeClientError } from "~/lib/account-error-message";
 import { queuedApprovalId } from "~/lib/approval-outcome";
+import {
+  formatClientError,
+  type ClientErrorLike,
+} from "~/lib/client-error-message";
 import type { PolicySlug } from "~/lib/policy-evidence";
 
 function isPolicySlug(slug: string): slug is PolicySlug {
@@ -95,6 +102,7 @@ function PolicyVersionEditor({
 }) {
   const programFormat = useFormatter();
   const t = useTranslations();
+  const uiLocale = useSafeLocale();
   const editableSlug = isPolicySlug(slug) ? slug : null;
   const effectiveReadOnly = readOnly || !editableSlug;
   const seedDoc = initialDoc ?? doc;
@@ -190,8 +198,18 @@ function PolicyVersionEditor({
       resetValidation();
       upsert.reset();
     } catch (error) {
+      const clientError: ClientErrorLike =
+        typeof error === "string"
+          ? { message: error }
+          : typeof error === "object" && error !== null
+            ? error
+            : undefined;
       setReloadError(
-        error instanceof Error ? error.message : t("uiPatterns.loadFailed"),
+        localizeClientError(
+          clientError,
+          uiLocale,
+          formatClientError(clientError, (key) => t(key)),
+        ),
       );
     } finally {
       reloadInFlight.current = false;
@@ -257,6 +275,8 @@ function PolicyVersionEditor({
                 </span>
                 <input
                   id={`${fieldId}-title`}
+                  lang={locale}
+                  dir={localeDirection(locale)}
                   className="input w-full text-lg font-semibold"
                   aria-invalid={titleInvalid || undefined}
                   aria-describedby={titleInvalid ? titleErrorId : undefined}
@@ -317,6 +337,8 @@ function PolicyVersionEditor({
               </span>
               <textarea
                 id={`${fieldId}-body`}
+                lang={locale}
+                dir={localeDirection(locale)}
                 className="textarea w-full font-mono text-base lg:text-xs"
                 rows={18}
                 aria-invalid={bodyInvalid || undefined}
@@ -364,7 +386,11 @@ function PolicyVersionEditor({
                   announcement="alert"
                   onDismiss={() => upsert.reset?.()}
                 >
-                  {upsert.error.message}
+                  {localizeClientError(
+                    upsert.error,
+                    uiLocale,
+                    formatClientError(upsert.error, (key) => t(key)),
+                  )}
                 </StatusToast>
               )}
             </FormActions>
@@ -530,7 +556,7 @@ function PolicyCard({
   onRememberLocale: (locale: string) => void;
 }) {
   const t = useTranslations();
-  const uiLocale = useLocale();
+  const uiLocale = useSafeLocale();
   const editableSlug = isPolicySlug(slug) ? slug : null;
   const review = useActionReview();
   const [deleteRefreshFailed, setDeleteRefreshFailed] = useState(false);
@@ -609,8 +635,18 @@ function PolicyCard({
       setDeleteConflictLocale(null);
       del.reset();
     } catch (error) {
+      const clientError: ClientErrorLike =
+        typeof error === "string"
+          ? { message: error }
+          : typeof error === "object" && error !== null
+            ? error
+            : undefined;
       setDeleteReloadError(
-        error instanceof Error ? error.message : t("uiPatterns.loadFailed"),
+        localizeClientError(
+          clientError,
+          uiLocale,
+          formatClientError(clientError, (key) => t(key)),
+        ),
       );
     } finally {
       setDeleteReloading(false);
@@ -708,7 +744,12 @@ function PolicyCard({
               className="select field-auto min-w-32"
             >
               {available.map((l) => (
-                <option key={l} value={l}>
+                <option
+                  key={l}
+                  value={l}
+                  lang={l !== DEFAULT_LOCALE ? l : undefined}
+                  translate={l !== DEFAULT_LOCALE ? "no" : undefined}
+                >
                   {labelFor(l)}
                   {l === DEFAULT_LOCALE
                     ? ` (${t("admin.policies.defaultBadge")})`
@@ -731,7 +772,7 @@ function PolicyCard({
             >
               <option value="">{t("admin.policies.addLanguage")}</option>
               {notAdded.map((l) => (
-                <option key={l} value={l}>
+                <option key={l} value={l} lang={l} translate="no">
                   {labelFor(l)}
                 </option>
               ))}
@@ -774,6 +815,7 @@ function PolicyCard({
         <div>
           {isDraft ? (
             <button
+              type="button"
               className="link inline-flex min-h-11 items-center text-xs lg:min-h-8"
               disabled={busyLocales.has(effectiveActive)}
               onClick={() => {
@@ -788,6 +830,7 @@ function PolicyCard({
             </button>
           ) : (
             <button
+              type="button"
               className="link-danger inline-flex min-h-11 items-center text-xs lg:min-h-8"
               disabled={
                 del.isPending ||

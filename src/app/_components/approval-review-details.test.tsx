@@ -114,7 +114,7 @@ it.each(["en", "zh"])(
     expect(
       requested.getByText(
         locale === "en"
-          ? "1 changed · 0 added · 0 removed · 1 unchanged rows"
+          ? "1 changed · 0 added · 0 removed · 1 unchanged row"
           : "已更改 1 行 · 已添加 0 行 · 已移除 0 行 · 未更改 1 行",
       ),
     ).toBeTruthy();
@@ -178,7 +178,7 @@ it.each(["en", "zh"])(
     expect(
       requested.getByText(
         locale === "en"
-          ? "1 changed · 0 added · 0 removed · 1 unchanged rows"
+          ? "1 changed · 0 added · 0 removed · 1 unchanged row"
           : "已更改 1 行 · 已添加 0 行 · 已移除 0 行 · 未更改 1 行",
       ),
     ).toBeTruthy();

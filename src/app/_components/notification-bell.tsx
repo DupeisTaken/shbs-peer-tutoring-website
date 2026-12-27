@@ -459,7 +459,7 @@ export function NotificationBell({
               const { title, body } = copy;
               const inner = (
                 <>
-                  <p
+                  <span
                     className={`flex items-center gap-2 text-sm text-slate-800 ${isRead ? "font-medium" : "font-semibold"}`}
                   >
                     {!isRead && (
@@ -474,23 +474,23 @@ export function NotificationBell({
                       </>
                     )}
                     <span className="min-w-0 break-words">{title}</span>
-                  </p>
+                  </span>
                   {body && (
-                    <p className="mt-1 text-xs leading-relaxed break-words text-slate-600">
+                    <span className="mt-1 block text-xs leading-relaxed break-words text-slate-600">
                       {body}
-                    </p>
+                    </span>
                   )}
                   {copy?.time && (
-                    <p className="mt-1 text-xs break-words text-slate-600">
+                    <span className="mt-1 block text-xs break-words text-slate-600">
                       {copy.time}
-                    </p>
+                    </span>
                   )}
-                  <p className="mt-1 text-xs text-slate-600">
+                  <span className="mt-1 block text-xs text-slate-600">
                     {programFormat.dateTime(new Date(n.createdAt), {
                       dateStyle: "medium",
                       timeStyle: "short",
                     })}
-                  </p>
+                  </span>
                 </>
               );
               const cls = `block min-h-11 px-3 py-3 text-start focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus-ring ${

@@ -2460,7 +2460,7 @@ it("shows past excused absence count, punishment record, red-card warning, and r
   expect(dialog.getByText("1 absence until your next red card.")).toBeTruthy();
   expect(
     dialog.getByText(
-      enText.excuseWillAwardRedNow.replace("{threshold}", "3"),
+      "This excuse will issue a red card (1 every 3 excused absences). Reschedule if you can.",
     ),
   ).toBeTruthy();
   const thresholdFooterButtons = dialog

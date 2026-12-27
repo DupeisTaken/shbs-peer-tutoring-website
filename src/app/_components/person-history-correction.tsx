@@ -5,10 +5,16 @@ import { useTranslations } from "next-intl";
 import { api, type RouterInputs, type RouterOutputs } from "~/trpc/react";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
+import {
+  localizeClientError,
+  type LocalizableClientError,
+} from "~/lib/account-error-message";
+import { errorRecoveryKey } from "~/lib/client-error-message";
 import { Button } from "./ui/button";
 import { ChangeReview, InlineNotice, StatePanel } from "./ui/patterns";
 import { useDialogPending } from "./ui/modal";
 import { SchoolDeparturePanel } from "./school-departure";
+import { useSafeLocale } from "./use-safe-locale";
 
 type Inventory = RouterOutputs["personCombine"]["historyCorrectionInventory"];
 type Receipt = RouterOutputs["personCombine"]["historyCorrection"];
@@ -28,6 +34,8 @@ export function PersonHistoryCorrection({ personId, unavailable = false, accessD
 }) {
   const t = useTranslations("personHistoryCorrection");
   const common = useTranslations("combineRecords");
+  const errorRecovery = useTranslations("errorRecovery");
+  const locale = useSafeLocale();
   const regionId = useId();
   const utils = api.useUtils();
   const [sourceSearch, setSourceSearch] = useState("");
@@ -82,7 +90,15 @@ export function PersonHistoryCorrection({ personId, unavailable = false, accessD
   const querying = candidates.isFetching || recipients.isFetching;
   const disabled = parentBusy || unavailable || denied || !!receipt || querying || queryFailed;
   const mutation = api.personCombine.historyCorrection.useMutation();
-  const message = (failure: unknown) => failure instanceof Error ? failure.message : common("failed");
+  const message = (failure: unknown) =>
+    localizeClientError(
+      failure as LocalizableClientError,
+      locale,
+      errorRecoveryKey(failure as LocalizableClientError) ===
+        "errorRecovery.network"
+        ? errorRecovery("network")
+        : common("failed"),
+    );
 
   function invalidateReview() {
     setInventory(null); setDecisions([]); setAcknowledged(false); setPassword(""); setError(null);
@@ -190,8 +206,8 @@ export function PersonHistoryCorrection({ personId, unavailable = false, accessD
   const reader = (id: string | null) => id ?? t("noReader");
   return <div className="warning-surface space-y-4 rounded-lg border p-4">
     <p className="text-sm">{t("intro")}</p>
-    {frozenIntent && <p className="muted break-all text-xs">{common("operationReference", { id: frozenIntent.operationId })}</p>}
-    {receipt && <InlineNotice tone="success" announcement="status"><p>{t("saved")}</p><p className="mt-1 break-all text-xs">{common("receipt", { id: receipt.receiptId })}</p></InlineNotice>}
+    {frozenIntent && <p className="muted [overflow-wrap:anywhere] text-xs">{common("operationReference", { id: frozenIntent.operationId })}</p>}
+    {receipt && <InlineNotice tone="success" announcement="status"><p>{t("saved")}</p><p className="mt-1 [overflow-wrap:anywhere] text-xs">{common("receipt", { id: receipt.receiptId })}</p></InlineNotice>}
     {refreshFailed && <InlineNotice tone="warning" announcement="alert" action={<Button disabled={syncing || reading || saving} onClick={() => void refresh()}>{t("refresh")}</Button>}>{t("refreshFailed")}</InlineNotice>}
     {syncing && <p role="status">{common("refreshing")}</p>}
     {uncertain && <InlineNotice tone="warning" announcement="alert" action={<Button disabled={reading || saving || syncing} onClick={() => void recover()}>{common("checkOutcome")}</Button>}>
@@ -229,7 +245,7 @@ export function PersonHistoryCorrection({ personId, unavailable = false, accessD
           <label className="min-w-0 flex-1"><span className="label">{t("recipientSearch")}</span><input className="input w-full" value={recipientSearch} maxLength={100} onChange={(event) => setRecipientSearch(event.target.value)} /></label><Button type="submit">{t("search")}</Button>
         </form>
         {liveRecipients.map((candidate) => <label key={candidate.ref.id} className="flex min-h-11 items-start gap-3 rounded-lg border border-slate-200 p-3 text-sm"><input type="radio" className="mt-1" name={`${regionId}-recipient`} checked={recipient?.ref.id === candidate.ref.id} onChange={() => { setRecipient(candidate); invalidateReview(); }} /><span className="min-w-0"><span className="block font-medium">{candidate.name}</span><span className="muted block break-all text-xs">{candidate.ref.id}</span></span></label>)}
-        {recipient && <p className="break-all text-sm">{t("selectedRecipient", { name: recipient.name, id: recipient.ref.id })}</p>}
+        {recipient && <p className="[overflow-wrap:anywhere] text-sm">{t("selectedRecipient", { name: recipient.name, id: recipient.ref.id })}</p>}
       </fieldset>
       <Button disabled={disabled || !sources.length} onClick={() => void review()}>{reading ? common("loading") : t("review")}</Button>
       {inventory && <fieldset disabled={disabled} className="min-w-0">
@@ -239,8 +255,8 @@ export function PersonHistoryCorrection({ personId, unavailable = false, accessD
           <section><h4 className="font-semibold">{t("rowDecisions")}</h4><p className="mt-1 text-sm">{t("rowHelp")}</p>
             {!inventory.rows.length && <p className="muted mt-2 text-sm">{t("noRows")}</p>}
             <div className="mt-3 space-y-3">{inventory.rows.map((row) => <div key={rowKey(row)} className="min-w-0 space-y-2 rounded-lg border border-slate-200 p-3">
-              <p className="font-medium">{row.label}</p><p className="muted break-all text-xs">{t(`entity.${row.entity}`)} · {row.recordId}</p>
-              <p className="mt-2 break-all text-sm">{t("currentReader", { id: reader(row.readerUserId) })}</p>
+              <p className="font-medium">{row.label}</p><p className="muted [overflow-wrap:anywhere] text-xs">{t(`entity.${row.entity}`)} · {row.recordId}</p>
+              <p className="mt-2 [overflow-wrap:anywhere] text-sm">{t("currentReader", { id: reader(row.readerUserId) })}</p>
               <label className="mt-2 block"><span className="label">{t("decision", { label: row.label })}</span><select className="select w-full" value={decisions.find((decision) => rowKey(decision) === rowKey(row))?.action ?? "RETAIN"} onChange={(event) => {
                 const action = event.target.value as Decision["action"];
                 setDecisions((previous) => previous.map((decision) => rowKey(decision) === rowKey(row) ? { ...decision, action } : decision)); setAcknowledged(false);
@@ -249,7 +265,7 @@ export function PersonHistoryCorrection({ personId, unavailable = false, accessD
                 {row.assignable && row.entity !== "EmailDelivery" && inventory.recipient && <option value="ASSIGN">{t("action.ASSIGN")}</option>}
                 {row.assignable && <option value="QUARANTINE">{t("action.QUARANTINE")}</option>}
               </select></label>
-              <p className="mt-2 text-sm">{row.entity === "EmailDelivery" ? t(row.assignable ? "pendingEmailHelp" : "observedEmailHelp", { status: row.deliveryStatus ?? "" }) : !row.assignable ? t("activeProfile") : row.entity === "StudentQuarterBlock" ? t("restrictionHelp") : t("privateRowHelp")}</p>
+              <p className="mt-2 text-sm">{row.entity === "EmailDelivery" ? t(row.assignable ? "pendingEmailHelp" : "observedEmailHelp", { status: row.deliveryStatus && t.has(`deliveryStatus.${row.deliveryStatus}`) ? t(`deliveryStatus.${row.deliveryStatus}`) : t("deliveryStatus.UNKNOWN") }) : !row.assignable ? t("activeProfile") : row.entity === "StudentQuarterBlock" ? t("restrictionHelp") : t("privateRowHelp")}</p>
               {pendingCopyConflicts.has(rowKey(row)) && <InlineNotice tone="warning" announcement="status">{t("pendingEmailConflict")}</InlineNotice>}
             </div>)}</div>
           </section>

@@ -1050,9 +1050,9 @@ describe("Cluster 3: Notification email allowlist, copy & structured facts (#192
           // notificationCard
           const card = notificationCard(cardColor, locale);
           if (cardColor === "RED") {
-            expect(card).toBe(locale === "zh" ? "红卡" : "red card");
+            expect(card).toBe(locale === "zh" ? "红牌" : "red card");
           } else {
-            expect(card).toBe(locale === "zh" ? "黄卡" : "yellow card");
+            expect(card).toBe(locale === "zh" ? "黄牌" : "yellow card");
           }
 
           // notificationAttendanceStatus

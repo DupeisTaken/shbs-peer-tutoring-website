@@ -51,11 +51,11 @@ export function PersonalTutorHistory() {
         <SummaryTable label={t("tutorHistory")}>
           <thead>
             <tr>
-              <th>{t("historyRecord")}</th>
-              <th>{t("recordedPeriods")}</th>
-              <th>{t("sessionsHeading")}</th>
-              <th>{t("sessionHoursHeading")}</th>
-              <th>{t("actionsHeading")}</th>
+              <th scope="col">{t("historyRecord")}</th>
+              <th scope="col">{t("recordedPeriods")}</th>
+              <th scope="col">{t("sessionsHeading")}</th>
+              <th scope="col">{t("sessionHoursHeading")}</th>
+              <th scope="col">{t("actionsHeading")}</th>
             </tr>
           </thead>
           <tbody>
@@ -63,7 +63,7 @@ export function PersonalTutorHistory() {
               <tr key={record.id}>
                 <td>
                   <p className="font-semibold">{record.englishName}</p>
-                  <p className="muted text-xs break-all">
+                  <p className="muted text-xs [overflow-wrap:anywhere]">
                     {t("recordId", { id: record.id })}
                   </p>
                 </td>
@@ -154,7 +154,7 @@ function TutorEvidence({
       <div className="space-y-5">
         {!denied && (
           <>
-            <p className="muted text-xs break-all">
+            <p className="muted text-xs [overflow-wrap:anywhere]">
               {t("recordId", { id: identity.id })}
             </p>
             <p className="muted text-sm">

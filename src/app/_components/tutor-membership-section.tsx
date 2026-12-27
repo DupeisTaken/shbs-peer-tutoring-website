@@ -4,6 +4,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -23,7 +24,8 @@ import { StatusToast } from "~/app/_components/ui/top-toast";
 import { AcademicError } from "~/app/_components/academic-error";
 import { useSafeLocale } from "~/app/_components/use-safe-locale";
 import { useSessionAccessDenied } from "~/app/_components/session-view-state";
-import { localizeAccountError } from "~/lib/account-error-message";
+import { localizeClientError } from "~/lib/account-error-message";
+import { formatClientError } from "~/lib/client-error-message";
 
 /**
  * Self-service Tutor membership controls (opt-out with 3-second named review,
@@ -39,6 +41,7 @@ export function TutorMembershipSection({
   const locale = useSafeLocale();
   const t = useTranslations();
   const recovery = useTranslations("participantRecovery");
+  const optOutFieldId = useId();
   const utils = api.useUtils();
   const queryClient = useContext(QueryClientContext);
 
@@ -370,7 +373,10 @@ export function TutorMembershipSection({
             ) : me.data.status === "ACTIVE" ? (
               // Active tutor — offer opt-out (with optional reason).
               <div className="space-y-3">
-                <p id="tutor-opt-out-help" className="muted max-w-prose text-sm">
+                <p
+                  id={`${optOutFieldId}-help`}
+                  className="muted max-w-prose text-sm"
+                >
                   {me.data.optOutCooldownDays !== undefined
                     ? t("tutor.settings.optOutHelpWithCooldown", {
                         days: me.data.optOutCooldownDays,
@@ -379,14 +385,14 @@ export function TutorMembershipSection({
                 </p>
                 <label
                   className="block max-w-xl space-y-1"
-                  htmlFor="tutor-opt-out-reason"
+                  htmlFor={`${optOutFieldId}-reason`}
                 >
                   <span className="label">
                     {t("tutor.settings.optOutReasonLabel")}
                   </span>
                   <textarea
-                    id="tutor-opt-out-reason"
-                    aria-describedby="tutor-opt-out-help"
+                    id={`${optOutFieldId}-reason`}
+                    aria-describedby={`${optOutFieldId}-help`}
                     disabled={membershipBlocked}
                     value={optOutReason}
                     onChange={(e) => setOptOutReason(e.target.value)}
@@ -460,7 +466,11 @@ export function TutorMembershipSection({
           announcement="alert"
           onDismiss={() => recall.reset?.()}
         >
-          {localizeAccountError(recall.error.message, locale)}
+          {localizeClientError(
+            recall.error,
+            locale,
+            formatClientError(recall.error, t),
+          )}
         </StatusToast>
       )}
       {!denied && reentry.error && (

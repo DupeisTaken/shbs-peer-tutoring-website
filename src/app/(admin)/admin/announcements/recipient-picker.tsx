@@ -1,7 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useTranslations } from "next-intl";
+import { useSafeLocale } from "~/app/_components/use-safe-locale";
+import { toLocaleLowerCaseSafe } from "~/lib/locale-collator";
 import {
   type AnnouncementAudience,
   type AnnouncementCandidate,
@@ -21,6 +23,9 @@ export function RecipientPicker({
   loading: boolean;
 }) {
   const t = useTranslations("admin.announcements.recipients");
+  const rootT = useTranslations();
+  const locale = useSafeLocale();
+  const panelId = useId();
   // Membership labels share the complete domain vocabulary instead of a
   // recipient-only copy that can silently omit a newly supported status.
   const statusLabel = useTranslations("tutor.status");
@@ -56,7 +61,7 @@ export function RecipientPicker({
         type="button"
         className="btn-secondary btn-sm"
         aria-expanded={open}
-        aria-controls="announcement-recipients"
+        aria-controls={open ? panelId : undefined}
         onClick={() => setOpen(!open)}
       >
         {t("button")} ·{" "}
@@ -64,7 +69,7 @@ export function RecipientPicker({
       </button>
       {open && (
         <section
-          id="announcement-recipients"
+          id={panelId}
           aria-label={t("button")}
           className="space-y-4 rounded-xl border border-slate-200 bg-slate-50 p-4"
         >
@@ -116,7 +121,7 @@ export function RecipientPicker({
                           })
                         }
                       />
-                      G{grade}
+                      {rootT("admin.requests.grade", { grade })}
                     </label>
                   ))}
                 </div>
@@ -211,9 +216,9 @@ export function RecipientPicker({
           <div className="max-h-64 divide-y divide-slate-200 overflow-y-auto rounded-lg border border-slate-200 bg-white">
             {candidates
               .filter((tutor) =>
-                tutor.name
-                  .toLocaleLowerCase()
-                  .includes(search.toLocaleLowerCase()),
+                toLocaleLowerCaseSafe(tutor.name, locale).includes(
+                  toLocaleLowerCaseSafe(search, locale),
+                ),
               )
               .map((tutor) => {
                 const override = audience.excludeTutorIds.includes(tutor.id)
@@ -236,7 +241,9 @@ export function RecipientPicker({
                         )}
                       </p>
                       <p className="muted text-xs">
-                        {tutor.gradeLevel ? `G${tutor.gradeLevel} · ` : ""}
+                        {tutor.gradeLevel
+                          ? `${rootT("admin.requests.grade", { grade: tutor.gradeLevel })} · `
+                          : ""}
                         {t("tutees", { count: tutor.activeTutees })}
                       </p>
                     </div>

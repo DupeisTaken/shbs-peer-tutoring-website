@@ -10,8 +10,11 @@ import {
 import { useActionReview } from "~/app/_components/ui/action-review";
 import { Button, ChoiceButton } from "~/app/_components/ui/button";
 import { FormActions, InlineNotice } from "~/app/_components/ui/patterns";
+import { useSafeLocale } from "~/app/_components/use-safe-locale";
 import { StatusToast } from "~/app/_components/ui/top-toast";
+import { localizeClientError } from "~/lib/account-error-message";
 import { queuedApprovalId } from "~/lib/approval-outcome";
+import { formatClientError } from "~/lib/client-error-message";
 import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 import { getMeetingAutoExemption } from "~/lib/meeting-quarter";
 import { api } from "~/trpc/react";
@@ -45,6 +48,7 @@ export function AttendanceEditor({
   onBusyChange: (id: string, pending: boolean) => void;
 }) {
   const t = useTranslations();
+  const locale = useSafeLocale();
   const interventions = useTranslations("admin.interventions");
   const utils = api.useUtils();
   const overrideReview = useActionReview();
@@ -419,7 +423,11 @@ export function AttendanceEditor({
       )}
       {save.error && !save.error.data?.approvalId && (
         <StatusToast tone="error" announcement="alert">
-          {save.error.message}
+          {localizeClientError(
+            save.error,
+            locale,
+            formatClientError(save.error, (key) => t(key)),
+          )}
         </StatusToast>
       )}
     </div>

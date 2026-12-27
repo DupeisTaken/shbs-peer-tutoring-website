@@ -23,6 +23,9 @@ import {
 import { viewEnum, viewFields, viewSearch } from "~/lib/session-view-state";
 import { programDayStart, programDayEnd } from "~/lib/program-time";
 import { eventTitle } from "~/lib/event-title";
+import { useSafeLocale } from "~/app/_components/use-safe-locale";
+import { localizeClientError } from "~/lib/account-error-message";
+import { formatClientError } from "~/lib/client-error-message";
 
 import { api, type RouterOutputs } from "~/trpc/react";
 import { useReadOnly } from "~/app/_components/read-only";
@@ -107,6 +110,7 @@ function isAuditLogPage(value: unknown): value is AuditLogPageData {
  */
 function AuditLog() {
   const t = useTranslations();
+  const locale = useSafeLocale();
   const format = useFormatter();
   const readOnly = useReadOnly();
   const params = useSearchParams();
@@ -407,7 +411,15 @@ function AuditLog() {
 
   const entries = entriesData ?? [];
 
-  if (denied)
+  if (denied) {
+    const deniedError = logError ?? optionsError;
+    const deniedDetail = deniedError
+      ? localizeClientError(
+          deniedError,
+          locale,
+          formatClientError(deniedError, (key) => t(key)),
+        )
+      : undefined;
     return (
       <div className="space-y-6">
         <div>
@@ -429,10 +441,13 @@ function AuditLog() {
             </Button>
           }
         >
-          {logError?.message ?? optionsError?.message}
+          {deniedDetail && deniedDetail !== t("auditFilters.accessDenied")
+            ? deniedDetail
+            : null}
         </StatePanel>
       </div>
     );
+  }
 
   return (
     <div className="space-y-6">
@@ -502,13 +517,17 @@ function AuditLog() {
           <SummaryTable label={t("admin.audit.title")} className={styles.table}>
             <thead>
               <tr>
-                <th className={styles.when}>{t("admin.audit.columns.when")}</th>
-                <th>{t("admin.audit.columns.who")}</th>
-                <th className={styles.kind}>{t("auditFilters.kind")}</th>
-                <th className={styles.operation}>
+                <th scope="col" className={styles.when}>
+                  {t("admin.audit.columns.when")}
+                </th>
+                <th scope="col">{t("admin.audit.columns.who")}</th>
+                <th scope="col" className={styles.kind}>
+                  {t("auditFilters.kind")}
+                </th>
+                <th scope="col" className={styles.operation}>
                   {t("admin.audit.columns.action")}
                 </th>
-                <th className="table-actions-heading">
+                <th scope="col" className="table-actions-heading">
                   {t("admin.audit.columns.actions")}
                 </th>
               </tr>
@@ -540,9 +559,9 @@ function AuditLog() {
                       </span>
                     </time>
                   </td>
-                  <td className="min-w-40 whitespace-nowrap text-slate-600">
+                  <td className="min-w-40 text-slate-600">
                     <span
-                      className="block max-w-64 truncate"
+                      className="block max-w-64 [overflow-wrap:anywhere]"
                       title={e.userName ?? undefined}
                     >
                       {e.userName ?? "—"}
@@ -565,7 +584,7 @@ function AuditLog() {
                   </td>
                   <td className={`${styles.operation} text-slate-800`}>
                     <span
-                      className="block max-w-72 truncate"
+                      className="block max-w-72 [overflow-wrap:anywhere]"
                       title={eventTitle(t, e)}
                     >
                       {eventTitle(t, e)}
@@ -655,6 +674,7 @@ function AuditLog() {
       )}
       <div className="flex gap-2">
         <button
+          type="button"
           className="btn-secondary"
           disabled={!logReady || !activeCursors.length || log.isFetching}
           onClick={() => setCursors((old) => old.slice(0, -1))}
@@ -662,6 +682,7 @@ function AuditLog() {
           {t("approvals.previous")}
         </button>
         <button
+          type="button"
           className="btn-secondary"
           disabled={!logReady || !hasMore || entries.length === 0 || log.isFetching}
           onClick={() => setCursors((old) => [...old, entries.at(-1)!.id])}

@@ -238,7 +238,9 @@ export function WorkspaceSwitcher({
                     <span className="group-hover/item:bg-accent-50 group-hover/item:text-accent-700 flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-slate-100 text-slate-600 transition">
                       <AreaIcon id={item.id} />
                     </span>
-                    <span className="min-w-0 truncate">{item.label}</span>
+                    <span className="min-w-0 leading-snug break-words">
+                      {item.label}
+                    </span>
                   </Link>
                 ))}
               </div>

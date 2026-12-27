@@ -129,7 +129,9 @@ export function NewsManager({
       )}
 
       {news.isLoading && (
-        <p className="muted text-sm">{t("admin.landing.loading")}</p>
+        <p role="status" className="muted text-sm">
+          {t("admin.landing.loading")}
+        </p>
       )}
       {!news.isLoading && news.error && (
         <StatePanel
@@ -360,7 +362,7 @@ function NewsPostCard({
           );
         }}
         saving={owner.blocked}
-        saveError={saveTr.error?.message}
+        saveError={saveTr.error}
         onRemove={(locale) => removeTr.mutateAsync({ postId: post.id, locale })}
         onRemoved={() => invalidateAndReport(utils.home.news)}
         removing={removeTr.isPending}

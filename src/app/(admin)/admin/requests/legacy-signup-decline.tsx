@@ -16,6 +16,7 @@ import { settleRefreshes } from "~/lib/settle-refreshes";
 import { invalidateWorkloads } from "~/lib/workload-cache";
 import type { LegacySignupDeclineView } from "~/lib/legacy-signup-decline";
 import { localizedLegacySignupDeclineError } from "~/lib/legacy-signup-decline-error";
+import { formatLocaleList } from "~/lib/locale-collator";
 import { formatWeekday, minToHm } from "~/lib/time";
 import { ParticipantName } from "~/app/_components/participant-name";
 import { SignupSourceBadge } from "~/app/_components/signup-source-badge";
@@ -250,12 +251,13 @@ export function DeclinedLegacySignupCard({
           <p>
             {requests("available", {
               list:
-                availability
-                  .map(
+                formatLocaleList(
+                  availability.map(
                     (slot) =>
                       `${formatWeekday(slot.dayOfWeek, locale)} ${minToHm(slot.startMin)}–${minToHm(slot.endMin)}`,
-                  )
-                  .join(", ") || "—",
+                  ),
+                  locale,
+                ) || "—",
             })}
           </p>
           {source.email && <p className="break-words">{source.email}</p>}

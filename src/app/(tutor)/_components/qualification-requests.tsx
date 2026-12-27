@@ -102,6 +102,7 @@ export function QualificationRequests({
   });
   const [historyExpanded, setHistoryExpanded] = useState(true);
   const historyId = useId();
+  const formId = useId();
   // Interviews are still awaiting a decision. Derive groups from fresh query data
   // so recalls/decisions update counts without resetting the tutor's chosen filter.
   const historyGroups = HISTORY_FILTERS.map((status) => ({
@@ -213,6 +214,7 @@ export function QualificationRequests({
         <div role="alert" className="mt-3">
           <p>{localizeError(query.error)}</p>
           <button
+            type="button"
             className="btn-secondary mt-2 min-h-11 max-w-full whitespace-normal lg:min-h-9"
             onClick={() => void query.refetch()}
           >
@@ -252,19 +254,19 @@ export function QualificationRequests({
                 <div className="space-y-1.5">
                   <label
                     className="block text-sm font-medium"
-                    htmlFor="qualification-subject"
+                    htmlFor={`${formId}-subject`}
                   >
                     {t("subject")}
                   </label>
                   <select
-                    id="qualification-subject"
+                    id={`${formId}-subject`}
                     className="select min-h-11 w-full lg:min-h-10"
                     value={subjectId}
                     required
                     aria-invalid={attempted && !subjectId ? true : undefined}
                     aria-describedby={
                       attempted && !subjectId
-                        ? "qualification-subject-error"
+                        ? `${formId}-subject-error`
                         : undefined
                     }
                     disabled={submit.isPending || !query.data.options.length}
@@ -277,7 +279,7 @@ export function QualificationRequests({
                       </option>
                     ))}
                   </select>
-                  <FieldError id="qualification-subject-error">
+                  <FieldError id={`${formId}-subject-error`}>
                     {attempted && !subjectId
                       ? validationText("selectSubject")
                       : null}
@@ -289,12 +291,12 @@ export function QualificationRequests({
                 <div className="space-y-1.5">
                   <label
                     className="block text-sm font-medium"
-                    htmlFor="qualification-reason"
+                    htmlFor={`${formId}-reason`}
                   >
                     {t("reason")}
                   </label>
                   <textarea
-                    id="qualification-reason"
+                    id={`${formId}-reason`}
                     className="textarea w-full"
                     rows={4}
                     required
@@ -305,13 +307,13 @@ export function QualificationRequests({
                     }
                     aria-describedby={
                       attempted && !reason.trim()
-                        ? "qualification-reason-error"
+                        ? `${formId}-reason-error`
                         : undefined
                     }
                     disabled={submit.isPending}
                     onChange={(event) => setReason(event.target.value)}
                   />
-                  <FieldError id="qualification-reason-error">
+                  <FieldError id={`${formId}-reason-error`}>
                     {attempted && !reason.trim()
                       ? validationText("enterReason")
                       : null}

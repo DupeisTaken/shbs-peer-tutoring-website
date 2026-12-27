@@ -1,10 +1,13 @@
 "use client";
 
 import { useId, useState } from "react";
-import { useLocale, useTranslations } from "next-intl";
+import { useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
+import { localizeClientError } from "~/lib/account-error-message";
+import { formatClientError } from "~/lib/client-error-message";
 import { formatWeekday, hmToMin, minToHm } from "~/lib/time";
 import { DisclosureIcon } from "~/app/_components/icons";
+import { useSafeLocale } from "~/app/_components/use-safe-locale";
 import type { useActionReview } from "~/app/_components/ui/action-review";
 import {
   FieldError,
@@ -47,9 +50,10 @@ export function SharedBlockedPeriodsCard({
   onChanged: () => Promise<unknown>;
   onRefresh: () => Promise<unknown>;
 }) {
+  const rootT = useTranslations();
   const t = useTranslations("admin.rooms");
   const validationText = useTranslations("formValidation");
-  const locale = useLocale();
+  const locale = useSafeLocale();
   const regionId = useId();
   const {
     formRef: bulkFormRef,
@@ -72,7 +76,14 @@ export function SharedBlockedPeriodsCard({
     setFeedback(
       error.data?.approvalId
         ? { message: t("queued"), requestId: error.data.approvalId }
-        : { message: error.message, error: true },
+        : {
+            message: localizeClientError(
+              error,
+              locale,
+              formatClientError(error, (key) => rootT(key)),
+            ),
+            error: true,
+          },
     );
   const onBatchSuccess = async () => {
     setBulkDraft(null);
@@ -450,7 +461,7 @@ export function SharedBlockedPeriodsCard({
       {rulesOpen && sharedRules.length > 0 && (
         <div id={regionId} className="border-t border-slate-200 p-4 sm:p-5">
           <ul className="divide-y divide-slate-200 rounded-lg border border-slate-200 bg-white">
-            {sharedRules.map((rule) => {
+            {sharedRules.map((rule, ruleIndex) => {
               const label = rule.reason ?? t("noReason");
               const schedule = formatMergedTimeSpans(rule.periods, shortDay);
               const scopeLabel = rule.allRooms
@@ -459,6 +470,7 @@ export function SharedBlockedPeriodsCard({
               const singleSpan =
                 rule.spans.length === 1 ? rule.spans[0]! : null;
               const isRuleExpanded = !!expandedRules[rule.key];
+              const rulePanelId = `${regionId}-rule-${ruleIndex}`;
               return (
                 <li key={rule.key} className="px-3.5 py-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-3">
@@ -497,6 +509,9 @@ export function SharedBlockedPeriodsCard({
                             type="button"
                             className={`btn-secondary btn-sm gap-1.5 ${COMPACT_CLASS}`}
                             aria-expanded={isRuleExpanded}
+                            aria-controls={
+                              isRuleExpanded ? rulePanelId : undefined
+                            }
                             onClick={() =>
                               setExpandedRules((prev) => ({
                                 ...prev,
@@ -562,7 +577,10 @@ export function SharedBlockedPeriodsCard({
                   </div>
 
                   {!singleSpan && isRuleExpanded && !readOnly && (
-                    <ul className="mt-2.5 grid gap-1.5 border-t border-slate-100 pt-2.5 sm:grid-cols-2">
+                    <ul
+                      id={rulePanelId}
+                      className="mt-2.5 grid gap-1.5 border-t border-slate-100 pt-2.5 sm:grid-cols-2"
+                    >
                       {rule.spans.map((span) => {
                         const spanText = `${formatCompactWeekdaySpans(span.daysOfWeek, shortDay)} ${minToHm(span.startMin)}–${minToHm(span.endMin)}`;
                         return (

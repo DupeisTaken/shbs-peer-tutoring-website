@@ -120,6 +120,7 @@ export function ReviewCard({
       {!readOnly && (
         <div className="flex gap-3">
           <button
+            type="button"
             className="btn-danger btn-sm"
             disabled={resolve.isPending || refreshing || refreshFailed}
             onClick={() => openDecision(true)}
@@ -127,6 +128,7 @@ export function ReviewCard({
             {t("approve")}
           </button>
           <button
+            type="button"
             className="btn-secondary btn-sm"
             disabled={resolve.isPending || refreshing || refreshFailed}
             onClick={() => openDecision(false)}

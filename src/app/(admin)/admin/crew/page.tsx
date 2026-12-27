@@ -23,7 +23,8 @@ import { InlineNotice, StatePanel } from "~/app/_components/ui/patterns";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
 import { useSafeLocale } from "~/app/_components/use-safe-locale";
 import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
-import { localizeAccountError } from "~/lib/account-error-message";
+import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
+import { formatClientError } from "~/lib/client-error-message";
 import {
   SummaryTable,
   TableAction,
@@ -244,7 +245,11 @@ export default function CrewPage() {
                 >
                   {conflictRefreshFailed
                     ? t("managementRecovery.refreshFailed", { section: title })
-                    : localizeAccountError(setStatus.error.message, locale)}
+                    : localizeAccountErrorOrFallback(
+                        setStatus.error.message,
+                        locale,
+                        formatClientError(setStatus.error, (key) => t(key)),
+                      )}
                 </InlineNotice>
               </div>
             )}
@@ -257,7 +262,7 @@ export default function CrewPage() {
                 <th>{t("admin.crew.col.status")}</th>
                 <th className="text-right">{t("admin.crew.col.patrols")}</th>
                 <th className="text-right">{t("admin.crew.col.hours")}</th>
-                <th className="table-actions-heading">
+                <th scope="col" className="table-actions-heading">
                   {t("tablePatterns.actions")}
                 </th>
               </tr>
@@ -296,7 +301,9 @@ export default function CrewPage() {
                   {/* A completed roster response has known totals, including zero. */}
                   <td className="text-right">{u.patrols}</td>
                   <td data-sort-value={u.hours} className="text-right">
-                    {formatSchoolHours(u.hours)} h
+                    {t("common.hoursCompact", {
+                      hours: formatSchoolHours(u.hours),
+                    })}
                   </td>
                   <TableActions>
                     {/* Membership context and status changes share the trailing text-link entry point. */}
@@ -328,7 +335,11 @@ export default function CrewPage() {
                         </div>
                         <div>
                           <dt className="muted">{t("admin.crew.col.hours")}</dt>
-                          <dd>{formatSchoolHours(u.hours)} h</dd>
+                          <dd>
+                            {t("common.hoursCompact", {
+                              hours: formatSchoolHours(u.hours),
+                            })}
+                          </dd>
                         </div>
                       </dl>
                     </TableDetails>

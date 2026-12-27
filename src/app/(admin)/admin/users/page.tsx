@@ -620,6 +620,7 @@ export default function UsersPage() {
                       : t("admin.tutors.account.linkManual")}
                   </p>
                   <button
+                    type="button"
                     className="link text-xs"
                     onClick={() => setSetupInfo(null)}
                   >

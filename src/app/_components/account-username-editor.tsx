@@ -15,6 +15,12 @@ import { useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
 import { settleRefreshes } from "~/lib/settle-refreshes";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
+import {
+  localizeClientError,
+  type LocalizableClientError,
+} from "~/lib/account-error-message";
+import { formatClientError } from "~/lib/client-error-message";
+import { useSafeLocale } from "./use-safe-locale";
 
 /** Admin/Head apply identity changes; Coordinator proposals keep this independent draft and version. */
 export function AccountUsernameEditor({
@@ -35,6 +41,8 @@ export function AccountUsernameEditor({
   const approvals = useTranslations("approvals");
   const actionReview = useTranslations("actionReview");
   const validationText = useTranslations("formValidation");
+  const errorRecovery = useTranslations("errorRecovery");
+  const locale = useSafeLocale();
   const {
     containerRef: validationRef,
     attempted,
@@ -119,7 +127,11 @@ export function AccountUsernameEditor({
       // A committed write remains fenced; its recovery retries reads, never the rename.
       if (afterSave) setRefreshFailed(true);
       setReloadError(
-        error instanceof Error ? error.message : common("loadFailed"),
+        localizeClientError(
+          error as LocalizableClientError,
+          locale,
+          common("loadFailed"),
+        ),
       );
       return false;
     } finally {
@@ -255,7 +267,13 @@ export function AccountUsernameEditor({
         {save.error?.data?.approvalId && <InlineNotice tone="warning" announcement="status">{approvals("queuedBody")}</InlineNotice>}
         {save.error && !save.error.data?.approvalId && (
           <StatusToast tone="error" announcement="alert">
-            {save.error.message}
+            {localizeClientError(
+              save.error,
+              locale,
+              formatClientError(save.error, (key) =>
+                errorRecovery(key.replace(/^errorRecovery\./, "")),
+              ),
+            )}
           </StatusToast>
         )}
         {save.error?.data?.code === "CONFLICT" && (

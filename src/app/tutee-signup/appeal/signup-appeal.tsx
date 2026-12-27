@@ -15,6 +15,11 @@ import {
   StatePanel,
 } from "~/app/_components/ui/patterns";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
+import { useSafeLocale } from "~/app/_components/use-safe-locale";
+import {
+  localizeClientError,
+  type LocalizableClientError,
+} from "~/lib/account-error-message";
 
 type Review = RouterOutputs["studentWorkflow"]["inspectSignupAppeal"];
 
@@ -61,6 +66,7 @@ function AppealCapability({ token }: { token: string }) {
 function AppealInstance({ capability }: { capability: string }) {
   const t = useTranslations("signupAppeal");
   const validationText = useTranslations("formValidation");
+  const locale = useSafeLocale();
   const { containerRef, attempted, markAttempted } =
     useFormValidation<HTMLFormElement>();
   const validToken = /^[a-f0-9]{64}$/.test(capability);
@@ -168,8 +174,15 @@ function AppealInstance({ capability }: { capability: string }) {
       const fresh = await read(capability);
       if (fresh.error) setFailure(t("loadFailed"));
     } catch (error) {
-      if (readOwner.current.active)
-        setFailure(error instanceof Error ? error.message : t("saveFailed"));
+      if (readOwner.current.active) {
+        const clientError: LocalizableClientError =
+          typeof error === "string"
+            ? error
+            : typeof error === "object" && error !== null
+              ? error
+              : undefined;
+        setFailure(localizeClientError(clientError, locale, t("saveFailed")));
+      }
     } finally {
       admitted.current = false;
       setWorking(false);

@@ -304,7 +304,7 @@ export function HistoricalRecordInvitation({
         >
           <p>{t("uncertain")}</p>
           {frozenIntent && (
-            <p className="mt-1 break-all">
+            <p className="mt-1 [overflow-wrap:anywhere]">
               {records("operationReference", { id: frozenIntent.operationId })}
             </p>
           )}
@@ -319,12 +319,12 @@ export function HistoricalRecordInvitation({
           {history(`invitation_${receipt.status}`)}
         </InlineNotice>}
         {activeInvitation && <div className="space-y-2 rounded-lg bg-slate-50 p-3 text-sm">
-          <p className="break-all">{history("invitationRecipient", { email: activeInvitation.email })}</p>
+          <p className="[overflow-wrap:anywhere]">{history("invitationRecipient", { email: activeInvitation.email })}</p>
           <p>{history("invitationExpiry", { date: format.dateTime(activeInvitation.expiresAt, { dateStyle: "medium", timeStyle: "short" }) })}</p>
         </div>}
         {status.data?.attempt && !receipt && <InlineNotice announcement="status">
           <p>{history(`invitation_${status.data.attempt.status}`)}</p>
-          <p className="break-all">{history("invitationAttemptRecipient", { email: status.data.attempt.email })}</p>
+          <p className="[overflow-wrap:anywhere]">{history("invitationAttemptRecipient", { email: status.data.attempt.email })}</p>
         </InlineNotice>}
         {(!!activeInvitation || status.data?.attempt?.status === "UNCERTAIN") && <Button
           disabled={cancellationDisabled || cancellation.blocked("cancel-history-invitation")}
@@ -416,7 +416,7 @@ export function HistoricalRecordInvitation({
                   <FieldError id={`${id}-reason-err`}>
                     {attempted && reasonInvalid
                       ? reason.trim()
-                        ? validationText("minCharacters", { count: 10 })
+                        ? validationText("minCharacters", { min: 10 })
                         : validationText("enterReason")
                       : null}
                   </FieldError>
@@ -429,9 +429,9 @@ export function HistoricalRecordInvitation({
         {preview && <ChangeReview
           title={t("reviewTitle")}
           evidence={<div className="space-y-3">
-            <p className="break-all">{history("invitationRecipient", { email })}</p>
+            <p className="[overflow-wrap:anywhere]">{history("invitationRecipient", { email })}</p>
             <SummaryTable label={t("exactSources")}>
-              <thead><tr><th>{records("record")}</th><th>{records("type")}</th><th>{records("reference")}</th></tr></thead>
+              <thead><tr><th scope="col">{records("record")}</th><th scope="col">{records("type")}</th><th scope="col">{records("reference")}</th></tr></thead>
               <tbody>{preview.sources.map((source) => <tr key={`${source.kind}:${source.id}`}>
                 <td>{source.name}</td><td>{records(`kind.${source.kind}`)}</td><td className="text-xs break-all">{source.id}</td>
               </tr>)}</tbody>

@@ -9,6 +9,9 @@ import { ProgramSchoolHoursPreview } from "./school-hours-preview";
 import { SectionTabs } from "./ui/section-tabs";
 import { ProgramNotificationLocks } from "./program-notification-locks";
 import { hasActiveEmailDeliveryWork } from "~/lib/idle-poll";
+import { localizeClientError } from "~/lib/account-error-message";
+import { formatClientError } from "~/lib/client-error-message";
+import { useSafeLocale } from "./use-safe-locale";
 import { useUserActivityState } from "./use-idle-poll";
 import { useProgramWriteAdmission } from "./program-write-admission";
 
@@ -18,6 +21,8 @@ export function ProgramEmailSettings({
 }: { deliveryQuota?: ReactNode } = {}) {
   const t = useTranslations("programEmail");
   const locks = useTranslations("notificationLocks");
+  const errorRecovery = useTranslations("errorRecovery");
+  const locale = useSafeLocale();
   const [panel, setPanel] = useState<"delivery" | "requirements">("delivery");
   const [requirementsOpened, setRequirementsOpened] = useState(false);
   const approvals = useTranslations("approvals");
@@ -190,17 +195,23 @@ export function ProgramEmailSettings({
               {t("settingsFailed")}
             </InlineNotice>
           )}
-          {((save.error?.data?.approvalId ? null : save.error) ??
-            (binding.error?.data?.approvalId ? null : binding.error)) && (
-            <StatusToast tone="error" announcement="alert">
-              {
-                (
-                  (save.error?.data?.approvalId ? null : save.error) ??
-                  (binding.error?.data?.approvalId ? null : binding.error)
-                )?.message
-              }
-            </StatusToast>
-          )}
+          {(() => {
+            const mutationError =
+              (save.error?.data?.approvalId ? null : save.error) ??
+              (binding.error?.data?.approvalId ? null : binding.error);
+            if (!mutationError) return null;
+            return (
+              <StatusToast tone="error" announcement="alert">
+                {localizeClientError(
+                  mutationError,
+                  locale,
+                  formatClientError(mutationError, (key) =>
+                    errorRecovery(key.replace(/^errorRecovery\./, "")),
+                  ),
+                )}
+              </StatusToast>
+            );
+          })()}
         </div>
         {/* Retain requirements drafts, pending writes and read recovery across tabs. */}
         {requirementsOpened && (
@@ -380,9 +391,7 @@ function EmailDeliveryStatus({
           )}
           {(status.data.uncertain ?? 0) > 0 && (
             <InlineNotice tone="warning" announcement="status">
-              {t.has("uncertain")
-                ? t("uncertain", { count: status.data.uncertain })
-                : `Email delivery outcomes needing review: ${status.data.uncertain}. These emails may already have been sent and will not be retried automatically.`}
+              {t("uncertain", { count: status.data.uncertain })}
             </InlineNotice>
           )}
         </>

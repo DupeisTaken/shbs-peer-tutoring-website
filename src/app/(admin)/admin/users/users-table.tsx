@@ -107,7 +107,7 @@ export const UsersTable = memo(function UsersTable({
                     : "usersDirectory.rolesParticipation",
                 )}
               </SortHeader>
-              <th className="table-actions-heading">
+              <th scope="col" className="table-actions-heading">
                 {t("tablePatterns.actions")}
               </th>
             </tr>
@@ -221,7 +221,7 @@ export const UsersTable = memo(function UsersTable({
               <SortHeader sort={sort} sortKey="role">
                 {t("usersDirectory.rolesParticipation")}
               </SortHeader>
-              <th className="table-actions-heading">
+              <th scope="col" className="table-actions-heading">
                 {t("tablePatterns.actions")}
               </th>
             </tr>

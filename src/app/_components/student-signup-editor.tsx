@@ -47,6 +47,12 @@ import {
 import { QueryFeedback } from "./ui/query-feedback";
 import { useDialogPending } from "./ui/modal";
 import { ContactMethodIcon } from "./contact-method-icon";
+import { useSafeLocale } from "./use-safe-locale";
+import {
+  localizeClientError,
+  type LocalizableClientError,
+} from "~/lib/account-error-message";
+import { errorRecoveryKey } from "~/lib/client-error-message";
 
 type Snapshot = RouterOutputs["studentWorkflow"]["signup"];
 type Answers = Snapshot["answers"];
@@ -95,6 +101,7 @@ export function SignupEditorForm({
   const t = useTranslations("signupEditing");
   const validationText = useTranslations("formValidation");
   const labels = useTranslations();
+  const locale = useSafeLocale();
   const format = useFormatter();
   const emailHelpId = useId();
   const phoneHelpId = useId();
@@ -318,7 +325,16 @@ export function SignupEditorForm({
         setApprovalId(queued);
         setReview(false);
       } else
-        setFailure(error instanceof Error ? error.message : t("saveFailed"));
+        setFailure(
+          localizeClientError(
+            error as LocalizableClientError,
+            locale,
+            errorRecoveryKey(error as LocalizableClientError) ===
+              "errorRecovery.network"
+              ? labels("errorRecovery.network")
+              : t("saveFailed"),
+          ),
+        );
     } finally {
       admitted.current = false;
       setWorking(false);
@@ -1044,6 +1060,8 @@ function OwnedSignupAppeal({
 }) {
   const t = useTranslations("signupAppeal");
   const validationText = useTranslations("formValidation");
+  const errorRecovery = useTranslations("errorRecovery");
+  const locale = useSafeLocale();
   const { containerRef, attempted, markAttempted } =
     useFormValidation<HTMLFormElement>();
   const mutation = api.studentWorkflow.appealOwnedSignup.useMutation();
@@ -1130,7 +1148,16 @@ function OwnedSignupAppeal({
         setFailure(t("loadFailed"));
       }
     } catch (error) {
-      setFailure(error instanceof Error ? error.message : t("saveFailed"));
+      setFailure(
+        localizeClientError(
+          error as LocalizableClientError,
+          locale,
+          errorRecoveryKey(error as LocalizableClientError) ===
+            "errorRecovery.network"
+            ? errorRecovery("network")
+            : t("saveFailed"),
+        ),
+      );
     } finally {
       admitted.current = false;
       setWorking(false);

@@ -16,7 +16,8 @@ import { StatusToast } from "./ui/top-toast";
 import { useSessionAccessDenied } from "./session-view-state";
 import { EmailChange } from "./email-change";
 import { useSafeLocale } from "./use-safe-locale";
-import { localizeAccountError } from "~/lib/account-error-message";
+import { localizeClientError } from "~/lib/account-error-message";
+import { formatClientError } from "~/lib/client-error-message";
 import {
   buildSetNotificationPreferencesPayload,
   editEmailLocale,
@@ -48,6 +49,7 @@ export function AccountEmails() {
   const recovery = useTranslations("participantRecovery");
   const ui = useTranslations("uiPatterns");
   const validationText = useTranslations("formValidation");
+  const errorRecovery = useTranslations("errorRecovery");
   // Span the prerequisite Current password field and the add-email form so
   // validation focus reaches whichever invalid input needs attention.
   const {
@@ -569,11 +571,11 @@ export function AccountEmails() {
                   }
                 }}
               >
-                <p className="text-sm font-medium break-all">
+                <p className="text-sm font-medium [overflow-wrap:anywhere]">
                   {t("stepUpSent", { email: stepUpSentTo })}
                 </p>
                 {pendingStepUpActionLabel && (
-                  <p className="text-xs break-all text-slate-700">
+                  <p className="text-xs [overflow-wrap:anywhere] text-slate-700">
                     <span className="font-semibold">
                       {pendingStepUpActionLabel}:
                     </span>{" "}
@@ -675,7 +677,7 @@ export function AccountEmails() {
                   confirm.mutate({ email: selected, code });
                 }}
               >
-                <p className="text-sm font-medium break-all">
+                <p className="text-sm font-medium [overflow-wrap:anywhere]">
                   {t("verifyAddress", { email: selected })}
                 </p>
                 <div>
@@ -796,7 +798,13 @@ export function AccountEmails() {
             announcement="alert"
             onDismiss={clearErrors}
           >
-            {localizeAccountError(error.message, locale)}
+            {localizeClientError(
+              error,
+              locale,
+              formatClientError(error, (key) =>
+                errorRecovery(key.replace(/^errorRecovery\./, "")),
+              ),
+            )}
           </StatusToast>
         )}
       </div>
@@ -813,6 +821,7 @@ export function EmailPreferences() {
   const emailText = useTranslations("emailPreferences");
   const recovery = useTranslations("participantRecovery");
   const ui = useTranslations("uiPatterns");
+  const errorRecovery = useTranslations("errorRecovery");
   const settings = api.account.notificationPreferences.useQuery();
   const utils = api.useUtils();
   const denied = useSessionAccessDenied(settings);
@@ -1041,7 +1050,13 @@ export function EmailPreferences() {
                 : () => save.reset?.()
             }
           >
-            {localizeAccountError(save.error.message, locale)}
+            {localizeClientError(
+              save.error,
+              locale,
+              formatClientError(save.error, (key) =>
+                errorRecovery(key.replace(/^errorRecovery\./, "")),
+              ),
+            )}
           </StatusToast>
         )}
         {save.error?.data?.code === "CONFLICT" && (

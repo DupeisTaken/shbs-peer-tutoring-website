@@ -132,7 +132,6 @@ export function WorkloadAssignmentConfirmation({
     tutor.preferredMaximum !== null &&
     projection > tutor.preferredMaximum
       ? t("proposedOver", {
-          count: tutor.count,
           proposed: projection,
           maximum: tutor.preferredMaximum,
         })

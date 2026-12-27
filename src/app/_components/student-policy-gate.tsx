@@ -133,7 +133,10 @@ export function StudentPolicyGate({
     return (
       <>
         {acceptedToastNode}
-        <aside className="mx-auto mt-4 w-[calc(100%-2rem)] max-w-5xl">
+        <aside
+          aria-label={t("policyTitle")}
+          className="mx-auto mt-4 w-[calc(100%-2rem)] max-w-5xl"
+        >
           <InlineNotice
             tone="warning"
             announcement="status"
@@ -164,7 +167,10 @@ export function StudentPolicyGate({
     return (
       <>
         {acceptedToastNode}
-        <aside className="mx-auto mt-4 w-[calc(100%-2rem)] max-w-5xl">
+        <aside
+          aria-label={t("policyTitle")}
+          className="mx-auto mt-4 w-[calc(100%-2rem)] max-w-5xl"
+        >
           <InlineNotice
             tone="warning"
             announcement="status"
@@ -237,7 +243,10 @@ function PolicyPrompt({
     policy.documents[0];
   if (!doc) {
     return (
-      <aside className="mx-auto mt-4 w-[calc(100%-2rem)] max-w-5xl">
+      <aside
+        aria-label={t("policyTitle")}
+        className="mx-auto mt-4 w-[calc(100%-2rem)] max-w-5xl"
+      >
         <InlineNotice
           tone="warning"
           announcement="alert"

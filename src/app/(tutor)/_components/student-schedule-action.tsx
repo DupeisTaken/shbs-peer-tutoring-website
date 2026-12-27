@@ -9,6 +9,9 @@ import { ContactSummary } from "~/app/_components/contact-summary";
 import { MailIcon } from "~/app/_components/icons";
 import { useDialogPending } from "~/app/_components/ui/modal";
 import { StatusToast } from "~/app/_components/ui/top-toast";
+import { useSafeLocale } from "~/app/_components/use-safe-locale";
+import { localizeClientError } from "~/lib/account-error-message";
+import { formatClientError } from "~/lib/client-error-message";
 import { contactPreferenceMissingPhone } from "~/lib/contact-preference";
 
 type Row = RouterOutputs["studentWorkflow"]["tutorRoster"][number];
@@ -24,11 +27,13 @@ export function StudentScheduleAction({
   /** The assignment reader retains this draft when its dialog closes. */
   draft?: { value: string; onChange: (value: string) => void };
 }) {
+  const rootT = useTranslations();
   const t = useTranslations("workflow");
   const workflows = useTranslations("workflows");
   const tasks = useTranslations("tutor.tasks");
   const account = useTranslations("accountProfile");
   const sourcesText = useTranslations("studentScheduleRequest");
+  const locale = useSafeLocale();
   const format = useFormatter();
   const utils = api.useUtils();
   const [open, setOpen] = useState(false);
@@ -197,7 +202,11 @@ export function StudentScheduleAction({
           announcement="alert"
           onDismiss={() => request.reset?.()}
         >
-          {request.error.message}
+          {localizeClientError(
+            request.error,
+            locale,
+            formatClientError(request.error, (key) => rootT(key)),
+          )}
         </StatusToast>
       )}
       {open && (
@@ -266,7 +275,7 @@ export function StudentScheduleAction({
                       dateStyle: "medium",
                       timeStyle: "short",
                     })}
-                    <span className="block text-xs break-all">
+                    <span className="block text-xs [overflow-wrap:anywhere]">
                       {sourcesText("source", {
                         id: source.sourceTuteeId,
                         request: source.surveyId,

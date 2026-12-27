@@ -304,7 +304,7 @@ it("puts custom-page navigation before boxed actions and Delete last without wri
     screen.getByRole("tab", { name: en.admin.landing.tabs.pages }),
   );
   const link = screen.getByRole("link", {
-    name: `${en.admin.landing.sections.viewPage} ↗`,
+    name: `${en.admin.landing.sections.viewPage} (${en.common.opensInNewTab})`,
   });
   const actions = link.parentElement!;
   expect(
@@ -312,7 +312,7 @@ it("puts custom-page navigation before boxed actions and Delete last without wri
       action.textContent?.trim(),
     ),
   ).toEqual([
-    `${en.admin.landing.sections.viewPage} ↗`,
+    `${en.admin.landing.sections.viewPage} ↗ (${en.common.opensInNewTab})`,
     "↑",
     "↓",
     en.admin.landing.sections.actions.hide,
