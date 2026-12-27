@@ -49,18 +49,21 @@ function storedRawFingerprint(context: unknown): string | null {
 
 /**
  * Bulk-insert reminder outbox rows (`skipDuplicates: true`) and selectively
- * refresh stale, unleased, unattempted snapshots according to the 3-variant
+ * refresh stale, unleased, unattempted snapshots (or revive unattempted
+ * `SKIPPED` rows whose lease is null or expired) according to the 3-variant
  * category policy:
  * - `"event"`: inspects `PENDING | SKIPPED`, revives unattempted `SKIPPED`
- *   rows even when the fingerprint matches, resets `status`/`attempts`/errors,
- *   and returns both `created` and `refreshed` counts.
- * - `"accountRequirements"`: inspects `PENDING` only via
- *   `parseAccountRequirementsContext`, refreshes `recipient`, `context`,
- *   `destination`, and `availableAt` without mutating `SENT`/`SKIPPED`/`FAILED`
- *   or leased rows.
- * - `"weeklySchedule"`: inspects `PENDING` only via
- *   `parseWeeklyScheduleContext`, refreshes `context`, `destination`, and
- *   `availableAt` without mutating `SENT`/`SKIPPED`/`FAILED` or leased rows.
+ *   rows (including expired zombie leases) even when the fingerprint matches,
+ *   resets `status`/`leaseUntil`/`attempts`/errors, and returns `created` and
+ *   `refreshed` counts.
+ * - `"accountRequirements"`: refreshes stale unleased `PENDING` snapshots via
+ *   `parseAccountRequirementsContext` and revives unattempted `SKIPPED` rows
+ *   (counted in `created` so callers include revived rows in `queued`) without
+ *   mutating `SENT`/`FAILED`/`UNCERTAIN`/`CANCELLED` or attempted rows.
+ * - `"weeklySchedule"`: refreshes stale unleased `PENDING` snapshots via
+ *   `parseWeeklyScheduleContext` and revives unattempted `SKIPPED` rows
+ *   (counted in `created` so callers include revived rows in `queued`) without
+ *   mutating `SENT`/`FAILED`/`UNCERTAIN`/`CANCELLED` or attempted rows.
  */
 export async function upsertReminderDeliveries<
   TContext extends Prisma.InputJsonObject & { fingerprint: string },
@@ -85,7 +88,9 @@ export async function upsertReminderDeliveries<
   }
 
   let toRefresh = deliveries;
-  if (typeof client.emailDelivery.findMany === "function") {
+  const reviveKeys = new Set<string>();
+  const hasFindMany = typeof client.emailDelivery.findMany === "function";
+  if (hasFindMany) {
     const keys = deliveries.map((delivery) => delivery.reminderKey);
     const desiredByKey = new Map(
       deliveries.map((delivery) => [
@@ -95,18 +100,31 @@ export async function upsertReminderDeliveries<
     );
     const staleKeys = new Set<string>();
 
+    const existingRows = await client.emailDelivery.findMany({
+      where: {
+        reminderKey: { in: keys },
+        status: { in: ["PENDING", "SKIPPED"] },
+        attemptStartedAt: null,
+        OR: [
+          {
+            status: "SKIPPED",
+            OR: [{ leaseUntil: null }, { leaseUntil: { lte: now } }],
+          },
+          { status: "PENDING", leaseUntil: null },
+        ],
+      },
+      select: { reminderKey: true, status: true, context: true },
+    });
+
     if (policy === "event") {
-      const existingRows = await client.emailDelivery.findMany({
-        where: {
-          reminderKey: { in: keys },
-          status: { in: ["PENDING", "SKIPPED"] },
-          leaseUntil: null,
-          attemptStartedAt: null,
-        },
-        select: { reminderKey: true, status: true, context: true },
-      });
       for (const row of existingRows) {
-        if (!row.reminderKey) continue;
+        if (
+          !row.reminderKey ||
+          (row.status !== undefined &&
+            row.status !== "SKIPPED" &&
+            row.status !== "PENDING")
+        )
+          continue;
         if (
           row.status === "SKIPPED" ||
           storedRawFingerprint(row.context) !==
@@ -116,17 +134,19 @@ export async function upsertReminderDeliveries<
         }
       }
     } else {
-      const existingPending = await client.emailDelivery.findMany({
-        where: {
-          reminderKey: { in: keys },
-          status: "PENDING",
-          leaseUntil: null,
-          attemptStartedAt: null,
-        },
-        select: { reminderKey: true, context: true },
-      });
-      for (const row of existingPending) {
-        if (!row.reminderKey) continue;
+      for (const row of existingRows) {
+        if (
+          !row.reminderKey ||
+          (row.status !== undefined &&
+            row.status !== "SKIPPED" &&
+            row.status !== "PENDING")
+        )
+          continue;
+        if (row.status === "SKIPPED") {
+          reviveKeys.add(row.reminderKey);
+          staleKeys.add(row.reminderKey);
+          continue;
+        }
         const parsed =
           policy === "accountRequirements"
             ? parseAccountRequirementsContext(row.context)
@@ -143,18 +163,22 @@ export async function upsertReminderDeliveries<
   }
 
   let refreshed = 0;
+  let revived = 0;
   for (const delivery of toRefresh) {
     if (policy === "event") {
       refreshed += (
         await client.emailDelivery.updateMany({
           where: {
             reminderKey: delivery.reminderKey,
-            leaseUntil: null,
             attemptStartedAt: null,
             OR: [
-              { status: "SKIPPED" },
+              {
+                status: "SKIPPED",
+                OR: [{ leaseUntil: null }, { leaseUntil: { lte: now } }],
+              },
               {
                 status: "PENDING",
+                leaseUntil: null,
                 NOT: {
                   context: {
                     path: ["fingerprint"],
@@ -169,6 +193,31 @@ export async function upsertReminderDeliveries<
             destination: delivery.destination,
             status: "PENDING",
             completedAt: null,
+            leaseUntil: null,
+            availableAt: now,
+            attempts: 0,
+            lastError: null,
+          },
+        })
+      ).count;
+    } else if (reviveKeys.has(delivery.reminderKey)) {
+      revived += (
+        await client.emailDelivery.updateMany({
+          where: {
+            reminderKey: delivery.reminderKey,
+            status: "SKIPPED",
+            attemptStartedAt: null,
+            OR: [{ leaseUntil: null }, { leaseUntil: { lte: now } }],
+          },
+          data: {
+            ...(policy === "accountRequirements"
+              ? { recipient: delivery.recipient }
+              : {}),
+            context: delivery.context,
+            destination: delivery.destination,
+            status: "PENDING",
+            completedAt: null,
+            leaseUntil: null,
             availableAt: now,
             attempts: 0,
             lastError: null,
@@ -211,5 +260,5 @@ export async function upsertReminderDeliveries<
     }
   }
 
-  return { created, refreshed };
+  return { created: created + revived, refreshed };
 }

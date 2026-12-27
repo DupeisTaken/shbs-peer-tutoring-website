@@ -24,6 +24,7 @@ import { participantOwnerIds } from "~/server/recovery/adapters/participant";
 import { lockCheckpointActorAndProfiles } from "~/server/recovery/checkpoint-locks";
 import { resolveActivePairingCoTuteeIds } from "~/server/request-review";
 import { lockSessionPlanning } from "~/server/session-planning";
+import { reconcileDeferredCohortExcusesOnHoldRelease } from "~/server/session-planning/tutee-excuse";
 import {
   lockStudentRequestsInCanonicalOrder,
   planCanonicalExecutionTargets,
@@ -151,8 +152,9 @@ export async function decideSessionFlag(
               select: { id: true },
             })
           : [];
-      // Pre-lock all UNEXCUSED_ABSENT tutees regardless of pre-lock tutorStatus
-      // so a concurrent TUTOR_ABSENT -> PRESENT correction cannot bypass pre-locking.
+      // Pre-lock all UNEXCUSED_ABSENT and EXCUSED_ABSENT tutees regardless of
+      // pre-lock tutorStatus so a concurrent TUTOR_ABSENT -> PRESENT correction
+      // or deferred PENDING_TUTOR excuse approval cannot bypass pre-locking.
       const refBlockTutees = await tx.sessionTutee.findMany({
         where: { session: refBlockWhere },
         select: { tuteeId: true, status: true },
@@ -161,11 +163,21 @@ export async function decideSessionFlag(
         tutorStatus: "PRESENT",
         tutees: refBlockTutees,
         overlappingReviewHold: false,
-      }).sort();
+      });
+      const candidateExcusedIds = refBlockTutees
+        .filter((row) => row.status === "EXCUSED_ABSENT")
+        .map((row) => row.tuteeId);
+      const candidateDisciplineIds = [
+        ...new Set([...candidateAbsentIds, ...candidateExcusedIds]),
+      ].sort();
       const executionByRaw =
-        candidateAbsentIds.length > 0 &&
+        candidateDisciplineIds.length > 0 &&
         typeof tx.participantConsolidation?.findMany === "function"
-          ? await executionParticipantIdsBatch(tx, "TUTEE", candidateAbsentIds)
+          ? await executionParticipantIdsBatch(
+              tx,
+              "TUTEE",
+              candidateDisciplineIds,
+            )
           : null;
       const resolvedExecutionByRaw = new Map<string, string>();
       if (executionByRaw) {
@@ -173,10 +185,10 @@ export async function decideSessionFlag(
           resolvedExecutionByRaw.set(rawId, targetId);
         }
       } else if (
-        candidateAbsentIds.length > 0 &&
+        candidateDisciplineIds.length > 0 &&
         typeof tx.participantConsolidation?.findUnique === "function"
       ) {
-        for (const tuteeId of candidateAbsentIds) {
+        for (const tuteeId of candidateDisciplineIds) {
           resolvedExecutionByRaw.set(
             tuteeId,
             await executionParticipantId(tx, "TUTEE", tuteeId),
@@ -185,9 +197,9 @@ export async function decideSessionFlag(
       }
       const baseLockTuteeIds = [
         ...new Set([
-          ...candidateAbsentIds,
+          ...candidateDisciplineIds,
           ...planCanonicalExecutionTargets(
-            candidateAbsentIds,
+            candidateDisciplineIds,
             resolvedExecutionByRaw,
           ),
         ]),
@@ -253,6 +265,7 @@ export async function decideSessionFlag(
           select: {
             id: true,
             mergeGroupId: true,
+            planningCohortId: true,
             tutorStatus: true,
             startMin: true,
             endMin: true,
@@ -358,11 +371,30 @@ export async function decideSessionFlag(
         restoredHours = restored.shCount;
 
         const features = await getFeatures(tx);
+        const now = new Date();
+        let excuseAutoRedSyncTuteeIds: string[] = [];
+        if (
+          flag.session.planningCohortId &&
+          typeof tx.sessionTuteeExcuse?.findMany === "function"
+        ) {
+          const excusedOutcome =
+            await reconcileDeferredCohortExcusesOnHoldRelease(tx, {
+              cohortId: flag.session.planningCohortId,
+              tutorStatus: flag.session.tutorStatus,
+              tutees: blockTutees,
+              reviewerUserId: actorSession.id,
+              now,
+              disciplineEnabled: features.DISCIPLINE,
+            });
+          excuseAutoRedSyncTuteeIds = excusedOutcome.excuseAutoRedSyncTuteeIds;
+        }
+
         const autoRed = autoAbsenceCardTuteeIds({
           tutorStatus: flag.session.tutorStatus,
           tutees: blockTutees,
           overlappingReviewHold: false,
         }).sort();
+        const missingAutoRed: string[] = [];
         if (features.DISCIPLINE && autoRed.length > 0) {
           const existingAuto = await tx.disciplinaryCard.findMany({
             where: {
@@ -375,9 +407,9 @@ export async function decideSessionFlag(
           const alreadyIssued = new Set(
             existingAuto.map((row) => row.tuteeId),
           );
-          const missingAutoRed = autoRed.filter(
-            (tuteeId) => !alreadyIssued.has(tuteeId),
-          );
+          for (const tuteeId of autoRed) {
+            if (!alreadyIssued.has(tuteeId)) missingAutoRed.push(tuteeId);
+          }
           if (missingAutoRed.length > 0) {
             await tx.disciplinaryCard.createMany({
               data: missingAutoRed.map((tuteeId) => ({
@@ -390,40 +422,49 @@ export async function decideSessionFlag(
                 sessionId: primaryId,
               })),
             });
-            // Deduplicate and sort by canonical execution tuteeId before invoking
-            // syncPunishmentRemoval so consolidated multi-tutee blocks never lock
-            // consolidated Tutee rows in descending execution-ID order (#1425).
-            const syncExecutionByRaw =
-              typeof tx.participantConsolidation?.findMany === "function"
-                ? await executionParticipantIdsBatch(
-                    tx,
-                    "TUTEE",
-                    missingAutoRed,
-                  )
-                : null;
-            const resolvedSyncByRaw = new Map<string, string>();
-            if (syncExecutionByRaw) {
-              for (const [rawId, targetId] of syncExecutionByRaw) {
-                resolvedSyncByRaw.set(rawId, targetId);
-              }
-            } else if (
-              typeof tx.participantConsolidation?.findUnique === "function"
-            ) {
-              for (const tuteeId of missingAutoRed) {
-                resolvedSyncByRaw.set(
-                  tuteeId,
-                  await executionParticipantId(tx, "TUTEE", tuteeId),
-                );
-              }
+          }
+        }
+        if (
+          features.DISCIPLINE &&
+          (missingAutoRed.length > 0 || excuseAutoRedSyncTuteeIds.length > 0)
+        ) {
+          // Deduplicate and sort by canonical execution tuteeId before invoking
+          // syncPunishmentRemoval so consolidated multi-tutee blocks never lock
+          // consolidated Tutee rows in descending execution-ID order (#1425).
+          const syncExecutionByRaw =
+            missingAutoRed.length > 0 &&
+            typeof tx.participantConsolidation?.findMany === "function"
+              ? await executionParticipantIdsBatch(tx, "TUTEE", missingAutoRed)
+              : null;
+          const resolvedSyncByRaw = new Map<string, string>();
+          if (syncExecutionByRaw) {
+            for (const [rawId, targetId] of syncExecutionByRaw) {
+              resolvedSyncByRaw.set(rawId, targetId);
             }
-            for (const tuteeId of planCanonicalExecutionTargets(
-              missingAutoRed,
-              resolvedSyncByRaw,
-            )) {
-              await syncPunishmentRemoval(tx, tuteeId, {
-                prelockedProfiles: true,
-              });
+          } else if (
+            missingAutoRed.length > 0 &&
+            typeof tx.participantConsolidation?.findUnique === "function"
+          ) {
+            for (const tuteeId of missingAutoRed) {
+              resolvedSyncByRaw.set(
+                tuteeId,
+                await executionParticipantId(tx, "TUTEE", tuteeId),
+              );
             }
+          }
+          const syncTargets = [
+            ...new Set([
+              ...planCanonicalExecutionTargets(
+                missingAutoRed,
+                resolvedSyncByRaw,
+              ),
+              ...excuseAutoRedSyncTuteeIds,
+            ]),
+          ].sort();
+          for (const tuteeId of syncTargets) {
+            await syncPunishmentRemoval(tx, tuteeId, {
+              prelockedProfiles: true,
+            });
           }
         }
 

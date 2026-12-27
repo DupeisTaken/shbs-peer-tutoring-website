@@ -16,7 +16,10 @@ import {
   groupDirectoryRows,
   type TutorDirectorySource,
 } from "~/server/account-directory";
-import { accountHistoryIds } from "~/server/account-history";
+import {
+  accountHistoryIds,
+  accountHistoryIdsBatch,
+} from "~/server/account-history";
 import { updateAccountProfile } from "~/server/account-profile";
 import { lockAccountProfilesWithActors } from "~/server/account-profile-lock";
 import { activeManagementActor } from "~/server/admin/management-helpers";
@@ -513,13 +516,6 @@ export async function listAccountsDirectory<TRole extends string>(
           passwordHash: true,
           mustChangePassword: true,
           student: { select: { status: true, intakeTermId: true } },
-          retainedTutorProfiles: { select: { tutorId: true } },
-          combinedAccounts: {
-            select: {
-              id: true,
-              retainedTutorProfiles: { select: { tutorId: true } },
-            },
-          },
           tutorId: true,
           tutor: {
             select: {
@@ -630,58 +626,70 @@ export async function listAccountsDirectory<TRole extends string>(
     (tutorId != null && codedTutorIds.has(tutorId)) ||
     (!!email && codedEmails.has(email.toLowerCase()));
 
+  const historyIdsByUser = await accountHistoryIdsBatch(
+    db,
+    users.map((u) => u.id),
+  );
+  const allResolvedOwnerIds = [
+    ...new Set([...historyIdsByUser.values()].flat()),
+  ];
+  const retainedTutorOwners = allResolvedOwnerIds.length
+    ? await db.tutorProfileOwnership.findMany({
+        where: { userId: { in: allResolvedOwnerIds } },
+        select: { userId: true },
+      })
+    : [];
+  const tutorHistoryOwnerIds = new Set(
+    retainedTutorOwners.map((owner) => owner.userId),
+  );
   const historicalOwnerIds = new Set(
     historyOwners.map((owner) => owner.userId),
   );
-  const userRows = users.map((u) => ({
-    userId: u.id,
-    personId: u.personId,
-    tuteeId: null as string | null,
-    name: u.name ?? u.email,
-    firstName: u.firstName,
-    lastName: u.lastName,
-    preferredName: u.preferredName,
-    legacyName: u.legacyName,
-    alternativeNames: u.alternativeNames,
-    profileVersion: u.profileVersion,
-    emailVerifiedAt: u.emailVerifiedAt,
-    email: u.email,
-    username: u.username ?? u.tutor?.username ?? null,
-    role: u.role,
-    isSelf: u.id === caller.id,
-    tutorId: u.tutorId,
-    tutor: u.tutor,
-    tutorStatus: u.tutor?.status ?? null,
-    classOf: academicSummary(u.academicProfile, term?.schoolYear)
-      .expectedGraduationYear,
-    academic: academicSummary(u.academicProfile, term?.schoolYear),
-    canTranslate: u.canTranslate,
-    tuteeMember: u.tuteeMember,
-    hasTuteeHistory:
-      historicalOwnerIds.has(u.id) ||
-      u.combinedAccounts.some((account) =>
-        historicalOwnerIds.has(account.id),
-      ) ||
-      (!!u.student && isHistoricalTutee(u.student, term?.id ?? null)),
-    hasTutorHistory:
-      u.retainedTutorProfiles.length > 0 ||
-      u.combinedAccounts.some(
-        (account) => account.retainedTutorProfiles.length > 0,
-      ),
-    currentTutee:
-      u.tuteeMember &&
-      !!u.student &&
-      !isHistoricalTutee(u.student, term?.id ?? null),
-    tutorAccessRevoked: u.tutorAccessRevoked,
-    crewStatus: u.crewStatus,
-    tutorHasEmail: !!u.tutor?.email,
-    // Viewer (VIEWER) identity + suspension state, for the suspend/reinstate controls.
-    affiliation: u.affiliation,
-    suspended: !!u.suspendedAt,
-    // registered = finished setup; setup = login exists but not finished; (no "none"/"invited"
-    // here — those only apply to login-less tutors below).
-    account: hasReadyCredentials(u) ? "registered" : "setup",
-  }));
+  const userRows = users.map((u) => {
+    const ownerIds = historyIdsByUser.get(u.id) ?? [];
+    return {
+      userId: u.id,
+      personId: u.personId,
+      tuteeId: null as string | null,
+      name: u.name ?? u.email,
+      firstName: u.firstName,
+      lastName: u.lastName,
+      preferredName: u.preferredName,
+      legacyName: u.legacyName,
+      alternativeNames: u.alternativeNames,
+      profileVersion: u.profileVersion,
+      emailVerifiedAt: u.emailVerifiedAt,
+      email: u.email,
+      username: u.username ?? u.tutor?.username ?? null,
+      role: u.role,
+      isSelf: u.id === caller.id,
+      tutorId: u.tutorId,
+      tutor: u.tutor,
+      tutorStatus: u.tutor?.status ?? null,
+      classOf: academicSummary(u.academicProfile, term?.schoolYear)
+        .expectedGraduationYear,
+      academic: academicSummary(u.academicProfile, term?.schoolYear),
+      canTranslate: u.canTranslate,
+      tuteeMember: u.tuteeMember,
+      hasTuteeHistory:
+        ownerIds.some((id) => historicalOwnerIds.has(id)) ||
+        (!!u.student && isHistoricalTutee(u.student, term?.id ?? null)),
+      hasTutorHistory: ownerIds.some((id) => tutorHistoryOwnerIds.has(id)),
+      currentTutee:
+        u.tuteeMember &&
+        !!u.student &&
+        !isHistoricalTutee(u.student, term?.id ?? null),
+      tutorAccessRevoked: u.tutorAccessRevoked,
+      crewStatus: u.crewStatus,
+      tutorHasEmail: !!u.tutor?.email,
+      // Viewer (VIEWER) identity + suspension state, for the suspend/reinstate controls.
+      affiliation: u.affiliation,
+      suspended: !!u.suspendedAt,
+      // registered = finished setup; setup = login exists but not finished; (no "none"/"invited"
+      // here — those only apply to login-less tutors below).
+      account: hasReadyCredentials(u) ? "registered" : "setup",
+    };
+  });
 
   const tutorRows = tutorSources
     .filter((tu) => !tu.user && !tu.retainedOwner)

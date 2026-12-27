@@ -680,7 +680,45 @@ export async function allocateSlotCohort(
       );
   }
   // Reserve every eligible old automatic room first so a displaced earlier unit
-  // cannot steal another unit's continuity reservation.
+  // cannot steal another unit's continuity reservation. Pre-check dated room
+  // bookings in one batched read per (termId, effectiveFrom) group under the
+  // held lock so retained AUTO units avoid live dated conflicts without N+1 reads.
+  const retentionDatedRoomsByKey = new Map<string, Set<string>>();
+  const retentionCandidatesByKey = new Map<
+    string,
+    { termId: string; effectiveFrom: string | null; roomIds: Set<string> }
+  >();
+  for (const unit of movable) {
+    const primary = unit[0]!;
+    if (!primary.roomId) continue;
+    const key = `${primary.termId}\0${primary.scheduleEffectiveFrom ?? ""}`;
+    let entry = retentionCandidatesByKey.get(key);
+    if (!entry) {
+      entry = {
+        termId: primary.termId,
+        effectiveFrom: primary.scheduleEffectiveFrom ?? null,
+        roomIds: new Set(),
+      };
+      retentionCandidatesByKey.set(key, entry);
+    }
+    entry.roomIds.add(primary.roomId);
+  }
+  for (const [key, entry] of retentionCandidatesByKey) {
+    retentionDatedRoomsByKey.set(
+      key,
+      await datedUnavailableRooms(
+        db,
+        {
+          termId: entry.termId,
+          dayOfWeek: slot.dayOfWeek,
+          startMin: slot.startMin,
+          endMin: slot.endMin,
+          effectiveFrom: entry.effectiveFrom,
+        },
+        [...entry.roomIds],
+      ),
+    );
+  }
   const remaining: RoomUnitMember[][] = [];
   for (const unit of movable) {
     const primary = unit[0]!;
@@ -701,6 +739,25 @@ export async function allocateSlotCohort(
         throw error;
       remaining.push(unit);
       continue;
+    }
+    const retentionKey = `${primary.termId}\0${primary.scheduleEffectiveFrom ?? ""}`;
+    const broadDatedBlocked = retentionDatedRoomsByKey.get(retentionKey);
+    if (broadDatedBlocked?.has(primary.roomId)) {
+      const unitDatedBlocked = await datedUnavailableRooms(
+        db,
+        {
+          ...roomUnitSchedule(unit),
+          dayOfWeek: slot.dayOfWeek,
+          startMin: slot.startMin,
+          endMin: slot.endMin,
+          excludePairingIds: unit.map((row) => row.id),
+        },
+        [primary.roomId],
+      );
+      if (unitDatedBlocked.has(primary.roomId)) {
+        remaining.push(unit);
+        continue;
+      }
     }
     await persistRoomUnit(
       db,

@@ -19,6 +19,7 @@ import { roomReference } from "~/lib/room-reference";
 import { computeSessionHours } from "~/lib/service-hours";
 import {
   assignmentRoster,
+  EXTRA_SOURCE_GENERATION_PREFIX,
   UNUSUAL_SESSION_DURATION_MAX_MIN,
 } from "~/lib/session-planning";
 import { minToHm } from "~/lib/time";
@@ -49,6 +50,7 @@ import {
   sessionAttendanceContext,
   type AttendanceSubmissionWarning,
 } from "~/server/session-planning";
+import { INVALIDATED_SCHEDULE_FINGERPRINT } from "~/server/session-planning/core";
 import { notificationTuteeRecipients } from "~/server/session-planning/notification-recipients";
 import {
   filterPlanSubjectsForTutees,
@@ -811,6 +813,157 @@ export async function submitAttendance(
               "This tutoring date required explicit agreement. Record the agreed dated session from the schedule.",
           });
         }
+        // Reject pairing-fallback attendance whenever a live dated session plan or
+        // cohort already covers this pairing on dateKey (scheduled, cancelled,
+        // already recorded, or rescheduled away from originalDate).
+        if (typeof tx.sessionPlan?.findMany === "function") {
+          const datePlans = await tx.sessionPlan.findMany({
+            where: {
+              generationKey: {
+                not: { startsWith: EXTRA_SOURCE_GENERATION_PREFIX },
+              },
+              OR: [
+                { originalDate: dateKey },
+                { cohorts: { some: { date: dateKey } } },
+              ],
+            },
+            select: { id: true },
+          });
+          const datePlanIds = datePlans.map((row) => row.id);
+          const matchingExecPlans =
+            datePlanIds.length > 0 &&
+            typeof tx.sessionPlanExecution?.findMany === "function"
+              ? await tx.sessionPlanExecution.findMany({
+                  where: {
+                    tutorId,
+                    planId: { in: datePlanIds },
+                  },
+                  select: { planId: true, assignments: true },
+                })
+              : [];
+          const executedMatchingPlanIds = matchingExecPlans
+            .filter((row) =>
+              executionAssignments
+                .parse(row.assignments)
+                .some((assignment) =>
+                  allPairingIds.includes(assignment.targetPairingId),
+                ),
+            )
+            .map((row) => row.planId);
+
+          const coveringPlans =
+            datePlanIds.length === 0
+              ? []
+              : await tx.sessionPlan.findMany({
+                  where: {
+                    id: { in: datePlanIds },
+                    OR: [
+                      {
+                        assignments: {
+                          some: { pairingId: { in: allPairingIds } },
+                        },
+                      },
+                      ...(executedMatchingPlanIds.length > 0
+                        ? [{ id: { in: executedMatchingPlanIds } }]
+                        : []),
+                    ],
+                  },
+                  select: {
+                    id: true,
+                    originalDate: true,
+                    sourceScheduleFingerprint: true,
+                    cohorts: {
+                      select: {
+                        id: true,
+                        date: true,
+                        status: true,
+                        refreshSuppressed: true,
+                        sourceInvalidated: true,
+                      },
+                    },
+                  },
+                });
+
+          type FallbackBlockReason =
+            | "SCHEDULED"
+            | "RECORDED"
+            | "CANCELLED"
+            | "RESCHEDULED";
+          let blockReason: FallbackBlockReason | null = null;
+          const rank: Record<FallbackBlockReason, number> = {
+            SCHEDULED: 4,
+            RECORDED: 3,
+            CANCELLED: 2,
+            RESCHEDULED: 1,
+          };
+          const recordReason = (next: FallbackBlockReason) => {
+            if (!blockReason || rank[next] > rank[blockReason]) {
+              blockReason = next;
+            }
+          };
+
+          for (const plan of coveringPlans) {
+            const liveCohorts = plan.cohorts.filter(
+              (cohort) =>
+                !cohort.refreshSuppressed && !cohort.sourceInvalidated,
+            );
+            if (liveCohorts.length === 0) continue;
+            if (
+              plan.sourceScheduleFingerprint ===
+                INVALIDATED_SCHEDULE_FINGERPRINT &&
+              liveCohorts.every((cohort) => cohort.status === "CANCELLED")
+            ) {
+              continue;
+            }
+            const sameDateCohorts = liveCohorts.filter(
+              (cohort) => cohort.date === dateKey,
+            );
+            if (sameDateCohorts.length > 0) {
+              if (
+                sameDateCohorts.some((cohort) => cohort.status === "SCHEDULED")
+              ) {
+                recordReason("SCHEDULED");
+              } else if (
+                sameDateCohorts.some((cohort) => cohort.status === "RECORDED")
+              ) {
+                recordReason("RECORDED");
+              } else {
+                recordReason("CANCELLED");
+              }
+            } else if (plan.originalDate === dateKey) {
+              recordReason("RESCHEDULED");
+            }
+          }
+
+          if (blockReason === "SCHEDULED") {
+            throw new TRPCError({
+              code: "CONFLICT",
+              message:
+                "A dated session is scheduled for this date. Record attendance from the scheduled session instead.",
+            });
+          }
+          if (blockReason === "RECORDED") {
+            throw new TRPCError({
+              code: "CONFLICT",
+              message:
+                "Attendance has already been recorded for the dated session on this date.",
+            });
+          }
+          if (blockReason === "CANCELLED") {
+            throw new TRPCError({
+              code: "CONFLICT",
+              message:
+                "The dated session for this date was cancelled. Attendance cannot be recorded for a cancelled session.",
+            });
+          }
+          if (blockReason === "RESCHEDULED") {
+            throw new TRPCError({
+              code: "CONFLICT",
+              message:
+                "The scheduled session for this date was rescheduled. Record attendance from the rescheduled dated session instead.",
+            });
+          }
+        }
       }
       // `prelocked = true` skips row locks inside `sourceIsCurrent` so no
       // Tutor/Tutee/Pairing/PairingTutee row locks are acquired after `tutee:*`
@@ -1061,9 +1214,23 @@ export async function submitAttendance(
         warnings.add("overlapping_attendance");
         overlapDetail = `${overlapping.pairing.subject} (${minToHm(overlapping.startMin)}–${minToHm(overlapping.endMin)})`;
       }
+      // For sessions >= 5 minutes, non-held 00:00–00:00 records with non-time
+      // warnings, or ANY overlapping attendance submission (regardless of duration),
+      // auto-null service hours, defer inline cohort excuse mutations/cards, and
+      // pend admin review; non-overlapping held sessions < 5 minutes do not warn
+      // admins (and already earn 0 hours).
+      const { triggerReview, overlappingReviewHold } =
+        shouldTriggerAttendanceReview({
+          warnings,
+          noActualSession,
+          durationMin: computed.durationMin,
+        });
       // Enforce tutee self-excuse rules: tutors cannot manually mark EXCUSED_ABSENT
       // without a tutee-submitted excuse, cannot overwrite an already-excused absence
-      // to UNEXCUSED_ABSENT, and inline-resolve any PENDING_TUTOR late excuses.
+      // to UNEXCUSED_ABSENT, and inline-resolve any PENDING_TUTOR late excuses
+      // (deferred whenever overlappingReviewHold is true so a duplicate/overlapping
+      // entry cannot approve/reject late excuses, award auto-excuse cards, or expel
+      // tutees before admin review).
       let effectiveTuteeRows = tuteeRows;
       if (!plannedContext && input.tutorStatus !== "TUTOR_ABSENT") {
         if (tuteeRows.some((row) => row.status === "EXCUSED_ABSENT")) {
@@ -1076,7 +1243,11 @@ export async function submitAttendance(
       }
       const excuseAutoRedSyncTuteeIds: string[] = [];
       const notifiedRemovalReviewTuteeIds = new Set<string>();
-      if (plannedContext && input.tutorStatus === "TUTOR_ABSENT") {
+      if (
+        plannedContext &&
+        input.tutorStatus === "TUTOR_ABSENT" &&
+        !overlappingReviewHold
+      ) {
         const tutorAbsentAt = new Date();
         const [effectiveTutorAbsentExcuses, tutorAbsentParticipants] =
           await Promise.all([
@@ -1282,7 +1453,7 @@ export async function submitAttendance(
           }
         }
         effectiveTuteeRows = resolvedRows;
-        if (presentPendingExcuses.length > 0) {
+        if (!overlappingReviewHold && presentPendingExcuses.length > 0) {
           const settledAt = new Date();
           for (const excuse of presentPendingExcuses) {
             await tx.sessionTuteeExcuse.update({
@@ -1295,7 +1466,7 @@ export async function submitAttendance(
             });
           }
         }
-        if (presentEffectiveExcuses.length > 0) {
+        if (!overlappingReviewHold && presentEffectiveExcuses.length > 0) {
           const attendedAt = new Date();
           for (const excuse of presentEffectiveExcuses) {
             const execTuteeId =
@@ -1311,7 +1482,7 @@ export async function submitAttendance(
             });
           }
         }
-        if (inlineDecisions.length > 0) {
+        if (!overlappingReviewHold && inlineDecisions.length > 0) {
           const decidedAt = new Date();
           const tz = await getProgramTimeZone(tx);
           for (const { excuse, decision } of inlineDecisions) {
@@ -1398,16 +1569,6 @@ export async function submitAttendance(
           }
         }
       }
-      // For sessions >= 5 minutes, non-held 00:00–00:00 records with non-time
-      // warnings, or ANY overlapping attendance submission (regardless of duration),
-      // auto-null service hours and pend admin review; non-overlapping held sessions
-      // < 5 minutes do not warn admins (and already earn 0 hours).
-      const { triggerReview, overlappingReviewHold } =
-        shouldTriggerAttendanceReview({
-          warnings,
-          noActualSession,
-          durationMin: computed.durationMin,
-        });
       const sessionIds: string[] = [];
       let primaryId = "";
       for (const [i, p] of activeOrdered.entries()) {
@@ -1582,8 +1743,8 @@ export async function submitAttendance(
       }
 
       // When review warnings triggered (>= 5 min, non-held warnings, or any overlap),
-      // create a PENDING SessionFlag (expected: -1, observed: -1) with hours held at 0
-      // and notify both admins and the submitting tutor.
+      // create a PENDING SessionFlag (expected: -2 for overlapping holds, -1 otherwise;
+      // observed: -1) with hours held at 0 and notify both admins and the submitting tutor.
       if (triggerReview) {
         const codes = [...warnings];
         const formatReason = (
@@ -1608,7 +1769,9 @@ export async function submitAttendance(
           data: {
             sessionId: primaryId,
             tutorId,
-            expected: -1,
+            // -2 marks an overlapping submission hold structurally so custom admin
+            // decisionNotes (on PENALIZE/WARN/ESCALATE) cannot erase overlap status.
+            expected: overlappingReviewHold ? -2 : -1,
             observed: -1,
             decisionNote: `Attendance review warnings: ${enReasons}.`,
           },

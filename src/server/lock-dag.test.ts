@@ -32,6 +32,8 @@ const NODE_SAMPLE_KEYS: Record<CanonicalLockNode, string> = {
   USERNAME_NAMESPACE: "identity:username-namespace",
   PROGRAM_LEADERSHIP: "program:leadership",
   TRANSLATION_DESTINATIONS: "translation:destinations",
+  EMAIL_NOTIFICATIONS_SETTING: "email-notifications-setting",
+  SECONDARY_EMAIL_BINDING_SETTING: "secondary-email-binding-setting",
   ACCOUNT_PROFILE: "account-profile:user-1",
   POLICY: "policy:tutee-policy",
   COURSE_CATALOGUE: "course-catalogue",
@@ -53,11 +55,15 @@ const EXPECTED_DIRECT_EDGES: ReadonlyArray<
   ["PROGRAM_PERIOD", "USERNAME_NAMESPACE"],
   ["USERNAME_NAMESPACE", "PROGRAM_LEADERSHIP"],
   ["USERNAME_NAMESPACE", "TRANSLATION_DESTINATIONS"],
+  ["USERNAME_NAMESPACE", "EMAIL_NOTIFICATIONS_SETTING"],
+  ["USERNAME_NAMESPACE", "SECONDARY_EMAIL_BINDING_SETTING"],
   ["USERNAME_NAMESPACE", "ACCOUNT_PROFILE"],
   ["USERNAME_NAMESPACE", "POLICY"],
   ["USERNAME_NAMESPACE", "COURSE_CATALOGUE"],
   ["PROGRAM_LEADERSHIP", "ACCOUNT_PROFILE"],
   ["TRANSLATION_DESTINATIONS", "ACCOUNT_PROFILE"],
+  ["EMAIL_NOTIFICATIONS_SETTING", "ACCOUNT_PROFILE"],
+  ["SECONDARY_EMAIL_BINDING_SETTING", "ACCOUNT_PROFILE"],
   ["COURSE_CATALOGUE", "PLANNED_ROOM_SCHEDULE"],
   ["PLANNED_ROOM_SCHEDULE", "SESSION_PLANNING"],
 ];
@@ -136,15 +142,31 @@ describe("TransactionLockLedger partial-order Lock-DAG invariants", () => {
     }
   });
 
-  it("enforces leadership/translation-destinations before account-profile while preserving continuation exceptions", () => {
-    // Documented inversions: account-profile before program:leadership or translation:destinations.
-    for (const laterKey of ["program:leadership", "translation:destinations"]) {
+  it("enforces leadership/translation-destinations/email-settings before account-profile while preserving continuation exceptions", () => {
+    // Documented inversions: account-profile before Phase-4 barriers, or email settings before username-namespace.
+    for (const laterKey of [
+      "program:leadership",
+      "translation:destinations",
+      "email-notifications-setting",
+      "secondary-email-binding-setting",
+    ]) {
       const ledger = new TransactionLockLedger();
       ledger.beginAcquisition("account-profile:u1", "EXCLUSIVE");
       ledger.commitAcquisition("account-profile:u1", "EXCLUSIVE");
       expect(() => ledger.beginAcquisition(laterKey, "EXCLUSIVE")).toThrow(
         LockDagViolationError,
       );
+    }
+    for (const settingKey of [
+      "email-notifications-setting",
+      "secondary-email-binding-setting",
+    ]) {
+      const ledger = new TransactionLockLedger();
+      ledger.beginAcquisition(settingKey, "EXCLUSIVE");
+      ledger.commitAcquisition(settingKey, "EXCLUSIVE");
+      expect(() =>
+        ledger.beginAcquisition("identity:username-namespace", "EXCLUSIVE"),
+      ).toThrow(LockDagViolationError);
     }
 
     // Preserved legitimate sequences (including student-continuation late account-profile).

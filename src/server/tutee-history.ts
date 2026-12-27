@@ -25,6 +25,10 @@ import { academicSummary } from "~/lib/academics";
 import { isHistoricalTutee } from "~/lib/tutee-history";
 import { legacyAcademicRecordId } from "~/lib/historical-academics";
 import { historicalAcademicSnapshot } from "./historical-academics";
+import {
+  accountHistoryReaderId,
+  accountHistoryReaderIdsBatch,
+} from "./account-history";
 import { lockAccountProfile } from "./account-profile";
 import {
   historyIdentitySnapshot,
@@ -89,17 +93,35 @@ export async function historicalOwners(db: DomainDb, tuteeIds: string[]) {
   const ownerships = await db.studentProfileOwnership.findMany({
     where: { tuteeId: { in: tuteeIds } },
   });
-  const accounts = await db.user.findMany({
-    where: {
-      id: { in: ownerships.map((r) => r.userId) },
-      mergedIntoId: null,
-      recoveryVoidedAt: null,
-    },
-    select: historyAccountSelect,
-  });
+  if (!ownerships.length)
+    return new Map<string, Awaited<ReturnType<typeof ownerAccount>>>();
+  const readerByOwner = await accountHistoryReaderIdsBatch(
+    db,
+    ownerships.map((r) => r.userId),
+  );
+  const resolvedReaderIds = [
+    ...new Set(
+      ownerships
+        .map((r) => readerByOwner.get(r.userId) ?? null)
+        .filter((id): id is string => id !== null),
+    ),
+  ];
+  const accounts = resolvedReaderIds.length
+    ? await db.user.findMany({
+        where: {
+          id: { in: resolvedReaderIds },
+          mergedIntoId: null,
+          recoveryVoidedAt: null,
+        },
+        select: historyAccountSelect,
+      })
+    : [];
   const byId = new Map(accounts.map((account) => [account.id, account]));
   return new Map(
-    ownerships.map((row) => [row.tuteeId, byId.get(row.userId) ?? null]),
+    ownerships.map((row) => {
+      const readerId = readerByOwner.get(row.userId) ?? null;
+      return [row.tuteeId, readerId ? (byId.get(readerId) ?? null) : null];
+    }),
   );
 }
 const ownerAccount = (db: DomainDb, userId: string) =>
@@ -790,10 +812,13 @@ export async function tuteeHistoryDetails(
         record.user && !record.user.mergedIntoId && !record.user.recoveryVoidedAt
           ? record.user
           : null;
-      const retainedOwner =
+      const retainedOwnerId =
         !liveDirectUser && ownership
-          ? await ownerAccount(tx, ownership.userId)
+          ? await accountHistoryReaderId(tx, ownership.userId)
           : null;
+      const retainedOwner = retainedOwnerId
+        ? await ownerAccount(tx, retainedOwnerId)
+        : null;
       const owner =
         liveDirectUser ??
         (retainedOwner &&

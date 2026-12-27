@@ -1,3 +1,4 @@
+import { parseExcuseAutoRedCardReason } from "~/lib/tutee-excuse";
 import {
   attendanceCorrectionReview,
   correctAttendance,
@@ -103,11 +104,12 @@ export const attendanceCheckpointAdapter: CheckpointAdapter = {
               )
             : 0;
         const rawValidAutoExcuseCards = participant.cards.filter(
-          (card): card is typeof card & { excuseId: string } =>
+          (card) =>
             card.source === "AUTO" &&
             card.color === "RED" &&
             card.reviewStatus === "VALID" &&
-            Boolean(card.excuseId),
+            (Boolean(card.excuseId) ||
+              parseExcuseAutoRedCardReason(card.reason) !== null),
         );
         const unreviewedValidAutoCardIds = rawValidAutoExcuseCards
           .filter((card) => card.reviewedById === null)
@@ -128,7 +130,8 @@ export const attendanceCheckpointAdapter: CheckpointAdapter = {
         );
         const validAutoExcuseCards = rawValidAutoExcuseCards.map((card) => ({
           id: card.id,
-          excuseId: card.excuseId,
+          excuseId:
+            card.excuseId ?? (card.sessionId ? `session:${card.sessionId}` : ""),
           reviewStatus: card.reviewStatus,
           reviewedById: card.reviewedById,
           hasRejectedAppeal: rejectedAppealCardIds.has(card.id),
@@ -137,15 +140,18 @@ export const attendanceCheckpointAdapter: CheckpointAdapter = {
         }));
         const existingAutoExcuseCards = participant.cards
           .filter(
-            (card): card is typeof card & { excuseId: string } =>
+            (card) =>
               card.source === "AUTO" &&
               card.color === "RED" &&
-              Boolean(card.excuseId) &&
+              (Boolean(card.excuseId) ||
+                parseExcuseAutoRedCardReason(card.reason) !== null) &&
               (card.reviewStatus !== "INVALID" || card.reviewedById !== null),
           )
           .map((card) => ({
             id: card.id,
-            excuseId: card.excuseId,
+            excuseId:
+              card.excuseId ??
+              (card.sessionId ? `session:${card.sessionId}` : ""),
             reviewStatus: card.reviewStatus,
             reviewedById: card.reviewedById,
             reason: card.reason,
@@ -172,6 +178,7 @@ export const attendanceCheckpointAdapter: CheckpointAdapter = {
           validAutoExcuseCards,
           existingAutoExcuseCards,
           cohortExcuseId,
+          revokedExcuseId: cohortExcuseId ?? `session:${current.primary.id}`,
           alreadyAwardedForCohortExcuse,
         });
         const restoration = await inspectCorrectionRestoration(

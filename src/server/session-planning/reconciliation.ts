@@ -365,6 +365,34 @@ export async function reconcileOrdinaryPlans(
         sessions: { none: {} },
       },
     });
+    const hasProtectedParticipant = plan.participants.some(
+      (person) => person.scheduleOverride || person.tutoringPauseSuppressed,
+    );
+    const otherCohortsCount =
+      plan.timeZone !== timeZone &&
+      !hasPending &&
+      !hasProtectedParticipant &&
+      cohorts.length > 0
+        ? await tx.sessionPlanCohort.count({
+            where: {
+              planId: plan.id,
+              id: { notIn: cohorts.map((row) => row.id) },
+            },
+          })
+        : 1;
+    // Migrate SessionPlan.timeZone only for unstarted, unrecorded, ordinary plans
+    // with no override/paused participants, pending negotiations, or sibling cohorts
+    // outside this reconciliation pass so historical/agreed timestamps stay consistent.
+    const canMigrateTimeZone =
+      plan.timeZone !== timeZone &&
+      !hasPending &&
+      !hasProtectedParticipant &&
+      cohorts.length > 0 &&
+      !cohorts.some((row) => row.rescheduled) &&
+      otherCohortsCount === 0;
+    const effectiveTimeZone = canMigrateTimeZone ? timeZone : plan.timeZone;
+    let migratedTimeZone = false;
+    let allCohortsMatchedEffectiveTimeZone = canMigrateTimeZone;
     for (const original of cohorts) {
       const people = await tx.sessionPlanParticipant.findMany({
         where: { cohortId: original.id },
@@ -448,7 +476,10 @@ export async function reconcileOrdinaryPlans(
           protectedPeople.map((person) => person.tuteeId),
         );
       }
-      if (!ordinary.length) continue;
+      if (!ordinary.length) {
+        allCohortsMatchedEffectiveTimeZone = false;
+        continue;
+      }
       const ordinaryIds = ordinary.map((person) => person.id);
       const ordinaryTuteeIds = ordinary.map((person) => person.tuteeId);
       const effectiveDate = original.date;
@@ -492,7 +523,7 @@ export async function reconcileOrdinaryPlans(
               roomId: preCutover ? original.roomId : schedule.roomId,
               online: false,
             },
-            plan.timeZone,
+            effectiveTimeZone,
             parseDateTime,
           );
           const samePhysicalWindow =
@@ -500,9 +531,13 @@ export async function reconcileOrdinaryPlans(
             original.endsAt.getTime() === target.endsAt.getTime() &&
             original.roomId === target.roomId &&
             original.online === target.online;
+          const validationPlan =
+            effectiveTimeZone === plan.timeZone
+              ? plan
+              : { ...plan, timeZone: effectiveTimeZone };
           window = await validateTarget(
             tx,
-            plan,
+            validationPlan,
             target,
             ordinaryTuteeIds,
             original,
@@ -516,6 +551,7 @@ export async function reconcileOrdinaryPlans(
           /* Surface unavailable plans rather than double-book a dated exception. */
         }
       }
+      if (!window) allCohortsMatchedEffectiveTimeZone = false;
       const timeChanged = Boolean(
         window &&
         (original.date !== window.date ||
@@ -646,6 +682,14 @@ export async function reconcileOrdinaryPlans(
           });
         }
       }
+      if (canMigrateTimeZone && window && !migratedTimeZone) {
+        await tx.sessionPlan.update({
+          where: { id: plan.id },
+          data: { timeZone: effectiveTimeZone },
+        });
+        plan.timeZone = effectiveTimeZone;
+        migratedTimeZone = true;
+      }
       const currentPlan = await tx.sessionPlan.findUniqueOrThrow({
         where: { id: plan.id },
         include: planInclude,
@@ -663,7 +707,14 @@ export async function reconcileOrdinaryPlans(
     if (!deferred && plan.sourceScheduleFingerprint !== scheduleHash)
       await tx.sessionPlan.update({
         where: { id: plan.id },
-        data: { sourceScheduleFingerprint: scheduleHash },
+        data: {
+          sourceScheduleFingerprint: scheduleHash,
+          ...(canMigrateTimeZone &&
+          allCohortsMatchedEffectiveTimeZone &&
+          !migratedTimeZone
+            ? { timeZone: effectiveTimeZone }
+            : {}),
+        },
       });
   }
   return scheduleHash;

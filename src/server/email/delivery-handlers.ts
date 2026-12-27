@@ -629,7 +629,7 @@ export async function deliverNotifications(limit = 10, deadline?: number) {
           notIn: ["security", requestServiceCategory, schoolHoursCategory],
         },
       },
-      data: { status: "SKIPPED", completedAt: new Date() },
+      data: { status: "SKIPPED", completedAt: new Date(), leaseUntil: null },
     });
   }
   const securityAvailable = isEmailDeliveryAvailable("SECURITY");

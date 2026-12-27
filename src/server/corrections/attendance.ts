@@ -21,6 +21,7 @@ import {
   resolvePlannedSessionDurationMin,
 } from "~/lib/attendance-submission";
 import {
+  parseExcuseAutoRedCardReason,
   planExcuseAutoRedCard,
   selectAutoExcuseCardsToInvalidateOnRevocation,
   type AutoExcuseCardSnapshot,
@@ -47,6 +48,7 @@ import {
 export { resolveActivePairingCoTuteeIds };
 import {
   maybeAwardExcuseRedCard,
+  reconcileDeferredCohortExcusesOnHoldRelease,
   reconcileExcuseAutoRedCardOnRevocation,
 } from "~/server/session-planning/tutee-excuse";
 import { resolveAndLockTuteeProfiles } from "./tutee-lock-plan";
@@ -79,6 +81,7 @@ export type AutoCardSnapshot = {
   tuteeId: string;
   source: "TUTOR" | "AUTO";
   reviewStatus: "PENDING" | "VALID" | "INVALID";
+  reason?: string | null;
 };
 
 export type PriorBlockSessionSnapshot = {
@@ -161,7 +164,12 @@ export function planAutoAbsenceCardReconciliation(args: {
 
   const oldAutoCards = beforeSessions
     .flatMap((s) => s.cards)
-    .filter((c) => c.tuteeId === tuteeId && c.source === "AUTO");
+    .filter(
+      (c) =>
+        c.tuteeId === tuteeId &&
+        c.source === "AUTO" &&
+        parseExcuseAutoRedCardReason(c.reason) === null,
+    );
 
   const absenceApplies =
     nextTutorStatus !== "TUTOR_ABSENT" && nextTuteeStatus === "UNEXCUSED_ABSENT";
@@ -209,6 +217,7 @@ export function planAttendanceAutoCardReconciliation(args: {
   validAutoExcuseCards: readonly ValidAutoExcuseCardSnapshot[];
   existingAutoExcuseCards?: readonly AutoExcuseCardSnapshot[];
   cohortExcuseId?: string | null;
+  revokedExcuseId?: string | null;
   alreadyAwardedForCohortExcuse?: boolean;
 }): AttendanceAutoCardReconciliationPlan {
   const unexcusedPlan = planAutoAbsenceCardReconciliation({
@@ -239,34 +248,32 @@ export function planAttendanceAutoCardReconciliation(args: {
       remainingExcusedCount: args.otherEffectiveExcusedCount,
       threshold: args.excusedAbsencesPerRedCard,
       validAutoExcuseCards: args.validAutoExcuseCards,
-      revokedExcuseId: args.cohortExcuseId ?? null,
+      revokedExcuseId: args.revokedExcuseId ?? args.cohortExcuseId ?? null,
     });
   } else if (!wasEffectivelyExcused && isNowEffectivelyExcused) {
-    if (args.cohortExcuseId) {
-      if (args.existingAutoExcuseCards !== undefined) {
-        const excusePlan = planExcuseAutoRedCard({
-          previousExcusedCount: args.otherEffectiveExcusedCount,
-          threshold: args.excusedAbsencesPerRedCard,
-          disciplineEnabled: args.disciplineEnabled,
-          alreadyEffective: false,
-          existingAutoExcuseCards: args.existingAutoExcuseCards,
-        });
-        createExcuseCard = excusePlan.shouldAwardRedCard;
-      } else {
-        const excusePlan = planExcuseAutoRedCard({
-          previousExcusedCount: args.otherEffectiveExcusedCount,
-          threshold: args.excusedAbsencesPerRedCard,
-          disciplineEnabled: args.disciplineEnabled,
-          alreadyEffective: false,
-          alreadyAwardedForExcuse: Boolean(args.alreadyAwardedForCohortExcuse),
-        });
-        const threshold = Math.floor(args.excusedAbsencesPerRedCard);
-        const belowCap =
-          threshold > 0 &&
-          args.validAutoExcuseCards.length <
-            Math.floor(excusePlan.nextExcusedCount / threshold);
-        createExcuseCard = excusePlan.shouldAwardRedCard && belowCap;
-      }
+    if (args.existingAutoExcuseCards !== undefined) {
+      const excusePlan = planExcuseAutoRedCard({
+        previousExcusedCount: args.otherEffectiveExcusedCount,
+        threshold: args.excusedAbsencesPerRedCard,
+        disciplineEnabled: args.disciplineEnabled,
+        alreadyEffective: false,
+        existingAutoExcuseCards: args.existingAutoExcuseCards,
+      });
+      createExcuseCard = excusePlan.shouldAwardRedCard;
+    } else {
+      const excusePlan = planExcuseAutoRedCard({
+        previousExcusedCount: args.otherEffectiveExcusedCount,
+        threshold: args.excusedAbsencesPerRedCard,
+        disciplineEnabled: args.disciplineEnabled,
+        alreadyEffective: false,
+        alreadyAwardedForExcuse: Boolean(args.alreadyAwardedForCohortExcuse),
+      });
+      const threshold = Math.floor(args.excusedAbsencesPerRedCard);
+      const belowCap =
+        threshold > 0 &&
+        args.validAutoExcuseCards.length <
+          Math.floor(excusePlan.nextExcusedCount / threshold);
+      createExcuseCard = excusePlan.shouldAwardRedCard && belowCap;
     }
   }
 
@@ -696,7 +703,24 @@ export async function correctAttendance(
       { adapter: "ATTENDANCE", sourceId: input.id },
       actor,
       async () => {
+        const preserveStoredHours = !review.evidenceChanged;
         for (const s of before) {
+          const nextDurationMin =
+            preserveStoredHours && typeof s.durationMin === "number"
+              ? s.durationMin
+              : computed.durationMin;
+          const nextShFactor =
+            s.id !== primaryId || !review.creditPrimary
+              ? 0
+              : preserveStoredHours && typeof s.shFactor === "number"
+                ? s.shFactor
+                : computed.shFactor;
+          const nextShCount =
+            s.id !== primaryId || !review.creditPrimary
+              ? 0
+              : preserveStoredHours && typeof s.shCount === "number"
+                ? s.shCount
+                : computed.shCount;
           await tx.session.update({
             where: { id: s.id },
             data: {
@@ -707,10 +731,9 @@ export async function correctAttendance(
                   ? raw.tutorAbsentReason
                   : null,
               ...computed,
-              shFactor:
-                s.id === primaryId && review.creditPrimary ? computed.shFactor : 0,
-              shCount:
-                s.id === primaryId && review.creditPrimary ? computed.shCount : 0,
+              durationMin: nextDurationMin,
+              shFactor: nextShFactor,
+              shCount: nextShCount,
             },
           });
           for (const tt of s.tutees) {
@@ -743,6 +766,30 @@ export async function correctAttendance(
                 .filter((subject): subject is string => Boolean(subject)),
             ),
           ].join(" + ") || "Tutoring";
+        const settledDeferredPendingTuteeIds = new Set<string>();
+        if (
+          review.releasingSubmissionHold &&
+          primaryCohortId &&
+          typeof reconcileDeferredCohortExcusesOnHoldRelease === "function"
+        ) {
+          const deferredOutcome = await withRecoveryDeliverySource(
+            tx,
+            { entity: "Session", recordId: primaryId },
+            () =>
+              reconcileDeferredCohortExcusesOnHoldRelease(tx, {
+                cohortId: primaryCohortId,
+                tutorStatus: input.tutorStatus,
+                tutees,
+                reviewerUserId: actor.id,
+                now: reviewedAt,
+                disciplineEnabled: features.DISCIPLINE,
+                skipRemovalReviewNotice: true,
+              }),
+          );
+          for (const settledId of deferredOutcome.settledPendingTuteeIds) {
+            settledDeferredPendingTuteeIds.add(settledId);
+          }
+        }
         for (const tt of [...tutees].sort((a, b) =>
           a.tuteeId.localeCompare(b.tuteeId),
         )) {
@@ -771,7 +818,7 @@ export async function correctAttendance(
           if (wasEffectivelyExcused && !isNowEffectivelyExcused) {
             await reconcileExcuseAutoRedCardOnRevocation(tx, {
               tuteeId: tt.tuteeId,
-              revokedExcuseId: cohortExcuseId,
+              revokedExcuseId: cohortExcuseId ?? `session:${primaryId}`,
               reason: `Attendance correction: ${explanation}`,
               now: reviewedAt,
               excludeCohortId: primaryCohortId ?? undefined,
@@ -818,27 +865,44 @@ export async function correctAttendance(
               },
             });
 
-          // Evaluate excuse-threshold auto red-card awarding when a cohort session
-          // with a tutee excuse row transitions into an effective excused absence.
+          // Evaluate excuse-threshold auto red-card awarding whenever an attendance
+          // correction transitions a tutee into an effective excused absence — both
+          // with a linked SessionTuteeExcuse row and on retroactive admin corrections
+          // without one (so the 3-excused-absence milestone can never be skipped).
           if (
             !wasEffectivelyExcused &&
             isNowEffectivelyExcused &&
             features.DISCIPLINE &&
-            primaryCohortId &&
-            cohortExcuseId
+            !settledDeferredPendingTuteeIds.has(tt.tuteeId)
           ) {
             await withRecoveryDeliverySource(
               tx,
               { entity: "Session", recordId: primaryId },
               () =>
-                maybeAwardExcuseRedCard(tx, {
-                  excuseId: cohortExcuseId,
-                  cohortId: primaryCohortId,
-                  tuteeId: tt.tuteeId,
-                  subjectLabel,
-                  now: reviewedAt,
-                  deferRemovalSync: true,
-                }),
+                maybeAwardExcuseRedCard(
+                  tx,
+                  primaryCohortId && cohortExcuseId
+                    ? {
+                        excuseId: cohortExcuseId,
+                        cohortId: primaryCohortId,
+                        tuteeId: tt.tuteeId,
+                        subjectLabel,
+                        now: reviewedAt,
+                        deferRemovalSync: true,
+                      }
+                    : {
+                        excuseId: null,
+                        cohortId: primaryCohortId,
+                        sessionId: primaryId,
+                        excludeBlockKey: primaryCohortId
+                          ? undefined
+                          : `block:${primaryId}`,
+                        tuteeId: tt.tuteeId,
+                        subjectLabel,
+                        now: reviewedAt,
+                        deferRemovalSync: true,
+                      },
+                ),
             );
           }
 

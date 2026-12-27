@@ -87,10 +87,12 @@ function createMockTx(options?: {
         }
         events.push(`queryRaw:${sql}:${values.map(String).join(",")}`);
         if (sql.includes('FROM "SessionPlanCohort"')) {
-          return [{ id: String(key), planId: "plan-1" }];
+          return [{ id: String(key), planId: "plan-1", roomId: "room-1" }];
+        }
+        if (sql.includes('FROM "SessionPlan"')) {
+          return [{ id: String(key), tutorId: null, termId: "term-1" }];
         }
         if (
-          sql.includes('FROM "SessionPlan"') ||
           sql.includes('FROM "TutorMeeting"') ||
           sql.includes('FROM "TutorApplication"') ||
           sql.includes('FROM "PairingGroup"')
@@ -117,7 +119,7 @@ describe("reminder-source-locks canonical lock sequence", () => {
     vi.clearAllMocks();
   });
 
-  it("acquires program:period -> identity:username-namespace -> lockUsernameNamespace -> User FOR UPDATE NOWAIT -> readCurrentSessionReminderCohort in exact Turn 50.10 order", async () => {
+  it("acquires canonical shared protocol try-locks and FOR SHARE NOWAIT locks before readCurrentSessionReminderCohort", async () => {
     const tx = createMockTx({ tutorId: "tutor-7" });
     const lockedContext: { cohort?: unknown } = {};
 
@@ -137,45 +139,45 @@ describe("reminder-source-locks canonical lock sequence", () => {
       plan: { termId: "term-1" },
     });
     expect(events).toEqual([
-      "tryLock:program:period",
-      "tryLock:identity:username-namespace",
-      "lockUsernameNamespace",
-      "tryLock:email-notifications-setting",
+      "trySharedLock:program:period",
+      "trySharedLock:identity:username-namespace",
+      "trySharedLock:email-notifications-setting",
       `queryRaw:SELECT id FROM "ProgramSettings" WHERE id='program' FOR SHARE NOWAIT:`,
       `queryRaw:SELECT key FROM "ProgramFeature" WHERE key IN ('MEETINGS','INTERVIEWS') ORDER BY key FOR SHARE NOWAIT:`,
-      `queryRaw:SELECT id FROM "User" WHERE id=? FOR UPDATE NOWAIT:user-42`,
+      `queryRaw:SELECT id FROM "User" WHERE id=? FOR SHARE NOWAIT:user-42`,
       `queryRaw:SELECT email FROM "AccountEmail" WHERE "userId"=? ORDER BY email FOR SHARE NOWAIT:user-42`,
       `queryRaw:SELECT "userId" FROM "SchoolDeparture" WHERE "userId"=? FOR SHARE NOWAIT:user-42`,
       `queryRaw:SELECT id FROM "Tutor" WHERE id=? FOR SHARE NOWAIT:tutor-7`,
       "lockActivePlanningUsers",
-      "tryLock:planned-room-schedule",
-      "tryLock:session-planning",
-      `queryRaw:SELECT id, "planId" FROM "SessionPlanCohort" WHERE id=? FOR UPDATE NOWAIT:cohort-9`,
-      `queryRaw:SELECT id FROM "SessionPlan" WHERE id=? FOR UPDATE NOWAIT:plan-1`,
-      "readCurrentSessionReminderCohort:cohort-9",
+      "trySharedLock:planned-room-schedule",
+      "trySharedLock:session-planning",
+      `queryRaw:SELECT id, "planId", "roomId" FROM "SessionPlanCohort" WHERE id=? FOR SHARE NOWAIT:cohort-9`,
+      `queryRaw:SELECT id, "tutorId", "termId" FROM "SessionPlan" WHERE id=? FOR SHARE NOWAIT:plan-1`,
+      `queryRaw:SELECT "tuteeId" FROM "SessionPlanParticipant" WHERE "planId"=? ORDER BY "tuteeId" FOR SHARE NOWAIT:plan-1`,
+      `queryRaw:SELECT "pairingId" FROM "SessionPlanAssignment" WHERE "planId"=? ORDER BY "pairingId" FOR SHARE NOWAIT:plan-1`,
       `queryRaw:SELECT id FROM "Term" WHERE id=? FOR SHARE NOWAIT:term-1`,
       `queryRaw:SELECT id FROM "Room" WHERE id=? FOR SHARE NOWAIT:room-1`,
+      "readCurrentSessionReminderCohort:cohort-9",
     ]);
 
-    expect(events.indexOf("tryLock:program:period")).toBeLessThan(
-      events.indexOf("tryLock:identity:username-namespace"),
+    expect(events.indexOf("trySharedLock:program:period")).toBeLessThan(
+      events.indexOf("trySharedLock:identity:username-namespace"),
     );
-    expect(events.indexOf("tryLock:identity:username-namespace")).toBeLessThan(
-      events.indexOf("lockUsernameNamespace"),
-    );
-    expect(events.indexOf("lockUsernameNamespace")).toBeLessThan(
+    expect(
+      events.indexOf("trySharedLock:identity:username-namespace"),
+    ).toBeLessThan(
       events.indexOf(
-        'queryRaw:SELECT id FROM "User" WHERE id=? FOR UPDATE NOWAIT:user-42',
+        'queryRaw:SELECT id FROM "User" WHERE id=? FOR SHARE NOWAIT:user-42',
       ),
     );
     expect(
       events.indexOf(
-        'queryRaw:SELECT id FROM "User" WHERE id=? FOR UPDATE NOWAIT:user-42',
+        'queryRaw:SELECT id FROM "User" WHERE id=? FOR SHARE NOWAIT:user-42',
       ),
     ).toBeLessThan(events.indexOf("readCurrentSessionReminderCohort:cohort-9"));
   });
 
-  it("defers with ReminderSourceBusy when the non-blocking identity:username-namespace try-lock is contested", async () => {
+  it("defers with ReminderSourceBusy when the non-blocking shared identity:username-namespace try-lock is contested", async () => {
     const tx = createMockTx({ busyKey: "identity:username-namespace" });
 
     await expect(
@@ -186,12 +188,12 @@ describe("reminder-source-locks canonical lock sequence", () => {
     ).rejects.toBeInstanceOf(ReminderSourceBusy);
 
     expect(events).toEqual([
-      "tryLock:program:period",
-      "tryLock:identity:username-namespace",
+      "trySharedLock:program:period",
+      "trySharedLock:identity:username-namespace",
     ]);
   });
 
-  it("acquires program:period -> identity:username-namespace -> lockUsernameNamespace -> User FOR UPDATE NOWAIT before meeting/interview target locks", async () => {
+  it("acquires shared protocol try-locks and FOR SHARE NOWAIT locks before meeting/interview target locks", async () => {
     const tx = createMockTx();
 
     expect(
@@ -202,16 +204,15 @@ describe("reminder-source-locks canonical lock sequence", () => {
     ).toBe(true);
 
     expect(events).toEqual([
-      "tryLock:program:period",
-      "tryLock:identity:username-namespace",
-      "lockUsernameNamespace",
-      "tryLock:email-notifications-setting",
+      "trySharedLock:program:period",
+      "trySharedLock:identity:username-namespace",
+      "trySharedLock:email-notifications-setting",
       `queryRaw:SELECT id FROM "ProgramSettings" WHERE id='program' FOR SHARE NOWAIT:`,
       `queryRaw:SELECT key FROM "ProgramFeature" WHERE key IN ('MEETINGS','INTERVIEWS') ORDER BY key FOR SHARE NOWAIT:`,
-      `queryRaw:SELECT id FROM "User" WHERE id=? FOR UPDATE NOWAIT:user-1`,
+      `queryRaw:SELECT id FROM "User" WHERE id=? FOR SHARE NOWAIT:user-1`,
       `queryRaw:SELECT email FROM "AccountEmail" WHERE "userId"=? ORDER BY email FOR SHARE NOWAIT:user-1`,
       `queryRaw:SELECT "userId" FROM "SchoolDeparture" WHERE "userId"=? FOR SHARE NOWAIT:user-1`,
-      `queryRaw:SELECT id FROM "TutorMeeting" WHERE id=? FOR UPDATE NOWAIT:meeting-5`,
+      `queryRaw:SELECT id FROM "TutorMeeting" WHERE id=? FOR SHARE NOWAIT:meeting-5`,
       `queryRaw:SELECT id FROM "MeetingAttendance" WHERE "meetingId"=? ORDER BY id FOR SHARE NOWAIT:meeting-5`,
     ]);
   });

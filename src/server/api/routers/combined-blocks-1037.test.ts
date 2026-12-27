@@ -172,6 +172,9 @@ describe("student.me, student.feedback & fetchFeedbackPage combined blocks (#103
         findUnique: vi.fn(async () => userRow),
         findUniqueOrThrow: vi.fn(async () => userRow),
       },
+      retiredHistoryOwnership: {
+        findMany: vi.fn(async () => []),
+      },
       studentProfileOwnership: {
         findMany: vi.fn(async () => [{ tuteeId: "tutee-1" }]),
       },
@@ -369,6 +372,9 @@ describe("student.me, student.feedback & fetchFeedbackPage combined blocks (#103
           mergedIntoId: null,
         })),
       },
+      retiredHistoryOwnership: {
+        findMany: vi.fn(async () => []),
+      },
       studentProfileOwnership: {
         findMany: vi.fn(async () => [{ tuteeId: "tutee-1" }]),
       },
@@ -377,9 +383,6 @@ describe("student.me, student.feedback & fetchFeedbackPage combined blocks (#103
         findMany: vi.fn(async () => [
           { locale: "en", title: "Tutee Policy", body: "Published", version: "1" },
         ]),
-      },
-      retiredHistoryOwnership: {
-        findMany: vi.fn(async () => []),
       },
       policyAcceptance: {
         findFirst: vi.fn(async () => ({ id: "pa-1" })),
@@ -579,6 +582,9 @@ describe("student.me, student.feedback & fetchFeedbackPage combined blocks (#103
           mergedIntoId: null,
         })),
       },
+      retiredHistoryOwnership: {
+        findMany: vi.fn(async () => []),
+      },
       studentProfileOwnership: {
         findMany: vi.fn(async () => [{ tuteeId: "tutee-1" }]),
       },
@@ -587,9 +593,6 @@ describe("student.me, student.feedback & fetchFeedbackPage combined blocks (#103
         findMany: vi.fn(async () => [
           { locale: "en", title: "Tutee Policy", body: "Published", version: "1" },
         ]),
-      },
-      retiredHistoryOwnership: {
-        findMany: vi.fn(async () => []),
       },
       policyAcceptance: {
         findFirst: vi.fn(async () => ({ id: "pa-1" })),

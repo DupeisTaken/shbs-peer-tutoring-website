@@ -218,7 +218,8 @@ function wrapDelegateWithNotify(
         }
         const commitQueue = afterCommitScope.getStore();
         if (commitQueue && !commitQueue.committed) {
-          deferUntilCommit(() => publishPgNotifications(notifyBase, entries));
+          const targetDb = commitQueue.database ?? notifyBase;
+          deferUntilCommit(() => publishPgNotifications(targetDb, entries));
           return Reflect.apply(fn, target, args);
         }
         const result: unknown = Reflect.apply(fn, target, args);
@@ -386,6 +387,9 @@ export function scopedDatabase<TClient extends DomainDb = AppPrismaClient>(
           ) => {
             const queue = hasAuditCapture ? afterCommitScope.getStore() : undefined;
             const firstEffect = queue?.effects.length ?? 0;
+            const parentCollector = trackNotify
+              ? txNotifyScope.getStore()
+              : undefined;
             const collector = trackNotify ? new Map<string, NotifyEntry>() : null;
             let result: unknown;
             try {
@@ -440,7 +444,21 @@ export function scopedDatabase<TClient extends DomainDb = AppPrismaClient>(
               await flushCommittedEffects();
             }
             if (collector && collector.size > 0) {
-              void publishPgNotifications(target, [...collector.values()]);
+              if (parentCollector) {
+                // Nested savepoint: promote notifications into the enclosing
+                // transaction collector so rollback discards them and only the
+                // outermost commit broadcasts via the root non-tx client.
+                recordNotifyEntries(parentCollector, [...collector.values()]);
+              } else if (!isPrismaTransactionClient(target)) {
+                void publishPgNotifications(target, [...collector.values()]);
+              } else {
+                const commitQueue = afterCommitScope.getStore();
+                if (commitQueue && !commitQueue.committed && commitQueue.database) {
+                  const entries = [...collector.values()];
+                  const rootDb = commitQueue.database;
+                  deferUntilCommit(() => publishPgNotifications(rootDb, entries));
+                }
+              }
             }
             return result;
           };

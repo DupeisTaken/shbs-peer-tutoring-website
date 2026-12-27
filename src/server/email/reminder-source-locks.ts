@@ -1,6 +1,5 @@
 import type { EmailDelivery } from "../../../generated/prisma";
 import type { TransactionDb } from "~/server/transactions";
-import { lockUsernameNamespace } from "~/server/auth/username-namespace";
 import {
   EMAIL_NOTIFICATIONS_SETTING_LOCK,
   PLANNED_ROOM_SCHEDULE_LOCK,
@@ -14,10 +13,7 @@ import {
   isSerializationError,
   walkErrorChain,
 } from "~/server/pg-errors";
-import {
-  lockActivePlanningUsers,
-  lockPlanningSources,
-} from "~/server/session-planning/source-locks";
+import { lockActivePlanningUsers } from "~/server/session-planning/source-locks";
 import { readCurrentSessionReminderCohort } from "~/server/session-planning";
 import { eventReminderSource } from "./event-reminders";
 
@@ -27,20 +23,11 @@ export class ReminderSourceBusy extends Error {
   }
 }
 
-/** Source writers already own these protocols. Never wait for them while holding
- * recovery roots: a writer can hold the protocol before acquiring those roots.
- */
-async function tryProtocol(tx: TransactionDb, key: string) {
-  const [result] = await tx.$queryRaw<Array<{ locked: boolean }>>`
-    SELECT pg_try_advisory_xact_lock(hashtextextended(${key}, 0)) AS locked`;
-  if (!result?.locked) throw new ReminderSourceBusy();
-}
-
 /**
  * Acquire a shared non-blocking transaction advisory lock on a protocol key.
  * All domain writers acquire exclusive locks on these keys, so a shared try-lock
  * still fails fast (and defers 30s) on any active writer while allowing parallel
- * PROGRAM-lane workers to admit reminders for distinct users concurrently.
+ * PROGRAM-lane workers to admit reminders concurrently without self-contention.
  */
 export async function trySharedProtocol(tx: TransactionDb, key: string) {
   const [result] = await tx.$queryRaw<Array<{ locked: boolean }>>`
@@ -66,14 +53,11 @@ export async function lockProgramFeaturesForReminder(
 }
 
 /**
- * Canonical shared lock prefix for periodic reminders (`account_requirements`
- * and `weekly_schedule`):
+ * Canonical shared lock prefix for read-only reminder admission
+ * (`account_requirements`, `weekly_schedule`, and event reminders):
  *   program:period -> identity:username-namespace -> email-notifications-setting
  *   -> ProgramSettings -> ProgramFeature -> User (FOR SHARE NOWAIT)
  *   -> AccountEmail -> SchoolDeparture -> Tutor.
- *
- * Kept strictly distinct from `lockEventReminderSource`, which uses exclusive
- * `tryProtocol` and `User FOR UPDATE NOWAIT`.
  */
 export async function lockSharedReminderAccountPrefix(
   tx: TransactionDb,
@@ -101,11 +85,12 @@ export type LockedReminderSourceContext = {
   cohort?: Awaited<ReturnType<typeof readCurrentSessionReminderCohort>>;
 };
 
-/** Acquire source fences before the outbox row, in the same transaction as its
- * final validator and SENDING stamp. Parent UPDATE locks fence FK additions;
- * SHARE locks on existing joins fence removals. No lock survives into SMTP.
- * A bounded transaction-local lock timeout handles inversions with source writers
- * which already hold rows; contention is deferred without an email attempt.
+/** Acquire shared non-blocking source fences before the outbox row, in the
+ * same transaction as its final validator and SENDING stamp. All domain writers
+ * take exclusive protocol locks and/or FOR UPDATE row locks, so shared try-locks
+ * and FOR SHARE NOWAIT fail fast on any concurrent writer while allowing
+ * parallel PROGRAM-lane workers (CHANNEL_CONCURRENCY = 3) to admit sibling
+ * event reminders without self-contention. No lock survives into SMTP.
  */
 export async function lockEventReminderSource(
   tx: TransactionDb,
@@ -114,28 +99,12 @@ export async function lockEventReminderSource(
 ): Promise<boolean> {
   const source = eventReminderSource(row.context);
   if (!source || !row.userId) return false;
-  await tryProtocol(tx, PROGRAM_PERIOD_LOCK);
-  // Acquire the username namespace via non-blocking try-lock before locking
-  // User rows so readCurrentSessionReminderCohort never inverts User -> namespace.
-  await tryProtocol(tx, USERNAME_NAMESPACE_LOCK);
-  await lockUsernameNamespace(tx);
-  await tryProtocol(tx, EMAIL_NOTIFICATIONS_SETTING_LOCK);
-  await tx.$queryRaw`SELECT id FROM "ProgramSettings" WHERE id='program' FOR SHARE NOWAIT`;
-  await lockProgramFeaturesForReminder(tx, "MEETINGS_INTERVIEWS");
-  await tx.$queryRaw`SELECT id FROM "User" WHERE id=${row.userId} FOR UPDATE NOWAIT`;
-  await tx.$queryRaw`SELECT email FROM "AccountEmail" WHERE "userId"=${row.userId} ORDER BY email FOR SHARE NOWAIT`;
-  await tx.$queryRaw`SELECT "userId" FROM "SchoolDeparture" WHERE "userId"=${row.userId} FOR SHARE NOWAIT`;
-  const account = await tx.user.findUnique({
-    where: { id: row.userId },
-    select: { tutorId: true },
-  });
-  if (account?.tutorId)
-    await tx.$queryRaw`SELECT id FROM "Tutor" WHERE id=${account.tutorId} FOR SHARE NOWAIT`;
+  await lockSharedReminderAccountPrefix(tx, row.userId, "MEETINGS_INTERVIEWS");
 
   if (source.kind === "meeting") {
     const parents = await tx.$queryRaw<
       Array<{ id: string }>
-    >`SELECT id FROM "TutorMeeting" WHERE id=${source.sourceId} FOR UPDATE NOWAIT`;
+    >`SELECT id FROM "TutorMeeting" WHERE id=${source.sourceId} FOR SHARE NOWAIT`;
     if (!parents.length) return false;
     await tx.$queryRaw`SELECT id FROM "MeetingAttendance" WHERE "meetingId"=${source.sourceId} ORDER BY id FOR SHARE NOWAIT`;
     return true;
@@ -143,7 +112,7 @@ export async function lockEventReminderSource(
   if (source.kind === "interview") {
     const parents = await tx.$queryRaw<
       Array<{ id: string }>
-    >`SELECT id FROM "TutorApplication" WHERE id=${source.sourceId} FOR UPDATE NOWAIT`;
+    >`SELECT id FROM "TutorApplication" WHERE id=${source.sourceId} FOR SHARE NOWAIT`;
     if (!parents.length) return false;
     await tx.$queryRaw`SELECT "tutorId" FROM "InterviewAssignment" WHERE "applicationId"=${source.sourceId} ORDER BY "tutorId" FOR SHARE NOWAIT`;
     return true;
@@ -153,33 +122,59 @@ export async function lockEventReminderSource(
   // Acquire active planning User SHARE NOWAIT locks BEFORE planned-room-schedule
   // and session-planning to preserve canonical User -> room -> session-planning order.
   await lockActivePlanningUsers(tx, [], { nowait: true });
-  await tryProtocol(tx, PLANNED_ROOM_SCHEDULE_LOCK);
-  await tryProtocol(tx, SESSION_PLANNING_LOCK);
+  await trySharedProtocol(tx, PLANNED_ROOM_SCHEDULE_LOCK);
+  await trySharedProtocol(tx, SESSION_PLANNING_LOCK);
 
   if (source.kind === "tutoring_cohort") {
-    const parents = await tx.$queryRaw<Array<{ id: string; planId: string }>>`
-      SELECT id, "planId" FROM "SessionPlanCohort" WHERE id=${source.sourceId} FOR UPDATE NOWAIT`;
+    const parents = await tx.$queryRaw<
+      Array<{ id: string; planId: string; roomId: string | null }>
+    >`SELECT id, "planId", "roomId" FROM "SessionPlanCohort" WHERE id=${source.sourceId} FOR SHARE NOWAIT`;
     if (!parents[0]) return false;
-    const plans = await tx.$queryRaw<Array<{ id: string }>>`
-      SELECT id FROM "SessionPlan" WHERE id=${parents[0].planId} FOR UPDATE NOWAIT`;
-    if (!plans.length) return false;
-    // This existing reader owns planning and its complete current-source row
-    // fences. Calling it before outbox locking avoids source→outbox inversion.
+    const plans = await tx.$queryRaw<
+      Array<{ id: string; tutorId: string | null; termId: string }>
+    >`SELECT id, "tutorId", "termId" FROM "SessionPlan" WHERE id=${parents[0].planId} FOR SHARE NOWAIT`;
+    const plan = plans[0];
+    if (!plan) return false;
+    const participantRows = await tx.$queryRaw<Array<{ tuteeId: string }>>`
+      SELECT "tuteeId" FROM "SessionPlanParticipant" WHERE "planId"=${plan.id} ORDER BY "tuteeId" FOR SHARE NOWAIT`;
+    const assignmentRows = await tx.$queryRaw<Array<{ pairingId: string }>>`
+      SELECT "pairingId" FROM "SessionPlanAssignment" WHERE "planId"=${plan.id} ORDER BY "pairingId" FOR SHARE NOWAIT`;
+    const planTutorIds = plan.tutorId ? [plan.tutorId] : [];
+    const planTuteeIds = [
+      ...new Set(participantRows.map((row) => row.tuteeId)),
+    ].sort();
+    const planPairingIds = [
+      ...new Set(assignmentRows.map((row) => row.pairingId)),
+    ].sort();
+    if (planTutorIds.length) {
+      await tx.$queryRaw`SELECT id FROM "Tutor" WHERE id=ANY(${planTutorIds}::text[]) ORDER BY id FOR SHARE NOWAIT`;
+    }
+    if (planTuteeIds.length) {
+      await tx.$queryRaw`SELECT id FROM "Tutee" WHERE id=ANY(${planTuteeIds}::text[]) ORDER BY id FOR SHARE NOWAIT`;
+    }
+    if (planPairingIds.length) {
+      await tx.$queryRaw`SELECT id FROM "Pairing" WHERE id=ANY(${planPairingIds}::text[]) ORDER BY id FOR SHARE NOWAIT`;
+      await tx.$queryRaw`SELECT "pairingId","tuteeId" FROM "PairingTutee" WHERE "pairingId"=ANY(${planPairingIds}::text[]) ORDER BY "pairingId","tuteeId" FOR SHARE NOWAIT`;
+    }
+    await tx.$queryRaw`SELECT id FROM "Term" WHERE id=${plan.termId} FOR SHARE NOWAIT`;
+    if (parents[0].roomId)
+      await tx.$queryRaw`SELECT id FROM "Room" WHERE id=${parents[0].roomId} FOR SHARE NOWAIT`;
+    // Read in read-only mode AFTER acquiring all shared source-row fences so
+    // the cached cohort snapshot cannot race a concurrent source mutation.
     const cohort = await readCurrentSessionReminderCohort(tx, source.sourceId, {
+      readOnly: true,
+      skipIsolationUpgrade: true,
       prelockedUsers: true,
     });
     if (!cohort) return false;
     if (lockedContext) lockedContext.cohort = cohort;
-    await tx.$queryRaw`SELECT id FROM "Term" WHERE id=${cohort.plan.termId} FOR SHARE NOWAIT`;
-    if (cohort.roomId)
-      await tx.$queryRaw`SELECT id FROM "Room" WHERE id=${cohort.roomId} FOR SHARE NOWAIT`;
     return true;
   }
 
   if (source.kind === "tutoring_group") {
     const parents = await tx.$queryRaw<
       Array<{ id: string }>
-    >`SELECT id FROM "PairingGroup" WHERE id=${source.sourceId} FOR UPDATE NOWAIT`;
+    >`SELECT id FROM "PairingGroup" WHERE id=${source.sourceId} FOR SHARE NOWAIT`;
     if (!parents.length) return false;
   }
   const pairings = await tx.pairing.findMany({
@@ -197,21 +192,27 @@ export async function lockEventReminderSource(
     orderBy: { id: "asc" },
   });
   if (!pairings.length) return false;
-  await lockPlanningSources(
-    tx,
-    pairings.map((pairing) => ({
-      tutorId: pairing.tutorId,
-      tuteeIds: pairing.tutees.map((person) => person.tuteeId),
-      pairingIds: [pairing.id],
-    })),
-    { skipUserLock: true },
-  );
+  const tutorIds = [...new Set(pairings.map((pairing) => pairing.tutorId))].sort();
+  const tuteeIds = [
+    ...new Set(
+      pairings.flatMap((pairing) =>
+        pairing.tutees.map((person) => person.tuteeId),
+      ),
+    ),
+  ].sort();
+  const pairingIds = pairings.map((pairing) => pairing.id);
+  if (tutorIds.length) {
+    await tx.$queryRaw`SELECT id FROM "Tutor" WHERE id=ANY(${tutorIds}::text[]) ORDER BY id FOR SHARE NOWAIT`;
+  }
+  if (tuteeIds.length) {
+    await tx.$queryRaw`SELECT id FROM "Tutee" WHERE id=ANY(${tuteeIds}::text[]) ORDER BY id FOR SHARE NOWAIT`;
+  }
   // A deletion can win between discovery and the ordered source locks. Absence
   // is not a lock: do not let a later same-ID replacement authorize this attempt.
-  const pairingIds = pairings.map((pairing) => pairing.id);
   const locked = await tx.$queryRaw<Array<{ id: string }>>`
-    SELECT id FROM "Pairing" WHERE id=ANY(${pairingIds}::text[]) ORDER BY id FOR UPDATE NOWAIT`;
+    SELECT id FROM "Pairing" WHERE id=ANY(${pairingIds}::text[]) ORDER BY id FOR SHARE NOWAIT`;
   if (locked.length !== pairingIds.length) return false;
+  await tx.$queryRaw`SELECT "pairingId","tuteeId" FROM "PairingTutee" WHERE "pairingId"=ANY(${pairingIds}::text[]) ORDER BY "pairingId","tuteeId" FOR SHARE NOWAIT`;
   const termIds = [
     ...new Set(pairings.map((pairing) => pairing.termId)),
   ].sort();
@@ -221,7 +222,9 @@ export async function lockEventReminderSource(
     ),
   ].sort();
   await tx.$queryRaw`SELECT id FROM "Term" WHERE id=ANY(${termIds}::text[]) ORDER BY id FOR SHARE NOWAIT`;
-  await tx.$queryRaw`SELECT id FROM "Room" WHERE id=ANY(${roomIds}::text[]) ORDER BY id FOR SHARE NOWAIT`;
+  if (roomIds.length) {
+    await tx.$queryRaw`SELECT id FROM "Room" WHERE id=ANY(${roomIds}::text[]) ORDER BY id FOR SHARE NOWAIT`;
+  }
   return true;
 }
 

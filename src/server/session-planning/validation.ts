@@ -489,17 +489,32 @@ export async function assertSessionPlanningWeeklyAvailable(
   let termEnd: string | undefined;
   const applies = (date: string) => {
     const day = calendar.resolve(date);
-    return (
-      day.isSchoolDay &&
-      !isRegularTutoringPaused(date, tutoringPauses) &&
-      day.effectiveTimetableWeekday === schedule.dayOfWeek &&
-      (!schedule.effectiveFrom || date >= schedule.effectiveFrom) &&
-      (!term.startDate ||
-        date >= (termStart ??= storedCalendarDateKey(term.startDate))) &&
-      (!term.endDate ||
-        date <= (termEnd ??= storedCalendarDateKey(term.endDate))) &&
-      (scheduledRefresh?.state !== "SCHEDULED" || !sessionRefreshSuppressed(plannedWindow({ date, startMin: schedule.startMin, online: false }, timeZone), scheduledRefresh, now))
-    );
+    if (
+      !(
+        day.isSchoolDay &&
+        !isRegularTutoringPaused(date, tutoringPauses) &&
+        day.effectiveTimetableWeekday === schedule.dayOfWeek &&
+        (!schedule.effectiveFrom || date >= schedule.effectiveFrom) &&
+        (!term.startDate ||
+          date >= (termStart ??= storedCalendarDateKey(term.startDate))) &&
+        (!term.endDate ||
+          date <= (termEnd ??= storedCalendarDateKey(term.endDate)))
+      )
+    )
+      return false;
+    if (scheduledRefresh?.state !== "SCHEDULED") return true;
+    try {
+      return !sessionRefreshSuppressed(
+        plannedWindow(
+          { date, startMin: schedule.startMin, online: false },
+          timeZone,
+        ),
+        scheduledRefresh,
+        now,
+      );
+    } catch {
+      return false;
+    }
   };
   const cohorts = await tx.sessionPlanCohort.findMany({
     where: { status: "SCHEDULED", startsAt: { gt: now } },
@@ -570,9 +585,9 @@ export async function assertSessionPlanningWeeklyAvailable(
         refreshSchedules.get(cohort.plan.termId),
         now,
       ) ||
-      !applies(cohort.date) ||
       cohort.startMin >= schedule.startMin + 45 ||
-      cohort.endMin <= schedule.startMin
+      cohort.endMin <= schedule.startMin ||
+      !applies(cohort.date)
     )
       return false;
     if (
@@ -654,9 +669,9 @@ export async function assertSessionPlanningWeeklyAvailable(
         schedules: refreshSchedules,
         now,
       }) ||
-      !applies(offer.date) ||
       offer.startMin >= schedule.startMin + 45 ||
-      offer.endMin <= schedule.startMin
+      offer.endMin <= schedule.startMin ||
+      !applies(offer.date)
     )
       continue;
     if (

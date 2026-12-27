@@ -373,7 +373,7 @@ it.each([true, false])(
       where: { sessionId: overlapped.id },
     });
     expect(flag.state).toBe("PENDING");
-    expect(flag.expected).toBe(-1);
+    expect(flag.expected).toBe(-2);
   },
 );
 
@@ -392,7 +392,7 @@ it("audit: overlapping attendance holds time changes at 0 hours pending review w
     await db.sessionFlag.findUniqueOrThrow({
       where: { sessionId: overlapped.id },
     }),
-  ).toMatchObject({ state: "PENDING", expected: -1 });
+  ).toMatchObject({ state: "PENDING", expected: -2 });
   const adjacent = await tutor().tutor.submitAttendance({
     ...input,
     tutorStatus: "EXTRA",

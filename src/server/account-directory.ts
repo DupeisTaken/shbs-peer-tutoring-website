@@ -158,10 +158,13 @@ export async function groupDirectoryRows<
     else grouped.set(key, [row]);
   }
   // Index tutor sources once to keep directory assembly O(N) instead of O(N^2).
+  // Owned/retained sources resolve by explicit ownership edges (including
+  // RetiredHistoryOwnership) even if Person metadata lags behind, while unowned
+  // sources still attach via Person grouping.
   const tutorSourcesByPerson = new Map<string, TutorDirectorySource[]>();
-  const ungroupedTutorSourcesByTutor = new Map<string, TutorDirectorySource[]>();
-  const ungroupedTutorSourcesByUser = new Map<string, TutorDirectorySource[]>();
-  const ungroupedTutorSourcesByRetainedOwner = new Map<string, TutorDirectorySource[]>();
+  const tutorSourcesByTutor = new Map<string, TutorDirectorySource[]>();
+  const tutorSourcesByUser = new Map<string, TutorDirectorySource[]>();
+  const tutorSourcesByRetainedOwner = new Map<string, TutorDirectorySource[]>();
   const pushIndexed = (
     map: Map<string, TutorDirectorySource[]>,
     key: string | null,
@@ -173,13 +176,17 @@ export async function groupDirectoryRows<
     else map.set(key, [source]);
   };
   for (const source of tutorSources) {
-    if (source.personId && grouped.has(source.personId)) {
+    if (
+      !source.userId &&
+      !source.retainedOwnerId &&
+      source.personId &&
+      grouped.has(source.personId)
+    ) {
       pushIndexed(tutorSourcesByPerson, source.personId, source);
-    } else {
-      pushIndexed(ungroupedTutorSourcesByTutor, source.destination.tutorId, source);
-      pushIndexed(ungroupedTutorSourcesByUser, source.userId, source);
-      pushIndexed(ungroupedTutorSourcesByRetainedOwner, source.retainedOwnerId, source);
     }
+    pushIndexed(tutorSourcesByTutor, source.destination.tutorId, source);
+    pushIndexed(tutorSourcesByUser, source.userId, source);
+    pushIndexed(tutorSourcesByRetainedOwner, source.retainedOwnerId, source);
   }
   return [...grouped.entries()].map(([key, members]) => {
     const person = byPerson.get(key);
@@ -197,14 +204,14 @@ export async function groupDirectoryRows<
     );
     for (const row of members) {
       if (row.tutorId) {
-        for (const source of ungroupedTutorSourcesByTutor.get(row.tutorId) ?? [])
+        for (const source of tutorSourcesByTutor.get(row.tutorId) ?? [])
           matchedSources.add(source);
       }
     }
     for (const accountId of family) {
-      for (const source of ungroupedTutorSourcesByUser.get(accountId) ?? [])
+      for (const source of tutorSourcesByUser.get(accountId) ?? [])
         matchedSources.add(source);
-      for (const source of ungroupedTutorSourcesByRetainedOwner.get(accountId) ?? [])
+      for (const source of tutorSourcesByRetainedOwner.get(accountId) ?? [])
         matchedSources.add(source);
     }
     return {
