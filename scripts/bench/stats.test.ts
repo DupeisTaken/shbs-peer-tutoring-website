@@ -114,6 +114,8 @@ void test("evaluateBenchThresholds flags listener leaks and pool cap violations"
       connectDurationMs: 500,
       activeStreamsReported: 100,
       activeUsersReported: 100,
+      lockDagAssertEnabled: true,
+      lockDagViolationsDetected: 0,
       fanoutWaves: [
         {
           wave: 1,
@@ -125,6 +127,23 @@ void test("evaluateBenchThresholds flags listener leaks and pool cap violations"
             errorCount: 0,
             statusCounts: { "200": 100 },
             durationMs: 200,
+          }),
+        },
+      ],
+      mutationFanoutWaves: [
+        {
+          wave: 1,
+          mutationPath: "admin.createRoom",
+          mutationStatus: 200,
+          mutationLatencyMs: 22,
+          expectedClients: 100,
+          deliveredClients: 100,
+          deliveryRate: 1,
+          latency: summarizeLatencies([165], {
+            okCount: 100,
+            errorCount: 0,
+            statusCounts: { "200": 100 },
+            durationMs: 220,
           }),
         },
       ],
@@ -154,6 +173,8 @@ void test("evaluateBenchThresholds flags listener leaks and pool cap violations"
         samples: [],
         backgroundRequestsSent: 500,
         backgroundRequestErrors: 0,
+        backgroundMutationsSent: 60,
+        backgroundMutationErrors: 0,
         backgroundFanoutsSent: 10,
         warmupRssMiB: 210,
         endRssMiB: 225,
@@ -166,6 +187,10 @@ void test("evaluateBenchThresholds flags listener leaks and pool cap violations"
         heapUsedDeltaMiB: 4,
         heapUsedSlopeMiBPerMin: 1.2,
         maxEventLoopP95Ms: 18,
+        peakDbPoolTotal: 12,
+        peakDbPoolActive: 5,
+        peakDbPoolWaiting: 0,
+        dbPoolErrorsTotal: 0,
         postDrainSseActiveStreams: 2,
         postDrainSseActiveUsers: 2,
         postDrainRssMiB: 220,
@@ -237,6 +262,8 @@ void test("evaluateBenchThresholds distinguishes short-soak delta bounds from fu
     samples: [],
     backgroundRequestsSent: 200,
     backgroundRequestErrors: 0,
+    backgroundMutationsSent: 20,
+    backgroundMutationErrors: 0,
     backgroundFanoutsSent: 4,
     warmupRssMiB: 500,
     endRssMiB: 520,
@@ -249,6 +276,10 @@ void test("evaluateBenchThresholds distinguishes short-soak delta bounds from fu
     heapUsedDeltaMiB: 80,
     heapUsedSlopeMiBPerMin: 160,
     maxEventLoopP95Ms: 25,
+    peakDbPoolTotal: 10,
+    peakDbPoolActive: 4,
+    peakDbPoolWaiting: 0,
+    dbPoolErrorsTotal: 0,
     postDrainSseActiveStreams: 0,
     postDrainSseActiveUsers: 0,
     postDrainRssMiB: 515,
@@ -265,7 +296,10 @@ void test("evaluateBenchThresholds distinguishes short-soak delta bounds from fu
       connectDurationMs: 120,
       activeStreamsReported: 40,
       activeUsersReported: 40,
+      lockDagAssertEnabled: true,
+      lockDagViolationsDetected: 0,
       fanoutWaves: [],
+      mutationFanoutWaves: [],
       reconnectWaves: [],
       pgDropResync: {
         terminatedBackends: 1,
@@ -294,9 +328,101 @@ void test("evaluateBenchThresholds distinguishes short-soak delta bounds from fu
   ).find((c) => c.id === "soak.bounded-memory");
   assert.equal(shortLeak?.passed, false);
 
-  // Full (>=60s) soak enforces strict OLS slope limits even when deltas are small.
+  // Full (>=60s) soak enforces strict OLS slope limits when heap/RSS actually grow.
   const fullSlopeFail = evaluateBenchThresholds(makeReport(120)).find(
     (c) => c.id === "soak.bounded-memory",
   );
   assert.equal(fullSlopeFail?.passed, false);
+
+  // Full (>=60s) soak allows GC-sawtooth positive heap OLS slope only when net
+  // heap delta is flat/negative (<=20 MiB) AND RSS slope stays bounded (<=15 MiB/min).
+  const fullSawtoothOk = evaluateBenchThresholds(
+    makeReport(150, {
+      rssSlopeMiBPerMin: 8.5,
+      rssDeltaMiB: 18,
+      heapUsedDeltaMiB: -5,
+      heapUsedSlopeMiBPerMin: 20,
+    }),
+  ).find((c) => c.id === "soak.bounded-memory");
+  assert.equal(fullSawtoothOk?.passed, true);
+});
+
+void test("evaluateBenchThresholds validates Lock-DAG, DB microbenches, and operator DR roundtrip", () => {
+  const checks = evaluateBenchThresholds({
+    workloads: [],
+    dbMicrobenches: [
+      {
+        name: "db-allocate-slot-cohort",
+        measuredIterations: 20,
+        warmupIterations: 4,
+        cohortPairings: 12,
+        cohortGroups: 1,
+        lockDagAssertEnabled: true,
+        lockDagViolations: 1,
+        latency: summarizeLatencies([15], {
+          okCount: 19,
+          errorCount: 1,
+          statusCounts: { ok: 19, lock_dag_violation: 1 },
+          durationMs: 300,
+        }),
+        sql: {
+          available: true,
+          totalCalls: 140,
+          totalExecTimeMs: 25,
+          totalRows: 200,
+          queriesPerRequest: 7,
+          topQueries: [],
+        },
+      },
+    ],
+    lockDagViolationsTotal: 1,
+    sseSoak: null,
+    chaos: {
+      coldStartBurst: null,
+      sigtermDrain: null,
+      backupRecovery: {
+        mode: "docker-compose-live",
+        backupDurationMs: 2000,
+        backupArchiveBytes: 500_000,
+        backupArchiveSha256Verified: true,
+        backupStatusPromVerified: true,
+        restoreRehearsalDurationMs: 5000,
+        restoreStatusOk: true,
+        appliedMigrations: 184,
+        coreTables: 3,
+        totalTables: 168,
+        disposableDbCleanedUp: true,
+        ageEncryptionTested: false,
+        operatorRecovery: {
+          mode: "docker-pg16-live",
+          planDurationMs: 200,
+          stageDurationMs: 4000,
+          reconcilePlanDurationMs: 300,
+          reconcileApplyDurationMs: 500,
+          totalDurationMs: 5000,
+          stageState: "SEALED_STAGING_ONLY",
+          reconcileState: "SECURITY_RECONCILED_SEALED",
+          accountsReconciled: 158,
+          accountsQuarantined: 0,
+          targetSealedAfter: true,
+          restoredPasswordsRemaining: 0,
+          sourceEvidenceSha256Verified: true,
+          maintenanceCleanedUp: true,
+        },
+      },
+    },
+  });
+
+  assert.equal(
+    checks.find((c) => c.id === "db-microbench.zero-errors")?.passed,
+    false,
+  );
+  assert.equal(
+    checks.find((c) => c.id === "lock-dag.zero-violations")?.passed,
+    false,
+  );
+  assert.equal(
+    checks.find((c) => c.id === "chaos.operator-site-reconcile-dr")?.passed,
+    true,
+  );
 });

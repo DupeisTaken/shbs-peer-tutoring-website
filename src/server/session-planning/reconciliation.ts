@@ -660,7 +660,7 @@ export async function reconcileOrdinaryPlans(
       );
       await audit(tx, plan.id, "weeklyPlanUpdated", true);
     }
-    if (!deferred)
+    if (!deferred && plan.sourceScheduleFingerprint !== scheduleHash)
       await tx.sessionPlan.update({
         where: { id: plan.id },
         data: { sourceScheduleFingerprint: scheduleHash },

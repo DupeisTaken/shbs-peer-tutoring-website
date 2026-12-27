@@ -5,9 +5,19 @@ import { setTimeout as delay } from "node:timers/promises";
 import { allocateFreeLoopbackPort } from "./pg-docker";
 import type { InternalStatusSnapshot } from "./types";
 
+const LOCK_DAG_ERROR_PATTERN =
+  /LockDagViolationError|Canonical lock-DAG inversion|Lock upgrade hazard|Concurrent lock acquisition on the same transaction|Unsorted [a-z-]+:\* lock order/i;
+
+export function detectLockDagViolations(lines: readonly string[]): string[] {
+  return lines.filter((line) => LOCK_DAG_ERROR_PATTERN.test(line));
+}
+
+export const BENCH_CANONICAL_AUTH_URL = "https://bench.shbs-tutoring.invalid";
+
 export interface RunningNextServer {
   port: number;
   baseUrl: string;
+  authOrigin: string;
   opsMetricsToken: string;
   authSecret: string;
   child: ChildProcess;
@@ -188,13 +198,15 @@ export async function waitForServerReady(options: {
 export async function startProductionNextServer(options: {
   repoRoot: string;
   databaseUrl: string;
+  port?: number;
   databasePoolMax?: number;
   authSecret?: string;
   opsMetricsToken?: string;
   maxOldSpaceSizeMb?: number;
+  lockDagAssert?: boolean;
   registerCleanup?: (fn: () => Promise<void>) => () => void;
 }): Promise<RunningNextServer> {
-  const port = await allocateFreeLoopbackPort();
+  const port = options.port ?? (await allocateFreeLoopbackPort());
   const baseUrl = `http://127.0.0.1:${port}`;
   const authSecret = options.authSecret ?? randomBytes(32).toString("hex");
   const opsMetricsToken =
@@ -213,14 +225,16 @@ export async function startProductionNextServer(options: {
     NODE_ENV: "production",
     NEXT_TELEMETRY_DISABLED: "1",
     NEXT_MANUAL_SIG_HANDLE: "1",
+    SHBS_LOCK_DAG_ASSERT: options.lockDagAssert === false ? "0" : "1",
     DATABASE_URL: options.databaseUrl,
     DATABASE_POOL_MAX: String(options.databasePoolMax ?? 15),
     AUTH_SECRET: authSecret,
     AUTH_TRUST_HOST: "true",
-    AUTH_URL: baseUrl,
+    AUTH_URL: BENCH_CANONICAL_AUTH_URL,
     SIGNUP_TRUST_PROXY: "true",
     OPS_METRICS_TOKEN: opsMetricsToken,
-    NODE_OPTIONS: `--max-old-space-size=${options.maxOldSpaceSizeMb ?? 1024}`,
+    // Match production docker-compose.yml (`NODE_OPTIONS=--max-old-space-size=640`).
+    NODE_OPTIONS: `--max-old-space-size=${options.maxOldSpaceSizeMb ?? 640}`,
     // Explicitly override every SMTP/email/bootstrap variable in src/env.js with
     // empty strings (not delete) so Next.js's built-in `.env` loader cannot load
     // real mail credentials or bootstrap admins (`emptyStringAsUndefined: true`).
@@ -337,6 +351,7 @@ export async function startProductionNextServer(options: {
   return {
     port,
     baseUrl,
+    authOrigin: BENCH_CANONICAL_AUTH_URL,
     opsMetricsToken,
     authSecret,
     child,
