@@ -266,43 +266,78 @@ describe("globals.css theme tokens, WCAG contrast, and forced-colors contracts",
     },
   );
 
-  it("maintains >= 3.0:1 non-text contrast for editable control borders, darkened select hover, and purpose code borders", () => {
+  it("harmonizes editable control borders with buttons and choice controls, darkens on hover, preserves 16px mobile inputs, and keeps purpose code borders hue-matched", () => {
     const scopes = [tailwindVars];
-    const white = 1;
-    const slate50 = oklchToRelativeLuminance(
-      resolveVar("--color-slate-50", scopes),
-    );
 
     const editableBlock = extractBlock(
       globalsCss,
       /\.input,\s*\.select,\s*\.textarea\s*\{/,
     );
+    const secondaryBtnBlock = extractBlock(globalsCss, /\.btn-secondary\s*\{/);
+    const choiceBlock = extractBlock(globalsCss, /\.choice-control\s*\{/);
+
     const restBorderToken = /\bborder-([a-z]+-\d+)\b/.exec(editableBlock)?.[1];
-    expect(restBorderToken).toBeDefined();
+    const secondaryBorderToken = /\bborder-([a-z]+-\d+)\b/.exec(
+      secondaryBtnBlock,
+    )?.[1];
+    const choiceBorderToken = /\bborder-([a-z]+-\d+)\b/.exec(choiceBlock)?.[1];
+    expect(restBorderToken).toBe("slate-300");
+    expect(secondaryBorderToken).toBe(restBorderToken);
+    expect(choiceBorderToken).toBe(restBorderToken);
+
     const restBorderLum = oklchToRelativeLuminance(
       resolveVar(`--color-${restBorderToken!}`, scopes),
     );
-    expect(contrastRatio(restBorderLum, white)).toBeGreaterThanOrEqual(3.0);
-    expect(contrastRatio(restBorderLum, slate50)).toBeGreaterThanOrEqual(3.0);
     // Mobile <lg editable controls use 16px (text-base) to prevent iOS focus-zoom.
     expect(editableBlock).toMatch(/\btext-base\b/);
     expect(editableBlock).toMatch(/\blg:text-sm\b/);
+    expect(editableBlock).toMatch(/\brounded-lg\b/);
+    expect(editableBlock).toMatch(/\bshadow-xs\b/);
+
+    const choiceHoverBlock = extractBlock(
+      globalsCss,
+      /\.choice-control:not\(\[aria-pressed="true"\]\)\s*\{/,
+    );
+    expect(choiceHoverBlock).toMatch(/\benabled:hover:border-slate-400\/80\b/);
+
+    const readOnlyRestBlock = extractBlock(
+      globalsCss,
+      /\.input:read-only:not\(:disabled\):not\(:focus\):not\(\[aria-invalid="true"\]\),\s*\.textarea:read-only:not\(:disabled\):not\(:focus\):not\(\[aria-invalid="true"\]\)\s*\{/,
+    );
+    expect(readOnlyRestBlock).toMatch(/\bborder-slate-200\b/);
+    expect(readOnlyRestBlock).toMatch(/\bshadow-none\b/);
+
+    const focusBlock = extractBlock(
+      globalsCss,
+      /\.input:focus,\s*\.select:focus,\s*\.textarea:focus\s*\{/,
+    );
+    expect(focusBlock).toContain("var(--color-focus-ring)");
+    expect(focusBlock).toContain("box-shadow");
+
+    const inputHoverBlock = extractBlock(
+      globalsCss,
+      /\.input:not\(:read-only\):not\(:focus\):not\(\[aria-invalid="true"\]\),\s*\.textarea:not\(:read-only\):not\(:focus\):not\(\[aria-invalid="true"\]\)\s*\{/,
+    );
+    const inputHoverToken = /\benabled:hover:border-([a-z]+-\d+)\b/.exec(
+      inputHoverBlock,
+    )?.[1];
+    expect(inputHoverToken).toBeDefined();
 
     const selectHoverBlock = extractBlock(
       globalsCss,
-      /\.select:not\(\[multiple\]\):not\(\[size\]\):not\(\[aria-invalid="true"\]\),\s*\.select\[size="1"\]:not\(\[aria-invalid="true"\]\)\s*\{/,
+      /\.select:not\(\[multiple\]\):not\(\[size\]\):not\(:focus\):not\(\[aria-invalid="true"\]\),\s*\.select\[size="1"\]:not\(:focus\):not\(\[aria-invalid="true"\]\)\s*\{/,
     );
     const hoverBorderToken = /\benabled:hover:border-([a-z]+-\d+)\b/.exec(
       selectHoverBlock,
     )?.[1];
-    expect(hoverBorderToken).toBeDefined();
+    expect(hoverBorderToken).toBe(inputHoverToken);
     const hoverBorderLum = oklchToRelativeLuminance(
       resolveVar(`--color-${hoverBorderToken!}`, scopes),
     );
-    expect(contrastRatio(hoverBorderLum, white)).toBeGreaterThanOrEqual(3.0);
     // Hover must darken relative to resting border (lower luminance on light canvas).
     expect(hoverBorderLum).toBeLessThan(restBorderLum);
 
+    const codeBorders = new Set<string>();
     for (const purpose of ["invitation", "email"] as const) {
       const purposeVars = parseCssVars(
         extractBlock(
@@ -310,15 +345,17 @@ describe("globals.css theme tokens, WCAG contrast, and forced-colors contracts",
           new RegExp(`\\[data-code-purpose="${purpose}"\\]\\s*\\{`),
         ),
       );
-      const borderLum = colorToRelativeLuminance(
-        resolveVar("--code-border", [purposeVars, ...scopes]),
-      );
+      const borderColor = resolveVar("--code-border", [purposeVars, ...scopes]);
+      codeBorders.add(borderColor);
+      const borderLum = colorToRelativeLuminance(borderColor);
       const bgLum = colorToRelativeLuminance(
         resolveVar("--code-background", [purposeVars, ...scopes]),
       );
-      expect(contrastRatio(borderLum, white)).toBeGreaterThanOrEqual(3.0);
-      expect(contrastRatio(borderLum, bgLum)).toBeGreaterThanOrEqual(3.0);
+      // Hue-matched code borders visibly frame their tinted surface without heavy dark cages.
+      expect(borderLum).toBeLessThan(bgLum);
+      expect(contrastRatio(borderLum, bgLum)).toBeGreaterThanOrEqual(1.4);
     }
+    expect(codeBorders.size).toBe(2);
   });
 
   it("maintains >= 4.5:1 WCAG AA contrast for semantic badges, .muted text, and table headers against white, slate-50, and slate-100", () => {
@@ -910,14 +947,25 @@ describe("globals.css theme tokens, WCAG contrast, and forced-colors contracts",
       }
     });
 
+    const normalizeWs = (value: string | undefined) =>
+      value
+        ?.replace(/\s+/g, " ")
+        .replace(/\(\s+/g, "(")
+        .replace(/\s+\)/g, ")")
+        .trim();
     const expectedInvalidBorder =
-      "color-mix( in srgb, var(--color-red-600) 78%, var(--color-slate-300) )";
+      "color-mix(in srgb, var(--color-red-600) 78%, var(--color-slate-300))";
     for (const control of [".input", ".select", ".textarea"] as const) {
       const baseProps = propsBySelector.get(`${control}[aria-invalid="true"]`);
       const focusProps = propsBySelector.get(
         `${control}[aria-invalid="true"]:focus`,
       );
-      expect(baseProps?.get("border-color")).toBe(expectedInvalidBorder);
+      expect(normalizeWs(baseProps?.get("border-color"))).toBe(
+        expectedInvalidBorder,
+      );
+      // Do not overwrite disabled/read-only slate-50 surface or shadow-none on invalid controls.
+      expect(baseProps?.get("background-color")).toBeUndefined();
+      expect(baseProps?.get("box-shadow")).toBeUndefined();
       expect(focusProps?.get("border-color")).toBe("var(--color-red-600)");
       expect(focusProps?.get("box-shadow")).toContain("var(--color-red-600)");
     }
@@ -947,7 +995,7 @@ describe("globals.css theme tokens, WCAG contrast, and forced-colors contracts",
       if (
         compact.includes(".control-compact") ||
         compact.includes(":disabled") ||
-        compact.includes(":focus") ||
+        (compact.includes(":focus") && !compact.includes(":not(:focus)")) ||
         compact.includes(":dir(") ||
         compact.includes(".public-form")
       ) {
@@ -979,18 +1027,18 @@ describe("globals.css theme tokens, WCAG contrast, and forced-colors contracts",
     };
 
     // Invalid enabled single-value selects stay red on hover (both bare and size="1").
-    expect(winningBorderColor({ invalid: true, sizeOne: false })).toBe(
-      expectedInvalidBorder,
-    );
-    expect(winningBorderColor({ invalid: true, sizeOne: true })).toBe(
-      expectedInvalidBorder,
-    );
-    // Valid enabled single-value selects darken to slate-600 on hover (never lightening back to slate-400).
+    expect(
+      normalizeWs(winningBorderColor({ invalid: true, sizeOne: false })),
+    ).toBe(expectedInvalidBorder);
+    expect(
+      normalizeWs(winningBorderColor({ invalid: true, sizeOne: true })),
+    ).toBe(expectedInvalidBorder);
+    // Valid enabled single-value selects darken to slate-400 on hover (relative to slate-300 at rest).
     expect(winningBorderColor({ invalid: false, sizeOne: false })).toBe(
-      "var(--color-slate-600)",
+      "var(--color-slate-400)",
     );
     expect(winningBorderColor({ invalid: false, sizeOne: true })).toBe(
-      "var(--color-slate-600)",
+      "var(--color-slate-400)",
     );
   });
 

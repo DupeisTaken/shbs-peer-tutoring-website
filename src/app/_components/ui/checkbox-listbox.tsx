@@ -411,12 +411,12 @@ export function CheckboxListbox({
       <legend className="label">{label}</legend>
 
       <div
-        className={`overflow-hidden rounded-lg border bg-white shadow-sm transition-colors ${
+        className={`overflow-hidden rounded-lg border transition-colors ${
           invalid
-            ? "border-red-500 ring-1 ring-red-500/20"
+            ? "border-red-500 bg-white shadow-xs ring-1 ring-red-500/20"
             : disabled
-              ? "border-slate-200 bg-slate-50"
-              : "border-slate-300"
+              ? "border-slate-200 bg-slate-50 shadow-none"
+              : "border-slate-300 bg-white shadow-xs"
         }`}
       >
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50/90 px-3 py-2 text-xs">
@@ -438,10 +438,10 @@ export function CheckboxListbox({
                 aria-pressed={selectedOnly}
                 disabled={disabled}
                 onClick={() => setSelectedOnly((current) => !current)}
-                className={`focus-visible:ring-accent-500 inline-flex min-h-11 items-center rounded-md border px-2 text-xs font-medium transition focus-visible:ring-2 focus-visible:outline-hidden disabled:cursor-not-allowed disabled:opacity-50 lg:min-h-7 ${
+                className={`focus-visible:ring-focus-ring inline-flex min-h-11 items-center rounded-lg border px-2 text-xs font-medium transition focus-visible:ring-2 focus-visible:outline-hidden disabled:cursor-not-allowed disabled:opacity-50 lg:min-h-7 ${
                   selectedOnly
-                    ? "border-accent-500 bg-accent-50 text-accent-800 forced-colors:border-[Highlight] forced-colors:bg-[Highlight] forced-colors:text-[HighlightText] forced-colors:focus-visible:outline-[CanvasText]"
-                    : "border-slate-300 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+                    ? "border-focus-ring bg-accent-50 text-accent-800 forced-colors:border-[Highlight] forced-colors:bg-[Highlight] forced-colors:text-[HighlightText] forced-colors:focus-visible:outline-[CanvasText]"
+                    : "border-slate-300 bg-white text-slate-600 hover:border-slate-400/80 hover:bg-slate-50 hover:text-slate-900"
                 }`}
               >
                 {copy.selectedOnly}

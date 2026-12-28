@@ -757,7 +757,7 @@ export function SignupEditorForm({
                           key={option.id}
                           size="standard"
                           selected={selectedContactMethod === option.id}
-                          className="aria-pressed:ring-accent-500/25 aria-pressed:hover:border-accent-500 aria-pressed:hover:bg-accent-50 aria-pressed:hover:text-accent-800 w-full gap-2 px-3 py-2 text-sm transition-colors hover:border-slate-400 hover:bg-slate-50 hover:text-slate-900 aria-pressed:ring-1 motion-reduce:transition-none"
+                          className="aria-pressed:ring-focus-ring/25 aria-pressed:hover:border-focus-ring aria-pressed:hover:bg-accent-50 aria-pressed:hover:text-accent-800 w-full gap-2 px-3 py-2 text-sm transition-colors hover:border-slate-400 hover:bg-slate-50 hover:text-slate-900 aria-pressed:ring-1 motion-reduce:transition-none"
                           onClick={() => {
                             setOtherContactSelected(option.isOther);
                             change({

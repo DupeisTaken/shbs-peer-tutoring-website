@@ -84,6 +84,8 @@ describe("Button, ChoiceButton, and Switch", () => {
       name: "Email notifications",
     });
     expect(control.getAttribute("aria-checked")).toBe("false");
+    expect(control.innerHTML).toContain("bg-slate-300");
+    expect(control.innerHTML).not.toContain("border-slate-500");
     expect(control.innerHTML).toContain("forced-colors:border-[ButtonText]");
 
     fireEvent.click(control);
