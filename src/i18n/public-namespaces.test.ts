@@ -1,5 +1,7 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import ts from "typescript";
 import { expect, it } from "vitest";
 
 import type { AbstractIntlMessages } from "next-intl";
@@ -69,20 +71,66 @@ const SIGNED_IN_ONLY = new Set([
   "src/app/_components/save-notifications.tsx",
 ]);
 
-function resolveImport(fromFile: string, spec: string): string | null {
+function resolveImport(
+  fromFile: string,
+  spec: string,
+  rootDir = ROOT,
+): string | null {
   let base: string;
-  if (spec.startsWith("~/")) base = path.join(ROOT, "src", spec.slice(2));
+  if (spec.startsWith("~/")) base = path.join(rootDir, "src", spec.slice(2));
   else if (spec.startsWith("."))
-    base = path.join(ROOT, path.dirname(fromFile), spec);
+    base = path.join(rootDir, path.dirname(fromFile), spec);
   else return null;
 
   for (const ext of ["", ".ts", ".tsx", "/index.ts", "/index.tsx"]) {
     const candidate = base + ext;
     if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
-      return path.relative(ROOT, candidate).replaceAll("\\", "/");
+      return path.relative(rootDir, candidate).replaceAll("\\", "/");
     }
   }
   return null;
+}
+
+/** Extract runtime module specifiers via TypeScript's AST so type-only imports
+ * (`import type`, `export type`) and comments never pull server modules into
+ * client namespace traversals, while literal dynamic `import("...")` stays tracked. */
+function extractRuntimeImportSpecifiers(source: string, fileName: string): string[] {
+  const sf = ts.createSourceFile(fileName, source, ts.ScriptTarget.ES2022, false);
+  const specifiers: string[] = [];
+  const visit = (node: ts.Node) => {
+    if (ts.isImportDeclaration(node)) {
+      if (
+        !node.importClause?.isTypeOnly &&
+        ts.isStringLiteral(node.moduleSpecifier)
+      ) {
+        specifiers.push(node.moduleSpecifier.text);
+      }
+      return;
+    }
+    if (ts.isExportDeclaration(node)) {
+      if (
+        !node.isTypeOnly &&
+        node.moduleSpecifier &&
+        ts.isStringLiteral(node.moduleSpecifier)
+      ) {
+        specifiers.push(node.moduleSpecifier.text);
+      }
+      return;
+    }
+    if (
+      ts.isCallExpression(node) &&
+      node.expression.kind === ts.SyntaxKind.ImportKeyword &&
+      node.arguments.length >= 1
+    ) {
+      const arg = node.arguments[0]!;
+      if (ts.isStringLiteral(arg) || ts.isNoSubstitutionTemplateLiteral(arg)) {
+        specifiers.push(arg.text);
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return specifiers;
 }
 
 /** Strips line and block comments while preserving string literals so scanner
@@ -115,17 +163,24 @@ function parseTranslationNamespaceArg(raw: string): {
 it("includes every client translation namespace reachable from unauthenticated public routes", () => {
   const topKeys = new Set(Object.keys(en));
   const required = new Set<string>();
-  const visited = new Set<string>();
-  const queue = PUBLIC_ENTRIES.filter((entry) =>
-    fs.existsSync(path.join(ROOT, entry)),
-  );
+  const visitedServer = new Set<string>();
+  const visitedClient = new Set<string>();
+  const queue: { file: string; inClient: boolean }[] = PUBLIC_ENTRIES.filter(
+    (entry) => fs.existsSync(path.join(ROOT, entry)),
+  ).map((file) => ({ file, inClient: false }));
 
   while (queue.length > 0) {
-    const file = queue.shift()!;
-    if (visited.has(file) || SIGNED_IN_ONLY.has(file)) continue;
-    visited.add(file);
+    const { file, inClient } = queue.shift()!;
+    if (SIGNED_IN_ONLY.has(file)) continue;
+    if (inClient ? visitedClient.has(file) : visitedServer.has(file)) continue;
     const src = fs.readFileSync(path.join(ROOT, file), "utf8");
-    const isClient = /^["']use client["']/m.test(src.slice(0, 200));
+    const isClient = inClient || /^["']use client["']/m.test(src.slice(0, 200));
+    if (isClient) {
+      if (visitedClient.has(file)) continue;
+      visitedClient.add(file);
+    } else {
+      visitedServer.add(file);
+    }
 
     if (isClient) {
       const code = stripJsComments(src);
@@ -170,10 +225,14 @@ it("includes every client translation namespace reachable from unauthenticated p
       }
     }
 
-    for (const imp of src.matchAll(/(?:from|import)\s+["']([^"']+)["']/g)) {
-      const target = resolveImport(file, imp[1]!);
-      if (target && !visited.has(target) && !SIGNED_IN_ONLY.has(target)) {
-        queue.push(target);
+    for (const spec of extractRuntimeImportSpecifiers(src, file)) {
+      const target = resolveImport(file, spec);
+      if (
+        target &&
+        !SIGNED_IN_ONLY.has(target) &&
+        !(isClient ? visitedClient.has(target) : visitedServer.has(target))
+      ) {
+        queue.push({ file: target, inClient: isClient });
       }
     }
   }
@@ -229,20 +288,28 @@ function walkAppEntries(dir: string, skipDirs: Set<string>): string[] {
 function collectClientNamespaces(
   entries: readonly string[],
   skipFiles: ReadonlySet<string>,
+  rootDir = ROOT,
 ) {
   const topKeys = new Set(Object.keys(en));
   const required = new Set<string>();
-  const visited = new Set<string>();
-  const queue = entries.filter((entry) =>
-    fs.existsSync(path.join(ROOT, entry)),
-  );
+  const visitedServer = new Set<string>();
+  const visitedClient = new Set<string>();
+  const queue: { file: string; inClient: boolean }[] = entries
+    .filter((entry) => fs.existsSync(path.join(rootDir, entry)))
+    .map((file) => ({ file, inClient: false }));
 
   while (queue.length > 0) {
-    const file = queue.shift()!;
-    if (visited.has(file) || skipFiles.has(file)) continue;
-    visited.add(file);
-    const src = fs.readFileSync(path.join(ROOT, file), "utf8");
-    const isClient = /^["']use client["']/m.test(src.slice(0, 200));
+    const { file, inClient } = queue.shift()!;
+    if (skipFiles.has(file)) continue;
+    if (inClient ? visitedClient.has(file) : visitedServer.has(file)) continue;
+    const src = fs.readFileSync(path.join(rootDir, file), "utf8");
+    const isClient = inClient || /^["']use client["']/m.test(src.slice(0, 200));
+    if (isClient) {
+      if (visitedClient.has(file)) continue;
+      visitedClient.add(file);
+    } else {
+      visitedServer.add(file);
+    }
 
     if (isClient) {
       const code = stripJsComments(src);
@@ -279,12 +346,14 @@ function collectClientNamespaces(
       }
     }
 
-    for (const imp of src.matchAll(
-      /(?:from|import)\s*\(?\s*["']([^"']+)["']/g,
-    )) {
-      const target = resolveImport(file, imp[1]!);
-      if (target && !visited.has(target) && !skipFiles.has(target)) {
-        queue.push(target);
+    for (const spec of extractRuntimeImportSpecifiers(src, file)) {
+      const target = resolveImport(file, spec, rootDir);
+      if (
+        target &&
+        !skipFiles.has(target) &&
+        !(isClient ? visitedClient.has(target) : visitedServer.has(target))
+      ) {
+        queue.push({ file: target, inClient: isClient });
       }
     }
   }
@@ -423,18 +492,25 @@ it("retains all admin.meetings and sibling non-admin signed-in admin.* leaves ac
     "src/app/_components/save-notifications.tsx",
     "src/app/_components/management-actions.tsx",
   ]);
-  const visited = new Set<string>();
-  const queue = nonAdminEntries.filter((entry) =>
-    fs.existsSync(path.join(ROOT, entry)),
-  );
+  const visitedServer = new Set<string>();
+  const visitedClient = new Set<string>();
+  const queue: { file: string; inClient: boolean }[] = nonAdminEntries
+    .filter((entry) => fs.existsSync(path.join(ROOT, entry)))
+    .map((file) => ({ file, inClient: false }));
   const referencedAdminPaths = new Set<string>();
 
   while (queue.length > 0) {
-    const file = queue.shift()!;
-    if (visited.has(file) || skipFiles.has(file)) continue;
-    visited.add(file);
+    const { file, inClient } = queue.shift()!;
+    if (skipFiles.has(file)) continue;
+    if (inClient ? visitedClient.has(file) : visitedServer.has(file)) continue;
     const src = fs.readFileSync(path.join(ROOT, file), "utf8");
-    const isClient = /^["']use client["']/m.test(src.slice(0, 200));
+    const isClient = inClient || /^["']use client["']/m.test(src.slice(0, 200));
+    if (isClient) {
+      if (visitedClient.has(file)) continue;
+      visitedClient.add(file);
+    } else {
+      visitedServer.add(file);
+    }
 
     if (isClient) {
       const code = stripJsComments(src);
@@ -478,12 +554,14 @@ it("retains all admin.meetings and sibling non-admin signed-in admin.* leaves ac
       }
     }
 
-    for (const imp of src.matchAll(
-      /(?:from|import)\s*\(?\s*["']([^"']+)["']/g,
-    )) {
-      const target = resolveImport(file, imp[1]!);
-      if (target && !visited.has(target) && !skipFiles.has(target)) {
-        queue.push(target);
+    for (const spec of extractRuntimeImportSpecifiers(src, file)) {
+      const target = resolveImport(file, spec);
+      if (
+        target &&
+        !skipFiles.has(target) &&
+        !(isClient ? visitedClient.has(target) : visitedServer.has(target))
+      ) {
+        queue.push({ file: target, inClient: isClient });
       }
     }
   }
@@ -723,4 +801,33 @@ it("includes all EmailPreferences and ApprovalReviewDetails keys in /my-account 
     .filter((ns) => !Object.hasOwn(enMerged, ns))
     .sort();
   expect(missingNamespaces).toEqual([]);
+});
+
+it("propagates client boundary context into directive-free child components", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "shbs-i18n-client-"));
+  try {
+    fs.mkdirSync(path.join(dir, "src/app/_components/sub"), {
+      recursive: true,
+    });
+    fs.writeFileSync(
+      path.join(dir, "src/app/page.tsx"),
+      'import { Entry } from "./_components/entry"; export default function Page() { return <Entry />; }\n',
+    );
+    fs.writeFileSync(
+      path.join(dir, "src/app/_components/entry.tsx"),
+      '"use client";\nimport { Child } from "./sub/child";\nexport function Entry() { return <Child />; }\n',
+    );
+    fs.writeFileSync(
+      path.join(dir, "src/app/_components/sub/child.tsx"),
+      'import { useTranslations } from "next-intl";\nexport function Child() { const t = useTranslations("messages"); return <span>{t("title")}</span>; }\n',
+    );
+    const collected = collectClientNamespaces(
+      ["src/app/page.tsx"],
+      new Set(),
+      dir,
+    );
+    expect(collected.has("messages")).toBe(true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -1574,6 +1574,12 @@ export const participantArticles: HelpArticle[] = [
     sources: [
       "src/app/messages/page.tsx",
       "src/app/_components/message-inbox.tsx",
+      "src/app/_components/message-inbox/cache-helpers.ts",
+      "src/app/_components/message-inbox/inbox-list-section.tsx",
+      "src/app/_components/message-inbox/message-composer-form.tsx",
+      "src/app/_components/message-inbox/moderation-ledger.ts",
+      "src/app/_components/message-inbox/types.ts",
+      "src/app/_components/message-inbox/use-message-inbox-data.ts",
       "src/server/api/routers/messaging.ts",
       "src/server/api/routers/notification.ts",
       "src/server/messaging-permissions.ts",

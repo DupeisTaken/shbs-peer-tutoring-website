@@ -17,6 +17,7 @@ current code; this guide explains how to extend it safely.
 - Use “subjects” in interface copy and localize in [messages](../../messages) following [UI copy conventions](design.md#writing-ui-copy). Catalog tests validate ICU syntax, argument parity and EN/ZH register/glossary consistency; review translations before enabling hidden languages.
 - Keep bundled policy drafts separate from published database documents. Follow [policy publication](../guides/policies/README.md) when wording changes.
 - Before changing Next.js behavior, read the relevant bundled guide under `node_modules/next/dist/docs/`. Use the existing Turbopack build command and local resource settings rather than global runtime changes.
+- Keep non-test modules in `src/` and `scripts/` at or below 1,000 lines with zero static/eager runtime circular dependencies (`npm run check:arch`; see [required checks](verification.md#required-checks)). When decomposing an oversized module or grandfathered entry in [`scripts/architecture-size-budget.json`](../../scripts/architecture-size-budget.json) (`legacyCeilings`), preserve a thin barrel or CLI entrypoint at the original path so callers and tests stay stable, extract cohesive concerns into a sibling folder, and remove retired `legacyCeilings` entries once the file is `<= 1,000` lines (use `node scripts/check-architecture.mjs --tighten-budget` to lock in intermediate reductions; keep `declarativeDataFiles` restricted to pure content/schema tables).
 
 ### Consequential action inventory
 
