@@ -21,10 +21,20 @@ Run all commands from the repository root:
   `tsconfig.app.json`, `npm run lint:sliced` splits ESLint into disjoint app and
   test child processes to stay under 8 GiB RAM, and `npm run check:changed`
   (optional `--fallback-full`) lints and checks formatting on modified files.
+- `npm run check:arch` ([`scripts/check-architecture.mjs`](../../scripts/check-architecture.mjs))
+  enforces zero static/eager runtime circular dependencies across non-test files
+  in `src/` and `scripts/` (lazy dynamic `import()` and deferred `require()`
+  stay allowed) and enforces the 1,000-line file-size ratchet in
+  [`scripts/architecture-size-budget.json`](../../scripts/architecture-size-budget.json)
+  (unlisted files over 1,000 lines fail; grandfathered `legacyCeilings` cannot
+  grow and must be pruned once `<= 1,000` lines; opt-in
+  `node scripts/check-architecture.mjs --tighten-budget` locks in intermediate
+  reductions). CI runs the same live-repo guardrail inside `npm run test:ci` via
+  [`scripts/check-architecture.test.mjs`](../../scripts/check-architecture.test.mjs).
 
 | Change | Verify with |
 | --- | --- |
-| Any commit | `npm run check` and relevant tests |
+| Any commit | `npm run check`, `npm run check:arch`, and relevant tests |
 | Documentation | `npm run docs:check` (links, headings, discoverability, issue forms, `help:check`) |
 | Pure-logic / domain bug fix | Owning unit test plus [property-based regression suite](#property-based-regression-suites) (`npx vitest run src/test/properties --maxWorkers=1`) |
 | Application behavior | Focused tests, then integration suites with `npm test -- --maxWorkers=1` |
@@ -128,8 +138,11 @@ main-branch runs, manual campaigns and other repos share the same pool.
   Required `verify` fails closed on any failed, cancelled, missing, or
   unexpectedly skipped prerequisite (including conditional `image-storage` and
   `recovery-rehearsal`).
-- **CI regression tests:** Run `npm run test:ci` after workflow or shard changes.
-  `scripts/ci.test.mjs` also enforces workflow security invariants across every
+- **CI regression tests:** Run `npm run test:ci` after workflow, shard, or
+  architecture-budget changes. It runs
+  [`scripts/check-architecture.test.mjs`](../../scripts/check-architecture.test.mjs)
+  (unit tests plus the live-repo cycle and 1,000-line budget guardrail) and
+  `scripts/ci.test.mjs`, which also enforces workflow security invariants across every
   file in `.github/workflows/` and `.github/actions/`: explicit read-only
   top-level `permissions`, 40-character SHA-pinned external actions (Node 24
   native), `persist-credentials: false` on every `actions/checkout`, zero inline
