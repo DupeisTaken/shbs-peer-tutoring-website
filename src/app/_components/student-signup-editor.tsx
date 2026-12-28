@@ -757,7 +757,7 @@ export function SignupEditorForm({
                           key={option.id}
                           size="standard"
                           selected={selectedContactMethod === option.id}
-                          className="aria-pressed:ring-focus-ring/25 aria-pressed:hover:border-focus-ring aria-pressed:hover:bg-accent-50 aria-pressed:hover:text-accent-800 w-full gap-2 px-3 py-2 text-sm transition-colors hover:border-slate-400 hover:bg-slate-50 hover:text-slate-900 aria-pressed:ring-1 motion-reduce:transition-none"
+                          className="w-full gap-2 px-3 py-2 text-sm transition-colors hover:border-slate-400 hover:bg-slate-50 hover:text-slate-900 aria-pressed:ring-1 aria-pressed:ring-focus-ring/25 aria-pressed:hover:border-focus-ring aria-pressed:hover:bg-accent-50 aria-pressed:hover:text-accent-800 motion-reduce:transition-none"
                           onClick={() => {
                             setOtherContactSelected(option.isOther);
                             change({
@@ -810,12 +810,12 @@ export function SignupEditorForm({
                       id={phoneHelpId}
                       className={
                         phoneMissing
-                          ? "mt-1.5 flex items-start gap-1.5 border-l-2 border-amber-500 pl-2.5 text-xs font-medium text-amber-900"
+                          ? "mt-1.5 flex items-start gap-1.5 text-xs font-medium text-amber-900"
                           : "muted mt-1.5 text-xs"
                       }
                     >
                       {phoneMissing && (
-                        <WarningIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700" />
+                        <WarningIcon className="mt-px h-3.5 w-3.5 shrink-0 text-amber-700" />
                       )}
                       <span className="min-w-0">
                         {labels(
@@ -867,12 +867,12 @@ export function SignupEditorForm({
                       id={preferredContactHelpId}
                       className={
                         inlinePhoneMissing
-                          ? "mt-1.5 flex items-start gap-1.5 border-l-2 border-amber-500 pl-2.5 text-xs font-medium text-amber-900"
+                          ? "mt-1.5 flex items-start gap-1.5 text-xs font-medium text-amber-900"
                           : "muted mt-1.5 text-xs"
                       }
                     >
                       {inlinePhoneMissing && (
-                        <WarningIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700" />
+                        <WarningIcon className="mt-px h-3.5 w-3.5 shrink-0 text-amber-700" />
                       )}
                       <span className="min-w-0">
                         {inlinePhoneMissing

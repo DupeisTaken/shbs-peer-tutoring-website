@@ -248,6 +248,13 @@ proposing new behavior.
 - The student signup email label opens its guidance on hover, keyboard focus or
   click/tap. Keep the input's accessible name/description, dismiss on Escape or
   outside interaction, and preserve the 44 px mobile trigger target and row alignment.
+- Keep single-line inline field warnings and hints (such as the phone-needed
+  nudge beneath signup contact inputs) flush with the input's leading edge using
+  `WarningIcon` (`mt-px`) and semantic amber text—do not add a vertical left
+  accent bar to single-line field micro-copy. Reserve vertical left bars for
+  card status rails (`AgendaEventCard`, unread `MessageInbox` cards), vertical
+  navigation tracks (`PageContentsNav`, `FormPositionBar`), and multi-line
+  callout blocks.
 
 ## Control-height hierarchy
 
