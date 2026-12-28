@@ -1,6 +1,7 @@
 "use client";
 
 import { AdminSummaryRecipe } from "./admin-summary-recipe";
+import { AvailabilityPickerRecipe } from "./availability-picker-recipe";
 import { WorkloadPreferenceRecipe } from "./workload-preference-recipe";
 import { NavigationRecipes } from "./navigation-recipes";
 import { ActionReviewRecipe } from "./action-review-recipe";
@@ -862,6 +863,7 @@ export function RecipeGallery({
         </Recipe>
       </div>
       <AdminSummaryRecipe locale={locale} />
+      <AvailabilityPickerRecipe locale={locale} />
       <WorkloadPreferenceRecipe />
       <TopToastRecipe locale={locale} />
       <NavigationRecipes locale={locale} />
