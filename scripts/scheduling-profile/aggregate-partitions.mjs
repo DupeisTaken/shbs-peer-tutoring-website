@@ -82,9 +82,9 @@ export function expectedOperationPopulation(scenario) {
   /** @param {string[]} names */
   const http = (names) => Object.fromEntries(names.map((name) => [`http:${name}`, 1]));
   switch (scenario) {
-    case "cold": return http(["cold-tutor-agenda", "after-cold-tutee-agenda"]);
-    case "warm": return { ...http(["steady-clean-tutor-agenda", "steady-clean-tutee-agenda", "warm-pending-offer", "post-proposal-first-agenda", "post-proposal-second-agenda"]), "domain:post-proposal-publication-recheck": 1 };
-    case "sunday": return { "domain:sunday-cold-agenda": 1, "domain:sunday-second-agenda": 1, "domain:sunday-steady-clean-agenda": 1 };
+    case "cold": return { "domain:cold-worker-publication": 1, "domain:cold-worker-sweep": 1, ...http(["cold-tutor-agenda", "after-cold-tutee-agenda"]) };
+    case "warm": return { ...http(["steady-clean-tutor-agenda", "steady-clean-tutee-agenda", "warm-pending-offer", "post-proposal-first-agenda", "post-proposal-second-agenda"]), "domain:steady-clean-worker-publication": 1, "domain:steady-clean-worker-sweep": 1, "domain:post-proposal-publication-recheck": 1, "domain:post-proposal-worker-sweep": 1 };
+    case "sunday": return { "domain:sunday-worker-publication": 1, "domain:sunday-worker-sweep": 1, "domain:sunday-cold-agenda": 1, "domain:sunday-second-agenda": 1, "domain:sunday-steady-clean-worker-publication": 1, "domain:sunday-steady-clean-worker-sweep": 1, "domain:sunday-steady-clean-agenda": 1 };
     case "negotiation": return { ...http(["propose-one", "accept-one", "accept-receipt-retry", "stale-response", "propose-all", "reject-with-alternative", "request-split", "formalize-split", "propose-extra", "propose-deadline"]), "domain:deadline-before": 1, "domain:deadline-at": 1 };
     case "allocation": return http(["retry-room-still-short", "retry-unchanged-shortage", "retry-room-available", "tutor-schedule-save", "stale-schedule-save", "bulk-stale-rejection", "bulk-ten-units", "pairing-create", "pairing-create-retry", "permission-refresh-after-demotion"]);
     case "catalog": return http(["catalog-label-only", "catalog-weekday", "catalog-clock-and-attendance"]);

@@ -203,11 +203,16 @@ status still match; changed automatic allocation requires fresh agreement.
 ## Publication and existing data
 
 The visible school-timezone window is Monday–Sunday for the current and next week.
-On Sunday the bounded background worker prepares the following window; agenda
-reads catch up under the same database lock. Generation keys make repeated
-publication idempotent. An initial publication does not invent ended lessons.
-Previously published, ended lessons remain available for attendance beyond the
-visible window. Existing attendance and historical durations are not rewritten.
+The bounded background worker owns periodic publication catch-up (including
+preparing the following window on Sunday) and deadline/invalidation settlement
+under the database planning locks; active tutors may also trigger an explicit
+forced reconciliation via `sessionPlanning.refreshSchedule`. Personal agenda
+reads (`readSessionAgenda`) are strictly read-only projections over persisted
+planning rows and never acquire planning locks or mutate maintenance metadata.
+Generation keys make repeated publication idempotent. An initial publication does
+not invent ended lessons. Previously published, ended lessons remain available
+for attendance beyond the visible window. Existing attendance and historical
+durations are not rewritten.
 
 Term start and end are inclusive calendar dates stored at UTC midnight. Compare
 their UTC date labels with the lesson's program-local date. Lesson instants,
@@ -557,8 +562,10 @@ The deadline sweep preserves the original due-first, `updatedAt`, then ID order,
 200-request cap and visited-count return. Every visitor retains its independent
 period/room/planning transaction, fresh source and recipient checks, timestamp
 rotation and recovery journal effects. Pending requests therefore still incur
-the full sweep cost; the principal warm-read saving is publication. A clean
-metadata watermark never skips request validation or its original journal write.
+the full sweep cost when due or dirty; the principal steady-state worker saving
+is skipping global locks and enumerations when maintenance metadata is clean. A
+clean metadata watermark never skips due-request validation or its original
+journal write.
 
 Settlement metadata tracks completed checks without selecting or reordering
 visitors. One invalidation batch captures at most 1,000 event IDs and pages current
@@ -574,20 +581,19 @@ empty event table. Terminal/deleted queue entries are pruned from their current
 state. A sweep without bookkeeping avoids extra metadata acknowledgements but
 still performs the original request work.
 
-Agenda reads try the period → room → planning fence without waiting when they
-prepare settlement bookkeeping. If another publisher owns any part of that set,
-the short transaction releases its acquired prefix and leaves all dirty events,
-batch state and retries intact. The reader still runs the same fresh due-first
-candidate query and every selected request's blocking, independent authoritative
-decision; only bookkeeping is deferred. Admitted metadata work still verifies
-trigger integrity and propagates errors. Publication has already committed, so
-a bookkeeping failure cannot roll its business rows or recovery journal back.
-An uncontended agenda resumes the pending batch. The persistent Node delivery
-worker also runs the blocking public sweep immediately and every 30 seconds,
-including after publication catch-up failure, so sustained reader contention does
-not turn cleanup or deadlines into opportunistic-only work. A running sweep is
-not overlapped by another worker tick; this interval is not an exact completion
-deadline under long work or database failure.
+Agenda reads (`readSessionAgenda`) stay strictly read-only inside a repeatable-read
+snapshot: they never block on the period → room → planning advisory fences and
+never mutate `SchedulingMaintenanceState` or `SchedulingDirtyEvent`. The
+persistent Node delivery worker owns both publication catch-up
+(`ensureSessionPlanningWindow(..., { skipLocksWhenClean: true })`) and blocking
+request settlement (`sweepSessionPlanning(..., { onlyDueOrDirty: true })`)
+after startup and on its recurring/wake schedule, including after a
+publication catch-up failure, so deadlines and dirty invalidations progress
+independently of read traffic. Admitted maintenance passes still verify trigger
+integrity and fail closed on errors without rolling back an earlier committed
+publication. A running sweep is not overlapped by another worker tick; the
+polling interval is not an exact completion deadline under long work or database
+failure.
 
 Deferred calendar/ordinary restoration remains discoverable: clearing a hold,
 changing a response/request, removing a room block or changing a dated conflict
@@ -622,7 +628,7 @@ caller-owned transaction. Other failures propagate, and an external reset caller
 must retry its own complete aborted transaction. Publication notices and recovery
 changes roll back with the failed attempt; no mail is sent by these callbacks.
 Clearing both exact metadata tables together also rebuilds both consumers on the
-next read. Disabled-trigger imports and whole-database restoration require
+next worker maintenance pass. Disabled-trigger imports and whole-database restoration require
 clearing both metadata tables before returning the site to service.
 Causal-recovery policy excludes only these exact
 rebuildable tables, while source writes and recovery evidence retain their
@@ -827,10 +833,13 @@ writers; the operation-local set selects the continuation key scheme only when
 every pairing in the group belongs to it. Partial groups keep ordinary keys.
 Source reconciliation, consent evidence and conflict validation remain live.
 
-Agenda reads still catch up publication and deadlines. The period, room, planning
-and authority-row fences remain in force, including re-reads after waiting for
-source locks. A worker interval or TTL cannot replace these checks without a
-durable invalidation contract covering every source change.
+The background worker owns periodic publication and deadline settlement under
+the period, room, planning and authority-row fences, including re-reads after
+waiting for source locks; active tutors may also trigger explicit forced
+publication and reconciliation via `sessionPlanning.refreshSchedule`, while
+agenda reads remain strictly read-only projections. A worker interval or TTL
+cannot replace these checks without a durable invalidation contract covering
+every source change.
 
 An invalidation pass locks its union of source accounts, profiles and pairings in
 the existing table order, then reloads source evidence in bounded batches. Each

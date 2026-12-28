@@ -795,3 +795,127 @@ void test("keeps cross-root recovery transaction membership", () => {
   addRoot(separate, "another-transaction-generated");
   assert.throws(() => compareParity(canonicalizeParity(shared), canonicalizeParity(separate)));
 });
+
+void test("receipt input witnesses accept exact historical Zod key order while rejecting tampered or mismatched payloads", () => {
+  const tables = fixture("before");
+  const cohortId = "before-cohort-generated";
+  const clientKey = "00000000-0000-4000-a000-000000000001";
+  const currentInput = [
+    "propose",
+    {
+      date: "2050-01-11",
+      startMin: 1080,
+      online: true,
+      clientKey,
+      cohortId,
+      expectedVersion: 1,
+      scope: "ALL",
+      kind: "RESCHEDULE",
+    },
+  ];
+  const historicalInput = [
+    "propose",
+    {
+      date: "2050-01-11",
+      startMin: 1080,
+      online: true,
+      cohortId,
+      expectedVersion: 1,
+      clientKey,
+      scope: "ALL",
+      kind: "RESCHEDULE",
+    },
+  ];
+  const currentHash = createHash("sha256")
+    .update(JSON.stringify(currentInput))
+    .digest("hex");
+  const historicalHash = createHash("sha256")
+    .update(JSON.stringify(historicalInput))
+    .digest("hex");
+  assert.notEqual(currentHash, historicalHash);
+
+  const makeSnapshot = (payloadHash: string, alternateInputs?: unknown[]) =>
+    canonicalizeParity(
+      {
+        ...tables,
+        SessionPlanningReceipt: [
+          {
+            actorId: "source-tutor",
+            clientKey,
+            payloadHash,
+            result: { ok: true },
+            createdAt: new Date("2050-01-01T00:00:00Z"),
+          },
+        ],
+      },
+      {
+        receiptInputs: [
+          {
+            actorId: "source-tutor",
+            clientKey,
+            input: currentInput,
+            ...(alternateInputs ? { alternateInputs } : {}),
+          },
+        ],
+      },
+    );
+
+  const currentSnapshot = makeSnapshot(currentHash, [historicalInput]);
+  const historicalSnapshot = makeSnapshot(historicalHash, [historicalInput]);
+  compareParity(historicalSnapshot, currentSnapshot);
+
+  assert.throws(
+    () => makeSnapshot(historicalHash),
+    /Receipt input witness does not match stored payloadHash/,
+  );
+
+  const tamperedAlternate = [
+    "propose",
+    {
+      date: "2050-01-11",
+      startMin: 1080,
+      online: false,
+      cohortId,
+      expectedVersion: 1,
+      clientKey,
+      scope: "ALL",
+      kind: "RESCHEDULE",
+    },
+  ];
+  const tamperedHash = createHash("sha256")
+    .update(JSON.stringify(tamperedAlternate))
+    .digest("hex");
+  assert.throws(
+    () => makeSnapshot(tamperedHash, [tamperedAlternate]),
+    /Alternate receipt input witness changed semantic content/,
+  );
+
+  // Even metadata-named fields (e.g., createdAt) must not sneak past key-order-only checks.
+  const metadataAlternate = [
+    "propose",
+    {
+      date: "2050-01-11",
+      startMin: 1080,
+      online: true,
+      cohortId,
+      expectedVersion: 1,
+      clientKey,
+      scope: "ALL",
+      kind: "RESCHEDULE",
+      createdAt: "2050-01-01T00:00:00.000Z",
+    },
+  ];
+  const metadataHash = createHash("sha256")
+    .update(JSON.stringify(metadataAlternate))
+    .digest("hex");
+  assert.throws(
+    () => makeSnapshot(metadataHash, [metadataAlternate]),
+    /Alternate receipt input witness changed semantic content/,
+  );
+
+  // Unserializable alternate entries must fail cleanly with the witness assertion.
+  assert.throws(
+    () => makeSnapshot(historicalHash, [undefined]),
+    /Receipt input witness does not match stored payloadHash/,
+  );
+});

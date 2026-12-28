@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { isDeepStrictEqual } from "node:util";
 import type { PrismaClient } from "../../generated/prisma";
 import type { createCaller } from "../../src/server/api/root";
+import type * as SessionPlanningRuntime from "../../src/server/session-planning";
 import { addDays, fixtureId, fixtureKey, inspectPublicationAcknowledgements, installBacklogWitness, readMaintenanceReadiness, readPendingPublicationEventIds, seedRequestBacklog, type Fixture } from "./fixtures";
 import type { ParityOptions } from "./parity";
 import { runControlledContention, type ControlEvidence, type ControlledOrder } from "./controlled-contention";
@@ -9,7 +10,19 @@ import { plannedWindow, RESPONSE_WINDOW_MS, type PlanningTime } from "../../src/
 
 export const scenarioNames = ["cold", "warm", "sunday", "negotiation", "allocation", "catalog", "contention", "backlog", "contention-bulk-first", "contention-acceptance-first"] as const;
 export type ScenarioName = (typeof scenarioNames)[number];
-export type ReceiptInput = { actorId: string; clientKey: string; input: unknown };
+export type ReceiptInput = {
+  actorId: string;
+  clientKey: string;
+  input: unknown;
+  alternateInputs?: readonly unknown[];
+};
+export type ScenarioPlanningRuntime = Pick<
+  typeof SessionPlanningRuntime,
+  | "ensureSessionPlanningWindow"
+  | "sweepSessionPlanning"
+  | "readSessionAgenda"
+  | "markSessionResponseDelivered"
+>;
 export type ScenarioContext = {
   db: PrismaClient;
   fixture: Fixture;
@@ -22,6 +35,8 @@ export type ScenarioContext = {
   captureDomain: () => Promise<unknown>;
   recordPreparationEvidence: (stage: string, evidence: unknown) => void;
   controlledConnection?: { connectionString: string; applicationName: string };
+  planning?: ScenarioPlanningRuntime;
+  readMaintenanceReadiness?: typeof readMaintenanceReadiness;
 };
 
 /** The silence-deadline case needs a complete response window, including when
@@ -37,7 +52,8 @@ export function proposalSourceAfter(label: string, anchor: Date, target: Plannin
 
 export async function runScenario(name: ScenarioName, ctx: ScenarioContext) {
   const { db, fixture: f, caller, measure } = ctx;
-  const planning = await import("../../src/server/session-planning");
+  const planning = ctx.planning ?? await import("../../src/server/session-planning");
+  const readReadiness = ctx.readMaintenanceReadiness ?? readMaintenanceReadiness;
   const { planningWeeks } = await import("../../src/lib/session-planning");
   const tutor = (index: number) => caller(f.pairs[index]!.tutorUserId);
   const student = (index: number, person = 0) => caller(f.pairs[index]!.studentUserIds[person]!);
@@ -60,13 +76,26 @@ export async function runScenario(name: ScenarioName, ctx: ScenarioContext) {
     // Zod emits keys in schema order, which matters to the existing receipt
     // JSON fingerprint. Retain the exact parsed input, not the caller's order.
     const raw = input as Record<string, unknown>;
+    const pick = (keys: readonly string[]) =>
+      Object.fromEntries(keys.filter((key) => raw[key] !== undefined).map((key) => [key, raw[key]]));
     const order = tag === "propose"
       ? ["date", "startMin", "roomId", "online", "clientKey", "cohortId", "expectedVersion", "pairingId", "expectedTuteeIds", "scope", "tuteeId", "kind", "suggestionId", "pausedOnly"]
       : tag === "respond"
         ? ["expectedVersion", "clientKey", "requestId", "offerId", "decision", "alternative"]
         : ["expectedVersion", "clientKey", "requestId"];
-    const parsed = Object.fromEntries(order.filter((key) => raw[key] !== undefined).map((key) => [key, raw[key]]));
-    ctx.receiptInputs.push({ actorId, clientKey: input.clientKey, input: [tag, parsed] });
+    const parsed = pick(order);
+    // Historical revisions prior to pairing-backed extra proposals (such as
+    // 967a3875) emitted cohortId/expectedVersion before clientKey via timeInput.
+    // Keep exact SHA-256 + semantic-equality verification in parity.ts.
+    const alternateInputs = tag === "propose"
+      ? [[tag, pick(["date", "startMin", "roomId", "online", "cohortId", "expectedVersion", "clientKey", "scope", "tuteeId", "kind", "suggestionId", "pausedOnly"])]]
+      : undefined;
+    ctx.receiptInputs.push({
+      actorId,
+      clientKey: input.clientKey,
+      input: [tag, parsed],
+      ...(alternateInputs ? { alternateInputs } : {}),
+    });
     return input;
   };
   const cohort = (index: number, after: Date) => db.sessionPlanCohort.findFirstOrThrow({
@@ -111,8 +140,28 @@ export async function runScenario(name: ScenarioName, ctx: ScenarioContext) {
     assert.fail(`Expected ${code}`);
   };
   const publish = () => planning.ensureSessionPlanningWindow(db, f.anchor);
+  // Mirror the production background worker's publication and settlement passes
+  // (`src/server/session-planning-delivery.ts`). Agenda reads are strictly read-only.
+  const workerPublish = (clock: Date) =>
+    planning.ensureSessionPlanningWindow(db, clock, { skipLocksWhenClean: true });
+  const workerSweep = async (clock: Date) => {
+    const result: { settled: number; failed: number; lastError?: unknown } = {
+      settled: 0,
+      failed: 0,
+    };
+    const visited = await planning.sweepSessionPlanning(db, clock, {
+      onlyDueOrDirty: true,
+      result,
+    });
+    assert.equal(
+      result.failed,
+      0,
+      "Worker sweep recorded failed request settlement.",
+    );
+    return visited;
+  };
   const certify = async (stage: string, clock: Date) => {
-    const readiness = await readMaintenanceReadiness(db);
+    const readiness = await readReadiness(db);
     ctx.recordPreparationEvidence(stage, readiness);
     assert.equal(readiness.openRequests, 0, "Clean warm preparation must not visit a pending negotiation.");
     if (readiness.state) assert.equal(readiness.state.triggersValid, true, "Maintenance trigger inventory is not verified.");
@@ -133,19 +182,19 @@ export async function runScenario(name: ScenarioName, ctx: ScenarioContext) {
       assert.equal(state.capturedSettlementEvents, 0);
     }
   };
-  const prepareClean = async (phase: string, index: number, clock: Date) => {
-    const beforeReadiness = await readMaintenanceReadiness(db);
+  const prepareClean = async (phase: string, clock: Date) => {
+    const beforeReadiness = await readReadiness(db);
     ctx.recordPreparationEvidence(`${phase}:before`, beforeReadiness);
     assert.equal(beforeReadiness.openRequests, 0, "Empty-request preparation cannot add baseline request visits.");
     // Capture only after initial materialization. Accelerator metadata is outside
     // this oracle; complete scheduling/audit/recovery evidence remains compared.
     const domain = await ctx.captureDomain();
     for (let pass = 1; pass <= 4; pass++) {
-      const output = await measure(`setup:${phase}:fixed-pass-${pass}`, () => planning.readSessionAgenda(
-        db, { id: f.pairs[index]!.tutorUserId, tutorId: f.pairs[index]!.tutorId }, "tutor", clock,
-      ));
-      results.push({ phase: `${phase}:fixed-pass-${pass}`, output });
-      const readiness = await readMaintenanceReadiness(db);
+      const publication = await measure(`setup:${phase}:fixed-pass-${pass}:publication`, () => workerPublish(clock));
+      const sweep = await measure(`setup:${phase}:fixed-pass-${pass}:sweep`, () => workerSweep(clock));
+      assert.equal(sweep, 0, "Empty-request worker preparation must visit zero requests.");
+      results.push({ phase: `${phase}:fixed-pass-${pass}`, publication, sweep });
+      const readiness = await readReadiness(db);
       ctx.recordPreparationEvidence(`${phase}:after-pass-${pass}`, readiness);
       assert.equal(readiness.openRequests, 0);
     }
@@ -157,24 +206,48 @@ export async function runScenario(name: ScenarioName, ctx: ScenarioContext) {
   };
 
   if (name === "cold") {
-    results.push(await measure(`${ctx.transport === "domain" ? "domain" : "procedure"}:cold-tutor-agenda`, () => ctx.transport === "domain"
+    results.push(await measure("domain:cold-worker-publication", () => workerPublish(f.anchor)));
+    const coldSwept = await measure("domain:cold-worker-sweep", () => workerSweep(f.anchor));
+    assert.equal(coldSwept, 0, "Cold worker sweep must observe zero open requests.");
+    results.push(coldSwept);
+    const tutorAgenda = await measure(`${ctx.transport === "domain" ? "domain" : "procedure"}:cold-tutor-agenda`, () => ctx.transport === "domain"
       ? planning.readSessionAgenda(db, { id: f.pairs[0]!.tutorUserId, tutorId: f.pairs[0]!.tutorId }, "tutor", f.anchor)
-      : tutor(0).sessionPlanning.agenda({ role: "tutor" })));
-    results.push(await measure(`${ctx.transport === "domain" ? "domain" : "procedure"}:after-cold-tutee-agenda`, () => ctx.transport === "domain"
+      : tutor(0).sessionPlanning.agenda({ role: "tutor" }));
+    assert.ok(tutorAgenda.cohorts.length > 0, "Cold tutor agenda must project worker-published cohorts.");
+    results.push(tutorAgenda);
+    const tuteeAgenda = await measure(`${ctx.transport === "domain" ? "domain" : "procedure"}:after-cold-tutee-agenda`, () => ctx.transport === "domain"
       ? planning.readSessionAgenda(db, { id: f.pairs[0]!.studentUserIds[0]! }, "tutee", f.anchor)
-      : student(0).sessionPlanning.agenda({ role: "tutee" })));
+      : student(0).sessionPlanning.agenda({ role: "tutee" }));
+    assert.ok(tuteeAgenda.cohorts.length > 0, "After-cold tutee agenda must project worker-published cohorts.");
+    results.push(tuteeAgenda);
   } else if (name === "sunday") {
     // Real procedure callers use the wall clock. An explicit domain clock is
     // labelled separately; no Date replacement or transport/auth mock is used.
     const sunday = new Date(`${addDays(f.monday, -1)}T04:00:00Z`);
-    results.push(await measure("domain:sunday-cold-agenda", () => planning.readSessionAgenda(db, { id: f.pairs[0]!.tutorUserId, tutorId: f.pairs[0]!.tutorId }, "tutor", sunday)));
+    results.push(await measure("domain:sunday-worker-publication", () => workerPublish(sunday)));
+    const sundaySwept = await measure("domain:sunday-worker-sweep", () => workerSweep(sunday));
+    assert.equal(sundaySwept, 0, "Sunday worker sweep must observe zero open requests.");
+    results.push(sundaySwept);
     const identities = await db.sessionPlanCohort.findMany({ select: { id: true }, orderBy: { id: "asc" } });
-    results.push(await measure("domain:sunday-second-agenda", () => planning.readSessionAgenda(db, { id: f.pairs[0]!.studentUserIds[0]! }, "tutee", sunday)));
+    assert.ok(identities.length > 0, "Sunday worker publication must materialize scheduled cohorts.");
+    const sundayTutorAgenda = await measure("domain:sunday-cold-agenda", () => planning.readSessionAgenda(db, { id: f.pairs[0]!.tutorUserId, tutorId: f.pairs[0]!.tutorId }, "tutor", sunday));
+    assert.ok(sundayTutorAgenda.cohorts.length > 0, "Sunday tutor agenda must project worker-published cohorts.");
+    results.push(sundayTutorAgenda);
+    const sundayTuteeAgenda = await measure("domain:sunday-second-agenda", () => planning.readSessionAgenda(db, { id: f.pairs[0]!.studentUserIds[0]! }, "tutee", sunday));
+    assert.ok(sundayTuteeAgenda.cohorts.length > 0, "Sunday tutee agenda must project worker-published cohorts.");
+    results.push(sundayTuteeAgenda);
     assert.deepEqual(await db.sessionPlanCohort.findMany({ select: { id: true }, orderBy: { id: "asc" } }), identities);
-    const domain = await prepareClean("sunday-clean", 0, sunday);
-    results.push(await measure("domain:sunday-steady-clean-agenda", () => planning.readSessionAgenda(db, { id: f.pairs[0]!.tutorUserId, tutorId: f.pairs[0]!.tutorId }, "tutor", sunday)));
+    const domain = await prepareClean("sunday-clean", sunday);
+    assert.deepEqual(await db.sessionPlanCohort.findMany({ select: { id: true }, orderBy: { id: "asc" } }), identities);
+    results.push(await measure("domain:sunday-steady-clean-worker-publication", () => workerPublish(sunday)));
+    const steadySundaySwept = await measure("domain:sunday-steady-clean-worker-sweep", () => workerSweep(sunday));
+    assert.equal(steadySundaySwept, 0, "Steady Sunday worker sweep must observe zero open requests.");
+    results.push(steadySundaySwept);
+    const steadySundayAgenda = await measure("domain:sunday-steady-clean-agenda", () => planning.readSessionAgenda(db, { id: f.pairs[0]!.tutorUserId, tutorId: f.pairs[0]!.tutorId }, "tutor", sunday));
+    assert.ok(steadySundayAgenda.cohorts.length > 0, "Steady Sunday agenda must project worker-published cohorts.");
+    results.push(steadySundayAgenda);
     await certify("sunday-clean:after-measurement", sunday);
-    assert.ok(isDeepStrictEqual(await ctx.captureDomain(), domain), "Steady Sunday agenda changed domain/audit/recovery evidence.");
+    assert.ok(isDeepStrictEqual(await ctx.captureDomain(), domain), "Steady Sunday agenda and clean worker maintenance changed domain/audit/recovery evidence.");
   } else if (name === "backlog") {
     const sunday = new Date(`${addDays(f.monday, -1)}T04:00:00Z`);
     results.push(await measure("setup:backlog-materialization", () => planning.ensureSessionPlanningWindow(db, sunday)));
@@ -300,18 +373,48 @@ export async function runScenario(name: ScenarioName, ctx: ScenarioContext) {
     const materialized = await measure("setup:publication", publish);
     if (name === "warm") {
       results.push({ phase: "initial-materialization", output: materialized });
-      const domain = await prepareClean("ordinary-clean", 8, f.anchor);
+      const domain = await prepareClean("ordinary-clean", f.anchor);
       // Real HTTP/procedure handlers use their real clock. Refuse a rollover
       // instead of labelling a new publication window as a steady read.
       assert.deepEqual(planningWeeks(new Date(), "Asia/Shanghai"), planningWeeks(f.anchor, "Asia/Shanghai"), "Shared anchor crossed a planning-day/window boundary.");
-      results.push(await measure("procedure:steady-clean-tutor-agenda", () => tutor(8).sessionPlanning.agenda({ role: "tutor" })));
-      results.push(await measure("procedure:steady-clean-tutee-agenda", () => student(8).sessionPlanning.agenda({ role: "tutee" })));
+      const steadyTutorAgenda = await measure("procedure:steady-clean-tutor-agenda", () => tutor(8).sessionPlanning.agenda({ role: "tutor" }));
+      assert.ok(steadyTutorAgenda.cohorts.length > 0, "Steady warm tutor agenda must project worker-published cohorts.");
+      results.push(steadyTutorAgenda);
+      const steadyTuteeAgenda = await measure("procedure:steady-clean-tutee-agenda", () => student(8).sessionPlanning.agenda({ role: "tutee" }));
+      assert.ok(steadyTuteeAgenda.cohorts.length > 0, "Steady warm tutee agenda must project worker-published cohorts.");
+      results.push(steadyTuteeAgenda);
+      results.push(await measure("domain:steady-clean-worker-publication", () => workerPublish(f.anchor)));
+      const steadyWarmSwept = await measure("domain:steady-clean-worker-sweep", () => workerSweep(f.anchor));
+      assert.equal(steadyWarmSwept, 0, "Steady warm worker sweep must observe zero open requests.");
+      results.push(steadyWarmSwept);
       await certify("ordinary-clean:after-measurement", f.anchor);
-      assert.ok(isDeepStrictEqual(await ctx.captureDomain(), domain), "Steady agendas changed domain/audit/recovery evidence.");
+      assert.ok(isDeepStrictEqual(await ctx.captureDomain(), domain), "Steady agendas and clean worker maintenance changed domain/audit/recovery evidence.");
       await propose(8, "ALL", "warm-pending-offer");
-      results.push(await measure("procedure:post-proposal-first-agenda", () => tutor(8).sessionPlanning.agenda({ role: "tutor" })));
-      results.push(await measure("procedure:post-proposal-second-agenda", () => student(8).sessionPlanning.agenda({ role: "tutee" })));
-      results.push(await measure("domain:post-proposal-publication-recheck", publish));
+      // Run post-proposal worker maintenance before read-only agendas so even
+      // pre-read-only baselines observe genuine dirty post-proposal events.
+      results.push(await measure("domain:post-proposal-publication-recheck", () => workerPublish(f.anchor)));
+      const postProposalSwept = await measure("domain:post-proposal-worker-sweep", () => workerSweep(f.anchor));
+      assert.equal(postProposalSwept, 1, "Post-proposal worker sweep must visit the open request.");
+      const postSweepReadiness = await readReadiness(db);
+      ctx.recordPreparationEvidence("warm-post-proposal:after-sweep", postSweepReadiness);
+      if (ctx.maintenance.metadataAware) {
+        assert.ok(
+          postSweepReadiness.state,
+          "Post-proposal sweep readiness metadata missing.",
+        );
+        assert.equal(
+          postSweepReadiness.state.settlementRetryPending,
+          0,
+          "Post-proposal worker sweep left a queued settlement retry.",
+        );
+      }
+      results.push(postProposalSwept);
+      const postProposalTutorAgenda = await measure("procedure:post-proposal-first-agenda", () => tutor(8).sessionPlanning.agenda({ role: "tutor" }));
+      assert.ok(postProposalTutorAgenda.cohorts.length > 0, "Post-proposal tutor agenda must project published cohorts.");
+      results.push(postProposalTutorAgenda);
+      const postProposalTuteeAgenda = await measure("procedure:post-proposal-second-agenda", () => student(8).sessionPlanning.agenda({ role: "tutee" }));
+      assert.ok(postProposalTuteeAgenda.cohorts.length > 0, "Post-proposal tutee agenda must project published cohorts.");
+      results.push(postProposalTuteeAgenda);
     } else if (name === "negotiation") {
       const first = await propose(0, "ONE", "propose-one");
       const accepted = await response(0, first.id, "accept-one");

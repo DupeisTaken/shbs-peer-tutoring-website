@@ -842,7 +842,7 @@ export async function joinContinuation(
         reason: publicContinuationReason(result.reason),
       });
     }
-    // New dated plans are published by the existing worker/agenda catch-up after commit.
+    // New dated plans are published by the background scheduling worker (or explicit tutor refresh) after commit.
     // A failure publishing an unrelated lesson must never erase accepted signup demand.
     const result = { requestId: row.id, version, results };
     await tx.studentContinuationReceipt.create({

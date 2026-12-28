@@ -16,6 +16,16 @@ import test from "node:test";
 import yaml from "js-yaml";
 import { planRuntimeAssembly } from "./assemble-runtime.mjs";
 import { runtimeImports, runtimeCliGraph as inspectRuntimeCliGraph } from "./runtime-cli-graph.mjs";
+import {
+  DEFAULT_REFERRER_POLICY,
+  EXPECTED_FALLBACK_ENFORCED_CSP_DIRECTIVES,
+  NEXT_CONFIG_REDIRECT_ROUTES,
+  ROUTE_REFERRER_POLICIES,
+  STATIC_FALLBACK_ROUTES,
+  assertPublicSecurityHeaders,
+  expectedReferrerPolicyForRoute,
+  routes as securityHeaderProbeRoutes,
+} from "./security-headers-probe.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
 const bash = process.env.SHBS_TEST_BASH ?? "bash";
@@ -970,6 +980,10 @@ test("proxy policy preserves the single client-IP overwrite and enforces strict 
   assert.doesNotMatch(caddy, /Content-Security-Policy-Report-Only/);
 
   const securityHeadersProbe = readFileSync(
+    path.join(root, "scripts", "security-headers-probe.mjs"),
+    "utf8",
+  );
+  const securityHeadersEntrypoint = readFileSync(
     path.join(root, "scripts", "test-security-headers.mjs"),
     "utf8",
   );
@@ -1002,7 +1016,7 @@ test("proxy policy preserves the single client-IP overwrite and enforces strict 
     {
       name: "Referrer-Policy",
       caddyPattern: /\?Referrer-Policy "([^"]+)"/,
-      probePattern: /h\.get\("referrer-policy"\),\s*"([^"]+)"/,
+      probePattern: /const DEFAULT_REFERRER_POLICY = "([^"]+)"/,
       docPattern: /`Referrer-Policy:\s*([^`]+)`/,
     },
     {
@@ -1048,14 +1062,14 @@ test("proxy policy preserves the single client-IP overwrite and enforces strict 
     const probeMatch = probePattern.exec(securityHeadersProbe);
     assert.ok(
       probeMatch,
-      `scripts/test-security-headers.mjs must assert ${name}`,
+      `scripts/security-headers-probe.mjs must assert ${name}`,
     );
     const docMatch = docPattern.exec(policySection);
     assert.ok(docMatch, `docs/guides/deployment.md must document ${name}`);
     assert.equal(
       probeMatch[1],
       caddyMatch[1],
-      `scripts/test-security-headers.mjs must match Caddyfile for ${name}`,
+      `scripts/security-headers-probe.mjs must match Caddyfile for ${name}`,
     );
     assert.equal(
       docMatch[1],
@@ -1112,7 +1126,7 @@ test("proxy policy preserves the single client-IP overwrite and enforces strict 
     );
   assert.ok(
     probeDirectivesBlock,
-    "scripts/test-security-headers.mjs must declare EXPECTED_FALLBACK_ENFORCED_CSP_DIRECTIVES",
+    "scripts/security-headers-probe.mjs must declare EXPECTED_FALLBACK_ENFORCED_CSP_DIRECTIVES",
   );
   const probeFallbackDirectives = [
     ...probeDirectivesBlock[1].matchAll(/"([^"]+)"/g),
@@ -1120,15 +1134,52 @@ test("proxy policy preserves the single client-IP overwrite and enforces strict 
   assert.deepEqual(
     probeFallbackDirectives,
     caddyCspDirectives,
-    "scripts/test-security-headers.mjs fallback CSP directives must match Caddyfile",
+    "scripts/security-headers-probe.mjs fallback CSP directives must match Caddyfile",
+  );
+  assert.match(
+    securityHeadersProbe,
+    /h\.get\("referrer-policy"\),\s*expectedReferrerPolicyForRoute\(route\)/,
+    "scripts/security-headers-probe.mjs must assert Referrer-Policy via expectedReferrerPolicyForRoute(route)",
   );
   assert.match(
     securityHeadersProbe,
     /h\.get\("content-security-policy-report-only"\),\s*null/,
   );
+  assert.match(
+    securityHeadersEntrypoint,
+    /from "\.\/security-headers-probe\.mjs"/,
+    "scripts/test-security-headers.mjs must import the shared probe definitions",
+  );
+  assert.match(
+    securityHeadersEntrypoint,
+    /assertPublicSecurityHeaders\(route,\s*response,\s*base\)/,
+    "scripts/test-security-headers.mjs must validate responses with assertPublicSecurityHeaders",
+  );
+  assert.doesNotMatch(
+    securityHeadersEntrypoint,
+    /\bisMain\b|process\.argv\[1\]/,
+    "scripts/test-security-headers.mjs must unconditionally validate TEST_BASE_URL and register tests",
+  );
+  const envWithoutBaseUrl = { ...process.env };
+  delete envWithoutBaseUrl.TEST_BASE_URL;
+  delete envWithoutBaseUrl.NODE_TEST_CONTEXT;
+  const missingUrlRun = spawnSync(
+    process.execPath,
+    ["--test", path.join(root, "scripts", "test-security-headers.mjs")],
+    { encoding: "utf8", env: envWithoutBaseUrl, timeout: 10_000 },
+  );
+  assert.notEqual(
+    missingUrlRun.status,
+    0,
+    "scripts/test-security-headers.mjs must fail closed when TEST_BASE_URL is unset",
+  );
+  assert.match(
+    `${missingUrlRun.stdout}\n${missingUrlRun.stderr}`,
+    /Set TEST_BASE_URL to the HTTPS proxy URL explicitly/,
+  );
 
   // Every `next.config.js` permanent redirect probed by `scripts/test-security-headers.mjs`
-  // bypasses `src/proxy.ts` and must be classified as a static-fallback redirect route.
+  // bypasses `src/proxy.ts` and must be classified bidirectionally as a static-fallback redirect.
   const nextConfigSource = readFileSync(
     path.join(root, "next.config.js"),
     "utf8",
@@ -1137,42 +1188,209 @@ test("proxy policy preserves the single client-IP overwrite and enforces strict 
     nextConfigSource,
   );
   assert.ok(nextRedirectsBlock, "next.config.js must declare redirects()");
-  const nextRedirects = new Map(
-    [
-      ...nextRedirectsBlock[1].matchAll(
-        /source:\s*"([^"]+)"[\s\S]*?destination:\s*"([^"]+)"/g,
-      ),
-    ].map((match) => [match[1], match[2]]),
-  );
-  const probeRoutesBlock = /const routes = \[([\s\S]*?)\];/.exec(
-    securityHeadersProbe,
-  );
-  assert.ok(probeRoutesBlock, "scripts/test-security-headers.mjs must declare routes");
-  const probeRoutes = [...probeRoutesBlock[1].matchAll(/"([^"]+)"/g)].map(
-    (match) => match[1],
-  );
-  const probeRedirectsBlock =
-    /const NEXT_CONFIG_REDIRECT_ROUTES = new Map\(\[([\s\S]*?)\]\);/.exec(
-      securityHeadersProbe,
-    );
-  assert.ok(
-    probeRedirectsBlock,
-    "scripts/test-security-headers.mjs must declare NEXT_CONFIG_REDIRECT_ROUTES",
-  );
-  const probeRedirectMap = new Map(
-    [...probeRedirectsBlock[1].matchAll(/\["([^"]+)",\s*"([^"]+)"\]/g)].map(
-      (match) => [match[1], match[2]],
+  const nextRedirectEntries = [
+    ...nextRedirectsBlock[1].matchAll(
+      /\{\s*source:\s*"([^"]+)",\s*destination:\s*"([^"]+)",\s*permanent:\s*(true|false),?\s*\}/g,
     ),
+  ];
+  assert.ok(
+    nextRedirectEntries.length > 0,
+    "next.config.js redirects() must declare redirect entries",
   );
-  for (const route of probeRoutes) {
-    if (nextRedirects.has(route)) {
+  const nextRedirects = new Map(
+    nextRedirectEntries.map((match) => [
+      match[1],
+      { destination: match[2], permanent: match[3] === "true" },
+    ]),
+  );
+  const probedRouteSet = new Set(securityHeaderProbeRoutes);
+  for (const route of securityHeaderProbeRoutes) {
+    const redirect = nextRedirects.get(route);
+    if (redirect) {
       assert.equal(
-        probeRedirectMap.get(route),
-        nextRedirects.get(route),
-        `scripts/test-security-headers.mjs must classify next.config.js redirect ${route} -> ${nextRedirects.get(route)} as a static-fallback redirect`,
+        redirect.permanent,
+        true,
+        `Probed next.config.js redirect ${route} -> ${redirect.destination} must remain permanent (308)`,
+      );
+      assert.equal(
+        NEXT_CONFIG_REDIRECT_ROUTES.get(route),
+        redirect.destination,
+        `scripts/security-headers-probe.mjs must classify next.config.js redirect ${route} -> ${redirect.destination} as a static-fallback redirect`,
       );
     }
   }
+  for (const [route, destination] of NEXT_CONFIG_REDIRECT_ROUTES) {
+    assert.ok(
+      probedRouteSet.has(route),
+      `NEXT_CONFIG_REDIRECT_ROUTES entry ${route} must be in probed routes`,
+    );
+    const redirect = nextRedirects.get(route);
+    assert.ok(
+      redirect,
+      `NEXT_CONFIG_REDIRECT_ROUTES entry ${route} -> ${destination} must match an active next.config.js redirect`,
+    );
+    assert.equal(
+      redirect.permanent,
+      true,
+      `NEXT_CONFIG_REDIRECT_ROUTES entry ${route} -> ${destination} must be permanent (308) in next.config.js`,
+    );
+    assert.equal(
+      redirect.destination,
+      destination,
+      `NEXT_CONFIG_REDIRECT_ROUTES entry ${route} -> ${destination} must match next.config.js destination`,
+    );
+  }
+  const expectedStaticFallbackRoutes = new Set([
+    "/icon.png",
+    ...NEXT_CONFIG_REDIRECT_ROUTES.keys(),
+  ]);
+  assert.deepEqual(
+    [...STATIC_FALLBACK_ROUTES].sort(),
+    [...expectedStaticFallbackRoutes].sort(),
+    "STATIC_FALLBACK_ROUTES must match /icon.png plus active probed next.config.js redirects exactly",
+  );
+
+  // Keep route-aware Referrer-Policy expectations aligned with src/proxy.ts and next.config.js (#1561).
+  const proxySource = readFileSync(path.join(root, "src/proxy.ts"), "utf8");
+  const parseRouteSet = (name) => {
+    const match = new RegExp(
+      `const ${name}(?:\\s*:\\s*[^=]+)?\\s*=\\s*new Set(?:<[^>]+>)?\\(\\[([\\s\\S]*?)\\]\\);`,
+    ).exec(proxySource);
+    assert.ok(match, `src/proxy.ts must declare ${name}`);
+    const uncommented = match[1]
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/\/\/[^\r\n]*/g, "");
+    return new Set(
+      [...uncommented.matchAll(/["']([^"']+)["']/g)].map((entry) => entry[1]),
+    );
+  };
+  const proxyNoReferrer = parseRouteSet("NO_REFERRER_CAPABILITY_ROUTES");
+  const proxyStrictOrigin = parseRouteSet("STRICT_ORIGIN_CAPABILITY_ROUTES");
+  const fallbackReferrerPolicy = /\?Referrer-Policy "([^"]+)"/.exec(caddy)?.[1];
+  assert.equal(DEFAULT_REFERRER_POLICY, fallbackReferrerPolicy);
+  assert.deepEqual(
+    EXPECTED_FALLBACK_ENFORCED_CSP_DIRECTIVES,
+    caddyCspDirectives,
+    "Imported EXPECTED_FALLBACK_ENFORCED_CSP_DIRECTIVES must match Caddyfile",
+  );
+  for (const [overrideRoute, policy] of ROUTE_REFERRER_POLICIES) {
+    assert.ok(
+      probedRouteSet.has(overrideRoute),
+      `ROUTE_REFERRER_POLICIES entry ${overrideRoute} must be in routes`,
+    );
+    assert.equal(
+      expectedStaticFallbackRoutes.has(overrideRoute) ||
+        nextRedirects.has(overrideRoute),
+      false,
+      `Static/redirect route ${overrideRoute} bypasses src/proxy.ts and must not override Referrer-Policy`,
+    );
+    assert.notEqual(
+      policy,
+      DEFAULT_REFERRER_POLICY,
+      `ROUTE_REFERRER_POLICIES entry ${overrideRoute} must differ from DEFAULT_REFERRER_POLICY`,
+    );
+  }
+  for (const route of securityHeaderProbeRoutes) {
+    const expected =
+      expectedStaticFallbackRoutes.has(route) || nextRedirects.has(route)
+        ? DEFAULT_REFERRER_POLICY
+        : proxyNoReferrer.has(route)
+          ? "no-referrer"
+          : proxyStrictOrigin.has(route)
+            ? "strict-origin"
+            : DEFAULT_REFERRER_POLICY;
+    assert.equal(
+      expectedReferrerPolicyForRoute(route),
+      expected,
+      `Probe Referrer-Policy expectation for ${route} must match src/proxy.ts and next.config.js`,
+    );
+  }
+  assert.equal(expectedReferrerPolicyForRoute("/register-account"), "no-referrer");
+  assert.equal(
+    expectedReferrerPolicyForRoute("/tutee-signup/account"),
+    "no-referrer",
+  );
+  assert.equal(
+    expectedReferrerPolicyForRoute("/register"),
+    "strict-origin-when-cross-origin",
+  );
+  assert.equal(
+    NEXT_CONFIG_REDIRECT_ROUTES.get("/register"),
+    "/register-account",
+  );
+
+  const probeOrigin = new URL("https://school.example/");
+  const nonceCsp = EXPECTED_FALLBACK_ENFORCED_CSP_DIRECTIVES.map((directive) =>
+    directive.startsWith("script-src ")
+      ? "script-src 'self' 'nonce-AAAAAAAAAAAAAAAAAAAAAA==' 'strict-dynamic' https://o.alicdn.com"
+      : directive,
+  ).join("; ");
+  const fallbackCsp = EXPECTED_FALLBACK_ENFORCED_CSP_DIRECTIVES.join("; ");
+  const makeResponse = (status, overrides = {}) =>
+    new Response(null, {
+      status,
+      headers: {
+        "strict-transport-security": "max-age=31536000",
+        "x-content-type-options": "nosniff",
+        "referrer-policy": DEFAULT_REFERRER_POLICY,
+        "x-frame-options": "DENY",
+        "permissions-policy":
+          "camera=(), microphone=(), geolocation=(), payment=(), usb=(), browsing-topics=()",
+        "cross-origin-opener-policy": "same-origin",
+        "cross-origin-resource-policy": "same-origin",
+        "x-permitted-cross-domain-policies": "none",
+        "origin-agent-cluster": "?1",
+        "content-security-policy": nonceCsp,
+        ...overrides,
+      },
+    });
+  for (const capabilityRoute of ["/register-account", "/tutee-signup/account"]) {
+    assertPublicSecurityHeaders(
+      capabilityRoute,
+      makeResponse(200, { "referrer-policy": "no-referrer" }),
+      probeOrigin,
+    );
+    assert.throws(
+      () =>
+        assertPublicSecurityHeaders(
+          capabilityRoute,
+          makeResponse(200, { "referrer-policy": DEFAULT_REFERRER_POLICY }),
+          probeOrigin,
+        ),
+      /no-referrer/,
+    );
+  }
+  assertPublicSecurityHeaders(
+    "/register",
+    makeResponse(308, {
+      location: "/register-account",
+      "content-security-policy": fallbackCsp,
+    }),
+    probeOrigin,
+  );
+  assert.throws(
+    () =>
+      assertPublicSecurityHeaders(
+        "/register",
+        makeResponse(308, {
+          location: "/register-account",
+          "content-security-policy": fallbackCsp,
+          "referrer-policy": "no-referrer",
+        }),
+        probeOrigin,
+      ),
+    /strict-origin-when-cross-origin/,
+  );
+  assertPublicSecurityHeaders("/", makeResponse(200), probeOrigin);
+  assert.throws(
+    () =>
+      assertPublicSecurityHeaders(
+        "/",
+        makeResponse(200, { "referrer-policy": "no-referrer" }),
+        probeOrigin,
+      ),
+    /strict-origin-when-cross-origin/,
+  );
 
   const docCspMatch = /\| Content Security Policy \|([^\n]+)\|/.exec(
     policySection,

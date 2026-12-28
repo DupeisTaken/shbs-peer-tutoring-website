@@ -168,9 +168,11 @@ The seed populates ordinary and edge-case participant records (appeals, discipli
 membership requests, incomplete academics, username collisions, multi-assignment
 combined pairing groups, fixed/automatic/roomless room examples, interview panels
 including a tie-break, school-calendar overrides, custom pages, and a synthetic
-first School Month Report). Opening a tutor or tutee agenda publishes upcoming
-dated sessions; rescheduling negotiations, extra sessions and coordinator
-proposals are created interactively through the UI. Seeded survey tokens are
+first School Month Report). The background scheduling worker (or an active
+tutor's **Refresh scheduling** action) publishes upcoming dated sessions while
+agenda reads stay read-only; rescheduling negotiations, extra sessions and
+coordinator proposals are created interactively through the UI. Seeded survey
+tokens are
 deliberately unusable — request fresh links through the form using local console
 email capture.
 

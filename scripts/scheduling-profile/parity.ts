@@ -47,14 +47,9 @@ export type ParityOptions = {
     after: string;
   }[];
   /** Exact input passed to receipt(), including its operation prefix. A supplied
-   * witness must match the stored SHA256 before its generated IDs are normalized.
-   * Missing witnesses leave the opaque hash intact and comparison fails closed.
-   */
-  receiptInputs?: readonly {
-    actorId: string;
-    clientKey: string;
-    input: unknown;
-  }[];
+   * witness must match the stored SHA256 before its generated IDs are normalized;
+   * missing witnesses leave the opaque hash intact and comparison fails closed. */
+  receiptInputs?: readonly { actorId: string; clientKey: string; input: unknown; alternateInputs?: readonly unknown[] }[];
 };
 
 export const PARITY_NORMALIZATION = {
@@ -529,9 +524,14 @@ export function canonicalizeParity(
   const normalizedHash = (row: Row) => {
     const witness = receiptInputs.get(`${text(row.actorId)}\0${text(row.clientKey)}`);
     if (!witness) return row.payloadHash;
-    const digest = createHash("sha256").update(JSON.stringify(witness.input)).digest("hex");
-    assert.equal(row.payloadHash, digest, "Receipt input witness does not match stored payloadHash");
-    return { verifiedInput: normalize(witness.input) };
+    const matched = [witness.input, ...(witness.alternateInputs ?? [])].find((candidate) => {
+      const serialized = JSON.stringify(candidate);
+      return typeof serialized === "string" && createHash("sha256").update(serialized).digest("hex") === row.payloadHash;
+    });
+    // Raw deep equality allows only key-order differences, rejecting extra/altered fields.
+    assert.ok(matched !== undefined, "Receipt input witness does not match stored payloadHash");
+    assert.ok(isDeepStrictEqual(matched, witness.input), "Alternate receipt input witness changed semantic content");
+    return { verifiedInput: normalize(matched) };
   };
   const tables: Record<string, Json[]> = {};
   // This field is native approval evidence, not ordinary persistence metadata:
