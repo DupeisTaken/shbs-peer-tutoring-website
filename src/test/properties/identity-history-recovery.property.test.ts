@@ -92,7 +92,11 @@ import {
 } from "~/server/recovery/operator-identity";
 import { OperatorError } from "~/server/recovery/operator-cli";
 import { planAccountProfileLocks } from "~/server/account-profile-lock";
-import { isSurvivingActiveTermPairing } from "~/server/participant-execution";
+import {
+  currentActiveTuteeWhere,
+  isCurrentActiveTutee,
+  isSurvivingActiveTermPairing,
+} from "~/server/participant-execution";
 import { tutorEmailClaimBlocker } from "~/server/auth/tutor-link";
 import { emailMatchedTutorBlockReason } from "~/server/auth/registration";
 import { hashesEqual } from "~/server/auth/timing-safe";
@@ -4005,6 +4009,274 @@ describe("Cluster 7: Recovery operator schemas, evidence, admission-root policy,
                 tutorUser.recoveryVoidedAt === null &&
                 tutorUser.schoolDepartureReason === null));
           expect(result).toBe(expected);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("excludes all INACTIVE archive rows and stale unpaired prior-term rows from current active tutees", () => {
+    const termIdArb = fc.constantFrom(
+      "term-active",
+      "term-active-other",
+      "term-past-1",
+      "term-past-2",
+    );
+    const pairingArb = fc.record({
+      pairingId: fc.constantFrom("p1", "p2", "p3", "p4"),
+      termId: termIdArb,
+      termActive: fc.boolean(),
+      tutorStatus: fc.constantFrom("ACTIVE", "INACTIVE", "GRADUATED", "PENDING"),
+      tutorUser: fc.option(
+        fc.record({
+          role: fc.constantFrom("TUTOR", "ADMIN", "VIEWER"),
+          tutorAccessRevoked: fc.boolean(),
+          suspendedAt: fc.option(fc.constant(new Date("2026-01-01T00:00:00Z")), {
+            nil: null,
+          }),
+          mergedIntoId: fc.option(fc.constant("user-survivor"), { nil: null }),
+          recoveryVoidedAt: fc.option(
+            fc.constant(new Date("2026-01-02T00:00:00Z")),
+            { nil: null },
+          ),
+          schoolDepartureReason: fc.option(
+            fc.constantFrom("GRADUATED", "TRANSFERRED"),
+            { nil: null },
+          ),
+        }),
+        { nil: null },
+      ),
+    });
+
+    type CandidateRow = {
+      status: string;
+      intakeTermId: string | null;
+      pairings: readonly {
+        pairingId: string;
+        termId: string;
+        termActive: boolean;
+        tutorStatus: string;
+        tutorUser: {
+          role: string;
+          tutorAccessRevoked: boolean;
+          suspendedAt: Date | null;
+          mergedIntoId: string | null;
+          recoveryVoidedAt: Date | null;
+          schoolDepartureReason: string | null;
+        } | null;
+      }[];
+    };
+
+    // Evaluate the actual production Prisma `where` object produced by
+    // `currentActiveTuteeWhere` against a synthetic row so any drift between
+    // the Prisma query and `isCurrentActiveTutee` fails immediately.
+    const matchesProductionWhere = (
+      where: ReturnType<typeof currentActiveTuteeWhere>,
+      row: CandidateRow,
+    ): boolean => {
+      if (where.status && row.status !== where.status) return false;
+      if ("intakeTermId" in where && row.intakeTermId !== where.intakeTermId) {
+        return false;
+      }
+      const branches = Array.isArray(where.OR) ? where.OR : null;
+      if (!branches) return true;
+      return branches.some((branch) => {
+        if ("intakeTermId" in branch) {
+          return row.intakeTermId === branch.intakeTermId;
+        }
+        const pairingFilter = branch.pairings?.some?.pairing as
+          | {
+              id?: { notIn?: string[] };
+              termId?: string;
+              term?: { active?: boolean };
+              tutor?: {
+                status?: string;
+                OR?: {
+                  user?:
+                    | null
+                    | {
+                        role?: { not?: string };
+                        tutorAccessRevoked?: boolean;
+                        suspendedAt?: null;
+                        mergedIntoId?: null;
+                        recoveryVoidedAt?: null;
+                        OR?: {
+                          schoolDeparture?: { is: null | { reason: null } };
+                        }[];
+                      };
+                }[];
+              };
+            }
+          | undefined;
+        if (!pairingFilter) return false;
+        const excluded = new Set(pairingFilter.id?.notIn ?? []);
+        return row.pairings.some((p) => {
+          if (excluded.has(p.pairingId)) return false;
+          if (pairingFilter.termId && p.termId !== pairingFilter.termId) {
+            return false;
+          }
+          if (
+            pairingFilter.term?.active !== undefined &&
+            p.termActive !== pairingFilter.term.active
+          ) {
+            return false;
+          }
+          if (
+            pairingFilter.tutor?.status &&
+            p.tutorStatus !== pairingFilter.tutor.status
+          ) {
+            return false;
+          }
+          const userBranches = pairingFilter.tutor?.OR ?? [];
+          return userBranches.some((uBranch) => {
+            if (uBranch.user === null) return p.tutorUser === null;
+            if (!uBranch.user || !p.tutorUser) return false;
+            const u = p.tutorUser;
+            if (
+              uBranch.user.role?.not &&
+              u.role === uBranch.user.role.not
+            ) {
+              return false;
+            }
+            if (
+              uBranch.user.tutorAccessRevoked !== undefined &&
+              u.tutorAccessRevoked !== uBranch.user.tutorAccessRevoked
+            ) {
+              return false;
+            }
+            if (uBranch.user.suspendedAt === null && u.suspendedAt !== null) {
+              return false;
+            }
+            if (uBranch.user.mergedIntoId === null && u.mergedIntoId !== null) {
+              return false;
+            }
+            if (
+              uBranch.user.recoveryVoidedAt === null &&
+              u.recoveryVoidedAt !== null
+            ) {
+              return false;
+            }
+            const departureBranches = uBranch.user.OR;
+            if (departureBranches) {
+              return departureBranches.some((dBranch) => {
+                const isCond = dBranch.schoolDeparture?.is;
+                if (isCond === null) return u.schoolDepartureReason === null;
+                if (isCond && "reason" in isCond && isCond.reason === null) {
+                  return u.schoolDepartureReason === null;
+                }
+                return false;
+              });
+            }
+            return true;
+          });
+        });
+      });
+    };
+
+    // Deterministic term-pinning regression: a prior-term ACTIVE tutee whose
+    // only eligible pairing belongs to a *different* active term must not be
+    // counted for the selected `term-active`.
+    const crossActiveTermRow: CandidateRow = {
+      status: "ACTIVE",
+      intakeTermId: "term-past-1",
+      pairings: [
+        {
+          pairingId: "p1",
+          termId: "term-active-other",
+          termActive: true,
+          tutorStatus: "ACTIVE",
+          tutorUser: null,
+        },
+      ],
+    };
+    const pinnedWhere = currentActiveTuteeWhere("term-active", []);
+    expect(isCurrentActiveTutee(crossActiveTermRow, "term-active", new Set())).toBe(
+      false,
+    );
+    expect(matchesProductionWhere(pinnedWhere, crossActiveTermRow)).toBe(false);
+
+    // Deterministic school-departure regression: an ACTIVE tutor whose linked
+    // account has a recorded SchoolDeparture is not a surviving active pairing.
+    const departedTutorRow: CandidateRow = {
+      status: "ACTIVE",
+      intakeTermId: "term-past-1",
+      pairings: [
+        {
+          pairingId: "p2",
+          termId: "term-active",
+          termActive: true,
+          tutorStatus: "ACTIVE",
+          tutorUser: {
+            role: "TUTOR",
+            tutorAccessRevoked: false,
+            suspendedAt: null,
+            mergedIntoId: null,
+            recoveryVoidedAt: null,
+            schoolDepartureReason: "GRADUATED",
+          },
+        },
+      ],
+    };
+    expect(isCurrentActiveTutee(departedTutorRow, "term-active", new Set())).toBe(
+      false,
+    );
+    expect(matchesProductionWhere(pinnedWhere, departedTutorRow)).toBe(false);
+
+    fc.assert(
+      fc.property(
+        fc.constantFrom("ACTIVE", "PENDING", "INACTIVE"),
+        fc.option(termIdArb, { nil: null }),
+        fc.option(fc.constant("term-active"), { nil: null }),
+        fc.array(pairingArb, { maxLength: 5 }),
+        fc.array(fc.constantFrom("p1", "p2", "p3", "p4"), { maxLength: 3 }),
+        fc.integer({ min: 0, max: 300 }),
+        (
+          status,
+          intakeTermId,
+          activeTermId,
+          pairings,
+          supersededList,
+          historicalInactiveCount,
+        ) => {
+          const superseded = new Set(supersededList);
+          const row: CandidateRow = { status, intakeTermId, pairings };
+          const productionWhere = currentActiveTuteeWhere(
+            activeTermId,
+            supersededList,
+          );
+          const counted = isCurrentActiveTutee(row, activeTermId, superseded);
+          const matchedByPrisma = matchesProductionWhere(productionWhere, row);
+
+          const hasSurvivingPairing = pairings.some(
+            (p) =>
+              p.termId === activeTermId &&
+              isSurvivingActiveTermPairing(p, superseded),
+          );
+          const expected =
+            status === "ACTIVE" &&
+            (intakeTermId === null ||
+              (activeTermId !== null &&
+                (intakeTermId === activeTermId || hasSurvivingPairing)));
+          expect(counted).toBe(expected);
+          expect(matchedByPrisma).toBe(expected);
+
+          // Adding arbitrary numbers of historical INACTIVE rows must never change
+          // the count of current active tutees.
+          const historicalInactive = Array.from(
+            { length: historicalInactiveCount },
+            (_, idx) => ({
+              status: "INACTIVE",
+              intakeTermId: idx % 2 === 0 ? "term-past-1" : activeTermId,
+              pairings,
+            }),
+          );
+          expect(
+            historicalInactive.filter(
+              (r) =>
+                isCurrentActiveTutee(r, activeTermId, superseded) ||
+                matchesProductionWhere(productionWhere, r),
+            ),
+          ).toHaveLength(0);
         },
       ),
       { numRuns: PROP_RUNS.standard },

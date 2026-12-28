@@ -1227,10 +1227,9 @@
         "unexcused": "Unexcused"
       },
       "pipeline": {
-        "title": "Tutee Pipeline",
+        "title": "Current Tutees",
         "active": "Active",
-        "pending": "Pending",
-        "inactive": "Inactive"
+        "pending": "Pending"
       },
       "needsAttention": {
         "viewActivity": "View Activity →"

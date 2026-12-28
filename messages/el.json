@@ -1227,10 +1227,9 @@
         "unexcused": "Αδικαιολόγητη"
       },
       "pipeline": {
-        "title": "Ροή μαθητών",
+        "title": "Τρέχοντες μαθητές",
         "active": "Ενεργοί",
-        "pending": "Σε εκκρεμότητα",
-        "inactive": "Ανενεργοί"
+        "pending": "Σε εκκρεμότητα"
       },
       "needsAttention": {
         "viewActivity": "Προβολή δραστηριότητας →"

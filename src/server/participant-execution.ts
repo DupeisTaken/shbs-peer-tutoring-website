@@ -117,10 +117,12 @@ export async function supersededPairingIds(db: DomainDb, candidates?: string[]) 
  */
 export function survivingActiveTermPairingWhere(
   superseded: readonly string[],
+  activeTermId?: string,
 ): Prisma.PairingTuteeWhereInput {
   return {
     pairing: {
       ...(superseded.length ? { id: { notIn: [...superseded] } } : {}),
+      ...(activeTermId ? { termId: activeTermId } : {}),
       term: { active: true },
       tutor: {
         status: "ACTIVE",
@@ -174,6 +176,75 @@ export function isSurvivingActiveTermPairing(
     u.mergedIntoId === null &&
     u.recoveryVoidedAt === null &&
     u.schoolDepartureReason === null
+  );
+}
+
+/**
+ * Canonical Prisma filter for current active tutees shown on the Dashboard's
+ * Current Tutees breakdown. Excludes all INACTIVE rows (so accumulated
+ * past-term archive records never distort current-term metrics) as well as
+ * stale prior-term ACTIVE rows that hold no surviving pairing in `activeTermId`,
+ * while retaining current-term intakes, undated staff-created ACTIVE rows, and
+ * consolidated/reinstated prior-term tutees holding a live pairing in
+ * `activeTermId` (note: `/admin/tutees`'s `isHistoricalTutee` only inspects
+ * `status` and `intakeTermId`, and flagging request invalidity does not detach
+ * active pairings, so Dashboard Active reflects live participation).
+ */
+export function currentActiveTuteeWhere(
+  activeTermId: string | null,
+  superseded: readonly string[],
+): Prisma.TuteeWhereInput {
+  if (!activeTermId) {
+    return {
+      status: "ACTIVE",
+      intakeTermId: null,
+    };
+  }
+  return {
+    status: "ACTIVE",
+    OR: [
+      { intakeTermId: null },
+      { intakeTermId: activeTermId },
+      {
+        pairings: {
+          some: survivingActiveTermPairingWhere(superseded, activeTermId),
+        },
+      },
+    ],
+  };
+}
+
+/** Pure equivalent of `currentActiveTuteeWhere` for invariant/property verification. */
+export function isCurrentActiveTutee(
+  row: {
+    status: string;
+    intakeTermId: string | null;
+    pairings: readonly {
+      pairingId: string;
+      termId: string;
+      termActive: boolean;
+      tutorStatus: string;
+      tutorUser: {
+        role: string;
+        tutorAccessRevoked: boolean;
+        suspendedAt: Date | null;
+        mergedIntoId: string | null;
+        recoveryVoidedAt: Date | null;
+        schoolDepartureReason: string | null;
+      } | null;
+    }[];
+  },
+  activeTermId: string | null,
+  supersededIds: ReadonlySet<string>,
+): boolean {
+  if (row.status !== "ACTIVE") return false;
+  if (row.intakeTermId === null) return true;
+  if (!activeTermId) return false;
+  if (row.intakeTermId === activeTermId) return true;
+  return row.pairings.some(
+    (pairing) =>
+      pairing.termId === activeTermId &&
+      isSurvivingActiveTermPairing(pairing, supersededIds),
   );
 }
 

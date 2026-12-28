@@ -1227,10 +1227,9 @@
         "unexcused": "Unentschuldigt"
       },
       "pipeline": {
-        "title": "Lernenden-Pipeline",
+        "title": "Aktuelle Lernende",
         "active": "Aktiv",
-        "pending": "Ausstehend",
-        "inactive": "Inaktiv"
+        "pending": "Ausstehend"
       },
       "needsAttention": {
         "viewActivity": "Aktivität ansehen →"

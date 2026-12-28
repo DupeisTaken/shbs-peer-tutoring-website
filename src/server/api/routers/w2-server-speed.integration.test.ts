@@ -109,34 +109,108 @@ describe("Workstream 2 admin server-speed read models (PostgreSQL)", () => {
         active: false,
       },
     });
-    const [tutor, tuteeActive, tuteeInactive, tuteePending] = await Promise.all(
-      [
-        db.tutor.create({
-          data: { englishName: "Summary Tutor", status: "ACTIVE" },
-        }),
-        db.tutee.create({
-          data: {
-            englishName: "Active Tutee",
-            status: "ACTIVE",
-            intakeTermId: activeTerm.id,
+    const [
+      tutor,
+      optedOutTutor,
+      departedTutor,
+      tuteeActive,
+      tuteeUndatedActive,
+      tuteeReinstatedPastActive,
+      tuteeStalePastActive,
+      tuteeIneligibleTutorPastActive,
+      tuteeDepartedTutorPastActive,
+      tuteeInactive,
+      tuteePastInactive,
+      tuteePending,
+    ] = await Promise.all([
+      db.tutor.create({
+        data: { englishName: "Summary Tutor", status: "ACTIVE" },
+      }),
+      db.tutor.create({
+        data: { englishName: "Opted Out Tutor", status: "OPTED_OUT" },
+      }),
+      db.tutor.create({
+        data: {
+          englishName: "Departed Tutor",
+          status: "ACTIVE",
+          user: {
+            create: {
+              email: "departed-summary-tutor@example.test",
+              role: "TUTOR",
+              schoolDeparture: {
+                create: {
+                  reason: "GRADUATED",
+                  source: "PROGRAM_REFRESH",
+                },
+              },
+            },
           },
-        }),
-        db.tutee.create({
-          data: {
-            englishName: "Inactive Tutee",
-            status: "INACTIVE",
-            intakeTermId: activeTerm.id,
-          },
-        }),
-        db.tutee.create({
-          data: {
-            englishName: "Verified Pending Tutee",
-            status: "PENDING",
-            intakeTermId: activeTerm.id,
-          },
-        }),
-      ],
-    );
+        },
+      }),
+      db.tutee.create({
+        data: {
+          englishName: "Active Tutee",
+          status: "ACTIVE",
+          intakeTermId: activeTerm.id,
+        },
+      }),
+      db.tutee.create({
+        data: {
+          englishName: "Undated Active Tutee",
+          status: "ACTIVE",
+          intakeTermId: null,
+        },
+      }),
+      db.tutee.create({
+        data: {
+          englishName: "Reinstated Past Active Tutee",
+          status: "ACTIVE",
+          intakeTermId: pastTerm.id,
+        },
+      }),
+      db.tutee.create({
+        data: {
+          englishName: "Stale Past Active Tutee",
+          status: "ACTIVE",
+          intakeTermId: pastTerm.id,
+        },
+      }),
+      db.tutee.create({
+        data: {
+          englishName: "Ineligible Tutor Past Active Tutee",
+          status: "ACTIVE",
+          intakeTermId: pastTerm.id,
+        },
+      }),
+      db.tutee.create({
+        data: {
+          englishName: "Departed Tutor Past Active Tutee",
+          status: "ACTIVE",
+          intakeTermId: pastTerm.id,
+        },
+      }),
+      db.tutee.create({
+        data: {
+          englishName: "Inactive Tutee",
+          status: "INACTIVE",
+          intakeTermId: activeTerm.id,
+        },
+      }),
+      db.tutee.create({
+        data: {
+          englishName: "Historical Inactive Tutee",
+          status: "INACTIVE",
+          intakeTermId: pastTerm.id,
+        },
+      }),
+      db.tutee.create({
+        data: {
+          englishName: "Verified Pending Tutee",
+          status: "PENDING",
+          intakeTermId: activeTerm.id,
+        },
+      }),
+    ]);
 
     // Create 1 active live pairing, 1 disbanded active-term pairing (0 tutees),
     // 1 superseded active-term pairing, and 1 past-term pairing.
@@ -148,7 +222,12 @@ describe("Workstream 2 admin server-speed read models (PostgreSQL)", () => {
         dayOfWeek: 1,
         startMin: 900,
         endMin: 960,
-        tutees: { create: [{ tuteeId: tuteeActive.id }] },
+        tutees: {
+          create: [
+            { tuteeId: tuteeActive.id },
+            { tuteeId: tuteeReinstatedPastActive.id },
+          ],
+        },
       },
     });
     const supersededPairing = await db.pairing.create({
@@ -159,7 +238,12 @@ describe("Workstream 2 admin server-speed read models (PostgreSQL)", () => {
         dayOfWeek: 2,
         startMin: 900,
         endMin: 960,
-        tutees: { create: [{ tuteeId: tuteeActive.id }] },
+        tutees: {
+          create: [
+            { tuteeId: tuteeActive.id },
+            { tuteeId: tuteeStalePastActive.id },
+          ],
+        },
       },
     });
     const replacementPairing = await db.pairing.create({
@@ -189,6 +273,28 @@ describe("Workstream 2 admin server-speed read models (PostgreSQL)", () => {
         dayOfWeek: 4,
         startMin: 900,
         endMin: 960,
+      },
+    });
+    await db.pairing.create({
+      data: {
+        tutorId: optedOutTutor.id,
+        termId: activeTerm.id,
+        subject: "History",
+        dayOfWeek: 4,
+        startMin: 960,
+        endMin: 1020,
+        tutees: { create: [{ tuteeId: tuteeIneligibleTutorPastActive.id }] },
+      },
+    });
+    await db.pairing.create({
+      data: {
+        tutorId: departedTutor.id,
+        termId: activeTerm.id,
+        subject: "Chemistry",
+        dayOfWeek: 4,
+        startMin: 1020,
+        endMin: 1080,
+        tutees: { create: [{ tuteeId: tuteeDepartedTutorPastActive.id }] },
       },
     });
     await db.pairing.create({
@@ -284,11 +390,20 @@ describe("Workstream 2 admin server-speed read models (PostgreSQL)", () => {
     }
 
     const summary = await callerFor(adminSession).admin.dashboardSummary();
+    const viewerSummary = await callerFor(viewerSession).admin.dashboardSummary();
 
-    expect(summary.pairingsCount).toBe(2); // livePairing + superseding Physics pairing
-    expect(summary.activeTutees).toBe(1);
-    expect(summary.inactiveTutees).toBe(1);
+    expect(summary.pairingsCount).toBe(4); // livePairing + superseding Physics pairing + opted-out & departed tutors' populated pairings
+    // Current active tutees include activeTerm intake + undated staff-created +
+    // prior-term tutee with a surviving active-term pairing, and exclude
+    // INACTIVE rows and prior-term ACTIVE rows only linked to superseded,
+    // past-term, or ineligible-tutor pairings.
+    expect(summary.activeTutees).toBe(3);
+    expect("inactiveTutees" in summary).toBe(false);
     expect(summary.pendingTutees).toBe(1);
+    expect(viewerSummary.pairingsCount).toBe(summary.pairingsCount);
+    expect(viewerSummary.activeTutees).toBe(summary.activeTutees);
+    expect(viewerSummary.pendingTutees).toBe(summary.pendingTutees);
+    expect("inactiveTutees" in viewerSummary).toBe(false);
 
     const allMonthRows = await db.session.findMany({
       where: { month: currentMonth },
@@ -320,8 +435,23 @@ describe("Workstream 2 admin server-speed read models (PostgreSQL)", () => {
     expect(
       summary.recentSessions[0]?.tutees.map((row) => row.tuteeId).sort(),
     ).toEqual([tuteeActive.id, tuteePending.id].sort());
-    // Ensure inactive tutee was persisted and counted properly.
+    // Ensure inactive/historical rows were persisted without inflating activeTutees.
+    expect(tuteeUndatedActive.id).toBeTruthy();
     expect(tuteeInactive.id).toBeTruthy();
+    expect(tuteePastInactive.id).toBeTruthy();
+
+    // When no term is active, pairingsCount drops to 0 and only undated ACTIVE
+    // tutees remain counted.
+    await db.term.update({
+      where: { id: activeTerm.id },
+      data: { active: false },
+    });
+    const noActiveTermSummary = await callerFor(
+      adminSession,
+    ).admin.dashboardSummary();
+    expect(noActiveTermSummary.pairingsCount).toBe(0);
+    expect(noActiveTermSummary.activeTutees).toBe(1);
+    expect("inactiveTutees" in noActiveTermSummary).toBe(false);
   });
 
   it("admin.activityFeed enforces staff vs observer projection, server filtering, feature gating, and finalizeDueOptOuts", async () => {

@@ -129,7 +129,6 @@ beforeEach(() => {
   mocks.dashboardSummary.mockReset().mockResolvedValue({
     pairingsCount: 0,
     activeTutees: 0,
-    inactiveTutees: 0,
     pendingTutees: 0,
     recentSessions: [],
   });

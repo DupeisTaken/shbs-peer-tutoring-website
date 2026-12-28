@@ -58,7 +58,6 @@ export default async function AdminHome() {
   const activeTutors = summary.rows.filter((r) => r.active).length;
   const pendingTutees = dashboard.pendingTutees;
   const activeTutees = dashboard.activeTutees;
-  const inactiveTutees = dashboard.inactiveTutees;
   const recent = dashboard.recentSessions;
 
   // Hero adapts to whether service hours are tracked: hours (the program's headline output) when
@@ -238,12 +237,6 @@ export default async function AdminHome() {
                 value: pendingTutees,
                 tone: "amber",
                 label: t("admin.dashboard.pipeline.pending"),
-              },
-              {
-                key: "i",
-                value: inactiveTutees,
-                tone: "slate",
-                label: t("admin.dashboard.pipeline.inactive"),
               },
             ]}
           />

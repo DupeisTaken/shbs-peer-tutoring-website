@@ -1227,10 +1227,9 @@
         "unexcused": "무단 결석"
       },
       "pipeline": {
-        "title": "학생 현황",
+        "title": "현재 학생",
         "active": "활성",
-        "pending": "대기",
-        "inactive": "비활성"
+        "pending": "대기"
       },
       "needsAttention": {
         "viewActivity": "활동 보기 →"

@@ -1227,10 +1227,9 @@
         "unexcused": "Non excusé"
       },
       "pipeline": {
-        "title": "Flux des élèves",
+        "title": "Élèves actuels",
         "active": "Actifs",
-        "pending": "En attente",
-        "inactive": "Inactifs"
+        "pending": "En attente"
       },
       "needsAttention": {
         "viewActivity": "Voir l’activité →"
