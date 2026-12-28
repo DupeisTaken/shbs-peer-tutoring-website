@@ -321,7 +321,7 @@ const report: Record<string, unknown> = {
   },
   methodology: {
     measured:
-      "Actual public ensureSessionPlanningWindow and readSessionAgenda against real local PostgreSQL through PrismaPg. Cold means empty plan tables, not a cold OS/database/process cache. Warm publication repeats after cold publication; personal tutor agenda then includes its normal foreground global maintenance and empty request sweep.",
+      "Actual public ensureSessionPlanningWindow and readSessionAgenda against real local PostgreSQL through PrismaPg. Cold means empty plan tables, not a cold OS/database/process cache. Warm publication repeats after cold publication; personal tutor agenda measures read-only projection on current revisions (older historical baselines retain their native foreground maintenance behavior).",
     rounds:
       "One warmup and five recorded rounds for 100 pairings. Every round starts with a fresh synthetic fixture. Seed/reset, metadata, snapshots, normalization and assertions are excluded from measured wall time and query-event counts. Operations run serially; no concurrent benchmark processes. SQL event counters only: no CPU profile or query-shape aggregation.",
     queryCounts:
@@ -880,7 +880,7 @@ try {
       assert.deepEqual(
         agendaSnapshot.semantic,
         coldSnapshot.semantic,
-        "Agenda maintenance changed the clean published fixture.",
+        "Agenda read changed the clean published fixture.",
       );
       assert.equal(
         agenda.value.cohorts.length,

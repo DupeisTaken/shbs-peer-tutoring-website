@@ -273,7 +273,19 @@ void test("pools all hosted observations and same-runner paired ratios without d
   assert.equal(operation.candidate.p95Ms, 9.5);
   assert.equal(operation.pairedRatios.p50, 0.5);
   assert.equal(operation.paired.length, 20);
+  assert.equal(cold.operations["domain:cold-worker-publication"]!.baseline.samples, 20);
+  assert.equal(cold.operations["domain:cold-worker-sweep"]!.baseline.samples, 20);
   assert.equal(cold.evidence.length, 5);
+  const warm = result.scenarios.find((row) => row.scenario === "warm")!;
+  assert.equal(warm.operations["domain:steady-clean-worker-publication"]!.baseline.samples, 40);
+  assert.equal(warm.operations["domain:steady-clean-worker-sweep"]!.baseline.samples, 40);
+  assert.equal(warm.operations["domain:post-proposal-publication-recheck"]!.baseline.samples, 40);
+  assert.equal(warm.operations["domain:post-proposal-worker-sweep"]!.baseline.samples, 40);
+  const sunday = result.scenarios.find((row) => row.scenario === "sunday")!;
+  assert.equal(sunday.operations["domain:sunday-worker-publication"]!.baseline.samples, 20);
+  assert.equal(sunday.operations["domain:sunday-worker-sweep"]!.baseline.samples, 20);
+  assert.equal(sunday.operations["domain:sunday-steady-clean-worker-publication"]!.baseline.samples, 20);
+  assert.equal(sunday.operations["domain:sunday-steady-clean-worker-sweep"]!.baseline.samples, 20);
   assert.equal(result.scenarios.find((row) => row.scenario === "negotiation")!.operations["http:stale-response"]!.candidate.errors, 40);
   const contention = result.scenarios.find((row) => row.scenario === "contention")!;
   assert.equal(contention.operations["http:concurrent-4-agenda"]!.baseline.samples, 160);
@@ -525,6 +537,8 @@ void test("requires original-schema native20 coverage only for manifests that ca
   assert.equal(result.nativeControl.semanticComparisonToSharedSchema, false);
   assert.equal(result.nativeControl.captureSchema, "native-original");
   assert.equal(result.nativeControl.operations?.["http:cold-tutor-agenda"]?.p95Ms, 38);
+  assert.equal(result.nativeControl.operations?.["domain:cold-worker-publication"]?.p95Ms, 38);
+  assert.equal(result.nativeControl.operations?.["domain:cold-worker-sweep"]?.p95Ms, 38);
   assert.equal(aggregatePartitions(fixture(), options).nativeControl.required, false);
   const missing = fixture(true);
   missing[0]!.native = undefined;
@@ -678,7 +692,9 @@ void test("PR-scoped receipt rejects malformed scope numbers and non-reviewed sc
 
 void test("zero-duration baselines retain raw pairs without inventing a ratio", () => {
   const rows = fixture();
-  rows[0]!.baseline.metrics.samples[0]!.elapsedMs = 0;
+  const sample = rows[0]!.baseline.metrics.samples.find((entry) => entry.label === "http:cold-tutor-agenda");
+  assert.ok(sample);
+  sample.elapsedMs = 0;
   const result = aggregatePartitions(rows, options);
   const operation = result.scenarios[0]!.operations["http:cold-tutor-agenda"]!;
   assert.equal(operation.pairedRatios.zeroBaselineCount, 1);
