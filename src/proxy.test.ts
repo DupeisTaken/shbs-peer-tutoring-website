@@ -39,6 +39,11 @@ import {
   resetSessionRecoveryForTest,
   withoutSessionRefreshCookies,
 } from "./server/auth/session-recovery";
+import {
+  STATIC_FALLBACK_ROUTES,
+  expectedReferrerPolicyForRoute,
+  routes as securityHeaderProbeRoutes,
+} from "../scripts/security-headers-probe.mjs";
 
 // Model the forwarded HTTP origin that Next supplies in a live request. Auth.js
 // derives cookie security from these headers, not this test constructor's URL.
@@ -780,6 +785,19 @@ it("sets Cache-Control: private, no-store and Vary: Cookie on auth redirects and
   for (const path of ["/reset-password", "/history/claim"]) {
     const res = await proxy(pageRequest(`https://school.example${path}`), event);
     expect(res?.headers.get("referrer-policy"), path).toBe("strict-origin");
+  }
+});
+
+it("emits the exact Referrer-Policy expected by scripts/test-security-headers.mjs on every non-static probed route (#1561)", async () => {
+  for (const route of securityHeaderProbeRoutes) {
+    if (STATIC_FALLBACK_ROUTES.has(route)) continue;
+    const res = await proxy(
+      pageRequest(`https://school.example${route}`),
+      event,
+    );
+    expect(res?.headers.get("referrer-policy"), route).toBe(
+      expectedReferrerPolicyForRoute(route),
+    );
   }
 });
 
