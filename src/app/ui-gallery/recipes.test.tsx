@@ -10,7 +10,16 @@ import {
   within,
 } from "@testing-library/react";
 import en from "../../../messages/en.json";
-import { RecipeGallery } from "./recipes";
+import {
+  ChangeReviewRecipe,
+  LongFormsAndReadersRecipe,
+  ParticipantFormRecipe,
+  PublicFormCardRecipe,
+  RecipeGallery,
+  RecipeIntlProvider,
+  RetainedDraftNoticesRecipe,
+  SettingRowsRecipe,
+} from "./recipes";
 import zh from "../../../messages/zh.json";
 
 vi.mock("next/navigation", () => ({ usePathname: () => "/ui-gallery" }));
@@ -25,8 +34,19 @@ vi.mock("~/app/_components/theme-switcher", () => ({
   ThemeSwitcher: () => <button>Theme</button>,
 }));
 
+let originalShowModal: PropertyDescriptor | undefined;
+let originalClose: PropertyDescriptor | undefined;
+
 beforeEach(() => {
   vi.spyOn(window, "scrollBy").mockImplementation(() => undefined);
+  originalShowModal = Object.getOwnPropertyDescriptor(
+    HTMLDialogElement.prototype,
+    "showModal",
+  );
+  originalClose = Object.getOwnPropertyDescriptor(
+    HTMLDialogElement.prototype,
+    "close",
+  );
   Object.defineProperties(HTMLDialogElement.prototype, {
     showModal: {
       configurable: true,
@@ -42,31 +62,121 @@ beforeEach(() => {
     },
   });
 });
+
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.restoreAllMocks();
+  if (originalShowModal) {
+    Object.defineProperty(
+      HTMLDialogElement.prototype,
+      "showModal",
+      originalShowModal,
+    );
+  } else {
+    delete (HTMLDialogElement.prototype as { showModal?: unknown }).showModal;
+  }
+  if (originalClose) {
+    Object.defineProperty(HTMLDialogElement.prototype, "close", originalClose);
+  } else {
+    delete (HTMLDialogElement.prototype as { close?: unknown }).close;
+  }
 });
 
-it.each(["en", "zh"] as const)("previews the application-only legacy exception without relaxing deliberate structured edits in %s", (locale) => {
-  const messages = locale === "zh" ? zh : en;
-  render(<RecipeGallery locale={locale} state="normal" />);
-  fireEvent.change(screen.getByRole("combobox", { name: locale === "zh" ? "姓名要求示例" : "Name requirement example" }), { target: { value: "legacy-correction" } });
-  const first = screen.getByLabelText<HTMLInputElement>(`${messages.personName.firstName} ${messages.signupFields.optional}`);
-  const last = screen.getByLabelText<HTMLInputElement>(`${messages.personName.lastName} ${messages.signupFields.optional}`);
-  expect(first.value).toBe("");
-  expect(last.required).toBe(false);
-  expect(screen.getByText(messages.applicationIdentity.legacyRetained)).toBeTruthy();
-  fireEvent.change(first, { target: { value: "Xiaoming" } });
-  expect(last.required).toBe(true);
-  expect(screen.getByLabelText<HTMLInputElement>(`${messages.personName.preferredName} ${messages.signupFields.required}`).required).toBe(true);
-});
+it.each(["en", "zh"] as const)(
+  "composes the full %s recipe gallery with all key recipe sections",
+  (locale) => {
+    const view = render(<RecipeGallery locale={locale} state="normal" />);
+    const scope = within(view.container);
+    const english = locale === "en";
+    for (const heading of english
+      ? [
+          "Long forms and readers",
+          "Participant form",
+          "Filter toolbar",
+          "Setting rows",
+          "Preview and change review",
+          "Inline feedback with a retained draft",
+          "Public form card",
+        ]
+      : [
+          "长表单与阅读弹窗",
+          "参与者表单",
+          "筛选工具栏",
+          "设置行",
+          "预览与更改审核",
+          "保留草稿的行内反馈",
+          "公开表单卡片",
+        ]) {
+      expect(
+        scope.getByRole("heading", { level: 2, name: heading }),
+      ).toBeTruthy();
+    }
+    const participantSection = scope
+      .getByRole("heading", {
+        level: 2,
+        name: english ? "Participant form" : "参与者表单",
+      })
+      .closest("section")!;
+    const messages = english ? en : zh;
+    const firstName = within(
+      participantSection,
+    ).getByLabelText<HTMLInputElement>(
+      `${messages.personName.firstName} ${messages.signupFields.required}`,
+    );
+    expect(firstName.matches(":disabled")).toBe(false);
+    view.rerender(<RecipeGallery locale={locale} state="pending" />);
+    expect(firstName.matches(":disabled")).toBe(true);
+  },
+);
+
+it.each(["en", "zh"] as const)(
+  "previews the application-only legacy exception without relaxing deliberate structured edits in %s",
+  (locale) => {
+    const messages = locale === "zh" ? zh : en;
+    const view = render(
+      <RecipeIntlProvider locale={locale}>
+        <ParticipantFormRecipe locale={locale} state="normal" />
+      </RecipeIntlProvider>,
+    );
+    const scope = within(view.container);
+    fireEvent.change(
+      scope.getByRole("combobox", {
+        name: locale === "zh" ? "姓名要求示例" : "Name requirement example",
+      }),
+      { target: { value: "legacy-correction" } },
+    );
+    const first = scope.getByLabelText<HTMLInputElement>(
+      `${messages.personName.firstName} ${messages.signupFields.optional}`,
+    );
+    const last = scope.getByLabelText<HTMLInputElement>(
+      `${messages.personName.lastName} ${messages.signupFields.optional}`,
+    );
+    expect(first.value).toBe("");
+    expect(last.required).toBe(false);
+    expect(
+      scope.getByText(messages.applicationIdentity.legacyRetained),
+    ).toBeTruthy();
+    fireEvent.change(first, { target: { value: "Xiaoming" } });
+    expect(last.required).toBe(true);
+    expect(
+      scope.getByLabelText<HTMLInputElement>(
+        `${messages.personName.preferredName} ${messages.signupFields.required}`,
+      ).required,
+    ).toBe(true);
+  },
+);
 
 it.each(["en", "zh"] as const)(
   "opens the lazy long table reader with header Close and restores its %s trigger",
   (locale) => {
-    render(<RecipeGallery locale={locale} state="normal" />);
-    const trigger = screen.getByRole("button", {
+    const view = render(
+      <RecipeIntlProvider locale={locale}>
+        <LongFormsAndReadersRecipe locale={locale} />
+      </RecipeIntlProvider>,
+    );
+    const scope = within(view.container);
+    const trigger = scope.getByRole("button", {
       name:
         locale === "en"
           ? "Open long room schedule: Room schedule details"
@@ -92,8 +202,13 @@ it.each(["en", "zh"] as const)(
 it.each(["en", "zh"] as const)(
   "wraps full component names in both %s public-card descriptions",
   async (locale) => {
-    render(<RecipeGallery locale={locale} state="normal" />);
-    const section = screen
+    const view = render(
+      <RecipeIntlProvider locale={locale}>
+        <PublicFormCardRecipe locale={locale} />
+      </RecipeIntlProvider>,
+    );
+    const scope = within(view.container);
+    const section = scope
       .getByRole("heading", {
         name: locale === "en" ? "Public form card" : "公开表单卡片",
       })
@@ -135,10 +250,15 @@ it.each(["en", "zh"] as const)(
   "keeps the %s failed draft beside a completed independent section",
   (locale) => {
     vi.useFakeTimers();
-    render(<RecipeGallery locale={locale} state="normal" />);
+    const view = render(
+      <RecipeIntlProvider locale={locale}>
+        <LongFormsAndReadersRecipe locale={locale} />
+      </RecipeIntlProvider>,
+    );
+    const scope = within(view.container);
     const english = locale === "en";
     fireEvent.click(
-      screen.getByRole("button", {
+      scope.getByRole("button", {
         name: english ? "Open wide participant editor" : "打开宽版参与者编辑器",
       }),
     );
@@ -208,8 +328,13 @@ it.each(["en", "zh"] as const)(
 
 it("keeps a nested wide editor draft through Escape and pending failure", () => {
   vi.useFakeTimers();
-  render(<RecipeGallery locale="en" state="normal" />);
-  const opener = screen.getByRole("button", {
+  const view = render(
+    <RecipeIntlProvider locale="en">
+      <LongFormsAndReadersRecipe locale="en" />
+    </RecipeIntlProvider>,
+  );
+  const scope = within(view.container);
+  const opener = scope.getByRole("button", {
     name: "Open wide participant editor",
   });
   opener.focus();
@@ -254,66 +379,94 @@ it("keeps a nested wide editor draft through Escape and pending failure", () => 
 });
 
 it("keeps participant drafts mounted across failure, pending and read-only states", () => {
-  const view = render(<RecipeGallery locale="en" state="normal" />);
-  const firstName = screen.getByRole<HTMLInputElement>("textbox", {
+  const view = render(
+    <RecipeIntlProvider locale="en">
+      <ParticipantFormRecipe locale="en" state="normal" />
+    </RecipeIntlProvider>,
+  );
+  const scope = within(view.container);
+  const firstName = scope.getByRole<HTMLInputElement>("textbox", {
     name: /First Name/,
   });
   fireEvent.change(firstName, { target: { value: "Jordan" } });
-  view.rerender(<RecipeGallery locale="en" state="error" />);
+  view.rerender(
+    <RecipeIntlProvider locale="en">
+      <ParticipantFormRecipe locale="en" state="error" />
+    </RecipeIntlProvider>,
+  );
   expect(firstName.value).toBe("Jordan");
-  expect(screen.getByRole("alert").textContent).toContain("draft is retained");
-  view.rerender(<RecipeGallery locale="en" state="pending" />);
+  expect(scope.getByRole("alert").textContent).toContain("draft is retained");
+  view.rerender(
+    <RecipeIntlProvider locale="en">
+      <ParticipantFormRecipe locale="en" state="pending" />
+    </RecipeIntlProvider>,
+  );
   expect(firstName.matches(":disabled")).toBe(true);
-  view.rerender(<RecipeGallery locale="en" state="readonly" />);
+  view.rerender(
+    <RecipeIntlProvider locale="en">
+      <ParticipantFormRecipe locale="en" state="readonly" />
+    </RecipeIntlProvider>,
+  );
   expect(firstName.matches(":disabled")).toBe(true);
   expect(firstName.value).toBe("Jordan");
 });
 
 it("invalidates preview and acknowledgement when its selected change changes", () => {
-  render(<RecipeGallery locale="en" state="normal" />);
+  const view = render(
+    <RecipeIntlProvider locale="en">
+      <ChangeReviewRecipe locale="en" />
+    </RecipeIntlProvider>,
+  );
+  const scope = within(view.container);
   fireEvent.click(
-    screen.getByRole("button", { name: "Prepare example review" }),
+    scope.getByRole("button", { name: "Prepare example review" }),
   );
   expect(
-    screen.getByRole<HTMLButtonElement>("button", {
+    scope.getByRole<HTMLButtonElement>("button", {
       name: "Apply example change",
     }).disabled,
   ).toBe(true);
   fireEvent.click(
-    screen.getByRole("checkbox", { name: "I reviewed this example change" }),
+    scope.getByRole("checkbox", { name: "I reviewed this example change" }),
   );
   fireEvent.change(
-    screen.getByRole("combobox", { name: "Requested room name" }),
+    scope.getByRole("combobox", { name: "Requested room name" }),
     { target: { value: "science" } },
   );
-  expect(screen.queryByRole("region", { name: "Review room name" })).toBeNull();
+  expect(scope.queryByRole("region", { name: "Review room name" })).toBeNull();
   fireEvent.click(
-    screen.getByRole("button", { name: "Prepare example review" }),
+    scope.getByRole("button", { name: "Prepare example review" }),
   );
   expect(
-    screen.getByRole<HTMLInputElement>("checkbox", {
+    scope.getByRole<HTMLInputElement>("checkbox", {
       name: "I reviewed this example change",
     }).checked,
   ).toBe(false);
 });
 
 it("demonstrates unknown willingness and retains draft text after a background retry", () => {
-  render(<RecipeGallery locale="en" state="normal" />);
-  expect(screen.getByText("No answer recorded")).toBeTruthy();
+  const view = render(
+    <RecipeIntlProvider locale="en">
+      <SettingRowsRecipe locale="en" />
+      <RetainedDraftNoticesRecipe locale="en" />
+    </RecipeIntlProvider>,
+  );
+  const scope = within(view.container);
+  expect(scope.getByText("No answer recorded")).toBeTruthy();
   expect(
-    screen.getByRole("button", { name: "No" }).getAttribute("aria-pressed"),
+    scope.getByRole("button", { name: "No" }).getAttribute("aria-pressed"),
   ).toBe("false");
-  fireEvent.click(screen.getByRole("button", { name: "No" }));
-  expect(screen.queryByText("No answer recorded")).toBeNull();
+  fireEvent.click(scope.getByRole("button", { name: "No" }));
+  expect(scope.queryByText("No answer recorded")).toBeNull();
   expect(
-    screen.getByRole("button", { name: "No" }).getAttribute("aria-pressed"),
+    scope.getByRole("button", { name: "No" }).getAttribute("aria-pressed"),
   ).toBe("true");
-  const draft = screen.getByLabelText<HTMLInputElement>("Draft note");
+  const draft = scope.getByLabelText<HTMLInputElement>("Draft note");
   fireEvent.change(draft, { target: { value: "Still editing" } });
   fireEvent.click(
-    screen.getByRole("button", { name: "Simulate background failure" }),
+    scope.getByRole("button", { name: "Simulate background failure" }),
   );
-  fireEvent.click(screen.getByRole("button", { name: "Retry refresh" }));
+  fireEvent.click(scope.getByRole("button", { name: "Retry refresh" }));
   expect(draft.value).toBe("Still editing");
   expect(
     within(draft.closest("section")!).getByRole("status").textContent,
@@ -321,8 +474,13 @@ it("demonstrates unknown willingness and retains draft text after a background r
 });
 
 it("translates the recipe compositions and keeps policy reading separate from consent", () => {
-  render(<RecipeGallery locale="zh" state="normal" />);
-  fireEvent.click(screen.getByRole("button", { name: "打开政策阅读器" }));
+  const view = render(
+    <RecipeIntlProvider locale="zh">
+      <LongFormsAndReadersRecipe locale="zh" />
+    </RecipeIntlProvider>,
+  );
+  const scope = within(view.container);
+  fireEvent.click(scope.getByRole("button", { name: "打开政策阅读器" }));
   const reader = screen.getByRole("dialog", { name: "示例项目政策" });
   expect(within(reader).getByRole("region").className).toContain(
     "overflow-y-auto",

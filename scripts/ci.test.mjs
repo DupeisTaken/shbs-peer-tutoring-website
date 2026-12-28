@@ -2977,3 +2977,14 @@ test("CI workflows install dependencies with --ignore-scripts via scripts/instal
     `Unexpected package(s) with hasInstallScript in package-lock.json: ${unexpected.join(", ")}`,
   );
 });
+
+test("test:ci executes the E2E harness safety invariant suite", () => {
+  const packageJson = JSON.parse(
+    readFileSync(path.join(root, "package.json"), "utf8"),
+  );
+  const tokens = String(packageJson.scripts["test:ci"] ?? "").split(/\s+/);
+  assert.ok(
+    tokens.includes("scripts/e2e/e2e-harness.test.mjs"),
+    "package.json scripts.test:ci must include scripts/e2e/e2e-harness.test.mjs",
+  );
+});

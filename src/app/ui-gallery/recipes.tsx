@@ -354,9 +354,107 @@ function DialogDraft({ t }: { t: Copy }) {
   );
 }
 
-/** Executable compositions use real domain presentation; all state is local and
- * no preview imports a server mutation or supplies production authorization. */
-export function RecipeGallery({
+export function RecipeIntlProvider({
+  locale,
+  children,
+}: {
+  locale: "en" | "zh";
+  children: ReactNode;
+}) {
+  return (
+    <NextIntlClientProvider
+      locale={locale}
+      timeZone="Asia/Shanghai"
+      messages={locale === "en" ? enMessages : zhMessages}
+    >
+      {children}
+    </NextIntlClientProvider>
+  );
+}
+
+export function LongFormsAndReadersRecipe({ locale }: { locale: "en" | "zh" }) {
+  const t = locale === "en" ? en : zh;
+  const [dialog, setDialog] = useState<"editor" | "reader" | null>(null);
+  return (
+    <Recipe
+      title={t.long}
+      help={t.longHelp}
+      components="NativeDialog · ProfileDialog · CurrentPolicyDialog · TableDetails · useDialogPending"
+    >
+      <div className="flex flex-wrap gap-2">
+        <Button onClick={() => setDialog("editor")}>{t.openLong}</Button>
+        <Button onClick={() => setDialog("reader")}>{t.openReader}</Button>
+        <TableDetails
+          longReader
+          label={t.openTableReader}
+          title={t.tableReader}
+        >
+          {/* Actual sticky actions exercise deep-scroll stacking beneath Close. */}
+          <SummaryTable sortable label={t.tableReader}>
+            <thead>
+              <tr>
+                <th>{t.roomColumn}</th>
+                <th className="table-actions-heading">{t.actionsColumn}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {Array.from({ length: 16 }, (_, index) => (
+                <tr key={index}>
+                  <td>
+                    {t.quiet} {index + 1}
+                  </td>
+                  <TableActions>
+                    <TableDetails title={`${t.quiet} ${index + 1}`}>
+                      <p>{t.longHelp}</p>
+                    </TableDetails>
+                  </TableActions>
+                </tr>
+              ))}
+            </tbody>
+          </SummaryTable>
+          {Array.from({ length: 24 }, (_, index) => (
+            <section
+              key={index}
+              className="space-y-2 rounded-lg border border-slate-200 p-4"
+            >
+              <h3 className="font-semibold">
+                {t.quiet} {index + 1}
+              </h3>
+              <p>{t.longHelp}</p>
+            </section>
+          ))}
+        </TableDetails>
+      </div>
+      {dialog === "editor" && (
+        <ProfileDialog
+          title={t.editor}
+          size="wide"
+          onClose={() => setDialog(null)}
+        >
+          <DialogDraft t={t} />
+        </ProfileDialog>
+      )}
+      {dialog === "reader" && (
+        <CurrentPolicyDialog
+          documents={[
+            {
+              locale,
+              title: t.policy,
+              body: t.policyBody,
+              version: "Example 1",
+            },
+          ]}
+          loading={false}
+          error={false}
+          onRetry={() => undefined}
+          onClose={() => setDialog(null)}
+        />
+      )}
+    </Recipe>
+  );
+}
+
+export function ParticipantFormRecipe({
   locale,
   state,
 }: {
@@ -364,8 +462,6 @@ export function RecipeGallery({
   state: "normal" | "pending" | "error" | "readonly";
 }) {
   const t = locale === "en" ? en : zh;
-  const [controlledDisclosure, setControlledDisclosure] = useState(false);
-  const [dialog, setDialog] = useState<"editor" | "reader" | null>(null);
   const [name, setName] = useState({
     firstName: "Alex",
     lastName: "Chen",
@@ -378,6 +474,394 @@ export function RecipeGallery({
   const [namePreview, setNamePreview] = useState<
     "default" | "optional" | "hidden" | "legacy-correction"
   >("default");
+  return (
+    <Recipe
+      title={t.participant}
+      help={t.participantHelp}
+      components="PersonNameFields · FieldRequirement · OfferedGradeSelect · FormSection · AcademicDetails"
+    >
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (state === "normal") setParticipantSaved(true);
+        }}
+      >
+        <FormSection
+          title={t.identity}
+          busy={state === "pending"}
+          actions={
+            <Button
+              type="submit"
+              variant="primary"
+              disabled={state === "readonly"}
+            >
+              {state === "pending" ? t.saving : t.save}
+            </Button>
+          }
+        >
+          <fieldset
+            disabled={state === "readonly"}
+            className="min-w-0 space-y-4"
+          >
+            <div className="max-w-2xl">
+              <label className="mb-4 block">
+                <span className="label">
+                  {locale === "zh"
+                    ? "姓名要求示例"
+                    : "Name requirement example"}
+                </span>
+                <select
+                  className="select"
+                  value={namePreview}
+                  onChange={(event) =>
+                    setNamePreview(event.target.value as typeof namePreview)
+                  }
+                >
+                  <option value="default">
+                    {locale === "zh" ? "默认字段" : "Default fields"}
+                  </option>
+                  <option value="optional">
+                    {locale === "zh" ? "全部选填" : "All optional"}
+                  </option>
+                  <option value="hidden">
+                    {locale === "zh"
+                      ? "隐藏名，姓必填"
+                      : "First name hidden, last name required"}
+                  </option>
+                  <option value="legacy-correction">
+                    {locale === "zh"
+                      ? "申请更正：保留旧姓名"
+                      : "Application correction: retain legacy names"}
+                  </option>
+                </select>
+              </label>
+              <PersonNameFields
+                states={
+                  namePreview === "default"
+                    ? DEFAULT_NAME_FIELDS
+                    : namePreview === "legacy-correction"
+                      ? {
+                          firstName: "required",
+                          lastName: "required",
+                          preferredName: "required",
+                          alternativeNames: "optional",
+                        }
+                      : namePreview === "optional"
+                        ? {
+                            firstName: "optional",
+                            lastName: "optional",
+                            preferredName: "optional",
+                            alternativeNames: "optional",
+                          }
+                        : {
+                            firstName: "hidden",
+                            lastName: "required",
+                            preferredName: "hidden",
+                            alternativeNames: "optional",
+                          }
+                }
+                value={namePreview === "legacy-correction" ? legacyNames : name}
+                originalValue={
+                  namePreview === "legacy-correction" ? nameDraft() : undefined
+                }
+                legacyName={
+                  namePreview === "legacy-correction" ? "张小明" : undefined
+                }
+                preserveLegacyRequiredFields={
+                  namePreview === "legacy-correction"
+                }
+                onChange={(value) => {
+                  if (namePreview === "legacy-correction")
+                    setLegacyNames(value);
+                  else setName(value);
+                  setParticipantSaved(false);
+                }}
+              />
+              {namePreview === "legacy-correction" && (
+                <div className="mt-3">
+                  <InlineNotice tone="warning">
+                    {
+                      (locale === "zh" ? zhMessages : enMessages)
+                        .applicationIdentity.legacyRetained
+                    }
+                  </InlineNotice>
+                </div>
+              )}
+            </div>
+            <div>
+              <label htmlFor="recipe-grade" className="label">
+                {t.grade}
+                <FieldRequirement state="required" />
+              </label>
+              <OfferedGradeSelect
+                id="recipe-grade"
+                value={grade}
+                onChange={(value) => {
+                  setGrade(value);
+                  setParticipantSaved(false);
+                }}
+                offeredGrades={[9, 10, 11, 12]}
+                required
+              />
+            </div>
+          </fieldset>
+        </FormSection>
+      </form>
+      {state === "error" && (
+        <InlineNotice tone="error" announcement="alert">
+          {t.failed}
+        </InlineNotice>
+      )}
+      {state === "readonly" && <InlineNotice>{t.readOnly}</InlineNotice>}
+      {participantSaved && state === "normal" && (
+        <InlineNotice tone="success" announcement="status">
+          {t.saved}
+        </InlineNotice>
+      )}
+      <DisclosureSection title={t.academic} lifetime="lazy">
+        <AcademicDetails />
+      </DisclosureSection>
+    </Recipe>
+  );
+}
+
+export function SettingRowsRecipe({ locale }: { locale: "en" | "zh" }) {
+  const t = locale === "en" ? en : zh;
+  const [reminders, setReminders] = useState(true);
+  const [willingness, setWillingness] = useState<boolean | null>(null);
+  const [displayNames, setDisplayNames] = useState(false);
+  const [settingsSaved, setSettingsSaved] = useState(false);
+  return (
+    <Recipe
+      title={t.settings}
+      help={t.settingsHelp}
+      components="SettingRow · Switch · ChoiceButton standard · FormActions"
+    >
+      <SettingRow
+        label={t.reminders}
+        description={t.immediate}
+        control={
+          <Switch
+            label={t.reminders}
+            checked={reminders}
+            onChange={setReminders}
+          />
+        }
+      />
+      <SettingRow
+        label={t.willing}
+        description={willingness === null ? t.unknown : undefined}
+        control={
+          <>
+            <ChoiceButton
+              size="standard"
+              selected={willingness === true}
+              onClick={() => setWillingness(true)}
+            >
+              {t.yes}
+            </ChoiceButton>
+            <ChoiceButton
+              size="standard"
+              selected={willingness === false}
+              onClick={() => setWillingness(false)}
+            >
+              {t.no}
+            </ChoiceButton>
+          </>
+        }
+      />
+      <form
+        className="space-y-3 border-t border-slate-100 pt-4"
+        onSubmit={(event) => {
+          event.preventDefault();
+          setSettingsSaved(true);
+        }}
+      >
+        <label className="flex min-h-11 items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={displayNames}
+            onChange={(event) => {
+              setDisplayNames(event.target.checked);
+              setSettingsSaved(false);
+            }}
+          />
+          {t.staged}
+        </label>
+        <FormActions>
+          <Button type="submit" variant="primary">
+            {t.saveSettings}
+          </Button>
+        </FormActions>
+        {settingsSaved && (
+          <InlineNotice tone="success" announcement="status">
+            {t.settingSaved}
+          </InlineNotice>
+        )}
+      </form>
+    </Recipe>
+  );
+}
+
+export function ChangeReviewRecipe({ locale }: { locale: "en" | "zh" }) {
+  const t = locale === "en" ? en : zh;
+  const [proposed, setProposed] = useState("quiet");
+  const [preview, setPreview] = useState<string | null>(null);
+  const [acknowledged, setAcknowledged] = useState(false);
+  const [applied, setApplied] = useState(false);
+  return (
+    <Recipe
+      title={t.review}
+      help={t.reviewHelp}
+      components="ChangeReview · ApprovalReviewDetails · InlineNotice · FormActions"
+    >
+      <label className="block space-y-2 text-sm font-medium">
+        {t.proposed}
+        <select
+          className="select"
+          value={proposed}
+          onChange={(event) => {
+            setProposed(event.target.value);
+            setPreview(null);
+            setAcknowledged(false);
+            setApplied(false);
+          }}
+        >
+          <option value="quiet">{t.quiet}</option>
+          <option value="science">{t.science}</option>
+        </select>
+      </label>
+      <Button
+        onClick={() => {
+          setPreview(proposed === "quiet" ? t.quiet : t.science);
+          setAcknowledged(false);
+          setApplied(false);
+        }}
+      >
+        {t.prepare}
+      </Button>
+      {preview && (
+        <ChangeReview
+          title={t.reviewTitle}
+          evidence={
+            <ApprovalReviewDetails
+              operation="admin.updateRoom"
+              payload={{ id: "example-room", name: preview }}
+              targets={{
+                Room: [{ record: { id: "example-room", name: "204" } }],
+              }}
+            />
+          }
+          consequences={
+            <InlineNotice tone="warning">{t.consequence}</InlineNotice>
+          }
+          acknowledgement={
+            <label className="flex min-h-11 items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={acknowledged}
+                onChange={(event) => setAcknowledged(event.target.checked)}
+              />
+              {t.acknowledge}
+            </label>
+          }
+          actions={
+            <Button
+              variant="primary"
+              disabled={!acknowledged}
+              onClick={() => {
+                setApplied(true);
+                setPreview(null);
+                setAcknowledged(false);
+              }}
+            >
+              {t.apply}
+            </Button>
+          }
+        />
+      )}
+      {applied && (
+        <InlineNotice tone="success" announcement="status">
+          {t.applied}
+        </InlineNotice>
+      )}
+    </Recipe>
+  );
+}
+
+export function RetainedDraftNoticesRecipe({
+  locale,
+}: {
+  locale: "en" | "zh";
+}) {
+  const t = locale === "en" ? en : zh;
+  const [refresh, setRefresh] = useState<
+    "idle" | "initial" | "failed" | "ready"
+  >("idle");
+  return (
+    <Recipe
+      title={t.notices}
+      help={t.noticesHelp}
+      components="QueryFeedback · StatePanel · InlineNotice · retained field state"
+    >
+      <DraftNote label={t.draft} />
+      <div className="flex flex-wrap items-center gap-2">
+        <Button size="compact" onClick={() => setRefresh("failed")}>
+          {t.refresh}
+        </Button>
+        <Button size="compact" onClick={() => setRefresh("initial")}>
+          {t.initialFailure}
+        </Button>
+      </div>
+      <QueryFeedback
+        hasData={refresh !== "initial"}
+        loading={false}
+        error={refresh === "initial" || refresh === "failed"}
+        loadingTitle={t.queryLoading}
+        errorTitle={refresh === "initial" ? t.queryFailed : t.refreshFailed}
+        retryLabel={t.retry}
+        onRetry={() => setRefresh("ready")}
+      />
+      {refresh === "ready" && (
+        <InlineNotice tone="success" announcement="status">
+          {t.refreshed}
+        </InlineNotice>
+      )}
+      <NoticeLayoutExamples locale={locale} />
+    </Recipe>
+  );
+}
+
+export function PublicFormCardRecipe({ locale }: { locale: "en" | "zh" }) {
+  const t = locale === "en" ? en : zh;
+  return (
+    <Recipe
+      title={t.publicCard}
+      help={t.publicHelp}
+      components="PublicFormPage · PublicPageNavigation · PublicFormCard · PublicFormRoute"
+    >
+      <div className="public-form">
+        <PublicFormCard>
+          <p className="text-sm wrap-break-word text-slate-700">
+            {t.publicHelp}
+          </p>
+        </PublicFormCard>
+      </div>
+    </Recipe>
+  );
+}
+
+/** Executable compositions use real domain presentation; all state is local and
+ * no preview imports a server mutation or supplies production authorization. */
+export function RecipeGallery({
+  locale,
+  state,
+}: {
+  locale: "en" | "zh";
+  state: "normal" | "pending" | "error" | "readonly";
+}) {
+  const t = locale === "en" ? en : zh;
+  const [controlledDisclosure, setControlledDisclosure] = useState(false);
   const [search, setSearch] = useSessionViewState({
     id: "gallery-room-search-v1",
     scope: locale,
@@ -390,17 +874,6 @@ export function RecipeGallery({
     initialState: false,
     parse: (value) => (typeof value === "boolean" ? value : undefined),
   });
-  const [reminders, setReminders] = useState(true);
-  const [willingness, setWillingness] = useState<boolean | null>(null);
-  const [displayNames, setDisplayNames] = useState(false);
-  const [settingsSaved, setSettingsSaved] = useState(false);
-  const [proposed, setProposed] = useState("quiet");
-  const [preview, setPreview] = useState<string | null>(null);
-  const [acknowledged, setAcknowledged] = useState(false);
-  const [applied, setApplied] = useState(false);
-  const [refresh, setRefresh] = useState<
-    "idle" | "initial" | "failed" | "ready"
-  >("idle");
   const rooms = [
     { name: t.quiet, active: true },
     { name: t.science, active: false },
@@ -410,11 +883,7 @@ export function RecipeGallery({
       room.name.toLowerCase().includes(search.toLowerCase()),
   );
   return (
-    <NextIntlClientProvider
-      locale={locale}
-      timeZone="Asia/Shanghai"
-      messages={locale === "en" ? enMessages : zhMessages}
-    >
+    <RecipeIntlProvider locale={locale}>
       <div className="grid items-start gap-6 lg:grid-cols-2">
         <AgendaEventRecipe />
         <SelectorRecipe locale={locale} />
@@ -425,180 +894,8 @@ export function RecipeGallery({
         <ActionReviewRecipe />
         <ManagementReviewRecipe />
         <CreationRiskRecipe />
-        <Recipe
-          title={t.long}
-          help={t.longHelp}
-          components="NativeDialog · ProfileDialog · CurrentPolicyDialog · TableDetails · useDialogPending"
-        >
-          <div className="flex flex-wrap gap-2">
-            <Button onClick={() => setDialog("editor")}>{t.openLong}</Button>
-            <Button onClick={() => setDialog("reader")}>{t.openReader}</Button>
-            <TableDetails
-              longReader
-              label={t.openTableReader}
-              title={t.tableReader}
-            >
-              {/* Actual sticky actions exercise deep-scroll stacking beneath Close. */}
-              <SummaryTable sortable label={t.tableReader}>
-                <thead>
-                  <tr>
-                    <th>{t.roomColumn}</th>
-                    <th className="table-actions-heading">{t.actionsColumn}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {Array.from({ length: 16 }, (_, index) => (
-                    <tr key={index}>
-                      <td>
-                        {t.quiet} {index + 1}
-                      </td>
-                      <TableActions>
-                        <TableDetails title={`${t.quiet} ${index + 1}`}>
-                          <p>{t.longHelp}</p>
-                        </TableDetails>
-                      </TableActions>
-                    </tr>
-                  ))}
-                </tbody>
-              </SummaryTable>
-              {Array.from({ length: 24 }, (_, index) => (
-                <section
-                  key={index}
-                  className="space-y-2 rounded-lg border border-slate-200 p-4"
-                >
-                  <h3 className="font-semibold">
-                    {t.quiet} {index + 1}
-                  </h3>
-                  <p>{t.longHelp}</p>
-                </section>
-              ))}
-            </TableDetails>
-          </div>
-        </Recipe>
-        <Recipe
-          title={t.participant}
-          help={t.participantHelp}
-          components="PersonNameFields · FieldRequirement · OfferedGradeSelect · FormSection · AcademicDetails"
-        >
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (state === "normal") setParticipantSaved(true);
-            }}
-          >
-            <FormSection
-              title={t.identity}
-              busy={state === "pending"}
-              actions={
-                <Button
-                  type="submit"
-                  variant="primary"
-                  disabled={state === "readonly"}
-                >
-                  {state === "pending" ? t.saving : t.save}
-                </Button>
-              }
-            >
-              <fieldset
-                disabled={state === "readonly"}
-                className="min-w-0 space-y-4"
-              >
-                <div className="max-w-2xl">
-                  <label className="mb-4 block">
-                    <span className="label">
-                      {locale === "zh"
-                        ? "姓名要求示例"
-                        : "Name requirement example"}
-                    </span>
-                    <select
-                      className="select"
-                      value={namePreview}
-                      onChange={(event) =>
-                        setNamePreview(event.target.value as typeof namePreview)
-                      }
-                    >
-                      <option value="default">
-                        {locale === "zh" ? "默认字段" : "Default fields"}
-                      </option>
-                      <option value="optional">
-                        {locale === "zh" ? "全部选填" : "All optional"}
-                      </option>
-                      <option value="hidden">
-                        {locale === "zh"
-                          ? "隐藏名，姓必填"
-                          : "First name hidden, last name required"}
-                      </option>
-                      <option value="legacy-correction">
-                        {locale === "zh" ? "申请更正：保留旧姓名" : "Application correction: retain legacy names"}
-                      </option>
-                    </select>
-                  </label>
-                  <PersonNameFields
-                    states={
-                      namePreview === "default"
-                        ? DEFAULT_NAME_FIELDS
-                        : namePreview === "legacy-correction"
-                          ? { firstName: "required", lastName: "required", preferredName: "required", alternativeNames: "optional" }
-                        : namePreview === "optional"
-                          ? {
-                              firstName: "optional",
-                              lastName: "optional",
-                              preferredName: "optional",
-                              alternativeNames: "optional",
-                            }
-                          : {
-                              firstName: "hidden",
-                              lastName: "required",
-                              preferredName: "hidden",
-                              alternativeNames: "optional",
-                            }
-                    }
-                    value={namePreview === "legacy-correction" ? legacyNames : name}
-                    originalValue={namePreview === "legacy-correction" ? nameDraft() : undefined}
-                    legacyName={namePreview === "legacy-correction" ? "张小明" : undefined}
-                    preserveLegacyRequiredFields={namePreview === "legacy-correction"}
-                    onChange={(value) => {
-                      if (namePreview === "legacy-correction") setLegacyNames(value);
-                      else setName(value);
-                      setParticipantSaved(false);
-                    }}
-                  />
-                  {namePreview === "legacy-correction" && <div className="mt-3"><InlineNotice tone="warning">{(locale === "zh" ? zhMessages : enMessages).applicationIdentity.legacyRetained}</InlineNotice></div>}
-                </div>
-                <div>
-                  <label htmlFor="recipe-grade" className="label">
-                    {t.grade}
-                    <FieldRequirement state="required" />
-                  </label>
-                  <OfferedGradeSelect
-                    id="recipe-grade"
-                    value={grade}
-                    onChange={(value) => {
-                      setGrade(value);
-                      setParticipantSaved(false);
-                    }}
-                    offeredGrades={[9, 10, 11, 12]}
-                    required
-                  />
-                </div>
-              </fieldset>
-            </FormSection>
-          </form>
-          {state === "error" && (
-            <InlineNotice tone="error" announcement="alert">
-              {t.failed}
-            </InlineNotice>
-          )}
-          {state === "readonly" && <InlineNotice>{t.readOnly}</InlineNotice>}
-          {participantSaved && state === "normal" && (
-            <InlineNotice tone="success" announcement="status">
-              {t.saved}
-            </InlineNotice>
-          )}
-          <DisclosureSection title={t.academic} lifetime="lazy">
-            <AcademicDetails />
-          </DisclosureSection>
-        </Recipe>
+        <LongFormsAndReadersRecipe locale={locale} />
+        <ParticipantFormRecipe locale={locale} state={state} />
         <Recipe
           title={t.filters}
           help={t.filtersHelp}
@@ -666,232 +963,32 @@ export function RecipeGallery({
           <DisclosureSection title={t.lazy} lifetime="lazy">
             <p className="text-sm text-slate-600">{t.lazyText}</p>
           </DisclosureSection>
-          <Button onClick={() => setControlledDisclosure(value => !value)}>
-            {locale === "en" ? "Toggle controlled disclosure" : "切换受控展开状态"}
+          <Button onClick={() => setControlledDisclosure((value) => !value)}>
+            {locale === "en"
+              ? "Toggle controlled disclosure"
+              : "切换受控展开状态"}
           </Button>
           <DisclosureSection
-            title={locale === "en" ? "Controlled retained draft" : "受控保留草稿"}
-            lifetime="retained" open={controlledDisclosure} onOpenChange={setControlledDisclosure}
-          ><DraftNote label={t.draft} /></DisclosureSection>
-        </Recipe>
-        <Recipe
-          title={t.settings}
-          help={t.settingsHelp}
-          components="SettingRow · Switch · ChoiceButton standard · FormActions"
-        >
-          <SettingRow
-            label={t.reminders}
-            description={t.immediate}
-            control={
-              <Switch
-                label={t.reminders}
-                checked={reminders}
-                onChange={setReminders}
-              />
+            title={
+              locale === "en" ? "Controlled retained draft" : "受控保留草稿"
             }
-          />
-          <SettingRow
-            label={t.willing}
-            description={willingness === null ? t.unknown : undefined}
-            control={
-              <>
-                <ChoiceButton
-                  size="standard"
-                  selected={willingness === true}
-                  onClick={() => setWillingness(true)}
-                >
-                  {t.yes}
-                </ChoiceButton>
-                <ChoiceButton
-                  size="standard"
-                  selected={willingness === false}
-                  onClick={() => setWillingness(false)}
-                >
-                  {t.no}
-                </ChoiceButton>
-              </>
-            }
-          />
-          <form
-            className="space-y-3 border-t border-slate-100 pt-4"
-            onSubmit={(event) => {
-              event.preventDefault();
-              setSettingsSaved(true);
-            }}
+            lifetime="retained"
+            open={controlledDisclosure}
+            onOpenChange={setControlledDisclosure}
           >
-            <label className="flex min-h-11 items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={displayNames}
-                onChange={(event) => {
-                  setDisplayNames(event.target.checked);
-                  setSettingsSaved(false);
-                }}
-              />
-              {t.staged}
-            </label>
-            <FormActions>
-              <Button type="submit" variant="primary">
-                {t.saveSettings}
-              </Button>
-            </FormActions>
-            {settingsSaved && (
-              <InlineNotice tone="success" announcement="status">
-                {t.settingSaved}
-              </InlineNotice>
-            )}
-          </form>
+            <DraftNote label={t.draft} />
+          </DisclosureSection>
         </Recipe>
-        <Recipe
-          title={t.review}
-          help={t.reviewHelp}
-          components="ChangeReview · ApprovalReviewDetails · InlineNotice · FormActions"
-        >
-          <label className="block space-y-2 text-sm font-medium">
-            {t.proposed}
-            <select
-              className="select"
-              value={proposed}
-              onChange={(event) => {
-                setProposed(event.target.value);
-                setPreview(null);
-                setAcknowledged(false);
-                setApplied(false);
-              }}
-            >
-              <option value="quiet">{t.quiet}</option>
-              <option value="science">{t.science}</option>
-            </select>
-          </label>
-          <Button
-            onClick={() => {
-              setPreview(proposed === "quiet" ? t.quiet : t.science);
-              setAcknowledged(false);
-              setApplied(false);
-            }}
-          >
-            {t.prepare}
-          </Button>
-          {preview && (
-            <ChangeReview
-              title={t.reviewTitle}
-              evidence={
-                <ApprovalReviewDetails
-                  operation="admin.updateRoom"
-                  payload={{ id: "example-room", name: preview }}
-                  targets={{
-                    Room: [{ record: { id: "example-room", name: "204" } }],
-                  }}
-                />
-              }
-              consequences={
-                <InlineNotice tone="warning">{t.consequence}</InlineNotice>
-              }
-              acknowledgement={
-                <label className="flex min-h-11 items-center gap-2 text-sm">
-                  <input
-                    type="checkbox"
-                    checked={acknowledged}
-                    onChange={(event) => setAcknowledged(event.target.checked)}
-                  />
-                  {t.acknowledge}
-                </label>
-              }
-              actions={
-                <Button
-                  variant="primary"
-                  disabled={!acknowledged}
-                  onClick={() => {
-                    setApplied(true);
-                    setPreview(null);
-                    setAcknowledged(false);
-                  }}
-                >
-                  {t.apply}
-                </Button>
-              }
-            />
-          )}
-          {applied && (
-            <InlineNotice tone="success" announcement="status">
-              {t.applied}
-            </InlineNotice>
-          )}
-        </Recipe>
-        <Recipe
-          title={t.notices}
-          help={t.noticesHelp}
-          components="QueryFeedback · StatePanel · InlineNotice · retained field state"
-        >
-          <DraftNote label={t.draft} />
-          <div className="flex flex-wrap items-center gap-2">
-            <Button size="compact" onClick={() => setRefresh("failed")}>
-              {t.refresh}
-            </Button>
-            <Button size="compact" onClick={() => setRefresh("initial")}>
-              {t.initialFailure}
-            </Button>
-          </div>
-          <QueryFeedback
-            hasData={refresh !== "initial"}
-            loading={false}
-            error={refresh === "initial" || refresh === "failed"}
-            loadingTitle={t.queryLoading}
-            errorTitle={refresh === "initial" ? t.queryFailed : t.refreshFailed}
-            retryLabel={t.retry}
-            onRetry={() => setRefresh("ready")}
-          />
-          {refresh === "ready" && (
-            <InlineNotice tone="success" announcement="status">
-              {t.refreshed}
-            </InlineNotice>
-          )}
-          <NoticeLayoutExamples locale={locale} />
-        </Recipe>
-        <Recipe
-          title={t.publicCard}
-          help={t.publicHelp}
-          components="PublicFormPage · PublicPageNavigation · PublicFormCard · PublicFormRoute"
-        >
-          <div className="public-form">
-            <PublicFormCard>
-              <p className="text-sm wrap-break-word text-slate-700">
-                {t.publicHelp}
-              </p>
-            </PublicFormCard>
-          </div>
-        </Recipe>
+        <SettingRowsRecipe locale={locale} />
+        <ChangeReviewRecipe locale={locale} />
+        <RetainedDraftNoticesRecipe locale={locale} />
+        <PublicFormCardRecipe locale={locale} />
       </div>
       <AdminSummaryRecipe locale={locale} />
       <AvailabilityPickerRecipe locale={locale} />
       <WorkloadPreferenceRecipe />
       <TopToastRecipe locale={locale} />
       <NavigationRecipes locale={locale} />
-      {dialog === "editor" && (
-        <ProfileDialog
-          title={t.editor}
-          size="wide"
-          onClose={() => setDialog(null)}
-        >
-          <DialogDraft t={t} />
-        </ProfileDialog>
-      )}
-      {dialog === "reader" && (
-        <CurrentPolicyDialog
-          documents={[
-            {
-              locale,
-              title: t.policy,
-              body: t.policyBody,
-              version: "Example 1",
-            },
-          ]}
-          loading={false}
-          error={false}
-          onRetry={() => undefined}
-          onClose={() => setDialog(null)}
-        />
-      )}
-    </NextIntlClientProvider>
+    </RecipeIntlProvider>
   );
 }
