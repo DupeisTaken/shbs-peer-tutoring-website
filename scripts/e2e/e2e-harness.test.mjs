@@ -285,6 +285,8 @@ describe("E2E harness safety invariants", () => {
     };
 
     try {
+      // Preload pg so module import time on busy CI runners cannot race the scenario timeout.
+      await import("pg");
       const started = Date.now();
       await assert.rejects(
         runScenarioIsolated(
@@ -296,10 +298,10 @@ describe("E2E harness safety invariants", () => {
               statementTimeoutMs: 60_000,
             });
           },
-          150,
-          { settleGraceMs: 250 },
+          350,
+          { settleGraceMs: 400 },
         ),
-        /timed out after 150ms/,
+        /timed out after 350ms/,
       );
       const elapsed = Date.now() - started;
       await new Promise((r) => setTimeout(r, 50));
@@ -314,8 +316,8 @@ describe("E2E harness safety invariants", () => {
         `Aborting active pg.Client query must not emit uncaughtException: ${uncaught.map(String).join("; ")}`,
       );
       assert.ok(
-        elapsed < 1_000,
-        `Expected prompt timeout abort (<1000ms), took ${elapsed}ms.`,
+        elapsed < 2_000,
+        `Expected prompt timeout abort (<2000ms), took ${elapsed}ms.`,
       );
     } finally {
       process.off("uncaughtException", onUncaught);

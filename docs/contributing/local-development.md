@@ -307,7 +307,8 @@ SHBS_E2E_ADMIN_DATABASE_URL="postgresql://postgres:password@127.0.0.1:5432/postg
   any Lock-DAG violation is logged), supports `--filter=<substring>` and
   `--skip-build`, saves failure screenshots under `.validation/e2e/artifacts/`,
   and drops only the database it created. Run harness safety unit tests with
-  `node --test scripts/e2e/e2e-harness.test.mjs`.
+  `node --test scripts/e2e/e2e-harness.test.mjs` (also executed in
+  `npm run test:ci`).
 - The expanded suite covers four modular tracks under `scripts/e2e/specs/` in
   addition to the core multi-session scenarios (filterable via
   `npm run test:e2e -- --filter=track1`..`track4`): multi-role auth/visibility
