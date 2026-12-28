@@ -363,7 +363,7 @@ export const managementReadModels = {
   "admin.policyArchives": list(policy),
   "admin.policyArchiveBody": policy.nullable(),
   "admin.dashboardSummary": summary(
-    "pairingsCount activeTutees inactiveTutees pendingTutees",
+    "pairingsCount activeTutees pendingTutees",
     {
       recentSessions: list(
         summary("id date tutorStatus shCount", {

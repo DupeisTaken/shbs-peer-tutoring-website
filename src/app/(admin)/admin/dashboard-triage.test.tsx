@@ -19,6 +19,7 @@ const mocks = vi.hoisted((): {
   managementReadOnly: boolean;
   emailVerifiedAt: Date | null;
   mustChangePassword: boolean;
+  activeTutees: number;
   pendingSignupCount: number;
   crewEnabled: boolean;
   crewHours: number;
@@ -49,6 +50,7 @@ const mocks = vi.hoisted((): {
     unexcused: number;
   };
   barItems: { key: string; label: string; display?: string }[];
+  segmentBars: { key: string; value: number; tone: string; label: string }[][];
   getDashboardTriage: ReturnType<
     typeof vi.fn<(...args: unknown[]) => Promise<DashboardTriageSummary>>
   >;
@@ -57,6 +59,7 @@ const mocks = vi.hoisted((): {
   managementReadOnly: false,
   emailVerifiedAt: new Date("2026-01-01T00:00:00Z"),
   mustChangePassword: false,
+  activeTutees: 0,
   pendingSignupCount: 7,
   crewEnabled: false,
   crewHours: 0,
@@ -73,6 +76,7 @@ const mocks = vi.hoisted((): {
     unexcused: 0,
   },
   barItems: [],
+  segmentBars: [],
   getDashboardTriage: vi.fn<(...args: unknown[]) => Promise<DashboardTriageSummary>>(),
 }));
 
@@ -145,7 +149,14 @@ vi.mock("~/app/_components/charts", () => ({
     mocks.barItems = items;
     return null;
   },
-  SegmentBar: () => null,
+  SegmentBar: ({
+    segments,
+  }: {
+    segments: { key: string; value: number; tone: string; label: string }[];
+  }) => {
+    mocks.segmentBars.push(segments);
+    return null;
+  },
 }));
 
 vi.mock("next-intl/server", () => ({
@@ -166,8 +177,7 @@ vi.mock("~/trpc/server", () => ({
     admin: {
       dashboardSummary: async () => ({
         pairingsCount: 0,
-        activeTutees: 0,
-        inactiveTutees: 0,
+        activeTutees: mocks.activeTutees,
         pendingTutees: mocks.pendingSignupCount,
         recentSessions: mocks.sessions.slice(0, 8),
       }),
@@ -202,6 +212,7 @@ afterEach(() => {
   mocks.managementReadOnly = false;
   mocks.emailVerifiedAt = new Date("2026-01-01T00:00:00Z");
   mocks.mustChangePassword = false;
+  mocks.activeTutees = 0;
   mocks.pendingSignupCount = 7;
   mocks.crewEnabled = false;
   mocks.crewHours = 0;
@@ -218,6 +229,7 @@ afterEach(() => {
     unexcused: 0,
   };
   mocks.barItems = [];
+  mocks.segmentBars = [];
   mocks.getDashboardTriage.mockReset();
 });
 
@@ -420,5 +432,74 @@ describe("AdminHome triage ordering and shared Pending Signups rule", () => {
     expect(container.textContent).toContain("+7.3333");
     expect(container.textContent).not.toContain("72.08333333333334");
     expect(container.textContent).not.toContain("7.333333333333333");
+  });
+
+  it("renders only current Active and Pending segments in the Current Tutees breakdown", async () => {
+    mocks.activeTutees = 14;
+    mocks.pendingSignupCount = 5;
+    mocks.getDashboardTriage.mockResolvedValue({
+      totalOpen: 0,
+      activeQueues: 0,
+      items: [],
+    });
+
+    const { container } = render(await AdminHome(), { wrapper });
+
+    const heading = screen.getByRole("heading", {
+      name: "admin.dashboard.pipeline.title",
+    });
+    const card = heading.closest("section");
+    expect(card?.textContent).toContain("14");
+    expect(card?.textContent).toContain("admin.dashboard.pipeline.active");
+    expect(container.textContent).not.toContain(
+      "admin.dashboard.pipeline.inactive",
+    );
+    expect(mocks.segmentBars).toHaveLength(2);
+    expect(mocks.segmentBars[1]).toEqual([
+      {
+        key: "a",
+        value: 14,
+        tone: "accent",
+        label: "admin.dashboard.pipeline.active",
+      },
+      {
+        key: "p",
+        value: 5,
+        tone: "amber",
+        label: "admin.dashboard.pipeline.pending",
+      },
+    ]);
+  });
+
+  it("renders a clean zero state for Current Tutees when active and pending counts are both 0", async () => {
+    mocks.activeTutees = 0;
+    mocks.pendingSignupCount = 0;
+    mocks.getDashboardTriage.mockResolvedValue({
+      totalOpen: 0,
+      activeQueues: 0,
+      items: [],
+    });
+
+    render(await AdminHome(), { wrapper });
+
+    const heading = screen.getByRole("heading", {
+      name: "admin.dashboard.pipeline.title",
+    });
+    const card = heading.closest("section");
+    expect(card?.textContent).toContain("0");
+    expect(mocks.segmentBars[1]).toEqual([
+      {
+        key: "a",
+        value: 0,
+        tone: "accent",
+        label: "admin.dashboard.pipeline.active",
+      },
+      {
+        key: "p",
+        value: 0,
+        tone: "amber",
+        label: "admin.dashboard.pipeline.pending",
+      },
+    ]);
   });
 });

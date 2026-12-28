@@ -1242,4 +1242,53 @@ describe("releaseDisbandedPairingReservations", () => {
       where: { id: { in: ["g-empty"] }, pairings: { none: {} } },
     });
   });
+
+  it("projects admin.dashboardSummary without inactiveTutees and strips private fields for observers", () => {
+    const projected = projectManagementRead("admin.dashboardSummary", {
+      pairingsCount: 6,
+      activeTutees: 12,
+      pendingTutees: 4,
+      inactiveTutees: 150,
+      recentSessions: [
+        {
+          id: "sess-1",
+          date,
+          tutorStatus: "PRESENT",
+          shCount: 1,
+          tutor: { englishName: "Alex", email: PRIVATE },
+          pairing: { subject: "Math" },
+          tutees: [
+            {
+              tuteeId: "tutee-1",
+              tutee: { englishName: "Emma", email: PRIVATE },
+            },
+          ],
+        },
+      ],
+    }) as Record<string, unknown>;
+
+    expect(projected).toEqual({
+      pairingsCount: 6,
+      activeTutees: 12,
+      pendingTutees: 4,
+      recentSessions: [
+        {
+          id: "sess-1",
+          date,
+          tutorStatus: "PRESENT",
+          shCount: 1,
+          tutor: { englishName: "Alex", email: null },
+          pairing: { subject: "Math" },
+          tutees: [
+            {
+              tuteeId: "tutee-1",
+              tutee: { englishName: "Emma", email: null },
+            },
+          ],
+        },
+      ],
+    });
+    expect("inactiveTutees" in projected).toBe(false);
+    expect(JSON.stringify(projected)).not.toContain(PRIVATE);
+  });
 });

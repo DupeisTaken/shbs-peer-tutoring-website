@@ -50,6 +50,7 @@ import {
 import { decideMembership } from "~/server/membership";
 import {
   activePairingRosterWhere,
+  currentActiveTuteeWhere,
   supersededPairingIds,
 } from "~/server/participant-execution";
 import { getFeatures } from "~/server/program/features";
@@ -225,43 +226,64 @@ export const adminRostersProcedures = {
 
   /**
    * Compact dashboard summary replacing full pairings/tutees/sessions table loads.
-   * Preserves active-term superseded-pairing filtering, tutee status counts, shared
-   * pending-signup count, and top-8 complete consolidated session blocks in exact
+   * Preserves active-term superseded-pairing filtering, current active tutee count
+   * (excluding all-time inactive/historical archive rows), shared pending-signup
+   * count, and top-8 complete consolidated session blocks in exact
    * `consolidateSessionBlocks` primary-row order.
    */
   dashboardSummary: viewerProcedure.query(async ({ ctx }) => {
     const month = monthKey(new Date());
-    const [pairingsCount, tuteeGroups, pendingSignup, recentSessions] =
-      await Promise.all([
-        (async () => {
-          const superseded = await supersededPairingIds(ctx.db);
-          return ctx.db.pairing.count({
+    const readRosterCounts = async (client: DomainDb) => {
+      // Execute sequentially inside the interactive transaction so we never
+      // pipeline concurrent queries onto the single pg.Client connection.
+      const superseded = await supersededPairingIds(client);
+      const activeTerm = await client.term.findFirst({
+        where: { active: true },
+        orderBy: { createdAt: "desc" },
+        select: { id: true },
+      });
+      const activeTermId = activeTerm?.id ?? null;
+      const pairingsCount = activeTermId
+        ? await client.pairing.count({
             where: {
               id: { notIn: superseded },
-              term: { active: true },
+              termId: activeTermId,
               ...activePairingRosterWhere(superseded),
             },
-          });
-        })(),
-        ctx.db.tutee.groupBy({
-          by: ["status"],
-          _count: { _all: true },
-        }),
-        getPendingSignupSummary(ctx.db),
-        fetchRecentSessionBlocks(ctx.db, month, 8),
-      ]);
+          })
+        : 0;
+      const activeTutees = await client.tutee.count({
+        where: currentActiveTuteeWhere(activeTermId, superseded),
+      });
+      return { pairingsCount, activeTutees };
+    };
 
-    let activeTutees = 0;
-    let inactiveTutees = 0;
-    for (const group of tuteeGroups) {
-      if (group.status === "ACTIVE") activeTutees = group._count._all;
-      else if (group.status === "INACTIVE") inactiveTutees = group._count._all;
-    }
+    // Keep active-term resolution, superseded pairing lookup, and roster counts
+    // on one RepeatableRead snapshot so concurrent program refreshes or
+    // participation transfers cannot skew pairingsCount vs activeTutees.
+    const rosterCountsPromise =
+      "$transaction" in ctx.db && typeof ctx.db.$transaction === "function"
+        ? inTransaction(
+            ctx.db,
+            async (tx) => {
+              if (typeof tx.$executeRaw === "function") {
+                await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+              }
+              return readRosterCounts(tx);
+            },
+            { isolationLevel: "RepeatableRead" },
+          )
+        : readRosterCounts(ctx.db);
+
+    const [rosterCounts, pendingSignup, recentSessions] = await Promise.all([
+      rosterCountsPromise,
+      getPendingSignupSummary(ctx.db),
+      fetchRecentSessionBlocks(ctx.db, month, 8),
+    ]);
 
     return {
-      pairingsCount,
-      activeTutees,
-      inactiveTutees,
+      pairingsCount: rosterCounts.pairingsCount,
+      activeTutees: rosterCounts.activeTutees,
       pendingTutees: pendingSignup.pendingSignupsCount,
       recentSessions: recentSessions.map((s) => ({
         id: s.id,

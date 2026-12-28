@@ -119,7 +119,6 @@ vi.mock("~/trpc/server", () => ({
       dashboardSummary: async () => ({
         pairingsCount: mocks.pairings.length,
         activeTutees: 0,
-        inactiveTutees: 0,
         pendingTutees: 0,
         recentSessions: mocks.sessions.slice(0, 8),
       }),

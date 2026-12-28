@@ -908,6 +908,34 @@ describe("catalog regressions (#749, #769, #771, #774)", () => {
         /^[A-Z][A-Za-z]*(?: (?:[A-Z][A-Za-z]*|of|to|and|or))*$/,
       );
     }
+    expect(en.admin.dashboard.pipeline).toEqual({
+      title: "Current Tutees",
+      active: "Active",
+      pending: "Pending",
+    });
+    expect(zh.admin.dashboard.pipeline).toEqual({
+      title: "当前学习伙伴",
+      active: "活跃",
+      pending: "待处理",
+    });
+    for (const locale of LOCALES) {
+      const pipeline = bundledMessages[locale].admin.dashboard.pipeline as Record<
+        string,
+        unknown
+      >;
+      expect(Object.keys(pipeline).sort()).toEqual([
+        "active",
+        "pending",
+        "title",
+      ]);
+      for (const field of ["title", "active", "pending"] as const) {
+        expect(pipeline[field], `${locale}: admin.dashboard.pipeline.${field}`).toBeTypeOf("string");
+        expect(
+          String(pipeline[field]).trim(),
+          `${locale}: admin.dashboard.pipeline.${field}`,
+        ).not.toBe("");
+      }
+    }
   });
 
   it("provides required profile completion copy and Title Case headings across all locales", () => {

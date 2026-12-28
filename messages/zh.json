@@ -1219,10 +1219,9 @@
         "unexcused": "旷课"
       },
       "pipeline": {
-        "title": "学习伙伴状态",
+        "title": "当前学习伙伴",
         "active": "活跃",
-        "pending": "待处理",
-        "inactive": "停用"
+        "pending": "待处理"
       },
       "needsAttention": {
         "viewActivity": "查看动态 →"

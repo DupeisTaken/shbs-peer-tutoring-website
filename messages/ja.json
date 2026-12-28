@@ -1227,10 +1227,9 @@
         "unexcused": "無断欠席"
       },
       "pipeline": {
-        "title": "生徒の状況",
+        "title": "現在の生徒",
         "active": "アクティブ",
-        "pending": "保留中",
-        "inactive": "非アクティブ"
+        "pending": "保留中"
       },
       "needsAttention": {
         "viewActivity": "活動を見る →"

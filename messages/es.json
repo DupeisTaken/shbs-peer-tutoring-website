@@ -1227,10 +1227,9 @@
         "unexcused": "Injustificada"
       },
       "pipeline": {
-        "title": "Flujo de estudiantes",
+        "title": "Estudiantes actuales",
         "active": "Activos",
-        "pending": "Pendientes",
-        "inactive": "Inactivos"
+        "pending": "Pendientes"
       },
       "needsAttention": {
         "viewActivity": "Ver actividad →"
