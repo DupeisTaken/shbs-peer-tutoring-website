@@ -65,14 +65,14 @@ export function Switch({
       aria-describedby={describedBy}
       disabled={disabled}
       onClick={() => onChange(!checked)}
-      className="switch-control"
+      className="switch-control group"
     >
       <span
         aria-hidden="true"
-        className={`relative inline-flex h-6 w-11 items-center rounded-full border transition-colors motion-reduce:transition-none forced-colors:border-[ButtonText] ${checked ? "border-transparent bg-accent-700 forced-colors:bg-[Highlight]" : "border-slate-500 bg-slate-200"}`}
+        className={`relative inline-flex h-6 w-11 items-center rounded-full border border-transparent transition-colors motion-reduce:transition-none forced-colors:border-[ButtonText] ${checked ? "bg-accent-700 group-enabled:group-hover:bg-accent-800 forced-colors:bg-[Highlight]" : "bg-slate-300 group-enabled:group-hover:bg-slate-400/80"}`}
       >
         <span
-          className={`h-4 w-4 rounded-full border bg-white shadow transition-transform motion-reduce:transition-none forced-colors:border-[ButtonText] ${checked ? "translate-x-5.5 border-transparent rtl:-translate-x-5.5 forced-colors:bg-[HighlightText]" : "translate-x-1 border-slate-500 rtl:-translate-x-1 forced-colors:bg-[ButtonText]"}`}
+          className={`h-4 w-4 rounded-full border border-transparent bg-white shadow-sm ring-1 ring-slate-900/5 transition-transform motion-reduce:transition-none forced-colors:border-[ButtonText] ${checked ? "translate-x-5.5 rtl:-translate-x-5.5 forced-colors:bg-[HighlightText]" : "translate-x-1 rtl:-translate-x-1 forced-colors:bg-[ButtonText]"}`}
         />
       </span>
     </button>

@@ -19,6 +19,17 @@ their existing semantic colors.
 
 ### Accessible controls
 
+Keep interactive controls harmonized on one calm border and elevation scale:
+`slate-200` for card/popover containers and read-only/disabled surfaces;
+`slate-300` with `rounded-lg` corners and quiet `shadow-xs`/`shadow-2xs` for
+resting `.input`, `.select`, `.textarea`, `.btn-secondary`, `.choice-control`,
+and `CheckboxListbox` controls; `slate-400` on enabled hover (when unfocused and
+valid); and `var(--color-focus-ring)` (`>= 4.5:1` on white across all six accent
+palettes) with a soft `3px` translucent focus halo on `:focus`. Unchecked
+`Switch` tracks use a borderless `bg-slate-300` pill with an elevated white thumb
+(`shadow-sm ring-1 ring-slate-900/5`) and retain explicit `forced-colors` system
+boundaries in Windows High Contrast Mode.
+
 Give form controls persistent visible labels, using `htmlFor`/`id` or a wrapping
 label, and associate helper/error text with `aria-describedby`. A placeholder does
 not replace a label. Disclosure buttons expose `aria-expanded` and identify their
@@ -306,10 +317,14 @@ so keyboard navigation, screen-reader announcements and OS mobile pickers stay i
   removable summary strip (`+N more`) so very long lists stay scannable and never expand
   the page unboundedly.
 - **States and accessibility exceptions:** Disabled selects use a quiet `slate-50`
-  surface with readable `slate-500` text and `cursor-not-allowed`; invalid selects
-  (`aria-invalid="true"`) show semantic red borders and focus rings; `:dir(rtl)` flips
-  the chevron to the left edge; and `@media (forced-colors: active)` restores the native
-  OS indicator.
+  surface with `border-slate-200`, `shadow-none`, readable `slate-500` text, and
+  `cursor-not-allowed` (single-value selects scope `enabled:cursor-pointer` so
+  disabled selects never show a pointer cursor); enabled valid selects darken to
+  `border-slate-400` on hover when unfocused; invalid selects
+  (`aria-invalid="true"`) show semantic red borders and focus rings without
+  overwriting disabled/read-only surfaces; `:dir(rtl)` flips the chevron to the
+  left edge; and `@media (forced-colors: active)` restores the native OS
+  indicator.
 - **Floating menus vs. inline disclosures:** Floating header/picker menus (`HeaderMenu`,
   `UserAvatar`, `ThemeSwitcher`, `NotificationBell` and workspace switchers) share the
   sculpted `.popover-surface` card (`rounded-xl border border-slate-200/90 bg-white
@@ -405,10 +420,10 @@ plaintext instructions. Select maintained English/Chinese copy before compositio
 never split assembled bilingual prose or remove characters heuristically. New invitations mix letters and numbers in five characters;
 emailed challenges contain six digits, preserving leading zeros. Keep the legacy
 single wide site input, sans-serif typography, and `XXXXX`/`XXXXXX` placeholders,
-pairing each purpose surface with hue-matched tokens (`--code-background`,
-`--code-border`, `--code-placeholder`, `--code-label`, `--code-ink`) — green for
-invitations and blue for verification — while preserving shared focus, invalid
-and forced-colors treatments. Placeholders stay ≥ 3:1 at 24 px and display
+pairing each purpose surface with calm hue-matched tokens (`--code-background`,
+`--code-border` at `#a7d7b8` green / `#afc8ee` blue, `--code-placeholder`,
+`--code-label`, `--code-ink`) — green for invitations and blue for verification —
+while preserving shared focus, invalid and forced-colors treatments. Placeholders stay ≥ 3:1 at 24 px and display
 labels/ink stay ≥ 4.5:1 on both purpose surfaces.
 Email keeps the legacy single code panel's layout, typography and border, with dark
 green (`#18342C`) or blue (`#172F49`) backgrounds and no added label/guidance wrapper.
