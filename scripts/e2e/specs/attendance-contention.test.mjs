@@ -1085,7 +1085,7 @@ export async function runAttendanceContentionScenario({
     assert.equal(pausedCohortDb.rows[0]?.tutoringPauseSuppressed, true);
     const pausedCohortVersion = pausedCohortDb.rows[0]?.version ?? 2;
 
-    // 1) In the default Upcoming Schedule view on `/dashboard`, ProgramCalendarNotice
+    // 1) In the default Upcoming Schedule view on `/dashboard`, ScheduleNotices
     // displays the active break pause AND the paused regular cohort is suppressed
     // from upcoming attendance duties (`isCohortInUpcomingAgenda` returns false).
     await tutorPageA.goto(`${baseUrl}/dashboard`, {
@@ -1097,9 +1097,12 @@ export async function runAttendanceContentionScenario({
       .first()
       .waitFor({ timeout: 15_000 });
     await tutorPageA
-      .getByText(/Pause regular tutoring/i)
+      .getByText(/Regular tutoring paused/i)
       .first()
       .waitFor({ timeout: 10_000 });
+    await tutorPageA.locator("#session-agenda-title").waitFor({
+      timeout: 15_000,
+    });
     assert.equal(
       await tutorPageA.locator(`#session-${seed.cohort4.cohortId}`).count(),
       0,

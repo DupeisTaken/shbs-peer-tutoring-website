@@ -519,6 +519,7 @@ const EXPECTED_TRPC_POLICY_REGISTRY: Record<string, ProcedurePolicyTier> = {
   "tutor.castInterviewVote": "activeTutor",
   "tutor.changePassword": "tutor",
   "tutor.checkAttendanceWarnings": "activeTutor",
+  "tutor.datedRoomSchedule": "activeTutor",
   "tutor.decideInterview": "protected",
   "tutor.excuseMeeting": "activeTutor",
   "tutor.me": "tutor",

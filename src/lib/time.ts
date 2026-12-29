@@ -14,10 +14,14 @@ export function hmToMin(hhmm: string): number {
 /** Display a stored ISO weekday without interpreting it as an appointment date.
  * The fixed Monday/UTC reference prevents locale or time-zone changes from
  * shifting the numeric day; program-zone clocks and scheduling stay untouched. */
-export function formatWeekday(dayOfWeek: number, locale: string): string {
+export function formatWeekday(
+  dayOfWeek: number,
+  locale: string,
+  width: "short" | "long" = "short",
+): string {
   if (!Number.isInteger(dayOfWeek) || dayOfWeek < 1 || dayOfWeek > 7) return "";
   return new Intl.DateTimeFormat(locale, {
-    weekday: "short",
+    weekday: width,
     timeZone: "UTC",
   }).format(new Date(Date.UTC(2024, 0, dayOfWeek)));
 }

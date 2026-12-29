@@ -113,6 +113,7 @@ vi.mock("~/app/(tutor)/_components/tutor-workspace", () => ({
     attention,
     schedule,
     chair,
+    rooms,
     pairings,
     preferences,
     history,
@@ -123,6 +124,7 @@ vi.mock("~/app/(tutor)/_components/tutor-workspace", () => ({
       {attention}
       <div data-testid="schedule-panel">{schedule}</div>
       {chair !== undefined && <div data-testid="chair-panel">{chair}</div>}
+      {rooms !== undefined && <div data-testid="rooms-panel">{rooms}</div>}
       {pairings}
       {preferences}
       {history}
@@ -141,11 +143,9 @@ vi.mock("~/app/history/personal-tutor-history", () => ({
 vi.mock("~/app/(tutor)/_components/tutor-room-schedule", () => ({
   TutorRoomSchedule: () => <p>Read-only room grid</p>,
 }));
-vi.mock("~/app/_components/program-calendar", () => ({
-  ProgramCalendarNotice: () => <p>Program calendar notice</p>,
-}));
-vi.mock("~/app/_components/school-calendar-notice", () => ({
-  SchoolCalendarNotice: () => <p>School calendar notice</p>,
+vi.mock("~/app/_components/schedule-notices", () => ({
+  ScheduleNotices: () => <p>Schedule notices</p>,
+  UrgentScheduleNoticeStrip: () => null,
 }));
 
 beforeEach(() => {
@@ -255,8 +255,15 @@ it.each(["ACTIVE", "PENDING", "OPTED_OUT", "GRADUATED", "ARCHIVED"])(
     }
     expect(screen.getByText("Personal tutor history")).toBeTruthy();
     expect(mocks.rooms).not.toHaveBeenCalled();
-    expect(screen.getByText("Read-only room grid")).toBeTruthy();
-    expect(screen.getByText("School calendar notice")).toBeTruthy();
+    expect(!!screen.queryByTestId("rooms-panel")).toBe(status === "ACTIVE");
+    if (status === "ACTIVE") {
+      expect(
+        within(screen.getByTestId("rooms-panel")).getByText(
+          "Read-only room grid",
+        ),
+      ).toBeTruthy();
+    }
+    expect(screen.getByText("Schedule notices")).toBeTruthy();
   },
 );
 

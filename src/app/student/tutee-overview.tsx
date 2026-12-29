@@ -13,8 +13,10 @@ import {
   useSessionAccessDenied,
   useSessionPageScroll,
 } from "~/app/_components/session-view-state";
-import { ProgramCalendarNotice } from "~/app/_components/program-calendar";
-import { SchoolCalendarNotice } from "~/app/_components/school-calendar-notice";
+import {
+  ScheduleNotices,
+  UrgentScheduleNoticeStrip,
+} from "~/app/_components/schedule-notices";
 import { SessionAgenda } from "~/app/_components/session-agenda";
 
 /** Overview reads the same owned records as the detailed panels; it never creates an enrollment. */
@@ -169,7 +171,12 @@ export function TuteeOverview({
           if (requests.error) void requests.refetch();
         }}
       />
-      {!departed && <SessionAgenda role="tutee" preview />}
+      {!departed && (
+        <>
+          <UrgentScheduleNoticeStrip />
+          <SessionAgenda role="tutee" preview />
+        </>
+      )}
       <div className="grid gap-4 sm:grid-cols-2">
         <Link
           href="/student?view=schedule"
@@ -288,8 +295,7 @@ export function TuteeOverview({
           </Link>
         ))}
       </div>
-      <ProgramCalendarNotice />
-      <SchoolCalendarNotice />
+      <ScheduleNotices />
     </div>
   );
 }

@@ -1140,7 +1140,7 @@ export async function runAuthBoundariesScenario({
       /text\/event-stream/i,
     );
     assert.ok(tabAFpResp.status() === 200 || tabAFpResp.status() === 304);
-    await tabA.locator("#room-schedule").waitFor({ timeout: 15_000 });
+    await tabA.locator("#sessions").waitFor({ timeout: 15_000 });
 
     // Tab B opens /dashboard in the SAME context, sharing BroadcastChannel("shbs-schedule-poll-v1").
     const { page: tabB, mon: monTabB } = await openMonitoredPage(aliceCtx);
@@ -1152,7 +1152,7 @@ export async function runAuthBoundariesScenario({
     );
     await tabB.goto(`${baseUrl}/dashboard`, { waitUntil: "domcontentloaded" });
     await tabBFpPromise;
-    await tabB.locator("#room-schedule").waitFor({ timeout: 15_000 });
+    await tabB.locator("#sessions").waitFor({ timeout: 15_000 });
 
     assert.equal(
       await tabA.getByText(calendarNoticeReason).count(),

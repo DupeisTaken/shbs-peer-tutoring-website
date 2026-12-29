@@ -6,11 +6,18 @@ import { SectionTabs } from "~/app/_components/ui/section-tabs";
 import { focusVisibleContext } from "~/app/_components/focus-visible-context";
 import { WorkspacePanelVisibilityProvider } from "~/app/_components/use-schedule-poll-sync";
 
-const basePanels = ["schedule", "pairings", "preferences", "history"] as const;
+const basePanels = [
+  "schedule",
+  "pairings",
+  "rooms",
+  "preferences",
+  "history",
+] as const;
 const allPanels = [
   "schedule",
   "pairings",
   "chair",
+  "rooms",
   "preferences",
   "history",
 ] as const;
@@ -20,6 +27,8 @@ export function tutorWorkspacePanel(
   hasChair = false,
 ): Panel {
   if (hash === "#tutor-pairings") return "pairings";
+  if (hash === "#room-schedule" || hash.startsWith("#room-schedule/"))
+    return "rooms";
   if (hash === "#tutor-preferences" || hash === "#qualification-requests")
     return "preferences";
   if (hash === "#tutor-history") return "history";
@@ -34,6 +43,7 @@ const targets: Record<Panel, string> = {
   schedule: "sessions",
   pairings: "tutor-pairings",
   chair: "chair-interviews",
+  rooms: "room-schedule",
   preferences: "tutor-preferences",
   history: "tutor-history",
 };
@@ -45,21 +55,26 @@ export function TutorWorkspace({
   notices,
   schedule,
   pairings,
+  rooms,
   preferences,
   history,
   chair,
   attention,
-}: Omit<Record<Panel, ReactNode>, "chair"> & {
+}: Omit<Record<Panel, ReactNode>, "chair" | "rooms"> & {
   /** Optional Tier-2 workspace masthead title/summary block anchored above the flush tab bar. */
   header?: ReactNode;
   /** Optional workspace-wide alerts/consent notices kept visible across tabs inside the tabpanel. */
   notices?: ReactNode;
+  rooms?: ReactNode;
   chair?: ReactNode;
   attention?: ReactNode;
 }) {
   const t = useTranslations("tutor.workspace");
   const hasChair = chair !== undefined;
-  const visiblePanels: readonly Panel[] = hasChair ? allPanels : basePanels;
+  const hasRooms = rooms !== undefined;
+  const visiblePanels: readonly Panel[] = (
+    hasChair ? allPanels : basePanels
+  ).filter((panel) => panel !== "rooms" || hasRooms);
   const [selected, setSelected] = useState<Panel>("schedule");
   const activePanel: Panel = visiblePanels.includes(selected)
     ? selected
@@ -70,8 +85,15 @@ export function TutorWorkspace({
     let frame: number | undefined;
     const arrive = () => {
       const hash = window.location.hash;
-      setSelected(tutorWorkspacePanel(hash, hasChair));
+      const nextPanel = (() => {
+        const panel = tutorWorkspacePanel(hash, hasChair);
+        return panel === "rooms" && !hasRooms ? "schedule" : panel;
+      })();
+      setSelected(nextPanel);
       if (frame !== undefined) cancelAnimationFrame(frame);
+      // Plain dashboard visits without a fragment should keep top announcements
+      // and urgent notices visible rather than jumping straight to #sessions.
+      if (!hash) return;
       // A native dialog owns focus until deliberately dismissed, so keep URL
       // hash and active tab synchronized without stealing focus away from it.
       if (document.querySelector("dialog[open]")) return;
@@ -80,7 +102,10 @@ export function TutorWorkspace({
           window.location.hash === hash &&
           !document.querySelector("dialog[open]")
         )
-          focusVisibleContext(document.getElementById(hash.slice(1)));
+          focusVisibleContext(
+            document.getElementById(hash.slice(1)) ??
+              document.getElementById(targets[nextPanel]),
+          );
       });
     };
     arrive();
@@ -91,7 +116,7 @@ export function TutorWorkspace({
       window.removeEventListener("hashchange", arrive);
       window.removeEventListener("popstate", arrive);
     };
-  }, [hasChair]);
+  }, [hasChair, hasRooms]);
   const panelContent: Record<Panel, ReactNode> = {
     schedule: attention ? (
       <div className="space-y-4">
@@ -103,6 +128,7 @@ export function TutorWorkspace({
     ),
     pairings,
     chair,
+    rooms,
     preferences,
     history,
   };
@@ -143,7 +169,11 @@ export function TutorWorkspace({
               ? "#chair-interviews"
               : "#tutor-appointments"
             : url.hash;
-        window.history.pushState(null, "", hash);
+        if (window.location.hash === hash) {
+          window.history.replaceState(window.history.state, "", hash);
+        } else {
+          window.history.pushState(window.history.state, "", hash);
+        }
         window.dispatchEvent(new HashChangeEvent("hashchange"));
       }}
     >

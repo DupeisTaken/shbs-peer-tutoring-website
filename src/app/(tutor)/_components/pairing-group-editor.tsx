@@ -231,6 +231,13 @@ function GroupActionDraft({
           { refetchType: "all" },
           { throwOnError: true },
         ),
+        utils.tutor.datedRoomSchedule
+          ? utils.tutor.datedRoomSchedule.invalidate(
+              undefined,
+              { refetchType: "all" },
+              { throwOnError: true },
+            )
+          : Promise.resolve(),
         utils.admin?.pairings
           ? utils.admin.pairings.invalidate(
               undefined,

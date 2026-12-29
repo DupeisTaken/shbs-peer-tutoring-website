@@ -456,7 +456,7 @@ it("recovers school-calendar reads independently while retaining the tutee's wee
     ],
   });
   mount(<StudentPortal view="schedule" />);
-  await screen.findByText(en.schoolCalendar.closureWarning);
+  await screen.findByText(en.scheduleNotices.exceptionNote);
   // Keep the real agenda mounted: an absent API fixture must surface as an app
   // error, while calendar recovery must not refetch either participant read.
   await screen.findByText(en.sessionPlanning.empty);
@@ -474,7 +474,7 @@ it("recovers school-calendar reads independently while retaining the tutee's wee
   remote.calendar.mockRejectedValue(new Error("Calendar offline"));
   await refresh(["program", "schoolCalendar"]);
   await screen.findByText(en.schoolCalendar.noticeLoadFailed);
-  expect(screen.getByText(en.schoolCalendar.closureWarning)).toBeTruthy();
+  expect(screen.getByText(en.scheduleNotices.exceptionNote)).toBeTruthy();
   expect(
     screen.getByText("Calendar mathematics · Synthetic Tutor"),
   ).toBeTruthy();
@@ -483,7 +483,9 @@ it("recovers school-calendar reads independently while retaining the tutee's wee
   );
   await refresh(["program", "schoolCalendar"]);
   await screen.findByText(en.schoolCalendar.denied);
-  expect(screen.queryByText(en.schoolCalendar.closureWarning)).toBeNull();
+  expect(screen.queryByText(en.scheduleNotices.exceptionNote)).toBeNull();
+  expect(screen.queryByText(en.schoolCalendar.noSchool)).toBeNull();
+  expect(screen.queryByText(en.scheduleNotices.urgentPauseSummary)).toBeNull();
   expect(
     screen.getByText("Calendar mathematics · Synthetic Tutor"),
   ).toBeTruthy();
@@ -493,11 +495,13 @@ it("recovers school-calendar reads independently while retaining the tutee's wee
   );
   await waitFor(() => expect(client.isFetching()).toBe(0));
   expect(screen.getByText(en.schoolCalendar.denied)).toBeTruthy();
+  expect(screen.queryByText(en.schoolCalendar.noSchool)).toBeNull();
+  expect(screen.queryByText(en.scheduleNotices.urgentPauseSummary)).toBeNull();
   remote.calendar.mockResolvedValue(calendar);
   fireEvent.click(
     screen.getByRole("button", { name: en.schoolCalendar.refresh }),
   );
-  await screen.findByText(en.schoolCalendar.closureWarning);
+  await screen.findByText(en.scheduleNotices.exceptionNote);
   expect(remote.me).toHaveBeenCalledTimes(personalReads);
   expect(remote.agenda).toHaveBeenCalledTimes(agendaReads);
   expect(remote.planningWrite).not.toHaveBeenCalled();

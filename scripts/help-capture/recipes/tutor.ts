@@ -150,26 +150,26 @@ export const TUTOR_STEP_CAPTURE_OVERRIDES: Record<
     route: "/dashboard#sessions",
     accountKey: "tutor",
     cropSelector:
-      '#sessions article[id^="session-"]:has(.border-t button.btn-secondary:nth-of-type(2):not([disabled]))',
+      '#sessions article[id^="session-"]:has(.border-t button[data-session-action="reschedule"]:not([disabled]))',
     readySelector:
-      '#sessions article[id^="session-"] .border-t button.btn-secondary:nth-of-type(2):not([disabled])',
+      '#sessions article[id^="session-"] .border-t button[data-session-action="reschedule"]:not([disabled])',
     preCapture: [
       {
         kind: "scrollIntoView",
         selector:
-          '#sessions article[id^="session-"]:has(.border-t button.btn-secondary:nth-of-type(2):not([disabled]))',
+          '#sessions article[id^="session-"]:has(.border-t button[data-session-action="reschedule"]:not([disabled]))',
         block: "center",
       },
     ],
     callouts: [
       {
         selector:
-          '#sessions article[id^="session-"]:has(.border-t button.btn-secondary:nth-of-type(2):not([disabled])) .border-t button.btn-secondary:nth-of-type(1)',
+          '#sessions article[id^="session-"]:has(.border-t button[data-session-action="reschedule"]:not([disabled])) .border-t button.btn-secondary:nth-of-type(1)',
         label: { en: "Message to coordinate", zh: "发送协调消息" },
       },
       {
         selector:
-          '#sessions article[id^="session-"]:has(.border-t button.btn-secondary:nth-of-type(2):not([disabled])) .border-t button.btn-secondary:nth-of-type(2)',
+          '#sessions article[id^="session-"]:has(.border-t button[data-session-action="reschedule"]:not([disabled])) .border-t button[data-session-action="reschedule"]',
         label: { en: "Reschedule Session", zh: "更改本次辅导时间" },
       },
     ],
@@ -180,12 +180,12 @@ export const TUTOR_STEP_CAPTURE_OVERRIDES: Record<
     accountKey: "tutor",
     cropSelector: "dialog[open]",
     readySelector:
-      '#sessions article[id^="session-"] .border-t button.btn-secondary:nth-of-type(2):not([disabled])',
+      '#sessions article[id^="session-"] .border-t button[data-session-action="reschedule"]:not([disabled])',
     preCapture: [
       {
         kind: "click",
         selector:
-          '#sessions article[id^="session-"] .border-t button.btn-secondary:nth-of-type(2):not([disabled])',
+          '#sessions article[id^="session-"] .border-t button[data-session-action="reschedule"]:not([disabled])',
         waitFor: 'dialog[open] input[type="date"]',
       },
     ],
@@ -329,22 +329,16 @@ export const TUTOR_STEP_CAPTURE_OVERRIDES: Record<
     route: "/dashboard#room-schedule",
     accountKey: "tutor",
     cropSelector: "#room-schedule",
-    readySelector: "#room-schedule details > summary",
+    readySelector: '#room-schedule [role="group"]',
     preCapture: [
-      {
-        kind: "click",
-        selector: "#room-schedule details > summary",
-        waitFor:
-          '#room-schedule details[open] table, #room-schedule details[open] [role="tablist"]',
-      },
       { kind: "scrollIntoView", selector: "#room-schedule", block: "start" },
     ],
     callouts: [
       {
-        selector: "#room-schedule details > summary",
+        selector: '#room-schedule [role="group"]:first-of-type',
         label: {
-          en: "Expand / collapse Room Schedule",
-          zh: "展开/收起教室课表",
+          en: "Switch Day / Week room views",
+          zh: "切换按日 / 按周教室视图",
         },
       },
     ],

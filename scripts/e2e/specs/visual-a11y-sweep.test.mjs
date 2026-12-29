@@ -583,12 +583,19 @@ export async function runVisualA11ySweepScenario({
     await tutorPage.keyboard.press("Escape");
     await bellPopover.waitFor({ state: "hidden", timeout: 10_000 });
 
-    // Expand #room-schedule with the adversarial ultra-long room name and verify
-    // both Combined and Individual Room Schedules stay overflow-free at 375px.
-    const roomScheduleSummary = tutorPage
-      .locator("#room-schedule summary")
-      .first();
-    await roomScheduleSummary.click();
+    // Switch to the Rooms tab, verify the live dated schedule stays overflow-free
+    // at 375px, then open Weekly Template with the adversarial ultra-long room
+    // name and verify both Combined and Individual Room Schedules stay overflow-free.
+    await tutorPage.getByRole("tab", { name: /^(?:教室|Rooms)$/ }).click();
+    await waitForMainSettled(tutorPage, "#room-schedule");
+    await assertNoHorizontalOverflow(
+      tutorPage,
+      "dashboard-room-schedule-dated-375-zh",
+    );
+    await tutorPage
+      .locator("#room-schedule")
+      .getByRole("button", { name: /每周模板|Weekly Template/i })
+      .click();
     await tutorPage
       .locator("#room-schedule")
       .getByText(seeded.advRoomName)

@@ -16,15 +16,16 @@ import { QualificationRequests } from "~/app/(tutor)/_components/qualification-r
 import { SubjectWillingness } from "~/app/(tutor)/_components/subject-willingness";
 import { getTranslations } from "next-intl/server";
 import { DashboardTasks } from "~/app/(tutor)/_components/dashboard-tasks";
-import { DisclosureSection } from "~/app/_components/ui/disclosure-section";
 import { InlineNotice } from "~/app/_components/ui/patterns";
 import { SessionPagePosition } from "~/app/_components/session-view-state";
 
 import { TutorWorkspace } from "~/app/(tutor)/_components/tutor-workspace";
 import { TutorSchedule } from "~/app/(tutor)/_components/tutor-schedule";
 import { TutorRoomSchedule } from "~/app/(tutor)/_components/tutor-room-schedule";
-import { ProgramCalendarNotice } from "~/app/_components/program-calendar";
-import { SchoolCalendarNotice } from "~/app/_components/school-calendar-notice";
+import {
+  ScheduleNotices,
+  UrgentScheduleNoticeStrip,
+} from "~/app/_components/schedule-notices";
 import { PersonalTutorHistory } from "~/app/history/personal-tutor-history";
 import { isInterviewChairRole } from "~/lib/interview-chair";
 import { formatMonthlyHours } from "~/lib/monthly-hours-format";
@@ -229,6 +230,7 @@ export default async function TutorDashboard() {
         }
         schedule={
           <div className="space-y-4">
+            {!access.departed && <UrgentScheduleNoticeStrip />}
             <TutorSchedule
               active={!inactive}
               departed={access.departed}
@@ -238,21 +240,15 @@ export default async function TutorDashboard() {
               compact
               hasInterviewsTab={showInterviewsWorkspace}
             />
-            <section
-              id="room-schedule"
-              tabIndex={-1}
-              className="scroll-mt-6 space-y-3"
-            >
-              <ProgramCalendarNotice />
-              <SchoolCalendarNotice />
-              <DisclosureSection
-                title={t("dashboard.schedule.title")}
-                lifetime="retained"
-              >
-                <TutorRoomSchedule />
-              </DisclosureSection>
-            </section>
+            <ScheduleNotices />
           </div>
+        }
+        rooms={
+          !inactive && !access.departed ? (
+            <div id="room-schedule" tabIndex={-1} className="scroll-mt-6">
+              <TutorRoomSchedule />
+            </div>
+          ) : undefined
         }
         chair={
           showInterviewsWorkspace ? (

@@ -23,8 +23,10 @@ import {
 } from "./session-view-state";
 import { viewPage } from "~/lib/session-view-state";
 import { ParticipantName } from "./participant-name";
-import { ProgramCalendarNotice } from "./program-calendar";
-import { SchoolCalendarNotice } from "./school-calendar-notice";
+import {
+  ScheduleNotices,
+  UrgentScheduleNoticeStrip,
+} from "./schedule-notices";
 import { SessionAgenda } from "./session-agenda";
 import {
   parseServerNowMs,
@@ -353,11 +355,15 @@ export function StudentPortal({
       )}
       {(view === "all" || view === "schedule") && (
         <section className="space-y-5">
-          {!departed && <SessionAgenda role="tutee" />}
+          {!departed && (
+            <>
+              <UrgentScheduleNoticeStrip />
+              <SessionAgenda role="tutee" />
+            </>
+          )}
+          <ScheduleNotices />
           <div className="card space-y-4 p-4 sm:p-5">
             <h2 className="section-title">{portal("weeklyArrangements")}</h2>
-            <ProgramCalendarNotice />
-            <SchoolCalendarNotice />
             {isInitialLoading ? (
               <div className="space-y-2" aria-hidden="true">
                 <div className="h-16 animate-pulse rounded-lg bg-slate-100 motion-reduce:animate-none" />
