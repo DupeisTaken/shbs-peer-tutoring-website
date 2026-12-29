@@ -8,7 +8,7 @@ import { parseProposal } from "~/server/approvals";
 type ProcedureKind = "query" | "mutation";
 type ProcedureEntry = readonly [path: string, kind: ProcedureKind];
 
-const EXPECTED_PROCEDURE_COUNT = 545;
+const EXPECTED_PROCEDURE_COUNT = 546;
 
 /**
  * Exact baseline of every public/protected/admin procedure exposed by `appRouter`,
@@ -520,6 +520,7 @@ const EXPECTED_PROCEDURES: readonly ProcedureEntry[] = [
   ["tutor.castInterviewVote", "mutation"],
   ["tutor.changePassword", "mutation"],
   ["tutor.checkAttendanceWarnings", "query"],
+  ["tutor.datedRoomSchedule", "query"],
   ["tutor.decideInterview", "mutation"],
   ["tutor.excuseMeeting", "mutation"],
   ["tutor.me", "query"],

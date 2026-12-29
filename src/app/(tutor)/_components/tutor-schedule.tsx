@@ -785,6 +785,7 @@ export function TutorSchedule({
               role="tutor"
               pollManaged
               heading={t("agenda")}
+              calendarScopeNote={t("calendarScope")}
               supplementalEvents={events}
               view={view}
               onViewChange={setView}
@@ -861,7 +862,6 @@ export function TutorSchedule({
               }
             />
           </div>
-          <p className="muted text-sm">{t("calendarScope")}</p>
         </>
       )}
       {mountedOwners.interviews && (

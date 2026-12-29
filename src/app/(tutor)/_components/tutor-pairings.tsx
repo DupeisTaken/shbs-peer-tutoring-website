@@ -114,7 +114,7 @@ export function TutorPairings({ active = true }: { active?: boolean }) {
     try {
       await settleRefreshes([
         () => invalidateAndReport(utils.tutor.myPairings),
-        () => invalidateAndReport(utils.tutor.schedule),
+        () => Promise.all([invalidateAndReport(utils.tutor.schedule), utils.tutor.datedRoomSchedule ? invalidateAndReport(utils.tutor.datedRoomSchedule) : Promise.resolve()]).then(() => undefined),
         // The same account may also have an inactive management reader cached.
         () =>
           utils.admin?.pairings

@@ -214,9 +214,12 @@ export function projectAgendaCohort(
       online: row.online,
       kind: isExtraSource ? EXTRA_SOURCE_PLAN_KIND : row.plan.kind,
       rescheduled:
-        role === "tutee"
-          ? personal.some((person) => person.scheduleOverride)
-          : row.rescheduled || roster.some((person) => person.scheduleOverride),
+        row.plan.kind === "EXTRA"
+          ? row.rescheduled
+          : role === "tutee"
+            ? personal.some((person) => person.scheduleOverride)
+            : row.rescheduled ||
+              roster.some((person) => person.scheduleOverride),
       schoolClosed: !calendarSnapshot.resolve(row.date).isSchoolDay,
       unavailable: isExtraSource
         ? row.sourceInvalidated

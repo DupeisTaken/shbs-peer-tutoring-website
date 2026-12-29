@@ -1,3 +1,5 @@
+import { datedRoomScheduleInput } from "~/lib/dated-room-schedule";
+import { datedRoomSchedule } from "~/server/tutors/dated-room-schedule";
 import {
   activeTutorProcedure,
   createTRPCRouter,
@@ -208,6 +210,12 @@ export const tutorRouter = createTRPCRouter({
   schedule: activeTutorProcedure.query(({ ctx }) =>
     schedule(ctx.db, ctx.session.tutorId),
   ),
+
+  datedRoomSchedule: activeTutorProcedure
+    .input(datedRoomScheduleInput)
+    .query(({ ctx, input }) =>
+      datedRoomSchedule(ctx.db, ctx.session.tutorId, input),
+    ),
 
   myInterviews: tutorProcedure.query(({ ctx }) =>
     myInterviews(ctx.db, ctx.session, ctx.portalAccess.canParticipate),

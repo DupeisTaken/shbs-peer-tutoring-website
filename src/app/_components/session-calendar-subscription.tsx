@@ -17,7 +17,11 @@ import {
 import { errorRecoveryKey } from "~/lib/client-error-message";
 
 /** The bearer URL is displayed only for this opening, never stored in navigation state. */
-export function SessionCalendarSubscription() {
+export function SessionCalendarSubscription({
+  scopeNote,
+}: {
+  scopeNote?: string;
+} = {}) {
   const t = useTranslations("sessionPlanning");
   const errorRecovery = useTranslations("errorRecovery");
   const locale = useSafeLocale();
@@ -116,6 +120,7 @@ export function SessionCalendarSubscription() {
         >
           <div className="space-y-4">
             <p>{t("calendarHelp")}</p>
+            {scopeNote && <p className="muted text-sm">{scopeNote}</p>}
             <p className="text-sm text-amber-900">{t("calendarPrivate")}</p>
             <QueryFeedback
               hasData={!!status.data}

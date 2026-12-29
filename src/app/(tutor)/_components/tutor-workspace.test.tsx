@@ -20,7 +20,7 @@ afterEach(() => {
   vi.mocked(focusVisibleContext).mockClear();
   window.history.replaceState(null, "", "/");
 });
-function show(locale: "en" | "zh", withChair = false) {
+function show(locale: "en" | "zh", withChair = false, withRooms = false) {
   return render(
     <NextIntlClientProvider
       locale={locale}
@@ -39,6 +39,13 @@ function show(locale: "en" | "zh", withChair = false) {
             Pairing draft
             <input />
           </label>
+        }
+        rooms={
+          withRooms ? (
+            <div id="room-schedule">
+              <p>Room schedule panel</p>
+            </div>
+          ) : undefined
         }
         preferences={
           <label>
@@ -144,6 +151,10 @@ it("opens an explicit legacy target and keeps active tab synced on hashchange/po
     expect(tutorWorkspacePanel("#chair-interviews", true)).toBe("chair");
     expect(tutorWorkspacePanel("#tutor-interviews", true)).toBe("chair");
     expect(tutorWorkspacePanel("#tutor-interviews", false)).toBe("schedule");
+    expect(tutorWorkspacePanel("#room-schedule")).toBe("rooms");
+    expect(tutorWorkspacePanel("#room-schedule/2027-01-08/room-204")).toBe(
+      "rooms",
+    );
   } finally {
     rafSpy.mockRestore();
   }

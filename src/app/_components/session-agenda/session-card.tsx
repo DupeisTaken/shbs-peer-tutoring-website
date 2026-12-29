@@ -9,6 +9,7 @@ import {
 import { isRegularTutoringPaused } from "~/lib/tutoring-policy";
 import { AgendaBadge, AgendaEventCard } from "../agenda-event-card";
 import { SessionCoordinateMessage } from "../session-coordinate-message";
+import { SessionRoomScheduleButton } from "./room-timeline-modal";
 import { Button } from "../ui/button";
 import { InlineNotice } from "../ui/patterns";
 import {
@@ -294,10 +295,21 @@ export function SessionCard({
               {!cohort.tutoringPaused && (
                 <SessionCoordinateMessage cohortId={cohort.id} />
               )}
+              {role === "tutor" &&
+                canTutorWrite &&
+                !cohort.tutoringPaused &&
+                !cohort.online &&
+                cohort.roomId && (
+                  <SessionRoomScheduleButton
+                    cohort={cohort}
+                    disabled={blocked}
+                  />
+                )}
               {role === "tutor" && canTutorWrite && (
                 <>
                   <Button
                     size="compact"
+                    data-session-action="reschedule"
                     disabled={
                       blocked || cohort.startsAt <= now || cohort.unavailable
                     }

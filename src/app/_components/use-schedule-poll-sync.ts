@@ -352,20 +352,16 @@ export function useSchedulePollSync({
       if (!prev || !f.utils) return;
 
       if (next.agenda !== prev.agenda && !f.suppressAgenda) {
-        void f.utils.sessionPlanning?.agenda?.invalidate?.(undefined, undefined, {
-          cancelRefetch: false,
-        });
-        void f.utils.sessionPlanning?.history?.invalidate?.(undefined, undefined, {
-          cancelRefetch: false,
-        });
+        const opts = { cancelRefetch: false } as const;
+        void f.utils.sessionPlanning?.agenda?.invalidate?.(undefined, undefined, opts);
+        void f.utils.sessionPlanning?.history?.invalidate?.(undefined, undefined, opts);
+        void f.utils.tutor?.datedRoomSchedule?.invalidate?.(undefined, undefined, opts);
       }
       if (next.calendar !== prev.calendar) {
-        void f.utils.program?.schoolCalendar?.invalidate?.(undefined, undefined, {
-          cancelRefetch: false,
-        });
-        void f.utils.program?.calendar?.invalidate?.(undefined, undefined, {
-          cancelRefetch: false,
-        });
+        const opts = { cancelRefetch: false } as const;
+        void f.utils.program?.schoolCalendar?.invalidate?.(undefined, undefined, opts);
+        void f.utils.program?.calendar?.invalidate?.(undefined, undefined, opts);
+        void f.utils.tutor?.datedRoomSchedule?.invalidate?.(undefined, undefined, opts);
       }
       if (
         f.includeInterviews &&

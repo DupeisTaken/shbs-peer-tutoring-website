@@ -35,7 +35,7 @@ Open: `/dashboard`
 
 1. **Check activation and policy notices** Open Tutor from the top-bar workspace switcher (or visit /dashboard). If Pending, confirm whether you will participate using the displayed choice and review. Read and accept any current tutor policy before participation actions.
 
-2. **Use the workspace tabs** Schedule holds dated tutoring, dated assigned interviews, meetings and the collapsed Room Schedule disclosure. Pairings holds recurring assignments. Admin/Head chairs and active tutors with assigned interviews also see an Interviews tab before Preferences for their full interview list, panel voting, collapsed completed history, and chair scheduling/decisions. Preferences holds availability, workload and subject choices. History & Hours holds retained evidence. Switching these local tabs retains visited editors during the visit.
+2. **Use the workspace tabs** Schedule holds dated tutoring, dated assigned interviews, meetings and schedule notices. Pairings holds recurring assignments. Admin/Head chairs and active tutors with assigned interviews also see an Interviews tab before Rooms for their full interview list, panel voting, collapsed completed history, and chair scheduling/decisions. Rooms holds the live dated Day/Week room calendar and the recurring Weekly Template. Preferences holds availability, workload and subject choices. History & Hours holds retained evidence. Switching these local tabs retains visited editors during the visit.
 
 3. **Follow Needs Attention** Open the task for an unconfirmed schedule, missing attendance, interview vote or meeting. Choosing Open interviews jumps straight to the Interviews tab (#chair-interviews) with your awaiting-vote and ready-for-chair-decision counts. Needs Action requires your work; Vote recorded / Awaiting decision means your vote is saved while the interview is still open.
 
@@ -379,7 +379,7 @@ Open: `/dashboard`
 
 1. **Read addressed announcements** Read the announcement cards above your workspace. Pinned posts stay visible even after an earlier acknowledgement; they have no Dismiss button. Use Dismiss on an ordinary post when offered; dismissed posts remain readable under Dismissed Announcements. Addressed posts use the audience captured at publication; another tutor's notice is not yours to acknowledge.
 
-2. **Inspect the shared room schedule** In the Schedule tab of your Tutor workspace, expand the Room Schedule section (#room-schedule) to read planned public room commitments. Read the exact time and room details, and collapse the disclosure when finished. It does not display private interview evidence or reserve a room for you.
+2. **Inspect the shared room schedule** Open the Rooms tab in your Tutor workspace (#room-schedule) to view live week-by-week room occupancy, including extra sessions, reschedules, pending holds and school calendar changes, or switch to Weekly template for baseline slots. From any in-person session card in Schedule, choose Room schedule to check whether the room is free immediately before and after your lesson. This view never shows private interview evidence or reserves a room for you.
 
 3. **Read your learners' standing** When discipline history is available, expand a tutee's timeline to inspect card color, date and pending/valid outcome. Tutors see standing and outcomes, never the private card reasons. Request new cards only through the relevant attendance form with an actual reason.
 

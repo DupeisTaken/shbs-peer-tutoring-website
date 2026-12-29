@@ -103,15 +103,8 @@ export { SessionResponseDeadline } from "./session-agenda/response-deadline";
 
 /** One owner keeps editors, accepted receipts and attendance drafts alive across agenda refreshes. */
 export function SessionAgenda({
-  role,
-  preview = false,
-  pollManaged = false,
-  supplementalEvents = [],
-  heading,
-  view = "upcoming",
-  onViewChange,
-  renderOverview,
-  pagination,
+  role, preview = false, pollManaged = false, supplementalEvents = [],
+  heading, calendarScopeNote, view = "upcoming", onViewChange, renderOverview, pagination,
 }: {
   role: "tutor" | "tutee";
   preview?: boolean;
@@ -120,6 +113,7 @@ export function SessionAgenda({
   /** Authorized personal sources supply display only; their controllers own every action. */
   supplementalEvents?: readonly SupplementalScheduleEvent[];
   heading?: string;
+  calendarScopeNote?: string;
   view?: ScheduleView;
   onViewChange?: (view: ScheduleView) => void;
   renderOverview?: (overview: SessionOverview) => ReactNode;
@@ -524,6 +518,7 @@ export function SessionAgenda({
                 utils?.tutor?.schedule
                   ? invalidateAndReport(utils.tutor.schedule)
                   : Promise.resolve(),
+              () => (utils?.tutor?.datedRoomSchedule ? invalidateAndReport(utils.tutor.datedRoomSchedule) : Promise.resolve()),
               () =>
                 utils?.tutor?.myPairings
                   ? invalidateAndReport(utils.tutor.myPairings)
@@ -562,6 +557,7 @@ export function SessionAgenda({
           utils?.tutor?.schedule
             ? invalidateAndReport(utils.tutor.schedule)
             : Promise.resolve(),
+        () => (utils?.tutor?.datedRoomSchedule ? invalidateAndReport(utils.tutor.datedRoomSchedule) : Promise.resolve()),
       ]);
       setReceipt("refreshed");
     } catch {
@@ -989,7 +985,7 @@ export function SessionAgenda({
                   {t("refreshScheduling")}
                 </Button>
               )}
-              <SessionCalendarSubscription />
+              <SessionCalendarSubscription scopeNote={calendarScopeNote} />
             </div>
           )}
         </div>

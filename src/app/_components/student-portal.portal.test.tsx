@@ -111,11 +111,9 @@ vi.mock("~/trpc/react", () => ({
 vi.mock("./session-agenda", () => ({
   SessionAgenda: () => <div data-testid="session-agenda" />,
 }));
-vi.mock("./program-calendar", () => ({
-  ProgramCalendarNotice: () => null,
-}));
-vi.mock("./school-calendar-notice", () => ({
-  SchoolCalendarNotice: () => null,
+vi.mock("./schedule-notices", () => ({
+  ScheduleNotices: () => null,
+  UrgentScheduleNoticeStrip: () => null,
 }));
 vi.mock("./room-allocation-status", () => ({
   RoomAllocationStatus: () => null,

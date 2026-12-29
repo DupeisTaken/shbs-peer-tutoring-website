@@ -196,6 +196,7 @@ vi.mock("~/app/_components/session-agenda", () => ({
     renderOverview,
     view,
     onViewChange,
+    calendarScopeNote,
   }: {
     supplementalEvents: { id: string; content: ReactNode }[];
     renderOverview: (overview: {
@@ -205,12 +206,14 @@ vi.mock("~/app/_components/session-agenda", () => ({
     }) => ReactNode;
     view: string;
     onViewChange: (view: string) => void;
+    calendarScopeNote?: string;
   }) => (
     <section>
       {renderOverview({ canAddExtra: true, openExtra: vi.fn(), items: [] })}
       <button onClick={() => onViewChange("history")}>History filter</button>
       <span>{view}</span>
       <p>Tutoring retained</p>
+      {calendarScopeNote && <p>{calendarScopeNote}</p>}
       {supplementalEvents.map((event) => (
         <div key={event.id}>{event.content}</div>
       ))}

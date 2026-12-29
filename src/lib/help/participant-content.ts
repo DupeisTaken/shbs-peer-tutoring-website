@@ -2485,8 +2485,8 @@ export const participantArticles: HelpArticle[] = [
       {
         title: t("Use the workspace tabs", "使用工作区页签"),
         body: t(
-          "Schedule holds dated tutoring, dated assigned interviews, meetings and the collapsed Room Schedule disclosure. Pairings holds recurring assignments. Admin/Head chairs and active tutors with assigned interviews also see an Interviews tab before Preferences for their full interview list, panel voting, collapsed completed history, and chair scheduling/decisions. Preferences holds availability, workload and subject choices. History & Hours holds retained evidence. Switching these local tabs retains visited editors during the visit.",
-          "日程包含日期辅导、已安排日期的面试、会议及折叠的教室课表；配对包含每周分配；管理员或负责人面试组长以及有已分配面试的活跃辅导伙伴还会看到位于“偏好设置”之前的“面试”页签，用于查看完整面试列表、提交评审投票、查看折叠的“已结束面试”历史以及进行组长排期与决定；偏好设置包含可用时间、期望课次数和科目选择；历史与服务时数包含保留证据。在本次访问中切换这些本地页签会保留已打开编辑器。",
+          "Schedule holds dated tutoring, dated assigned interviews, meetings and schedule notices. Pairings holds recurring assignments. Admin/Head chairs and active tutors with assigned interviews also see an Interviews tab before Rooms for their full interview list, panel voting, collapsed completed history, and chair scheduling/decisions. Rooms holds the live dated Day/Week room calendar and the recurring Weekly Template. Preferences holds availability, workload and subject choices. History & Hours holds retained evidence. Switching these local tabs retains visited editors during the visit.",
+          "日程包含日期辅导、已安排日期的面试、会议及日程变更通知；配对包含每周分配；管理员或负责人面试组长以及有已分配面试的活跃辅导伙伴还会看到位于“教室”之前的“面试”页签，用于查看完整面试列表、提交评审投票、查看折叠的“已结束面试”历史以及进行组长排期与决定；教室包含实时日期制按日／按周教室课表及每周固定模板；偏好设置包含可用时间、期望课次数和科目选择；历史与服务时数包含保留证据。在本次访问中切换这些本地页签会保留已打开编辑器。",
         ),
         screenshot: "start-tutoring-step-2",
       },
@@ -3873,10 +3873,10 @@ export const participantArticles: HelpArticle[] = [
         screenshot: "tutor-overview",
       },
       {
-        title: t("Inspect the shared room schedule", "查看共享教室课表"),
+        title: t("Inspect the shared room schedule", "查看共享教室日程"),
         body: t(
-          "In the Schedule tab of your Tutor workspace, expand the Room Schedule section (#room-schedule) to read planned public room commitments. Read the exact time and room details, and collapse the disclosure when finished. It does not display private interview evidence or reserve a room for you.",
-          "在辅导伙伴工作区的“日程”页签中展开教室课表区域（#room-schedule），查看公开计划教室安排。核对具体时间及教室详情，完成后收起区域。此视图不会显示私人面试证据，也不会为本人预订教室。",
+          "Open the Rooms tab in your Tutor workspace (#room-schedule) to view live week-by-week room occupancy, including extra sessions, reschedules, pending holds and school calendar changes, or switch to Weekly template for baseline slots. From any in-person session card in Schedule, choose Room schedule to check whether the room is free immediately before and after your lesson. This view never shows private interview evidence or reserves a room for you.",
+          "在辅导伙伴工作区打开“教室”页签（#room-schedule），按周查看教室实际占用情况（包含加课、改期、待确认预留及校历调整），或切换到“每周模板”查看常规固定分配。在“日程”中的任意线下辅导卡片上点击“教室日程”，即可查看该教室在你课前与课后是否可用。此视图不会显示私人面试证据，也不会为你预订教室。",
         ),
         screenshot: "tutor-pairings",
       },
