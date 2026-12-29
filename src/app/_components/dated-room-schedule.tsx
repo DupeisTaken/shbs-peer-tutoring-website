@@ -725,7 +725,7 @@ export function DatedRoomSchedule({
                   className={`p-3.5 ${!activeDay.isSchoolDay ? "bg-slate-100/70" : ""}`}
                 >
                   <div className="mb-2 flex items-center justify-between gap-2">
-                    <h3 className="font-semibold text-slate-900">
+                    <h3 className="min-w-0 font-semibold text-slate-900 [overflow-wrap:anywhere]">
                       {room.name}
                     </h3>
                     <button
@@ -735,7 +735,7 @@ export function DatedRoomSchedule({
                         setSelectedRoomId(room.id);
                         setView("week");
                       }}
-                      className="link inline-flex min-h-11 items-center text-xs"
+                      className="link inline-flex min-h-11 shrink-0 items-center text-xs"
                     >
                       {t("viewRoomWeek")}
                     </button>

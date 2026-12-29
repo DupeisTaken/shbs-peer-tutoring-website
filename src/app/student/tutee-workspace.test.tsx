@@ -114,10 +114,11 @@ it("reads bounded school-date facts beside the weekly overview without displayin
     { from: date, to: last.toISOString().slice(0, 10) },
     { enabled: true, refetchInterval: false },
   );
-  expect(screen.getByText("closureWarning")).toBeTruthy();
+  expect(screen.getByText("exceptionNote")).toBeTruthy();
   expect(
-    document.querySelector(`time[datetime="${date}"]`)?.parentElement
-      ?.textContent,
+    document
+      .querySelector(`#school-calendar time[datetime="${date}"]`)
+      ?.closest("li")?.textContent,
   ).toContain("noSchool");
   expect(screen.queryByText("Private staff note")).toBeNull();
   expect(
