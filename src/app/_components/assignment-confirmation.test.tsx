@@ -270,7 +270,7 @@ it("uses live expiry after a suspended background timer and announces renewal", 
   expect(mocks.prepare).toHaveBeenCalledTimes(2);
   expect(mocks.cancel).toHaveBeenCalledWith({ ticket: "ticket" });
 });
-it("uses named native groups, preserves selectable unqualified tutors, and updates by course", () => {
+it("uses named groups, preserves selectable unavailable tutors, and updates by course", () => {
   const select = (subjectId: string) => (
     <QueryClientProvider client={new QueryClient()}>
       <NextIntlClientProvider locale="en" messages={en}>
@@ -288,24 +288,23 @@ it("uses named native groups, preserves selectable unqualified tutors, and updat
     </QueryClientProvider>
   );
   const view = render(select("math"));
-  expect(
-    screen.getByRole("group", { name: "Qualified for this subject" })
-      .textContent,
-  ).toBe("Ben (?)");
-  expect(
-    screen.getByRole("group", { name: "Not qualified" })
-      .textContent,
-  ).toBe("Ada (?)");
   const control = screen.getByRole("combobox", { name: "Tutor" });
   control.focus();
   expect(document.activeElement).toBe(control);
-  fireEvent.change(control, { target: { value: "a" } });
+  fireEvent.click(control);
+  expect(
+    screen.getByRole("group", { name: /Available/ }).textContent,
+  ).toContain("Ben (?)");
+  expect(
+    screen.getByRole("group", { name: /Not available/ }).textContent,
+  ).toContain("Ada (?)");
+  fireEvent.click(screen.getByRole("option", { name: /Ada/ }));
   expect(mocks.confirm).toHaveBeenCalledWith("a");
   view.rerender(select("other"));
+  fireEvent.click(screen.getByRole("combobox", { name: "Tutor" }));
   expect(
-    screen.getByRole("group", { name: "Qualified for this subject" })
-      .textContent,
-  ).toBe("");
+    screen.getByRole("group", { name: /Available/ }).textContent,
+  ).toContain(en.assignmentQualification.noAvailableTutors);
   expect(
     screen.getByText(/No tutors have an approved qualification/),
   ).toBeTruthy();

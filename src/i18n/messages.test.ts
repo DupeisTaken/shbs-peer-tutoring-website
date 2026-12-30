@@ -1745,6 +1745,13 @@ describe("UI copy regressions (#1056)", () => {
         zeroAndTwo: /^(0|2) mutual slots$/,
         oldOverride: "{count} mutual slots",
       },
+      {
+        key: "assignmentQualification.matchingTimes",
+        args: (n) => ({ count: n }),
+        one: /^1 matching time$/,
+        zeroAndTwo: /^(0|2) matching times$/,
+        oldOverride: "{count} matching times",
+      },
     ];
 
     const enMap = Object.fromEntries(enEntries);

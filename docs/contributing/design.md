@@ -332,6 +332,7 @@ so keyboard navigation, screen-reader announcements and OS mobile pickers stay i
   overwriting disabled/read-only surfaces; `:dir(rtl)` flips the chevron to the
   left edge; and `@media (forced-colors: active)` restores the native OS
   indicator.
+- **Multi-attribute assignment picker (`QualifiedTutorSelect`):** When choosing a tutor for an assignment requires comparing qualification, preferred capacity, willingness, and shared weekly times at once, `QualifiedTutorSelect` (`src/app/_components/qualified-tutor-select.tsx`) uses a portal-mounted `.popover-surface` combobox/listbox (with local filtering for 8+ tutors) that separates tutors into **Available** (qualified, below their preferred session limit, and sharing free times, with tutors marked Not willing sorted to the bottom of Available) and **Not available** (qualified fallbacks first, then unqualified tutors, each showing plain-language reasons while remaining selectable).
 - **Floating menus vs. inline disclosures:** Floating header/picker menus (`HeaderMenu`,
   `UserAvatar`, `ThemeSwitcher`, `NotificationBell` and workspace switchers) share the
   sculpted `.popover-surface` card (`rounded-xl border border-slate-200/90 bg-white

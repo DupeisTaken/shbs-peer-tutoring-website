@@ -139,8 +139,8 @@ export const managementArticles: HelpArticle[] = [
       [
         t("Compare tutors", "比较辅导伙伴"),
         t(
-          "Choose Select tutor for one choice. Review qualification, willingness, availability, assigned teaching blocks and the tutor's preferred maximum. Preferred capacity is advisory; it is not an automatic prohibition.",
-          "对一个志愿选择辅导伙伴。检查资格、辅导意愿、可用时间、已分配辅导时段及辅导伙伴偏好上限。偏好容量仅供参考，并非自动禁令。",
+          "Open Choose a tutor for one choice. Tutors are split into Available (qualified, below their preferred session limit, and sharing free times with the student—with tutors marked Not willing at the bottom of Available) and Not available (missing qualification, at capacity, or without matching times). Preferred capacity is advisory and any tutor can still be selected.",
+          "点击某一志愿的“选择辅导伙伴”。列表分为“可分配”（具备资格、未达期望辅导次数且与学习伙伴有共同可用时间；不愿辅导的排在该组末尾）与“暂不可用”（未具备资格、已达上限或无共同可用时间）。期望上限仅供参考，所有辅导伙伴仍可按需选择。",
         ),
       ],
       [
