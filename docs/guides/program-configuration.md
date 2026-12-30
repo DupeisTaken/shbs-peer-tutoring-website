@@ -175,7 +175,12 @@ Notifications**:
   addresses without affecting existing verified addresses or sign-in.
 - **Email Delivery Status & Email Quota:** Tests `SECURITY` and `PROGRAM` SMTP
   (1-minute cache; **Refresh status** is read-only) and shows retrying, exhausted
-  and uncertain counts. When Aliyun Direct Mail quota keys are configured,
+  and unreviewed uncertain counts. When unreviewed uncertain outcomes exist,
+  Admin/Head can open **Review outcomes** to inspect bounded delivery metadata
+  (event, category, recipient, attempt time, status) against mail-provider logs
+  and explicitly mark outcomes as reviewed (clearing the banner and active
+  watchdog alert without changing delivery status or replaying SMTP; Coordinators
+  see only the aggregate count). When Aliyun Direct Mail quota keys are configured,
   Admin/Head also see the **Email Quota** card here and on `/admin` (daily
   200-email free cap, remaining balance, `Asia/Shanghai` reset time, 60 s cache;
   once free emails are depleted, the card is hidden on `/admin` and shows

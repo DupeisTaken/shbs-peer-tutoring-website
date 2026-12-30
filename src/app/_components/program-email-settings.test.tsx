@@ -34,10 +34,30 @@ const mock = vi.hoisted(() => ({
         uncertain: number;
       },
   statusError: null as Error | null,
+  uncertainList: undefined as
+    | undefined
+    | {
+        total: number;
+        items: {
+          id: string;
+          category: string;
+          preferenceTopic: string | null;
+          event: string;
+          recipient: string;
+          status: string;
+          createdAt: Date;
+          attemptStartedAt: Date | null;
+        }[];
+      },
+  uncertainError: null as Error | null,
+  uncertainFetching: false,
   fetching: false,
   pending: false,
   saveError: null as { message: string; data?: { approvalId?: string } } | null,
   refetch: vi.fn(),
+  uncertainRefetch: vi.fn(),
+  uncertainQuery: vi.fn(),
+  ackUncertain: vi.fn(),
   settingsRefetch: vi.fn(),
   mutate: vi.fn(),
   binding: vi.fn(),
@@ -56,6 +76,23 @@ vi.mock("~/trpc/react", () => ({
     program: {
       resendStuckEmails: {
         useMutation: () => ({ mutateAsync: mock.resend, isPending: false }),
+      },
+      uncertainEmailDeliveries: {
+        useQuery: (...args: unknown[]) => {
+          mock.uncertainQuery(...args);
+          return {
+            data: mock.uncertainList,
+            error: mock.uncertainError,
+            isFetching: mock.uncertainFetching,
+            refetch: mock.uncertainRefetch,
+          };
+        },
+      },
+      acknowledgeUncertainEmails: {
+        useMutation: () => ({
+          mutateAsync: mock.ackUncertain,
+          isPending: false,
+        }),
       },
       emailNotificationSettings: {
         useQuery: () => ({
@@ -119,13 +156,44 @@ beforeEach(() => {
     uncertain: 0,
   };
   mock.statusError = null;
+  mock.uncertainList = {
+    total: 2,
+    items: [
+      {
+        id: "delivery-1",
+        category: "info",
+        preferenceTopic: "announcements",
+        event: "announcement_published",
+        recipient: "alice@example.test",
+        status: "UNCERTAIN",
+        createdAt: new Date("2026-12-30T15:55:17Z"),
+        attemptStartedAt: new Date("2026-12-30T15:55:18Z"),
+      },
+      {
+        id: "delivery-2",
+        category: "info",
+        preferenceTopic: null,
+        event: "announcement_published",
+        recipient: "bob@example.test",
+        status: "UNCERTAIN_RECOVERY",
+        createdAt: new Date("2026-12-30T15:55:17Z"),
+        attemptStartedAt: new Date("2026-12-30T15:55:19Z"),
+      },
+    ],
+  };
+  mock.uncertainError = null;
+  mock.uncertainFetching = false;
   mock.fetching = false;
   mock.pending = false;
   mock.saveError = null;
   mock.refetch.mockImplementation(() =>
     Promise.resolve({ isSuccess: true, data: mock.status }),
   );
+  mock.uncertainRefetch.mockImplementation(() =>
+    Promise.resolve({ isSuccess: true, data: mock.uncertainList }),
+  );
   mock.resend.mockResolvedValue({ queued: 1 });
+  mock.ackUncertain.mockResolvedValue({ reviewed: 2 });
 });
 afterEach(cleanup);
 function content(chinese = false, deliveryQuota?: ReactNode) {
@@ -687,4 +755,296 @@ it("replaces the active Communication overview preview with the individual schoo
   expect(screen.queryByText(en.monthlyHours.emailPreviewsTitle)).toBeNull();
   expect(mock.mutate).not.toHaveBeenCalled();
   expect(mock.binding).not.toHaveBeenCalled();
+});
+
+it.each([false, true])(
+  "lets Admin/Head inspect uncertain outcomes and acknowledge them without replaying SMTP (Chinese=%s)",
+  async (chinese) => {
+    mock.status!.uncertain = 2;
+    render(content(chinese));
+    const copy = (chinese ? zh : en).programEmail;
+    // Lazy: list query stays unmounted until Admin/Head opens the review dialog.
+    expect(mock.uncertainQuery).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: copy.reviewUncertain }));
+    const dialog = screen.getByRole("dialog");
+    expect(
+      within(dialog).getByRole("heading", { name: copy.uncertainReviewTitle }),
+    ).toBeTruthy();
+    expect(
+      within(dialog).getByText(
+        copy.uncertainReviewRecipient.replace("{recipient}", "alice@example.test"),
+      ),
+    ).toBeTruthy();
+    expect(
+      within(dialog).getByText(
+        copy.uncertainReviewRecipient.replace("{recipient}", "bob@example.test"),
+      ),
+    ).toBeTruthy();
+
+    // Mark a single row reviewed while another remains: keeps dialog open.
+    mock.ackUncertain.mockResolvedValueOnce({ reviewed: 1 });
+    mock.uncertainRefetch.mockResolvedValueOnce({
+      isSuccess: true,
+      data: { total: 1, items: [mock.uncertainList!.items[1]!] },
+    });
+    const rowButtons = within(dialog).getAllByRole("button", {
+      name: copy.markReviewed,
+    });
+    fireEvent.click(rowButtons[0]!);
+    await waitFor(() =>
+      expect(mock.ackUncertain).toHaveBeenCalledExactlyOnceWith({
+        ids: ["delivery-1"],
+      }),
+    );
+    expect(mock.refetch).toHaveBeenCalledOnce();
+    expect(mock.uncertainRefetch).toHaveBeenCalledOnce();
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(
+      screen.getByText(copy.uncertainReviewedCount.replace("{count}", "1")),
+    ).toBeTruthy();
+
+    // Mark all shown reviewed: closes dialog automatically when total drops to 0.
+    mock.ackUncertain.mockResolvedValueOnce({ reviewed: 2 });
+    mock.uncertainRefetch.mockResolvedValueOnce({
+      isSuccess: true,
+      data: { total: 0, items: [] },
+    });
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: copy.markAllReviewed }),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(mock.ackUncertain).toHaveBeenLastCalledWith({
+      ids: ["delivery-1", "delivery-2"],
+    });
+    expect(mock.resend).not.toHaveBeenCalled();
+  },
+);
+
+it("hides uncertain-outcome review from Coordinators and conceals an open dialog on role downgrade", () => {
+  mock.status!.uncertain = 2;
+  const view = render(content(false));
+  fireEvent.click(
+    screen.getByRole("button", { name: en.programEmail.reviewUncertain }),
+  );
+  expect(screen.getByRole("dialog")).toBeTruthy();
+
+  mock.settings!.canApply = false;
+  view.rerender(content(false));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: en.programEmail.reviewUncertain }),
+  ).toBeNull();
+  expect(
+    screen.getByText(en.programEmail.uncertain.replace("{count}", "2")),
+  ).toBeTruthy();
+});
+
+it("keeps accepted review acknowledgement locked on refresh failure and recovers via read-only refresh", async () => {
+  mock.status!.uncertain = 2;
+  mock.ackUncertain.mockResolvedValueOnce({ reviewed: 2 });
+  mock.uncertainRefetch.mockResolvedValueOnce({
+    isSuccess: false,
+    data: undefined,
+    error: new Error("refresh failed"),
+  });
+  render(content(false));
+  fireEvent.click(
+    screen.getByRole("button", { name: en.programEmail.reviewUncertain }),
+  );
+  const dialog = screen.getByRole("dialog");
+  fireEvent.click(
+    within(dialog).getByRole("button", {
+      name: en.programEmail.markAllReviewed,
+    }),
+  );
+  await waitFor(() =>
+    expect(
+      within(dialog).getByText(en.programEmail.uncertainReviewRefreshFailed),
+    ).toBeTruthy(),
+  );
+  expect(
+    within(dialog).getByRole<HTMLButtonElement>("button", {
+      name: en.programEmail.markAllReviewed,
+    }).disabled,
+  ).toBe(true);
+  expect(mock.ackUncertain).toHaveBeenCalledOnce();
+
+  // Recovery runs read-only refresh without replaying the mutation.
+  mock.uncertainRefetch.mockResolvedValueOnce({
+    isSuccess: true,
+    data: { total: 0, items: [] },
+  });
+  fireEvent.click(
+    within(dialog).getByRole("button", {
+      name: en.programEmail.uncertainReviewRefresh,
+    }),
+  );
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(mock.ackUncertain).toHaveBeenCalledOnce();
+});
+
+it("allows retry after a failed review acknowledgement without firing a refresh", async () => {
+  mock.status!.uncertain = 2;
+  mock.ackUncertain.mockRejectedValueOnce(new Error("transient failure"));
+  render(content(false));
+  fireEvent.click(
+    screen.getByRole("button", { name: en.programEmail.reviewUncertain }),
+  );
+  const dialog = screen.getByRole("dialog");
+  fireEvent.click(
+    within(dialog).getByRole("button", {
+      name: en.programEmail.markAllReviewed,
+    }),
+  );
+  await waitFor(() =>
+    expect(
+      screen.getByText(en.programEmail.uncertainReviewAckFailed),
+    ).toBeTruthy(),
+  );
+  expect(mock.uncertainRefetch).not.toHaveBeenCalled();
+  expect(mock.refetch).not.toHaveBeenCalled();
+
+  mock.ackUncertain.mockResolvedValueOnce({ reviewed: 2 });
+  mock.uncertainRefetch.mockResolvedValueOnce({
+    isSuccess: true,
+    data: { total: 0, items: [] },
+  });
+  fireEvent.click(
+    within(dialog).getByRole("button", {
+      name: en.programEmail.markAllReviewed,
+    }),
+  );
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(mock.ackUncertain).toHaveBeenCalledTimes(2);
+});
+
+it("admits only one acknowledgement per same-tick double click, handles reviewed=0, and shows bounded-list notice", async () => {
+  mock.status!.uncertain = 120;
+  mock.uncertainList = {
+    total: 120,
+    items: mock.uncertainList!.items,
+  };
+  let finishAck!: (value: { reviewed: number }) => void;
+  mock.ackUncertain.mockImplementationOnce(
+    () =>
+      new Promise<{ reviewed: number }>((resolve) => {
+        finishAck = resolve;
+      }),
+  );
+  render(content(false));
+  fireEvent.click(
+    screen.getByRole("button", { name: en.programEmail.reviewUncertain }),
+  );
+  const dialog = screen.getByRole("dialog");
+  expect(
+    within(dialog).getByText(
+      en.programEmail.uncertainReviewShowingLatest
+        .replace("{shown}", "2")
+        .replace("{total}", "120"),
+    ),
+  ).toBeTruthy();
+
+  const rowButton = within(dialog).getAllByRole<HTMLButtonElement>("button", {
+    name: en.programEmail.markReviewed,
+  })[0]!;
+  // Row button is linked to its row metadata via aria-describedby.
+  expect(rowButton.getAttribute("aria-describedby")).toBeTruthy();
+
+  act(() => {
+    rowButton.click();
+    rowButton.click();
+  });
+  expect(mock.ackUncertain).toHaveBeenCalledOnce();
+  expect(rowButton.disabled).toBe(true);
+
+  mock.uncertainRefetch.mockResolvedValueOnce({
+    isSuccess: true,
+    data: { total: 118, items: [mock.uncertainList.items[1]!] },
+  });
+  await act(async () => {
+    finishAck({ reviewed: 0 });
+  });
+  await waitFor(() =>
+    expect(screen.getByText(en.programEmail.uncertainReviewedNone)).toBeTruthy(),
+  );
+});
+
+it("conceals cached recipients immediately when review acknowledgement or read returns FORBIDDEN", async () => {
+  mock.status!.uncertain = 2;
+  mock.ackUncertain.mockRejectedValueOnce(
+    Object.assign(new Error("Forbidden"), { data: { code: "FORBIDDEN" } }),
+  );
+  render(content(false));
+  fireEvent.click(
+    screen.getByRole("button", { name: en.programEmail.reviewUncertain }),
+  );
+  const dialog = screen.getByRole("dialog");
+  expect(
+    within(dialog).getByText(
+      en.programEmail.uncertainReviewRecipient.replace(
+        "{recipient}",
+        "alice@example.test",
+      ),
+    ),
+  ).toBeTruthy();
+
+  fireEvent.click(
+    within(dialog).getByRole("button", {
+      name: en.programEmail.markAllReviewed,
+    }),
+  );
+  await waitFor(() =>
+    expect(
+      within(dialog).getByText(
+        en.managementRecovery.denied.replace(
+          "{section}",
+          en.programEmail.uncertainReviewTitle,
+        ),
+      ),
+    ).toBeTruthy(),
+  );
+  expect(within(dialog).queryByText(/alice@example\.test/)).toBeNull();
+  expect(within(dialog).queryByText(/bob@example\.test/)).toBeNull();
+  expect(
+    within(dialog).queryByRole("button", {
+      name: en.programEmail.markAllReviewed,
+    }),
+  ).toBeNull();
+  expect(mock.settingsRefetch).toHaveBeenCalledOnce();
+});
+
+it("returns focus to Refresh status when clearing the last uncertain item removes the Review outcomes opener", async () => {
+  mock.status!.uncertain = 2;
+  const view = render(content(false));
+  const opener = screen.getByRole("button", {
+    name: en.programEmail.reviewUncertain,
+  });
+  opener.focus();
+  fireEvent.click(opener);
+  const dialog = screen.getByRole("dialog");
+
+  mock.ackUncertain.mockResolvedValueOnce({ reviewed: 2 });
+  mock.refetch.mockImplementationOnce(async () => {
+    mock.status = { ...mock.status!, uncertain: 0 };
+    view.rerender(content(false));
+    return { isSuccess: true, data: mock.status };
+  });
+  mock.uncertainRefetch.mockResolvedValueOnce({
+    isSuccess: true,
+    data: { total: 0, items: [] },
+  });
+
+  fireEvent.click(
+    within(dialog).getByRole("button", {
+      name: en.programEmail.markAllReviewed,
+    }),
+  );
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(
+    screen.queryByRole("button", { name: en.programEmail.reviewUncertain }),
+  ).toBeNull();
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: en.programEmail.refreshStatus }),
+  );
 });

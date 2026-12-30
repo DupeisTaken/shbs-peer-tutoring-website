@@ -5,6 +5,10 @@ import {
   verifyEmailTransport,
   type EmailCategory,
 } from "./sender";
+import {
+  OWNING_DELIVERY_CATEGORIES,
+  unreviewedUncertainEmailWhere,
+} from "./uncertain-review";
 
 type ChannelStatus = {
   category: EmailCategory;
@@ -48,7 +52,7 @@ function checkChannel(category: EmailCategory): Promise<ChannelStatus> {
 export async function getEmailDeliveryStatus(
   database: Pick<typeof db, "emailDelivery">,
 ) {
-  const owningCategories = ["security", "request_service", "monthly_hours", "school_hours"];
+  const owningCategories = [...OWNING_DELIVERY_CATEGORIES];
   // Detached account deliveries (userId = null outside request_service/school_hours)
   // are retained evidence for deleted accounts and are never retryable.
   const retryable = {
@@ -68,10 +72,7 @@ export async function getEmailDeliveryStatus(
       where: { status: "PENDING", attempts: { gt: 0 }, ...retryable },
     }),
     database.emailDelivery.count({ where: { status: "FAILED", ...retryable } }),
-    database.emailDelivery.count({ where: { OR: [
-      { status: { in: ["UNCERTAIN", "UNCERTAIN_RECOVERY"] } },
-      { status: { in: ["PENDING", "FAILED"] }, category: { notIn: owningCategories }, attemptStartedAt: { not: null } },
-    ] } }),
+    database.emailDelivery.count({ where: unreviewedUncertainEmailWhere() }),
   ]);
   return { channels: status, retrying, failed, uncertain };
 }

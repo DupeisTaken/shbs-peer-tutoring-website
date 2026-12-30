@@ -1,8 +1,14 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import type { Session } from "next-auth";
 import type { db as database } from "~/server/db";
+import type * as UncertainReview from "~/server/email/uncertain-review";
 
-const mocks = vi.hoisted(() => ({ status: vi.fn(), resend: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  status: vi.fn(),
+  resend: vi.fn(),
+  uncertainList: vi.fn(),
+  acknowledgeUncertain: vi.fn(),
+}));
 vi.mock("~/server/auth", () => ({ auth: async () => null }));
 vi.mock("~/server/db", () => ({ db: {} }));
 vi.mock("~/server/email/delivery-status", () => ({
@@ -11,12 +17,27 @@ vi.mock("~/server/email/delivery-status", () => ({
 vi.mock("~/server/email/resend-stuck", () => ({
   resendStuckEmails: mocks.resend,
 }));
+vi.mock("~/server/email/uncertain-review", async (importOriginal) => {
+  const actual = await importOriginal<typeof UncertainReview>();
+  return {
+    ...actual,
+    listUncertainEmailDeliveries: mocks.uncertainList,
+    acknowledgeUncertainEmails: mocks.acknowledgeUncertain,
+  };
+});
 import { createCaller } from "../root";
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.status.mockResolvedValue({ channels: [], retrying: 0, failed: 0 });
+  mocks.status.mockResolvedValue({
+    channels: [],
+    retrying: 0,
+    failed: 0,
+    uncertain: 0,
+  });
   mocks.resend.mockResolvedValue({ queued: 2 });
+  mocks.uncertainList.mockResolvedValue({ total: 0, items: [] });
+  mocks.acknowledgeUncertain.mockResolvedValue({ reviewed: 2 });
 });
 
 function fixture(role: Session["role"], claimedRole = role) {
@@ -95,6 +116,7 @@ it.each(["HEAD", "ADMIN", "COORDINATOR"] as const)(
       channels: [],
       retrying: 0,
       failed: 0,
+      uncertain: 0,
     });
     expect(mocks.status).toHaveBeenCalledWith(mock);
     expect(mock.auditLog.create).not.toHaveBeenCalled();
@@ -156,3 +178,78 @@ it.each(["COORDINATOR", "STUDENT", "TUTOR", "VIEWER"] as const)(
     expect(mock.emailDelivery.count).not.toHaveBeenCalled();
   },
 );
+
+it.each(["HEAD", "ADMIN"] as const)(
+  "allows %s to list and acknowledge uncertain email deliveries",
+  async (role) => {
+    const { caller } = fixture(role);
+    const sample = {
+      total: 1,
+      items: [
+        {
+          id: "delivery-1",
+          category: "info",
+          preferenceTopic: "announcements",
+          event: "announcement_published",
+          recipient: "member@example.test",
+          status: "UNCERTAIN",
+          createdAt: new Date("2026-12-30T15:55:17Z"),
+          attemptStartedAt: new Date("2026-12-30T15:55:18Z"),
+        },
+      ],
+    };
+    mocks.uncertainList.mockResolvedValueOnce(sample);
+    await expect(caller.program.uncertainEmailDeliveries()).resolves.toEqual(
+      sample,
+    );
+    await expect(
+      caller.program.acknowledgeUncertainEmails({ ids: ["delivery-1"] }),
+    ).resolves.toEqual({ reviewed: 2 });
+    expect(mocks.acknowledgeUncertain).toHaveBeenCalledWith(
+      expect.anything(),
+      { id: "email-status-reader", name: "Synthetic reader" },
+      ["delivery-1"],
+    );
+  },
+);
+
+it.each(["COORDINATOR", "STUDENT", "TUTOR", "VIEWER"] as const)(
+  "denies %s access to uncertain email delivery lists and acknowledgement even with stale admin claims",
+  async (role) => {
+    const { caller, mock } = fixture(role, "ADMIN");
+    await expect(
+      caller.program.uncertainEmailDeliveries(),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(mocks.uncertainList).not.toHaveBeenCalled();
+    await expect(
+      caller.program.acknowledgeUncertainEmails({ ids: ["delivery-1"] }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(mocks.acknowledgeUncertain).not.toHaveBeenCalled();
+    expect(mock.auditLog.create).toHaveBeenCalledExactlyOnceWith({
+      data: {
+        userId: "email-status-reader",
+        userName: "Synthetic reader",
+        action: "Denied: Acknowledge Uncertain Emails",
+        entity: "program",
+        approvalId: undefined,
+        operation: "program.acknowledgeUncertainEmails",
+        kind: "ATTEMPT",
+        details: {
+          actorRole: role,
+          applied: false,
+          errorCode: "FORBIDDEN",
+          evidenceVersion: 1,
+          outcome: "DENIED",
+        },
+      },
+    });
+  },
+);
+
+it("validates acknowledgeUncertainEmails input bounds", async () => {
+  const { caller } = fixture("ADMIN");
+  await expect(
+    caller.program.acknowledgeUncertainEmails({ ids: [] }),
+  ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  expect(mocks.acknowledgeUncertain).not.toHaveBeenCalled();
+});

@@ -8,7 +8,7 @@ import { parseProposal } from "~/server/approvals";
 type ProcedureKind = "query" | "mutation";
 type ProcedureEntry = readonly [path: string, kind: ProcedureKind];
 
-const EXPECTED_PROCEDURE_COUNT = 546;
+const EXPECTED_PROCEDURE_COUNT = 548;
 
 /**
  * Exact baseline of every public/protected/admin procedure exposed by `appRouter`,
@@ -322,6 +322,7 @@ const EXPECTED_PROCEDURES: readonly ProcedureEntry[] = [
   ["personalSchedule.interviews", "query"],
   ["personalSchedule.meetingDetail", "query"],
   ["personalSchedule.meetings", "query"],
+  ["program.acknowledgeUncertainEmails", "mutation"],
   ["program.calendar", "query"],
   ["program.calendarImpact", "query"],
   ["program.calendarSettings", "query"],
@@ -360,6 +361,7 @@ const EXPECTED_PROCEDURES: readonly ProcedureEntry[] = [
   ["program.signupFieldSettings", "query"],
   ["program.timeZoneSettings", "query"],
   ["program.timingSettings", "query"],
+  ["program.uncertainEmailDeliveries", "query"],
   ["program.verifySignupCaptcha", "mutation"],
   ["qualificationApplication.decide", "mutation"],
   ["qualificationApplication.mine", "query"],

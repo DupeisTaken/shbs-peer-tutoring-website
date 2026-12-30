@@ -36,6 +36,11 @@ import {
   resolveMergedSurvivorId,
 } from "~/server/crew/flags";
 import {
+  isUnreviewedUncertainDelivery,
+  normalizeAcknowledgeDeliveryIds,
+  UNCERTAIN_REVIEW_BATCH_LIMIT,
+} from "~/server/email/uncertain-review";
+import {
   parseProgramDateTime,
   programDateKey,
   programMinuteOfDay,
@@ -3485,6 +3490,97 @@ describe("Cluster 14: Email delivery priority, lane isolation, stuck-requeue gua
     expect(calCandidate("school_calendar_changed", "2026-11-02")).toBe(true);
     expect(calCandidate("school_calendar_changed", "2026-11-01")).toBe(false);
     expect(calCandidate("school_calendar_reset", "2026-11-01")).toBe(false);
+  });
+
+  it("isUnreviewedUncertainDelivery stays strictly disjoint from resendStuckEmails and clears permanently once reviewed", () => {
+    const baseNow = new Date("2026-11-02T05:00:00.000Z");
+    const env = {
+      now: baseNow,
+      timeZone: "Asia/Shanghai",
+      securityAvailable: true,
+      serviceAvailable: true,
+      programAvailable: true,
+    };
+    const statusArb = fc.constantFrom(
+      "PENDING",
+      "SENDING",
+      "SENT",
+      "FAILED",
+      "SKIPPED",
+      "CANCELLED",
+      "CANCELLED_RECOVERY",
+      "UNCERTAIN",
+      "UNCERTAIN_RECOVERY",
+    );
+
+    fc.assert(
+      fc.property(
+        statusArb,
+        categoryArb,
+        fc.boolean(),
+        fc.boolean(),
+        fc.integer({ min: 0, max: 5 }),
+        (status, category, hasAttemptStarted, isReviewed, attempts) => {
+          const attemptStartedAt = hasAttemptStarted
+            ? new Date("2026-11-01T12:00:00.000Z")
+            : null;
+          const outcomeReviewedAt = isReviewed
+            ? new Date("2026-11-02T04:00:00.000Z")
+            : null;
+          const unreviewedUncertain = isUnreviewedUncertainDelivery({
+            status,
+            category,
+            attemptStartedAt,
+            outcomeReviewedAt,
+          });
+          const requeueable = isStuckDeliveryEligibleForRequeue(
+            {
+              status,
+              attempts,
+              category,
+              event: "announcement_published",
+              userId: "u1",
+              attemptStartedAt,
+              leaseUntil: null,
+              context: null,
+            },
+            env,
+          );
+
+          // Reviewed rows never stay in the unreviewed uncertain bucket.
+          if (isReviewed) expect(unreviewedUncertain).toBe(false);
+          // Unreviewed uncertain rows and requeueable stuck rows are strictly disjoint.
+          expect(unreviewedUncertain && requeueable).toBe(false);
+          // Acknowledging an uncertain row never makes it eligible for SMTP replay.
+          if (status === "UNCERTAIN" || status === "UNCERTAIN_RECOVERY") {
+            expect(requeueable).toBe(false);
+            expect(unreviewedUncertain).toBe(!isReviewed);
+          }
+          // Terminal non-uncertain outcomes are never classified as uncertain.
+          if (["SENT", "SKIPPED", "CANCELLED", "CANCELLED_RECOVERY"].includes(status)) {
+            expect(unreviewedUncertain).toBe(false);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    fc.assert(
+      fc.property(
+        fc.array(fc.string({ maxLength: 24 }), { maxLength: 140 }),
+        (rawIds) => {
+          const once = normalizeAcknowledgeDeliveryIds(rawIds);
+          const twice = normalizeAcknowledgeDeliveryIds(once);
+          expect(twice).toEqual(once);
+          expect(once.length).toBeLessThanOrEqual(UNCERTAIN_REVIEW_BATCH_LIMIT);
+          expect(new Set(once).size).toBe(once.length);
+          expect(once.every((id) => id.length > 0 && id === id.trim())).toBe(
+            true,
+          );
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
   });
 
   it("#1012 minEligibleSchoolCalendarDate agrees with schoolCalendarReminderDue and never masks Day 2+ evening reminders", () => {

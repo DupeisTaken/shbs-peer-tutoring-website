@@ -742,4 +742,66 @@ describe("static operator recovery schema review", () => {
       }
     }
   });
+
+  it("accepts the complete additive email-delivery outcome-review bundle while rejecting partial, duplicated, or mistyped columns", () => {
+    const metadata = reviewedRecoverySchemaMetadata;
+    const bundle = [
+      {
+        table_name: "EmailDelivery",
+        column_name: "outcomeReviewedAt",
+        udt_name: "timestamp",
+      },
+      {
+        table_name: "EmailDelivery",
+        column_name: "outcomeReviewedById",
+        udt_name: "text",
+      },
+    ];
+    for (const base of [
+      metadata.columns,
+      metadata.identityColumns,
+      metadata.legacyDeclineColumns,
+      metadata.identityLegacyDeclineColumns,
+    ]) {
+      const expected = assertReviewedRecoverySchema(base, metadata.enums);
+      expect(
+        assertReviewedRecoverySchema([...base, ...bundle], metadata.enums),
+      ).toEqual(expected);
+
+      // Partial subsets are rejected.
+      for (const col of bundle) {
+        expect(() =>
+          assertReviewedRecoverySchema([...base, col], metadata.enums),
+        ).toThrow("UNREVIEWED_PUBLIC_RECOVERY_SCHEMA");
+      }
+
+      // Mistyped columns are rejected.
+      for (const [index, wrongType] of [
+        [0, "timestamptz"],
+        [1, "varchar"],
+      ] as const) {
+        expect(() =>
+          assertReviewedRecoverySchema(
+            [
+              ...base,
+              ...bundle.map((col, i) =>
+                i === index ? { ...col, udt_name: wrongType } : col,
+              ),
+            ],
+            metadata.enums,
+          ),
+        ).toThrow("UNREVIEWED_PUBLIC_RECOVERY_SCHEMA");
+      }
+
+      // Duplicated columns are rejected.
+      for (const col of bundle) {
+        expect(() =>
+          assertReviewedRecoverySchema(
+            [...base, ...bundle, col],
+            metadata.enums,
+          ),
+        ).toThrow("UNREVIEWED_PUBLIC_RECOVERY_SCHEMA");
+      }
+    }
+  });
 });

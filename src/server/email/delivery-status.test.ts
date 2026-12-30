@@ -70,7 +70,7 @@ it("reports category outages independently and reads only safe queue aggregates"
   expect(count.mock.calls).toEqual([
     [{ where: { status: "PENDING", attempts: { gt: 0 }, ...retryable } }],
     [{ where: { status: "FAILED", ...retryable } }],
-    [{ where: { OR: [
+    [{ where: { outcomeReviewedAt: null, OR: [
       { status: { in: ["UNCERTAIN", "UNCERTAIN_RECOVERY"] } },
       { status: { in: ["PENDING", "FAILED"] }, category: { notIn: ["security", "request_service", "monthly_hours", "school_hours"] }, attemptStartedAt: { not: null } },
     ] } }],

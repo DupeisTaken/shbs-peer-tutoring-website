@@ -2806,6 +2806,10 @@ model EmailDelivery {
   completedAt DateTime?
   status String @default("PENDING")
   lastError String?
+  /// Admin/Head acknowledgement that an uncertain transport outcome was reviewed.
+  /// Clears the unreviewed-outcome warning without altering status or enabling SMTP replay.
+  outcomeReviewedAt DateTime?
+  outcomeReviewedById String?
   monthlyHoursReportId String?
   monthlyHoursReport MonthlyHoursReport? @relation(fields: [monthlyHoursReportId], references: [id], onDelete: Restrict)
   schoolHoursReportId String?

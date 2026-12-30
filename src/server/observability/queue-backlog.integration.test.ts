@@ -147,4 +147,82 @@ describe("getQueueBacklogSnapshot (PostgreSQL integration)", () => {
       "queue_backlog:session_notice",
     ]);
   });
+
+  it("counts unreviewed UNCERTAIN/UNCERTAIN_RECOVERY/attempted-FAILED rows as uncertain and clears active degradation once reviewed", async () => {
+    const now = new Date();
+    await db.emailDelivery.createMany({
+      data: [
+        {
+          id: "ed-uncertain-open",
+          category: "info",
+          event: "announcement_published",
+          recipient: "u1@example.test",
+          status: "UNCERTAIN",
+          createdAt: now,
+          attemptStartedAt: now,
+        },
+        {
+          id: "ed-uncertain-recovery-open",
+          category: "info",
+          event: "announcement_published",
+          recipient: "u2@example.test",
+          status: "UNCERTAIN_RECOVERY",
+          createdAt: now,
+          attemptStartedAt: now,
+        },
+        {
+          id: "ed-attempted-failed-open",
+          category: "info",
+          event: "announcement_published",
+          recipient: "u3@example.test",
+          status: "FAILED",
+          createdAt: now,
+          attemptStartedAt: now,
+        },
+        {
+          id: "ed-uncertain-reviewed",
+          category: "info",
+          event: "announcement_published",
+          recipient: "u4@example.test",
+          status: "UNCERTAIN",
+          createdAt: now,
+          attemptStartedAt: now,
+          outcomeReviewedAt: now,
+          outcomeReviewedById: "admin-1",
+        },
+      ],
+    });
+
+    const beforeReview = await getQueueBacklogSnapshot(db);
+    expect(beforeReview.available).toBe(true);
+    if (!beforeReview.available) return;
+    expect(beforeReview.emailDelivery.failed).toBe(0);
+    expect(beforeReview.emailDelivery.uncertain).toBe(3);
+    expect(beforeReview.historical.emailDelivery.uncertain).toBe(1);
+    expect(evaluateQueueBacklogReasons(beforeReview)).toEqual([
+      "queue_backlog:email_delivery",
+    ]);
+
+    await db.emailDelivery.updateMany({
+      where: {
+        id: {
+          in: [
+            "ed-uncertain-open",
+            "ed-uncertain-recovery-open",
+            "ed-attempted-failed-open",
+          ],
+        },
+      },
+      data: { outcomeReviewedAt: now, outcomeReviewedById: "admin-1" },
+    });
+    resetQueueBacklogCacheForTest();
+
+    const afterReview = await getQueueBacklogSnapshot(db);
+    expect(afterReview.available).toBe(true);
+    if (!afterReview.available) return;
+    expect(afterReview.emailDelivery.failed).toBe(0);
+    expect(afterReview.emailDelivery.uncertain).toBe(0);
+    expect(afterReview.historical.emailDelivery.uncertain).toBe(4);
+    expect(evaluateQueueBacklogReasons(afterReview)).toEqual([]);
+  });
 });

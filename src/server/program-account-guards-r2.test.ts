@@ -317,6 +317,16 @@ describe("Round-2 #1097: program.* post-lock live-actor authority checks", () =>
         ],
         invoke: (c) => c.program.resendStuckEmails(),
       },
+      {
+        name: "acknowledgeUncertainEmails",
+        expectedLockPrefix: [
+          "lockUsernameNamespace",
+          "lockEntity:email-notifications-setting",
+          "USER_FOR_SHARE",
+        ],
+        invoke: (c) =>
+          c.program.acknowledgeUncertainEmails({ ids: ["delivery-1"] }),
+      },
     ];
 
     for (const testCase of cases) {

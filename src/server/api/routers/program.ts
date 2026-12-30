@@ -33,6 +33,10 @@ import {
 import { aliyunProvider } from "~/server/captcha/aliyun";
 import { getEmailDeliveryStatus } from "~/server/email/delivery-status";
 import { isEmailDeliveryAvailable } from "~/server/email/sender";
+import {
+  listUncertainEmailDeliveries,
+  UNCERTAIN_REVIEW_BATCH_LIMIT,
+} from "~/server/email/uncertain-review";
 import { getFeatures } from "~/server/program/features";
 import {
   getNameFieldPolicy,
@@ -57,6 +61,7 @@ import {
   getFeatureSettings,
   previewCalendarImpactWithCheck,
   resolveNameFieldsForProfile,
+  triggerAcknowledgeUncertainEmails,
   triggerResendStuckEmails,
   writeCalendarDay,
   writeCaptchaSetting,
@@ -313,6 +318,23 @@ export const programRouter = createTRPCRouter({
   emailDeliveryStatus: adminProcedure.query(({ ctx }) =>
     getEmailDeliveryStatus(ctx.db),
   ),
+  uncertainEmailDeliveries: adminOnlyProcedure.query(({ ctx }) =>
+    listUncertainEmailDeliveries(ctx.db),
+  ),
+  acknowledgeUncertainEmails: adminOnlyProcedure
+    .input(
+      z
+        .object({
+          ids: z
+            .array(z.string().trim().min(1).max(128))
+            .min(1)
+            .max(UNCERTAIN_REVIEW_BATCH_LIMIT),
+        })
+        .strict(),
+    )
+    .mutation(({ ctx, input }) =>
+      triggerAcknowledgeUncertainEmails(ctx.db, ctx.session.user, input.ids),
+    ),
   resendStuckEmails: adminOnlyProcedure.mutation(({ ctx }) =>
     triggerResendStuckEmails(ctx.db, ctx.session.user),
   ),

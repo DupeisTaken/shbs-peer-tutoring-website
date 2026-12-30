@@ -479,6 +479,12 @@ describe("observability queue backlog collector", () => {
     const p1 = getQueueBacklogSnapshot({ $queryRaw: queryRaw });
     const p2 = getQueueBacklogSnapshot({ $queryRaw: queryRaw });
     expect(queryRaw).toHaveBeenCalledTimes(1);
+    const sqlText = (queryRaw.mock.calls[0]![0] as TemplateStringsArray).join(
+      " ",
+    );
+    expect(sqlText).toContain('"outcomeReviewedAt" IS NULL');
+    expect(sqlText).toContain('"outcomeReviewedAt" IS NOT NULL');
+    expect(sqlText).toContain("UNCERTAIN_RECOVERY");
 
     resolveQuery([sampleRow]);
     const [r1, r2] = await Promise.all([p1, p2]);
