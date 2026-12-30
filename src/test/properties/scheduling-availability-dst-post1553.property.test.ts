@@ -2022,7 +2022,7 @@ describe("6. Session blocks, ICS UIDs, combine selection, personal window & remi
                   entry.preferredMaximum,
                   entry.workloadKnown,
                 ),
-              ).toBe("(?)");
+              ).toBe("?");
             }
           }
           if (!hasMatchingContext || !matchingReady) {

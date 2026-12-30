@@ -293,12 +293,18 @@ export function TutorAssignmentPickerRecipe({
               >
                 <span
                   id={valueId}
-                  className="flex min-w-0 flex-1 items-center gap-2"
+                  className="flex min-w-0 flex-1 items-center gap-1.5"
                 >
                   {selectedEntry ? (
                     <>
                       <span className="min-w-0 truncate font-medium text-slate-900">
                         {selectedEntry.tutor.englishName}
+                      </span>{" "}
+                      <span
+                        aria-hidden="true"
+                        className="shrink-0 text-xs text-slate-400"
+                      >
+                        ·
                       </span>{" "}
                       <span
                         className={`shrink-0 text-xs font-medium tabular-nums ${
@@ -316,8 +322,14 @@ export function TutorAssignmentPickerRecipe({
                       {selectedWarningLabel && (
                         <>
                           {" "}
+                          <span
+                            aria-hidden="true"
+                            className="shrink-0 text-xs text-slate-400"
+                          >
+                            ·
+                          </span>{" "}
                           <span className="shrink-0 text-xs font-medium text-amber-800">
-                            · {selectedWarningLabel}
+                            {selectedWarningLabel}
                           </span>
                         </>
                       )}
@@ -358,7 +370,7 @@ export function TutorAssignmentPickerRecipe({
               unavailable={classified.unavailable}
               optionName={optionName}
               showingRetained={false}
-              retainedWorkloadSuffix="(?)"
+              retainedWorkloadSuffix="?"
               availabilityConfidence="verified"
               hasMatchingContext={true}
               matchingLoading={false}

@@ -7949,7 +7949,7 @@
     "confirmTitle": "Über bevorzugte Sitzungen hinaus zuweisen?",
     "continue": "Fortfahren",
     "reviewAssignment": "Sitzungszuweisung testen",
-    "compactHelp": "Zahlen in Klammern zeigen zugewiesene / bevorzugte Sitzungen. Eine Zahl bedeutet keine Präferenz; ? bedeutet Auslastung nicht verfügbar oder wird aktualisiert."
+    "compactHelp": "Auslastungszahlen zeigen zugewiesene / bevorzugte Sitzungen. Eine Zahl bedeutet keine Präferenz; ? bedeutet Auslastung nicht verfügbar oder wird aktualisiert."
   },
   "roomAllocation": {
     "summaryLegend": "- Termin ausstehend / kein Raum nötig · x Nicht zugewiesen",

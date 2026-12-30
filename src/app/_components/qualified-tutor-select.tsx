@@ -300,7 +300,7 @@ export function QualifiedTutorSelect({
     !tutors.some((tu) => tu.id === value);
 
   const retainedWorkloadSuffix = useMemo(() => {
-    if (!retainedTutor) return "(?)";
+    if (!retainedTutor) return "?";
     const row = workloadUnknown
       ? undefined
       : workloadsByTutorId?.get(retainedTutor.id);
@@ -470,11 +470,17 @@ export function QualifiedTutorSelect({
               : "focus:border-focus-ring border-slate-300 focus:shadow-[0_0_0_3px_color-mix(in_srgb,var(--color-focus-ring)_14%,transparent)] enabled:hover:border-slate-400 enabled:hover:bg-slate-50/70"
           }`}
         >
-          <span id={valueId} className="flex min-w-0 flex-1 items-center gap-2">
+          <span id={valueId} className="flex min-w-0 flex-1 items-center gap-1.5">
             {selectedEntry ? (
               <>
                 <span className="min-w-0 truncate font-medium text-slate-900 group-disabled:text-slate-500">
                   {optionName(selectedEntry.tutor)}
+                </span>{" "}
+                <span
+                  aria-hidden="true"
+                  className="shrink-0 text-xs text-slate-400"
+                >
+                  ·
                 </span>{" "}
                 <span
                   className={`shrink-0 text-xs font-medium tabular-nums group-disabled:text-slate-500 ${
@@ -488,8 +494,14 @@ export function QualifiedTutorSelect({
                 {selectedWarningLabel && (
                   <>
                     {" "}
+                    <span
+                      aria-hidden="true"
+                      className="shrink-0 text-xs text-slate-400"
+                    >
+                      ·
+                    </span>{" "}
                     <span className="shrink-0 text-xs font-medium text-amber-800 group-disabled:text-slate-500">
-                      · {selectedWarningLabel}
+                      {selectedWarningLabel}
                     </span>
                   </>
                 )}
@@ -498,6 +510,12 @@ export function QualifiedTutorSelect({
               <>
                 <span className="min-w-0 truncate font-medium text-slate-700 group-disabled:text-slate-500">
                   {optionName(retainedTutor)}
+                </span>{" "}
+                <span
+                  aria-hidden="true"
+                  className="shrink-0 text-xs text-slate-400"
+                >
+                  ·
                 </span>{" "}
                 <span className="shrink-0 text-xs font-medium text-slate-600 tabular-nums group-disabled:text-slate-500">
                   {selectedWorkloadSuffix}

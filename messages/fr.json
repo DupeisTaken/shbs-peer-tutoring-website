@@ -7949,7 +7949,7 @@
     "confirmTitle": "Attribuer au-delà des séances souhaitées ?",
     "continue": "Continuer",
     "reviewAssignment": "Essayer d'attribuer une séance",
-    "compactHelp": "Les nombres entre parenthèses indiquent séances attribuées / souhaitées. Un seul nombre signifie aucune préférence ; ? indique que la charge est indisponible ou en cours d'actualisation."
+    "compactHelp": "Les nombres de charge indiquent séances attribuées / souhaitées. Un seul nombre signifie aucune préférence ; ? indique que la charge est indisponible ou en cours d'actualisation."
   },
   "roomAllocation": {
     "summaryLegend": "- Horaire en attente / salle inutile · x Non attribuée",

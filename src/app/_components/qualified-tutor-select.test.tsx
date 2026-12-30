@@ -146,17 +146,17 @@ it("keeps blank participant options identifiable without changing assignment IDs
   );
   fireEvent.click(screen.getByRole("combobox", { name: "Tutor" }));
   const handledOption = screen.getByRole("option", {
-    name: /known\.handle \(\?\)/,
+    name: /known\.handle \?/,
   });
   expect(handledOption).toBeTruthy();
   expect(
     screen.getByRole("option", {
-      name: new RegExp(`${en.participantNames.unnamed} \\(\\?\\)`),
+      name: new RegExp(`${en.participantNames.unnamed} \\?`),
     }),
   ).toBeTruthy();
   expect(
     screen.getByRole("option", {
-      name: /Other tutor · 2 sessions \(\?\)/,
+      name: /Other tutor · 2 sessions \?/,
     }),
   ).toBeTruthy();
 
@@ -186,7 +186,7 @@ it.each(["en", "zh"] as const)(
       </QueryClientProvider>,
     );
     const control = screen.getByRole<HTMLButtonElement>("combobox", {
-      name: /Choose a tutor for Mathematics.*Previous Tutor \(\?\)/,
+      name: /Choose a tutor for Mathematics.*Previous Tutor \?/,
     });
     const root = control.parentElement!.parentElement!;
     expect(root.className).toContain("grid w-full min-w-0");
@@ -199,7 +199,7 @@ it.each(["en", "zh"] as const)(
     fireEvent.click(control);
     expect(
       screen
-        .getByRole("option", { name: /Previous Tutor \(\?\)/ })
+        .getByRole("option", { name: /Previous Tutor \?/ })
         .getAttribute("aria-disabled"),
     ).toBe("true");
     expect(screen.getAllByRole("group")).toHaveLength(2);
@@ -630,12 +630,18 @@ it("preserves active tutor identity across real reordering after search filterin
   expect(document.activeElement).toBe(
     screen.getByRole("listbox", { name: "Assign tutor" }),
   );
-  // Collapsed trigger retains a concise warning cue for unavailable selections.
+  // Collapsed trigger retains a concise warning cue for unavailable selections
+  // and keeps accessible-name tokens cleanly separated without middot noise.
   fireEvent.keyDown(document.activeElement as HTMLElement, { key: "Escape" });
   expect(control.textContent).toContain("Tutor A");
   expect(control.textContent).toContain(
     en.assignmentQualification.unavailableGroup,
   );
+  expect(
+    screen.getByRole("combobox", {
+      name: /Assign tutor\s+Tutor A 0\/2 Not available/,
+    }),
+  ).toBe(control);
 });
 
 it("stays open, retains search focus, and clamps inside visualViewport when a mobile keyboard covers the trigger", () => {

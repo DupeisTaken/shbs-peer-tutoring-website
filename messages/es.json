@@ -7949,7 +7949,7 @@
     "confirmTitle": "¿Asignar por encima de las sesiones preferidas?",
     "continue": "Continuar",
     "reviewAssignment": "Probar asignar una sesión",
-    "compactHelp": "Los números entre paréntesis muestran sesiones asignadas / preferidas. Un solo número significa sin preferencia; ? significa que la carga no está disponible o se está actualizando."
+    "compactHelp": "Los números de carga muestran sesiones asignadas / preferidas. Un solo número significa sin preferencia; ? significa que la carga no está disponible o se está actualizando."
   },
   "roomAllocation": {
     "summaryLegend": "- Pendiente de horario / no necesita aula · x Sin asignar",

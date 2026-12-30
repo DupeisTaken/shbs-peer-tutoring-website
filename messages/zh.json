@@ -7949,7 +7949,7 @@
     "confirmTitle": "分配次数超过期望次数？",
     "continue": "继续",
     "reviewAssignment": "尝试分配辅导",
-    "compactHelp": "括号中的数字表示已分配次数／期望次数。单个数字表示未设置偏好；? 表示工作量暂不可用或正在刷新。"
+    "compactHelp": "工作量数字表示已分配次数／期望次数。单个数字表示未设置偏好；? 表示工作量暂不可用或正在刷新。"
   },
   "roomAllocation": {
     "summaryLegend": "- 等待排课／无需教室 · x 尚未分配",

@@ -204,8 +204,8 @@ export function formatTutorWorkloadCompact(
   preferredMaximum: number | null,
   workloadKnown: boolean,
 ): string {
-  if (!workloadKnown || workloadCount === null) return "(?)";
+  if (!workloadKnown || workloadCount === null) return "?";
   return preferredMaximum === null
-    ? `(${workloadCount})`
-    : `(${workloadCount}/${preferredMaximum})`;
+    ? `${workloadCount}`
+    : `${workloadCount}/${preferredMaximum}`;
 }

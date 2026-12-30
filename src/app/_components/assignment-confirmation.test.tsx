@@ -294,10 +294,10 @@ it("uses named groups, preserves selectable unavailable tutors, and updates by c
   fireEvent.click(control);
   expect(
     screen.getByRole("group", { name: /Available/ }).textContent,
-  ).toContain("Ben (?)");
+  ).toContain("Ben ?");
   expect(
     screen.getByRole("group", { name: /Not available/ }).textContent,
-  ).toContain("Ada (?)");
+  ).toContain("Ada ?");
   fireEvent.click(screen.getByRole("option", { name: /Ada/ }));
   expect(mocks.confirm).toHaveBeenCalledWith("a");
   view.rerender(select("other"));

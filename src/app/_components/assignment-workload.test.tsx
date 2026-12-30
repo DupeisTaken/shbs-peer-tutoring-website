@@ -148,10 +148,10 @@ it.each(["en", "zh"] as const)(
     const control = screen.getByRole<HTMLButtonElement>("combobox");
     fireEvent.click(control);
     expect(
-      await screen.findByRole("option", { name: /Synthetic Tutor\s*\(1\/1\)/ }),
+      await screen.findByRole("option", { name: /Synthetic Tutor\s+1\/1/ }),
     ).toBeTruthy();
     expect(
-      screen.getByRole("option", { name: /Zero Tutor\s*\(0\)/ }),
+      screen.getByRole("option", { name: /Zero Tutor\s+0(?:\s|$)/ }),
     ).toBeTruthy();
     expect(screen.queryByText(/This assignment|此分配/)).toBeNull();
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -163,7 +163,7 @@ it("preserves explicit zero and does not substitute the default for unset", asyn
   mount();
   fireEvent.click(screen.getByRole("combobox"));
   expect(
-    await screen.findByRole("option", { name: /Synthetic Tutor\s*\(2\/0\)/ }),
+    await screen.findByRole("option", { name: /Synthetic Tutor\s+2\/0/ }),
   ).toBeTruthy();
   state.read.mockResolvedValue(workload(2, null));
   await act(async () => {
@@ -172,7 +172,7 @@ it("preserves explicit zero and does not substitute the default for unset", asyn
     });
   });
   expect(
-    await screen.findByRole("option", { name: /Synthetic Tutor\s*\(2\)/ }),
+    await screen.findByRole("option", { name: /Synthetic Tutor\s+2(?:\s|$)/ }),
   ).toBeTruthy();
 });
 it("shows unknown during loading and failure, then refreshes the compact option", async () => {
@@ -186,10 +186,10 @@ it("shows unknown during loading and failure, then refreshes the compact option"
   const control = screen.getByRole<HTMLButtonElement>("combobox");
   fireEvent.click(control);
   expect(
-    screen.getByRole("option", { name: /Synthetic Tutor\s*\(\?\)/ }),
+    screen.getByRole("option", { name: /Synthetic Tutor\s+\?/ }),
   ).toBeTruthy();
   await act(async () => release(workload()));
-  await screen.findByRole("option", { name: /Synthetic Tutor\s*\(1\/1\)/ });
+  await screen.findByRole("option", { name: /Synthetic Tutor\s+1\/1/ });
   state.read.mockRejectedValue(new Error("Read failed"));
   await act(async () => {
     await invalidateWorkloads({
@@ -205,19 +205,19 @@ it("shows unknown during loading and failure, then refreshes the compact option"
   });
   expect(await screen.findByText(/Could not refresh workload/)).toBeTruthy();
   expect(
-    screen.getByRole("option", { name: /Synthetic Tutor\s*\(\?\)/ }),
+    screen.getByRole("option", { name: /Synthetic Tutor\s+\?/ }),
   ).toBeTruthy();
   expect(control.disabled).toBe(false);
   state.read.mockResolvedValue(workload(0, 0));
   fireEvent.click(screen.getByRole("button", { name: "Retry refresh" }));
   expect(
-    await screen.findByRole("option", { name: /Synthetic Tutor\s*\(0\/0\)/ }),
+    await screen.findByRole("option", { name: /Synthetic Tutor\s+0\/0/ }),
   ).toBeTruthy();
 });
 it("conceals and evicts private preference on denial, then recovers explicitly", async () => {
   mount();
   fireEvent.click(screen.getByRole("combobox"));
-  await screen.findByRole("option", { name: /Synthetic Tutor\s*\(1\/1\)/ });
+  await screen.findByRole("option", { name: /Synthetic Tutor\s+1\/1/ });
   state.read.mockRejectedValue(
     Object.assign(new Error("Denied"), { data: { code: "FORBIDDEN" } }),
   );
@@ -232,13 +232,13 @@ it("conceals and evicts private preference on denial, then recovers explicitly",
     ),
   ).toBeTruthy();
   expect(
-    screen.queryByRole("option", { name: /Synthetic Tutor\s*\(1\/1\)/ }),
+    screen.queryByRole("option", { name: /Synthetic Tutor\s+1\/1/ }),
   ).toBeNull();
   expect(state.client!.getQueryData(["assignment-workload"])).toBeUndefined();
   state.read.mockResolvedValue(workload());
   fireEvent.click(screen.getByRole("button", { name: "Retry refresh" }));
   expect(
-    await screen.findByRole("option", { name: /Synthetic Tutor\s*\(1\/1\)/ }),
+    await screen.findByRole("option", { name: /Synthetic Tutor\s+1\/1/ }),
   ).toBeTruthy();
 });
 
