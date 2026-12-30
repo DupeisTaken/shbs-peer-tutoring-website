@@ -199,6 +199,7 @@ export function PairingEditorForm({
             label={t("admin.pairings.tutor")}
             value={form.tutorId}
             subjectId={selectedSubject?.id ?? ""}
+            disabled={locked}
             invalid={editorAttempted && tutorMissing}
             errorId={editorAttempted && tutorMissing ? tutorErrorId : undefined}
             onChange={(value) => setField("tutorId", value)}

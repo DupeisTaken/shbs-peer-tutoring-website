@@ -1,6 +1,10 @@
 import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
+  classifyAndSortAssignmentTutors,
+  formatTutorWorkloadCompact,
+} from "~/lib/tutor-assignment-options";
+import {
   getMeetingAutoExemption,
   resolveTermForMeetingDate,
   type MeetingTermWindow,
@@ -1872,6 +1876,162 @@ describe("6. Session blocks, ICS UIDs, combine selection, personal window & remi
             });
             expect(res!.pauseStartDate <= targetDate).toBe(true);
             expect(res!.pauseEndDate >= targetDate).toBe(true);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("classifyAndSortAssignmentTutors partitions Available vs Not available, sorts unwilling last in Available, and keeps all tutors lossless", () => {
+    const slotPool = ["s1", "s2", "s3", "s4"] as const;
+    const tutorSpecArb = fc.record({
+      qualified: fc.boolean(),
+      count: fc.integer({ min: 0, max: 6 }),
+      preferredMaximum: fc.oneof(
+        fc.constant(null),
+        fc.integer({ min: 0, max: 4 }),
+      ),
+      hasWorkloadRow: fc.boolean(),
+      willing: fc.oneof(
+        fc.constant(undefined),
+        fc.constant(true),
+        fc.constant(false),
+      ),
+      slotIds: fc.uniqueArray(fc.constantFrom(...slotPool), {
+        minLength: 0,
+        maxLength: 4,
+      }),
+    });
+
+    fc.assert(
+      fc.property(
+        fc.array(tutorSpecArb, { minLength: 0, maxLength: 16 }),
+        fc.boolean(),
+        fc.boolean(),
+        fc.boolean(),
+        fc.oneof(
+          fc.constant(null),
+          fc.uniqueArray(fc.constantFrom(...slotPool), {
+            minLength: 0,
+            maxLength: 4,
+          }),
+        ),
+        (
+          specs,
+          workloadUnknown,
+          hasMatchingContext,
+          matchingReady,
+          uniqueTuteeSlots,
+        ) => {
+          const tutors = specs.map((_, idx) => ({
+            id: `t-${idx}`,
+            englishName: `Tutor ${idx}`,
+          }));
+          const qualifiedIds = new Set<string>();
+          const workloadsByTutorId = new Map<
+            string,
+            { id: string; count: number; preferredMaximum: number | null }
+          >();
+          const willingnessByTutor = new Map<string, boolean>();
+          const slotIdsByTutor: Record<string, string[]> = {};
+
+          specs.forEach((spec, idx) => {
+            const id = `t-${idx}`;
+            if (spec.qualified) qualifiedIds.add(id);
+            if (spec.hasWorkloadRow) {
+              workloadsByTutorId.set(id, {
+                id,
+                count: spec.count,
+                preferredMaximum: spec.preferredMaximum,
+              });
+            }
+            if (spec.willing !== undefined) {
+              willingnessByTutor.set(id, spec.willing);
+            }
+            slotIdsByTutor[id] = [...spec.slotIds];
+          });
+
+          const result = classifyAndSortAssignmentTutors({
+            tutors,
+            qualifiedIds,
+            workloadsByTutorId,
+            workloadUnknown,
+            hasMatchingContext,
+            matchingReady,
+            willingnessByTutor,
+            slotIdsByTutor,
+            uniqueTuteeSlots,
+          });
+
+          // 1. Lossless, disjoint partition across every incoming tutor.
+          const combined = [...result.available, ...result.unavailable];
+          expect(combined).toHaveLength(tutors.length);
+          expect(new Set(combined.map((e) => e.tutor.id)).size).toBe(
+            tutors.length,
+          );
+          expect(result.anyQualified).toBe(specs.some((s) => s.qualified));
+
+          // 2. Group membership invariants.
+          for (const entry of result.available) {
+            expect(entry.group).toBe("available");
+            expect(entry.qualified).toBe(true);
+            expect(entry.atCapacity).toBe(false);
+            expect(entry.noSharedTimes).toBe(false);
+            expect(entry.unavailableReasons).toEqual([]);
+          }
+          for (const entry of result.unavailable) {
+            expect(entry.group).toBe("unavailable");
+            expect(entry.unavailableReasons.length).toBeGreaterThan(0);
+            expect(
+              !entry.qualified || entry.atCapacity || entry.noSharedTimes,
+            ).toBe(true);
+          }
+
+          // 3. Inside Available: willing === true -> null -> false (not willing strictly last),
+          // and more shared time slots first within each willingness tier.
+          const rank = (w: boolean | null) =>
+            w === true ? 0 : w === null ? 1 : 2;
+          for (let i = 1; i < result.available.length; i += 1) {
+            const prev = result.available[i - 1]!;
+            const curr = result.available[i]!;
+            const rankDiff = rank(prev.willing) - rank(curr.willing);
+            expect(rankDiff).toBeLessThanOrEqual(0);
+            if (rankDiff === 0) {
+              expect(prev.sharedSlotCount ?? -1).toBeGreaterThanOrEqual(
+                curr.sharedSlotCount ?? -1,
+              );
+            }
+          }
+
+          // 4. Inside Not available: qualified fallbacks strictly precede unqualified tutors.
+          let seenUnqualified = false;
+          for (const entry of result.unavailable) {
+            if (!entry.qualified) seenUnqualified = true;
+            else expect(seenUnqualified).toBe(false);
+          }
+
+          // 5. Unknown workload / unready matching context never fabricates capacity or 0-overlap.
+          if (workloadUnknown) {
+            for (const entry of combined) {
+              expect(entry.workloadKnown).toBe(false);
+              expect(entry.atCapacity).toBe(false);
+              expect(
+                formatTutorWorkloadCompact(
+                  entry.workloadCount,
+                  entry.preferredMaximum,
+                  entry.workloadKnown,
+                ),
+              ).toBe("?");
+            }
+          }
+          if (!hasMatchingContext || !matchingReady) {
+            for (const entry of combined) {
+              expect(entry.matchingKnown).toBe(false);
+              expect(entry.willing).toBeNull();
+              expect(entry.sharedSlotCount).toBeNull();
+              expect(entry.noSharedTimes).toBe(false);
+            }
           }
         },
       ),

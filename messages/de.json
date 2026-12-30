@@ -5916,7 +5916,7 @@
     "choose": "Tutor wählen",
     "qualified": "Für dieses Fach qualifiziert",
     "unqualified": "Nicht qualifiziert",
-    "groupHelp": "Genehmigte Qualifikationen stehen oben; andere Tutoren erfordern eine ausdrückliche Ausnahme.",
+    "groupHelp": "Verfügbare Tutoren sind qualifiziert und unter ihrem Sitzungslimit; andere Tutoren erfordern eine Bestätigung.",
     "noneQualified": "Kein Tutor hat eine genehmigte Qualifikation für dieses Fach. Sie können mit Bestätigung einen anderen Tutor wählen.",
     "chooseCourse": "Wählen Sie ein Fach, um Tutorenqualifikationen zu sehen.",
     "loading": "Qualifikationen werden geladen…",
@@ -5937,7 +5937,25 @@
     "unwilling": "Nicht bereit",
     "willingnessUnknown": "Bereitschaft ?",
     "mutualSlots": "{count, plural, one {# gemeinsames Zeitfenster} other {# gemeinsame Zeitfenster}}",
-    "matchingUnknown": "Abgleich ?"
+    "matchingUnknown": "Abgleich ?",
+    "availableGroup": "Verfügbar",
+    "availableGroupChecking": "Qualifiziert (Verfügbarkeit wird geprüft…)",
+    "availableGroupUnverified": "Qualifiziert (Verfügbarkeit nicht abrufbar)",
+    "unavailableGroup": "Nicht verfügbar",
+    "matchingTimes": "{count, plural, one {# passende Zeit} other {# passende Zeiten}}",
+    "noMatchingTimes": "Keine passenden Zeiten",
+    "atCapacity": "Ausgelastet",
+    "overCapacity": "Überlastet",
+    "willingnessUnset": "Bereitschaft offen",
+    "noAvailableTutors": "Derzeit sind keine Tutoren verfügbar.",
+    "noneAvailable": "Derzeit sind keine qualifizierten Tutoren verfügbar. Bei Bedarf können Sie weiterhin einen Tutor unter „Nicht verfügbar“ auswählen.",
+    "groupHelpMatching": "Verfügbare Tutoren sind qualifiziert, unter ihrem Sitzungslimit und haben passende Zeiten. Nicht bereite Tutoren stehen unten in „Verfügbar“.",
+    "matchingLoading": "Zeiten und Bereitschaft werden geladen…",
+    "matchingUnavailable": "Zeiten und Bereitschaft sind vorübergehend nicht verfügbar.",
+    "searchTutors": "Tutoren filtern",
+    "searchTutorsPlaceholder": "Tutoren filtern…",
+    "noMatchingTutors": "Keine Tutoren entsprechen Ihrer Suche.",
+    "clearSelection": "Leeren"
   },
   "qualificationRequests": {
     "completedCount": "({count} abgeschlossen)",
@@ -7931,7 +7949,7 @@
     "confirmTitle": "Über bevorzugte Sitzungen hinaus zuweisen?",
     "continue": "Fortfahren",
     "reviewAssignment": "Sitzungszuweisung testen",
-    "compactHelp": "Zahlen in Klammern zeigen zugewiesene / bevorzugte Sitzungen. Eine Zahl bedeutet keine Präferenz; ? bedeutet Auslastung nicht verfügbar oder wird aktualisiert."
+    "compactHelp": "Auslastungszahlen zeigen zugewiesene / bevorzugte Sitzungen. Eine Zahl bedeutet keine Präferenz; ? bedeutet Auslastung nicht verfügbar oder wird aktualisiert."
   },
   "roomAllocation": {
     "summaryLegend": "- Termin ausstehend / kein Raum nötig · x Nicht zugewiesen",

@@ -5916,7 +5916,7 @@
     "choose": "Elegir un tutor",
     "qualified": "Cualificado para esta materia",
     "unqualified": "No cualificado",
-    "groupHelp": "Las cualificaciones aprobadas aparecen primero; otros tutores requieren una confirmación explícita.",
+    "groupHelp": "Los tutores disponibles están cualificados y dentro de su preferencia; otros tutores requieren confirmación.",
     "noneQualified": "Ningún tutor tiene una cualificación aprobada para esta materia. Puedes seleccionar otro tutor con confirmación.",
     "chooseCourse": "Elige una materia para ver las cualificaciones de los tutores.",
     "loading": "Cargando cualificaciones…",
@@ -5937,7 +5937,25 @@
     "unwilling": "No dispuesto",
     "willingnessUnknown": "Disposición ?",
     "mutualSlots": "{count, plural, one {# horario en común} other {# horarios en común}}",
-    "matchingUnknown": "Coincidencia ?"
+    "matchingUnknown": "Coincidencia ?",
+    "availableGroup": "Disponibles",
+    "availableGroupChecking": "Cualificados (comprobando disponibilidad…)",
+    "availableGroupUnverified": "Cualificados (disponibilidad no disponible)",
+    "unavailableGroup": "No disponibles",
+    "matchingTimes": "{count, plural, one {# horario compatible} other {# horarios compatibles}}",
+    "noMatchingTimes": "Sin horarios compatibles",
+    "atCapacity": "Al límite",
+    "overCapacity": "Por encima del límite",
+    "willingnessUnset": "Disposición sin definir",
+    "noAvailableTutors": "No hay tutores disponibles en este momento.",
+    "noneAvailable": "No hay tutores cualificados disponibles ahora. Aún puedes elegir uno en No disponibles si es necesario.",
+    "groupHelpMatching": "Los tutores disponibles están cualificados, tienen cupo y comparten horarios. Los no dispuestos aparecen al final de Disponibles.",
+    "matchingLoading": "Cargando horarios y disposición…",
+    "matchingUnavailable": "Los horarios y la disposición no están disponibles temporalmente.",
+    "searchTutors": "Filtrar tutores",
+    "searchTutorsPlaceholder": "Filtrar tutores…",
+    "noMatchingTutors": "Ningún tutor coincide con tu búsqueda.",
+    "clearSelection": "Limpiar"
   },
   "qualificationRequests": {
     "completedCount": "({count} completadas)",
@@ -7931,7 +7949,7 @@
     "confirmTitle": "¿Asignar por encima de las sesiones preferidas?",
     "continue": "Continuar",
     "reviewAssignment": "Probar asignar una sesión",
-    "compactHelp": "Los números entre paréntesis muestran sesiones asignadas / preferidas. Un solo número significa sin preferencia; ? significa que la carga no está disponible o se está actualizando."
+    "compactHelp": "Los números de carga muestran sesiones asignadas / preferidas. Un solo número significa sin preferencia; ? significa que la carga no está disponible o se está actualizando."
   },
   "roomAllocation": {
     "summaryLegend": "- Pendiente de horario / no necesita aula · x Sin asignar",

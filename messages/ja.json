@@ -5916,7 +5916,7 @@
     "choose": "チューターを選択",
     "qualified": "この科目の資格あり",
     "unqualified": "未資格",
-    "groupHelp": "承認済み資格を持つチューターが先に表示されます。他のチューターには明示的な例外確認が必要です。",
+    "groupHelp": "「対応可能」には資格があり上限未満のチューターが表示されます。他のチューターは確認が必要です。",
     "noneQualified": "この科目の承認済み資格を持つチューターがいません。確認の上で別のチューターを選択できます。",
     "chooseCourse": "科目を選択するとチューターの資格が表示されます。",
     "loading": "資格を読み込み中…",
@@ -5937,7 +5937,25 @@
     "unwilling": "希望なし",
     "willingnessUnknown": "希望 ?",
     "mutualSlots": "共通空き枠 {count} 件",
-    "matchingUnknown": "一致 ?"
+    "matchingUnknown": "一致 ?",
+    "availableGroup": "対応可能",
+    "availableGroupChecking": "有資格（空き状況を確認中…）",
+    "availableGroupUnverified": "有資格（空き状況取得不可）",
+    "unavailableGroup": "対応不可",
+    "matchingTimes": "一致する時間 {count} 件",
+    "noMatchingTimes": "一致する時間なし",
+    "atCapacity": "上限到達",
+    "overCapacity": "上限超過",
+    "willingnessUnset": "希望未設定",
+    "noAvailableTutors": "現在対応可能なチューターはいません。",
+    "noneAvailable": "現在対応可能な有資格チューターがいません。必要に応じて「対応不可」から選択できます。",
+    "groupHelpMatching": "「対応可能」には資格があり上限未満で時間が一致するチューターが表示されます（希望なしのチューターは同グループ下部に表示）。",
+    "matchingLoading": "時間と希望を読み込み中…",
+    "matchingUnavailable": "時間と希望の情報を一時的に読み込めません。",
+    "searchTutors": "チューターを絞り込む",
+    "searchTutorsPlaceholder": "チューターを絞り込む…",
+    "noMatchingTutors": "一致するチューターがいません。",
+    "clearSelection": "クリア"
   },
   "qualificationRequests": {
     "completedCount": "（{count}件完了）",
@@ -7931,7 +7949,7 @@
     "confirmTitle": "希望セッション数を超えて割り当てますか？",
     "continue": "続行",
     "reviewAssignment": "セッション割り当てを試行",
-    "compactHelp": "括弧内の数値は「担当数 / 希望数」を示します。数値が1つの場合は希望なし、? は取得不可または更新中です。"
+    "compactHelp": "負担状況の数値は「担当数 / 希望数」を示します。数値が1つの場合は希望なし、? は取得不可または更新中です。"
   },
   "roomAllocation": {
     "summaryLegend": "- 日程未定／教室不要 · x 未割り当て",

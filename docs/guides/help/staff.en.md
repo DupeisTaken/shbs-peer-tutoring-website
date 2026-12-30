@@ -100,7 +100,7 @@ Open: `/admin/requests`
 
 1. **Choose the request tab and inspect details** Open Signup Requests → Needs matching (use Request filter to switch between Open, Unverified, Invalid, and All). Expand a student's card to review subject choices and any missing-phone warning, or choose Details to open Signup Details with Submission info, Contact details (phone, preferred reach, email with Copy email, and any missing-phone warning—hidden for read-only observers), the weekday-grouped Availability grid, and staff shortcuts. Use the card's Actions menu for View account, Resend setup link (on unconfirmed open requests), Edit signup answers, and Flag invalid.
 
-2. **Compare tutors** Choose Select tutor for one choice. Review qualification, willingness, availability, assigned teaching blocks and the tutor's preferred maximum. Preferred capacity is advisory; it is not an automatic prohibition.
+2. **Compare tutors** Open Choose a tutor for one choice. Tutors are split into Available (qualified, below their preferred session limit, and sharing free times with the student—with tutors marked Not willing at the bottom of Available) and Not available (missing qualification, at capacity, or without matching times). Preferred capacity is advisory and any tutor can still be selected.
 
 3. **Review the assignment** Choose the intended tutor and inspect any qualification warning before continuing. Confirm the exact student, subject and period. Use normal matching before considering manual roster or pairing creation.
 

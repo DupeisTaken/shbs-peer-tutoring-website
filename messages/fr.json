@@ -5916,7 +5916,7 @@
     "choose": "Choisir un tuteur",
     "qualified": "Qualifié pour cette matière",
     "unqualified": "Non qualifié",
-    "groupHelp": "Les qualifications approuvées apparaissent en premier ; les autres tuteurs nécessitent une dérogation explicite.",
+    "groupHelp": "Les tuteurs disponibles sont qualifiés et dans leur préférence ; les autres tuteurs nécessitent une confirmation.",
     "noneQualified": "Aucun tuteur n'a de qualification approuvée pour cette matière. Vous pouvez sélectionner un autre tuteur avec confirmation.",
     "chooseCourse": "Choisissez une matière pour voir les qualifications des tuteurs.",
     "loading": "Chargement des qualifications…",
@@ -5937,7 +5937,25 @@
     "unwilling": "Non volontaire",
     "willingnessUnknown": "Volonté ?",
     "mutualSlots": "{count, plural, one {# créneau commun} other {# créneaux communs}}",
-    "matchingUnknown": "Correspondance ?"
+    "matchingUnknown": "Correspondance ?",
+    "availableGroup": "Disponibles",
+    "availableGroupChecking": "Qualifiés (vérification de la disponibilité…)",
+    "availableGroupUnverified": "Qualifiés (disponibilité indisponible)",
+    "unavailableGroup": "Non disponibles",
+    "matchingTimes": "{count, plural, one {# horaire commun} other {# horaires communs}}",
+    "noMatchingTimes": "Aucun horaire commun",
+    "atCapacity": "Complet",
+    "overCapacity": "Au-delà de la limite",
+    "willingnessUnset": "Volonté non définie",
+    "noAvailableTutors": "Aucun tuteur n’est disponible pour le moment.",
+    "noneAvailable": "Aucun tuteur qualifié n’est disponible actuellement. Vous pouvez tout de même en sélectionner un dans Non disponibles si nécessaire.",
+    "groupHelpMatching": "Les tuteurs disponibles sont qualifiés, ont de la capacité et des horaires communs. Les non volontaires apparaissent en bas de Disponibles.",
+    "matchingLoading": "Chargement des horaires et de la volonté…",
+    "matchingUnavailable": "Les horaires et la volonté sont temporairement indisponibles.",
+    "searchTutors": "Filtrer les tuteurs",
+    "searchTutorsPlaceholder": "Filtrer les tuteurs…",
+    "noMatchingTutors": "Aucun tuteur ne correspond à votre recherche.",
+    "clearSelection": "Effacer"
   },
   "qualificationRequests": {
     "completedCount": "({count} terminées)",
@@ -7931,7 +7949,7 @@
     "confirmTitle": "Attribuer au-delà des séances souhaitées ?",
     "continue": "Continuer",
     "reviewAssignment": "Essayer d'attribuer une séance",
-    "compactHelp": "Les nombres entre parenthèses indiquent séances attribuées / souhaitées. Un seul nombre signifie aucune préférence ; ? indique que la charge est indisponible ou en cours d'actualisation."
+    "compactHelp": "Les nombres de charge indiquent séances attribuées / souhaitées. Un seul nombre signifie aucune préférence ; ? indique que la charge est indisponible ou en cours d'actualisation."
   },
   "roomAllocation": {
     "summaryLegend": "- Horaire en attente / salle inutile · x Non attribuée",

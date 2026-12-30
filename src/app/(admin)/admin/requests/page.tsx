@@ -282,7 +282,7 @@ function LegacyChoiceAssignment({
   return (
     <div ref={containerRef} className="min-w-0 lg:col-start-2 lg:row-span-4 lg:row-start-1 lg:grid lg:grid-rows-subgrid">
       <QualifiedTutorSelect
-        className="lg:row-span-4 lg:row-start-1 lg:grid-rows-subgrid lg:[&_select]:self-center"
+        className="lg:row-span-4 lg:row-start-1 lg:grid-rows-subgrid"
         labelClassName="block text-xs font-medium text-slate-600"
         invalid={showError}
         errorId={showError ? errorId : undefined}

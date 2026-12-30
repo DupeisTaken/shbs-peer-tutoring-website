@@ -5916,7 +5916,7 @@
     "choose": "选择辅导伙伴",
     "qualified": "已具备此科目资格",
     "unqualified": "未具备资格",
-    "groupHelp": "已批准资格的辅导伙伴排在前面；其他辅导伙伴需要明确确认后才能分配。",
+    "groupHelp": "“可分配”包含具备资格且未达次数上限的辅导伙伴；其他辅导伙伴需要明确确认后才能分配。",
     "noneQualified": "没有辅导伙伴具备此科目的已批准资格。你可以选择其他辅导伙伴并确认分配。",
     "chooseCourse": "选择科目以查看辅导伙伴资格。",
     "loading": "正在加载资格…",
@@ -5937,7 +5937,25 @@
     "unwilling": "不愿",
     "willingnessUnknown": "意愿 ?",
     "mutualSlots": "{count} 个共同空闲时段",
-    "matchingUnknown": "匹配 ?"
+    "matchingUnknown": "匹配 ?",
+    "availableGroup": "可分配",
+    "availableGroupChecking": "具备资格（正在核对可用状态…）",
+    "availableGroupUnverified": "具备资格（可用状态暂不可用）",
+    "unavailableGroup": "暂不可用",
+    "matchingTimes": "{count} 个共同可用时间",
+    "noMatchingTimes": "无共同可用时间",
+    "atCapacity": "已达上限",
+    "overCapacity": "已超上限",
+    "willingnessUnset": "未设置意愿",
+    "noAvailableTutors": "当前没有可直接分配的辅导伙伴。",
+    "noneAvailable": "具备资格的辅导伙伴当前暂不可用。你仍可从“暂不可用”中选择。",
+    "groupHelpMatching": "“可分配”包含具备资格、未达次数上限且有共同可用时间的辅导伙伴（不愿辅导的排在该组末尾）。",
+    "matchingLoading": "正在加载可用时间与意愿…",
+    "matchingUnavailable": "可用时间与意愿信息暂时无法加载。",
+    "searchTutors": "筛选辅导伙伴",
+    "searchTutorsPlaceholder": "筛选辅导伙伴…",
+    "noMatchingTutors": "没有符合筛选条件的辅导伙伴。",
+    "clearSelection": "清除"
   },
   "qualificationRequests": {
     "completedCount": "（已完成 {count} 项）",
@@ -7931,7 +7949,7 @@
     "confirmTitle": "分配次数超过期望次数？",
     "continue": "继续",
     "reviewAssignment": "尝试分配辅导",
-    "compactHelp": "括号中的数字表示已分配次数／期望次数。单个数字表示未设置偏好；? 表示工作量暂不可用或正在刷新。"
+    "compactHelp": "工作量数字表示已分配次数／期望次数。单个数字表示未设置偏好；? 表示工作量暂不可用或正在刷新。"
   },
   "roomAllocation": {
     "summaryLegend": "- 等待排课／无需教室 · x 尚未分配",

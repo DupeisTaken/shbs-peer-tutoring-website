@@ -14,6 +14,7 @@ import {
 } from "~/app/_components/ui/checkbox-listbox";
 import { FilterToolbar } from "~/app/_components/ui/patterns";
 import type { Selection } from "~/lib/user-filters";
+import { TutorAssignmentPickerRecipe } from "./tutor-assignment-picker-recipe";
 
 /**
  * Interactive selector gallery covering the shared `.select` hierarchy, compact
@@ -459,6 +460,8 @@ export function SelectorRecipe({ locale }: { locale: "en" | "zh" }) {
           })()}
         </NextIntlClientProvider>
       </div>
+
+      <TutorAssignmentPickerRecipe locale={locale} />
     </section>
   );
 }
