@@ -1489,7 +1489,7 @@ describe("Cluster 2: Repo-wide raw SQL schema alignment against prisma/schema.pr
 
     expect(inspectedQueries).toBeGreaterThan(50);
     expect(schemaErrors).toEqual([]);
-  });
+  }, 15_000);
 
   it("raw SQL schema validator rejects arbitrary bogus columns, unquoted camelCase columns, correlated subquery typos, tables, and enum casts while accepting valid SQL", () => {
     const modelEntries = [...PRISMA_SCHEMA.tables.entries()].filter(

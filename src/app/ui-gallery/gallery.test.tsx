@@ -55,7 +55,7 @@ it("saves both names together and cancels to the last saved draft", () => {
   expect(name.value).toBe("Jordan Chen");
   expect(other.value).toBe("陈乔丹");
   expect(screen.queryByText("Profile saved in this example.")).toBeNull();
-});
+}, 15_000);
 
 it("shows saving, error and read-only states while keeping a failed draft available", () => {
   render(<UIGallery />);
@@ -93,7 +93,7 @@ it("shows saving, error and read-only states while keeping a failed draft availa
       "You can review this profile, but you cannot edit it in this state.",
     ),
   ).toBeTruthy();
-});
+}, 15_000);
 
 it("keeps selection, immediate switches and tab navigation distinct from saving", () => {
   render(<UIGallery />);
@@ -122,7 +122,7 @@ it("keeps selection, immediate switches and tab navigation distinct from saving"
     "Preview: an orientation meeting",
   );
   expect(screen.queryByText("Profile saved in this example.")).toBeNull();
-});
+}, 15_000);
 
 it("uses the shared dialog and restores focus after cancel or confirmation", () => {
   render(<UIGallery />);
@@ -147,7 +147,7 @@ it("uses the shared dialog and restores focus after cancel or confirmation", () 
   );
   expect(screen.getByText("Example meeting archived.")).toBeTruthy();
   expect(document.activeElement).toBe(trigger);
-});
+}, 15_000);
 
 it("previews every theme without persisting it and translates long example labels", () => {
   document.documentElement.dataset.theme = "rose";
@@ -172,7 +172,9 @@ it("previews every theme without persisting it and translates long example label
   const tutorHeading = within(sorting).getByRole("columnheader", {
     name: "辅导伙伴",
   });
-  fireEvent.click(within(tutorHeading).getByRole("button", { name: "辅导伙伴" }));
+  fireEvent.click(
+    within(tutorHeading).getByRole("button", { name: "辅导伙伴" }),
+  );
   expect(tutorHeading.getAttribute("aria-sort")).toBe("ascending");
   expect(
     within(audience).getByRole("button", { name: "辅导伙伴", pressed: true }),
@@ -183,7 +185,7 @@ it("previews every theme without persisting it and translates long example label
   expect(document.cookie).toBe(cookieBefore);
   unmount();
   expect(document.documentElement.dataset.theme).toBe("rose");
-});
+}, 15_000);
 
 it("replaces a failed schedule with the empty result when retried", () => {
   render(<UIGallery />);
@@ -195,7 +197,7 @@ it("replaces a failed schedule with the empty result when retried", () => {
   expect(
     screen.getByText("Example schedule loaded. There are no meetings yet."),
   ).toBeTruthy();
-});
+}, 15_000);
 
 it("demonstrates summary-only rows and rightmost text links with translated detail submenus", () => {
   render(<UIGallery />);

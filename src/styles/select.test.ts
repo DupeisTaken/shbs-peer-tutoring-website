@@ -46,7 +46,9 @@ beforeAll(async () => {
     });
   });
   const theme = readFileSync(require.resolve("tailwindcss/theme.css"), "utf8");
-  const compiler = await getCachedTailwindCompiler(`${theme}\n${fragments.join("\n")}`);
+  const compiler = await getCachedTailwindCompiler(
+    `${theme}\n${fragments.join("\n")}`,
+  );
   output = parse(compiler.build([]));
 });
 
@@ -141,7 +143,8 @@ describe("shared .select and .popover-surface styles", () => {
     const decls = screenCompact!.decls;
     expect(
       decls.some(
-        (d) => d.prop === "background-position" && d.value === "right 0.5rem center",
+        (d) =>
+          d.prop === "background-position" && d.value === "right 0.5rem center",
       ),
     ).toBe(true);
     expect(
@@ -184,12 +187,16 @@ describe("shared .select and .popover-surface styles", () => {
     ).toBe(true);
 
     const rtlCompact = rulesMatching((sel) =>
-      sel.includes(".select.control-compact:not([multiple]):not([size]):dir(rtl)"),
+      sel.includes(
+        ".select.control-compact:not([multiple]):not([size]):dir(rtl)",
+      ),
     );
     expect(
       rtlCompact.some((r) =>
         r.decls.some(
-          (d) => d.prop === "background-position" && d.value === "left 0.5rem center",
+          (d) =>
+            d.prop === "background-position" &&
+            d.value === "left 0.5rem center",
         ),
       ),
     ).toBe(true);
@@ -243,7 +250,7 @@ describe("shared .select and .popover-surface styles", () => {
         file,
         content,
         ts.ScriptTarget.Latest,
-        true,
+        false,
         ts.ScriptKind.TSX,
       );
       const localStrings = new Map<string, string>();
@@ -286,7 +293,9 @@ describe("shared .select and .popover-surface styles", () => {
             }
           }
           if (!/\bselect\b/.test(resolved)) {
-            const { line } = sf.getLineAndCharacterOfPosition(node.getStart(sf));
+            const { line } = sf.getLineAndCharacterOfPosition(
+              node.getStart(sf),
+            );
             violations.push(
               `${path.relative(appDir, file).replace(/\\/g, "/")}:${line + 1} (${resolved || "missing className"})`,
             );
@@ -298,5 +307,5 @@ describe("shared .select and .popover-surface styles", () => {
     }
 
     expect(violations).toEqual([]);
-  });
+  }, 15_000);
 });

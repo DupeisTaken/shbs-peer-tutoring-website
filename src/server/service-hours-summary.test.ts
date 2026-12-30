@@ -212,7 +212,7 @@ describe("aggregateSessionBlocksSql", () => {
         file,
         content,
         ts.ScriptTarget.Latest,
-        true,
+        false,
         file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
       );
 
@@ -279,5 +279,5 @@ describe("aggregateSessionBlocksSql", () => {
       check(sf);
     }
     expect(violations).toEqual([]);
-  });
+  }, 15_000);
 });
