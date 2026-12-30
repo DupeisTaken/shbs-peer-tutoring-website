@@ -1332,7 +1332,7 @@ Open: `/admin/program`
 
 3. **Review account/access controls** Inspect secondary-email binding and CAPTCHA settings in their labelled controls, then save only the intended setting through its offered authority path. Role/user contact permissions require Admin/Head directly; Coordinators cannot propose contact-permission changes.
 
-4. **Retry existing delivery carefully** Admin/Head can use Resend stuck emails for eligible failed or retrying deliveries. Read the result, then use Refresh status to confirm transport. Check access changes on the relevant sign-in, signup or messaging page.
+4. **Retry existing delivery carefully** Admin/Head can use Resend stuck emails for eligible failed or retrying deliveries. If uncertain delivery outcomes appear, choose Review outcomes to check recipients and times against your mail service logs and mark them as reviewed without resending. Read the result, then use Refresh status to confirm transport. Check access changes on the relevant sign-in, signup or messaging page.
 
 ### What happens next
 

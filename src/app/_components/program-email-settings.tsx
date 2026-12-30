@@ -14,6 +14,7 @@ import { formatClientError } from "~/lib/client-error-message";
 import { useSafeLocale } from "./use-safe-locale";
 import { useUserActivityState } from "./use-idle-poll";
 import { useProgramWriteAdmission } from "./program-write-admission";
+import { UncertainEmailReviewModal } from "./uncertain-email-review-modal";
 
 /** Independent immediate controls share query invalidation, never a combined toggle. */
 export function ProgramEmailSettings({
@@ -84,6 +85,7 @@ export function ProgramEmailSettings({
             <EmailDeliveryStatus
               canResend={data.canApply === true}
               settingsReady={!settings.error}
+              onAccessDenied={() => void settings.refetch()}
             />
           )}
           {!deliveryAccessDenied && deliveryQuota}
@@ -228,21 +230,30 @@ export function ProgramEmailSettings({
 function EmailDeliveryStatus({
   canResend,
   settingsReady,
+  onAccessDenied,
 }: {
   canResend: boolean;
   settingsReady: boolean;
+  onAccessDenied?: () => void;
 }) {
   const t = useTranslations("programEmail");
   const format = useFormatter();
   const refreshInFlight = useRef(false);
   const resendInFlight = useRef(false);
   const recoveryRequired = useRef(false);
+  const refreshButtonRef = useRef<HTMLButtonElement>(null);
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [needsRefresh, setNeedsRefresh] = useState(false);
   const [readFailed, setReadFailed] = useState(false);
   const [resendFailed, setResendFailed] = useState(false);
   const [queued, setQueued] = useState<number | null>(null);
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [reviewedNotice, setReviewedNotice] = useState<{
+    id: number;
+    count: number;
+  } | null>(null);
+  if (!canResend && reviewOpen) setReviewOpen(false);
   const resend = api.program.resendStuckEmails.useMutation();
   const { idle, hidden } = useUserActivityState();
   const status = api.program.emailDeliveryStatus.useQuery(undefined, {
@@ -255,7 +266,7 @@ function EmailDeliveryStatus({
     refetchIntervalInBackground: false,
     retry: false,
   });
-  const readStatus = async () => {
+  const readStatus = async (): Promise<boolean> => {
     try {
       const result = await status.refetch();
       if (!result.isSuccess || !result.data)
@@ -263,9 +274,11 @@ function EmailDeliveryStatus({
       setReadFailed(false);
       recoveryRequired.current = false;
       setNeedsRefresh(false);
+      return true;
     } catch {
       // A failed synchronization cannot turn an accepted batch into a failed write.
       setReadFailed(true);
+      return false;
     }
   };
   const refresh = async () => {
@@ -328,6 +341,7 @@ function EmailDeliveryStatus({
           {t("deliveryTitle")}
         </h3>
         <Button
+          ref={refreshButtonRef}
           size="compact"
           disabled={status.isFetching || refreshing || busy}
           onClick={() => void refresh()}
@@ -390,11 +404,42 @@ function EmailDeliveryStatus({
             </InlineNotice>
           )}
           {(status.data.uncertain ?? 0) > 0 && (
-            <InlineNotice tone="warning" announcement="status">
+            <InlineNotice
+              tone="warning"
+              announcement="status"
+              action={
+                canResend ? (
+                  <Button
+                    size="compact"
+                    disabled={
+                      statusFailed || status.isFetching || refreshing || busy
+                    }
+                    onClick={() => setReviewOpen(true)}
+                  >
+                    {t("reviewUncertain")}
+                  </Button>
+                ) : undefined
+              }
+            >
               {t("uncertain", { count: status.data.uncertain })}
             </InlineNotice>
           )}
         </>
+      )}
+      {reviewOpen && canResend && (
+        <UncertainEmailReviewModal
+          canReview={canResend}
+          onClose={() => setReviewOpen(false)}
+          onStatusRefresh={readStatus}
+          onAccessDenied={onAccessDenied}
+          returnFocusFallback={() => refreshButtonRef.current}
+          onReviewedNotice={(count) =>
+            setReviewedNotice((prev) => ({
+              id: (prev?.id ?? 0) + 1,
+              count,
+            }))
+          }
+        />
       )}
       {/* Resending applies immediately; proposal authority does not permit it. */}
       {canResend && (
@@ -423,6 +468,17 @@ function EmailDeliveryStatus({
           {queued === 0
             ? t("resendNone")
             : t("resendQueued", { count: queued })}
+        </StatusToast>
+      )}
+      {reviewedNotice !== null && (
+        <StatusToast
+          key={reviewedNotice.id}
+          tone="success"
+          announcement="status"
+        >
+          {reviewedNotice.count === 0
+            ? t("uncertainReviewedNone")
+            : t("uncertainReviewedCount", { count: reviewedNotice.count })}
         </StatusToast>
       )}
       {resendFailed && (

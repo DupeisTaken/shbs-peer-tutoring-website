@@ -785,7 +785,12 @@ up to a **20-second budget or 100 batches (1,000 rows)** (5-minute row lease):
 
 **Email delivery status** (in Delivery settings) tests `SECURITY` and `PROGRAM`
 SMTP independently (15 s timeout, 60 s cache) and separates retrying, exhausted
-and uncertain outcomes. After restoring SMTP, Admin/Head can click **Resend stuck
+and unreviewed uncertain outcomes. Admin/Head can open **Review outcomes** on the
+uncertain-outcomes notice to inspect bounded metadata (event, recipient, attempt
+time, status) against provider logs and mark inspected rows as reviewed (setting
+`outcomeReviewedAt` / `outcomeReviewedById` without altering `status` or enabling
+SMTP replay, clearing both the UI warning and active `/api/internal/status`
+degradation). After restoring SMTP, Admin/Head can click **Resend stuck
 emails** (queues up to 100 eligible failed/retrying rows; excludes uncertain,
 active leases, untouched pending, unconfigured categories, and disabled optional
 mail while keeping `security` and `request_service` eligible). Keep `/unsubscribe`

@@ -571,6 +571,10 @@ const SECURITY_HARDENING_AUTH_COLUMNS = [
   "PasswordResetToken|purpose|text",
   "User|sessionRevokedAt|timestamp",
 ] as const;
+const EMAIL_DELIVERY_OUTCOME_REVIEW_COLUMNS = [
+  "EmailDelivery|outcomeReviewedAt|timestamp",
+  "EmailDelivery|outcomeReviewedById|text",
+] as const;
 
 function addCount(map: Map<string, number>, key: string) {
   map.set(key, (map.get(key) ?? 0) + 1);
@@ -679,6 +683,12 @@ export function assertReviewedRecoverySchema(
     SECURITY_HARDENING_AUTH_COLUMNS.every((col) => counts.get(col) === 1)
   ) {
     for (const col of SECURITY_HARDENING_AUTH_COLUMNS) counts.delete(col);
+  }
+  // Uncertain email outcome review metadata is reviewed together as an additive bundle.
+  if (
+    EMAIL_DELIVERY_OUTCOME_REVIEW_COLUMNS.every((col) => counts.get(col) === 1)
+  ) {
+    for (const col of EMAIL_DELIVERY_OUTCOME_REVIEW_COLUMNS) counts.delete(col);
   }
   // Both additive policy columns are reviewed together. Older complete backups
   // remain readable; a partial upgrade is never silently accepted.

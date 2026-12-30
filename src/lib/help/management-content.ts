@@ -4169,8 +4169,8 @@ export const managementArticles: HelpArticle[] = [
       [
         t("Retry existing delivery carefully", "谨慎重试已有投递"),
         t(
-          "Admin/Head can use Resend stuck emails for eligible failed or retrying deliveries. Read the result, then use Refresh status to confirm transport. Check access changes on the relevant sign-in, signup or messaging page.",
-          "管理员或负责人可使用“重新发送滞留邮件”，处理符合条件的失败或重试中投递。阅读操作结果，再用“刷新状态”确认传输情况。在相应登录、报名或消息页面核对访问变更。",
+          "Admin/Head can use Resend stuck emails for eligible failed or retrying deliveries. If uncertain delivery outcomes appear, choose Review outcomes to check recipients and times against your mail service logs and mark them as reviewed without resending. Read the result, then use Refresh status to confirm transport. Check access changes on the relevant sign-in, signup or messaging page.",
+          "管理员或负责人可使用“重新发送滞留邮件”，处理符合条件的失败或重试中投递。如果出现待核查的投递结果，可点击“核查记录”对照邮件服务商日志检查收件人与时间，并在不重发邮件的情况下标记为已核查。阅读操作结果，再用“刷新状态”确认传输情况。在相应登录、报名或消息页面核对访问变更。",
         ),
       ],
     ],
@@ -4199,6 +4199,7 @@ export const managementArticles: HelpArticle[] = [
     sources: [
       "src/app/(admin)/admin/email-quota-card.tsx",
       "src/app/_components/program-email-settings.tsx",
+      "src/app/_components/uncertain-email-review-modal.tsx",
       "src/app/_components/program-notification-locks.tsx",
       "src/app/_components/program-captcha-settings.tsx",
       "src/app/_components/message-admin.tsx",
@@ -4210,6 +4211,7 @@ export const managementArticles: HelpArticle[] = [
       "SMTP readiness",
       "email previews",
       "stuck email retry",
+      "uncertain email outcome review",
       "CAPTCHA settings",
       "contact-permission settings",
     ],

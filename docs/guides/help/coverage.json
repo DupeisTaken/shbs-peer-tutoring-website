@@ -5562,6 +5562,7 @@
     "sources": [
       "src/app/(admin)/admin/email-quota-card.tsx",
       "src/app/_components/program-email-settings.tsx",
+      "src/app/_components/uncertain-email-review-modal.tsx",
       "src/app/_components/program-notification-locks.tsx",
       "src/app/_components/program-captcha-settings.tsx",
       "src/app/_components/message-admin.tsx"
@@ -5573,6 +5574,7 @@
       "SMTP readiness",
       "email previews",
       "stuck email retry",
+      "uncertain email outcome review",
       "CAPTCHA settings",
       "contact-permission settings"
     ],

@@ -292,26 +292,46 @@ export async function getQueueBacklogSnapshot(
               COUNT(*) FILTER (WHERE status = 'PENDING' AND "availableAt" <= NOW())::int AS "emailPending",
               COUNT(*) FILTER (
                 WHERE status = 'FAILED'
+                  AND ("attemptStartedAt" IS NULL OR category IN ('security', 'request_service', 'monthly_hours', 'school_hours'))
                   AND COALESCE("completedAt", "attemptStartedAt", "createdAt") >= (SELECT ts FROM cutoff)
               )::int AS "emailFailed",
               COUNT(*) FILTER (
-                WHERE status = 'UNCERTAIN'
+                WHERE "outcomeReviewedAt" IS NULL
+                  AND (
+                    status IN ('UNCERTAIN', 'UNCERTAIN_RECOVERY')
+                    OR (
+                      status IN ('PENDING', 'FAILED')
+                      AND "attemptStartedAt" IS NOT NULL
+                      AND category NOT IN ('security', 'request_service', 'monthly_hours', 'school_hours')
+                    )
+                  )
                   AND COALESCE("completedAt", "attemptStartedAt", "createdAt") >= (SELECT ts FROM cutoff)
               )::int AS "emailUncertain",
               COUNT(*) FILTER (
                 WHERE status = 'FAILED'
+                  AND ("attemptStartedAt" IS NULL OR category IN ('security', 'request_service', 'monthly_hours', 'school_hours'))
                   AND COALESCE("completedAt", "attemptStartedAt", "createdAt") < (SELECT ts FROM cutoff)
               )::int AS "emailHistoricalFailed",
               COUNT(*) FILTER (
-                WHERE status = 'UNCERTAIN'
-                  AND COALESCE("completedAt", "attemptStartedAt", "createdAt") < (SELECT ts FROM cutoff)
+                WHERE (
+                  status IN ('UNCERTAIN', 'UNCERTAIN_RECOVERY')
+                  OR (
+                    status IN ('PENDING', 'FAILED')
+                    AND "attemptStartedAt" IS NOT NULL
+                    AND category NOT IN ('security', 'request_service', 'monthly_hours', 'school_hours')
+                  )
+                )
+                  AND (
+                    "outcomeReviewedAt" IS NOT NULL
+                    OR COALESCE("completedAt", "attemptStartedAt", "createdAt") < (SELECT ts FROM cutoff)
+                  )
               )::int AS "emailHistoricalUncertain",
               COALESCE(
                 EXTRACT(EPOCH FROM (NOW() - MIN("availableAt") FILTER (WHERE status = 'PENDING' AND "availableAt" <= NOW())))::double precision,
                 0
               ) AS "emailOldestPendingSeconds"
             FROM "EmailDelivery"
-            WHERE status IN ('PENDING', 'FAILED', 'UNCERTAIN')
+            WHERE status IN ('PENDING', 'FAILED', 'UNCERTAIN', 'UNCERTAIN_RECOVERY')
           ),
           sn AS (
             SELECT

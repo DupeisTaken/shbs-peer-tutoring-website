@@ -22,6 +22,7 @@ import {
   runWithAfterCommitScope,
 } from "~/server/db-scope";
 import { resendStuckEmails } from "~/server/email/resend-stuck";
+import { acknowledgeUncertainEmails } from "~/server/email/uncertain-review";
 import { isEmailDeliveryAvailable } from "~/server/email/sender";
 import {
   removeProgramCalendar,
@@ -351,6 +352,30 @@ export async function triggerResendStuckEmails(db: DomainDb, actor: Actor) {
     await lockEntity(tx, "email-notifications-setting");
     await assertNextRecruitmentActor(tx, actor.id, ["ADMIN", "HEAD"]);
     return resendStuckEmails(tx, actor);
+  });
+}
+
+export async function triggerAcknowledgeUncertainEmails(
+  db: DomainDb,
+  actor: Actor,
+  ids: readonly string[],
+) {
+  return inTransaction(db, async (tx) => {
+    await lockUsernameNamespace(tx);
+    await lockEntity(tx, "email-notifications-setting");
+    const liveActor = await assertNextRecruitmentActor(tx, actor.id, [
+      "ADMIN",
+      "HEAD",
+    ]);
+    const actorName =
+      liveActor.name !== undefined || liveActor.username !== undefined
+        ? (liveActor.name ?? liveActor.username ?? null)
+        : (actor.name ?? null);
+    return acknowledgeUncertainEmails(
+      tx,
+      { id: actor.id, name: actorName },
+      ids,
+    );
   });
 }
 

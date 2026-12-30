@@ -2316,6 +2316,7 @@ export const reviewSchema = {
   EmailDelivery: {
     references: {
       userId: "User",
+      outcomeReviewedById: "User",
       monthlyHoursReportId: "MonthlyHoursReport",
       schoolHoursReportId: "SchoolHoursReport",
     },
@@ -2353,6 +2354,8 @@ export const reviewSchema = {
       "completedAt",
       "status",
       "lastError",
+      "outcomeReviewedAt",
+      "outcomeReviewedById",
     ],
   },
   RequestInvalidityAppeal: {
@@ -3287,6 +3290,8 @@ export const reviewFieldKeys = [
   "opensAt",
   "originalReason",
   "outcome",
+  "outcomeReviewedAt",
+  "outcomeReviewedById",
   "overturn",
   "owner",
   "pageId",
