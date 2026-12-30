@@ -2,8 +2,6 @@
 
 import { useCallback, useId, useMemo, useRef, useState } from "react";
 import { NextIntlClientProvider } from "next-intl";
-import enMessages from "../../../messages/en.json";
-import zhMessages from "../../../messages/zh.json";
 import { ChevronDownIcon } from "~/app/_components/icons";
 import { QualifiedTutorListboxPanel } from "~/app/_components/qualified-tutor-listbox-panel";
 import { Button, ChoiceButton } from "~/app/_components/ui/button";
@@ -11,6 +9,62 @@ import {
   classifyAndSortAssignmentTutors,
   formatTutorWorkloadCompact,
 } from "~/lib/tutor-assignment-options";
+
+// Inline synthetic-preview copy so this client gallery recipe never bundles
+// the full `messages/*.json` catalogs into client chunks.
+const GALLERY_ASSIGNMENT_MESSAGES = {
+  en: {
+    unqualified: "Not qualified",
+    willing: "Willing",
+    unwilling: "Not willing",
+    availableGroup: "Available",
+    availableGroupChecking: "Qualified (checking availability…)",
+    availableGroupUnverified: "Qualified (availability unavailable)",
+    unavailableGroup: "Not available",
+    matchingTimes: "{count, plural, one {# matching time} other {# matching times}}",
+    noMatchingTimes: "No matching times",
+    atCapacity: "At capacity",
+    overCapacity: "Over capacity",
+    willingnessUnset: "Willingness not set",
+    noAvailableTutors: "No tutors are currently available.",
+    noneAvailable:
+      "No qualified tutors are currently available. You can still select a tutor from Not available if needed.",
+    groupHelpMatching:
+      "Available tutors are qualified, below their preferred session limit, and share free times. Tutors marked Not willing appear at the bottom of Available.",
+    matchingLoading: "Loading schedule and willingness…",
+    matchingUnavailable:
+      "Schedule and willingness details are temporarily unavailable.",
+    searchTutors: "Filter tutors",
+    searchTutorsPlaceholder: "Filter tutors…",
+    noMatchingTutors: "No tutors match your search.",
+    clearSelection: "Clear",
+  },
+  zh: {
+    unqualified: "未具备资格",
+    willing: "愿意",
+    unwilling: "不愿",
+    availableGroup: "可分配",
+    availableGroupChecking: "具备资格（正在核对可用状态…）",
+    availableGroupUnverified: "具备资格（可用状态暂不可用）",
+    unavailableGroup: "暂不可用",
+    matchingTimes: "{count} 个共同可用时间",
+    noMatchingTimes: "无共同可用时间",
+    atCapacity: "已达上限",
+    overCapacity: "已超上限",
+    willingnessUnset: "未设置意愿",
+    noAvailableTutors: "当前没有可直接分配的辅导伙伴。",
+    noneAvailable:
+      "具备资格的辅导伙伴当前暂不可用。你仍可从“暂不可用”中选择。",
+    groupHelpMatching:
+      "“可分配”包含具备资格、未达次数上限且有共同可用时间的辅导伙伴（不愿辅导的排在该组末尾）。",
+    matchingLoading: "正在加载可用时间与意愿…",
+    matchingUnavailable: "可用时间与意愿信息暂时无法加载。",
+    searchTutors: "筛选辅导伙伴",
+    searchTutorsPlaceholder: "筛选辅导伙伴…",
+    noMatchingTutors: "没有符合筛选条件的辅导伙伴。",
+    clearSelection: "清除",
+  },
+} as const;
 
 // Strictly synthetic identities for /ui-gallery examples (never real participants).
 const GALLERY_TUTORS = [
@@ -147,15 +201,13 @@ export function TutorAssignmentPickerRecipe({
     ? `为${subjectName}选择辅导伙伴`
     : `Choose a tutor for ${subjectName}`;
 
+  const previewMessages = GALLERY_ASSIGNMENT_MESSAGES[locale];
+
   const selectedWarningLabel = selectedEntry
     ? selectedEntry.group === "unavailable"
-      ? zh
-        ? zhMessages.assignmentQualification.unavailableGroup
-        : enMessages.assignmentQualification.unavailableGroup
+      ? previewMessages.unavailableGroup
       : selectedEntry.willing === false
-        ? zh
-          ? zhMessages.assignmentQualification.unwilling
-          : enMessages.assignmentQualification.unwilling
+        ? previewMessages.unwilling
         : null
     : null;
 
@@ -167,7 +219,8 @@ export function TutorAssignmentPickerRecipe({
   return (
     <NextIntlClientProvider
       locale={locale}
-      messages={zh ? zhMessages : enMessages}
+      timeZone="Asia/Shanghai"
+      messages={{ assignmentQualification: previewMessages }}
     >
       <div className="space-y-3 border-t border-slate-100 pt-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -282,12 +335,8 @@ export function TutorAssignmentPickerRecipe({
             </div>
             <p className="pt-1.5 text-xs text-slate-600 lg:col-start-1 lg:row-start-3">
               {classified.available.length === 0
-                ? zh
-                  ? zhMessages.assignmentQualification.noneAvailable
-                  : enMessages.assignmentQualification.noneAvailable
-                : zh
-                  ? zhMessages.assignmentQualification.groupHelpMatching
-                  : enMessages.assignmentQualification.groupHelpMatching}
+                ? previewMessages.noneAvailable
+                : previewMessages.groupHelpMatching}
             </p>
             <div className="flex flex-wrap items-center gap-2 pt-2.5 lg:col-start-2 lg:row-start-2 lg:pt-0">
               <Button
