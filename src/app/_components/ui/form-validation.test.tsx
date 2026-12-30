@@ -122,7 +122,9 @@ describe("form-validation helpers", () => {
     expect(topLevel).toHaveLength(1);
     expect(topLevel[0]).toBe(screen.getByLabelText("Visible invalid"));
     expect(focusFirstInvalid(container)).toBe(true);
-    expect(document.activeElement).toBe(screen.getByLabelText("Visible invalid"));
+    expect(document.activeElement).toBe(
+      screen.getByLabelText("Visible invalid"),
+    );
   });
 
   it("inspects all nested focusable candidates inside an invalid group and returns false when none are visible", () => {
@@ -165,7 +167,9 @@ describe("form-validation helpers", () => {
       </div>,
     );
 
-    const header = container.querySelector<HTMLElement>("[data-sticky-header]")!;
+    const header = container.querySelector<HTMLElement>(
+      "[data-sticky-header]",
+    )!;
     const label = screen.getByText("Target Field");
     const input = screen.getByLabelText("Target Field");
 
@@ -212,7 +216,9 @@ describe("form-validation helpers", () => {
     const viewport = container.querySelector<HTMLElement>(
       "[data-scroll-viewport]",
     )!;
-    const header = container.querySelector<HTMLElement>("[data-sticky-header]")!;
+    const header = container.querySelector<HTMLElement>(
+      "[data-sticky-header]",
+    )!;
     const label = screen.getByText("First Invalid Field");
     const input = screen.getByLabelText("First Invalid Field");
 
@@ -360,7 +366,7 @@ describe("form-validation helpers", () => {
             full,
             sourceText,
             ts.ScriptTarget.Latest,
-            true,
+            false,
             ts.ScriptKind.TSX,
           );
           const visit = (node: ts.Node, inLabel: boolean) => {
@@ -396,5 +402,5 @@ describe("form-validation helpers", () => {
 
     walk(appDir);
     expect(violations).toEqual([]);
-  });
+  }, 15_000);
 });

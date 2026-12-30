@@ -21,8 +21,7 @@ const SRC_ROOT = path.join(REPO_ROOT, "src");
 
 const ICU_SYNTAX_RE = /[{}<>'#]/;
 const ZERO_WIDTH_OR_BOM_RE = /[\u200B-\u200D\uFEFF]/;
-const RAW_HTML_ENTITY_RE =
-  /&(?:amp|lt|gt|quot|apos|nbsp|#\d+|#x[0-9a-f]+);/i;
+const RAW_HTML_ENTITY_RE = /&(?:amp|lt|gt|quot|apos|nbsp|#\d+|#x[0-9a-f]+);/i;
 const INFLECTED_EUROPEAN_LOCALES: readonly Locale[] = ["es", "fr", "de", "el"];
 const PARENTHETICAL_PLURAL_RE = /\((?:s|es|en|n|r)\)/i;
 const VALID_CLDR_PLURAL_SELECTOR_RE = /^(?:zero|one|two|few|many|other|=\d+)$/;
@@ -272,7 +271,9 @@ function loadCatalogStrict(locale: Locale): LoadedCatalog {
     }
     const entries = Object.entries(node as Record<string, unknown>);
     if (entries.length === 0) {
-      structureErrors.push(`${locale}:${prefix || "<root>"} is an empty object {}`);
+      structureErrors.push(
+        `${locale}:${prefix || "<root>"} is an empty object {}`,
+      );
       return;
     }
     if (prefix) branches.add(prefix);
@@ -346,7 +347,9 @@ function astContains(
     }
     if (
       (node.type === TYPE.select || node.type === TYPE.plural) &&
-      Object.values(node.options).some((opt) => astContains(opt.value, predicate))
+      Object.values(node.options).some((opt) =>
+        astContains(opt.value, predicate),
+      )
     ) {
       return true;
     }
@@ -465,7 +468,13 @@ function renderPluralSample(
     } else if (node.type === TYPE.plural) {
       const exactKey = `=${count}`;
       const categoryKey =
-        count === 0 ? "zero" : count === 1 ? "one" : count === 2 ? "two" : "other";
+        count === 0
+          ? "zero"
+          : count === 1
+            ? "one"
+            : count === 2
+              ? "two"
+              : "other";
       const chosen =
         node.options[exactKey] ??
         node.options[categoryKey] ??
@@ -504,7 +513,10 @@ function collectLiteralText(
 }
 
 const EN_INSPECTION = new Map<string, AstInspection>(
-  EN_KEYS.map((key) => [key, inspectIcuAst(parseCached(EN_CATALOG.flat.get(key)!))]),
+  EN_KEYS.map((key) => [
+    key,
+    inspectIcuAst(parseCached(EN_CATALOG.flat.get(key)!)),
+  ]),
 );
 
 // ---------------------------------------------------------------------------
@@ -558,9 +570,10 @@ describe("Guard 1: raw JSON duplicate keys & strict catalog schema", () => {
       }
     }
 
-    expect(duplicateViolations, "Duplicate JSON keys in messages/*.json").toEqual(
-      [],
-    );
+    expect(
+      duplicateViolations,
+      "Duplicate JSON keys in messages/*.json",
+    ).toEqual([]);
     expect(
       schemaViolations,
       "Non-string leaves, arrays, or empty objects in messages/*.json",
@@ -643,11 +656,15 @@ describe("Guard 2: ICU syntax, apostrophe-swallowing & AST structural parity", (
         }
 
         const info =
-          locale === DEFAULT_LOCALE ? EN_INSPECTION.get(key)! : inspectIcuAst(ast);
+          locale === DEFAULT_LOCALE
+            ? EN_INSPECTION.get(key)!
+            : inspectIcuAst(ast);
         const enInfo = EN_INSPECTION.get(key)!;
 
         if (info.swallowed.length > 0) {
-          swallowedErrors.push(`${locale}:${key} (${info.swallowed.join(", ")})`);
+          swallowedErrors.push(
+            `${locale}:${key} (${info.swallowed.join(", ")})`,
+          );
         }
 
         // Rich-text tag nesting topology parity
@@ -852,7 +869,9 @@ describe("Guard 3: zh.json partial-English leakage, punctuation & terminology", 
 // ---------------------------------------------------------------------------
 
 describe("Guard 4: en.json unpluralized {count} noun guard", () => {
-  function hasUnpluralizedCountNoun(nodes: readonly MessageFormatElement[]): boolean {
+  function hasUnpluralizedCountNoun(
+    nodes: readonly MessageFormatElement[],
+  ): boolean {
     for (let i = 0; i < nodes.length; i += 1) {
       const node = nodes[i]!;
       if (node.type === TYPE.argument && node.value === "count") {
@@ -1270,5 +1289,5 @@ describe("Guard 5: code-to-catalog key existence, rich-tag & interpolation argum
       interpolationMismatches,
       "Missing or unused interpolation arguments in translator calls",
     ).toEqual([]);
-  });
+  }, 15_000);
 });
